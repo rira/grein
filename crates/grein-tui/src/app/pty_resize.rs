@@ -13,10 +13,11 @@ pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String
         .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
     let showing_worktrees_diff = app.is_worktree_diff_preview();
     let has_stage_preview = app.stage_override_preview_id().is_some();
+    let showing_inspector = app.is_subagent_inspector_visible() || app.is_trace_inspector_visible();
 
     let mut out = Vec::new();
     for slot in slots {
-        if !slot.is_pinned && (showing_worktrees_diff || has_stage_preview) {
+        if !slot.is_pinned && (showing_worktrees_diff || has_stage_preview || showing_inspector) {
             continue;
         }
         let Some(ref tid) = slot.thread_id else {
@@ -113,6 +114,7 @@ impl App {
                 .subagent_inspector_scroll
                 .apply_max_scroll(sub_max);
         }
+        self.apply_trace_inspector_max_scroll(None);
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;
         self.composer.last_composer_inner_width = output.composer_inner_width;
@@ -160,6 +162,14 @@ impl App {
         } else {
             self.modals.permission_scroll_offset = 0;
             self.modals.permission_max_scroll = 0;
+        }
+    }
+
+    pub(crate) fn apply_trace_inspector_max_scroll(&mut self, trace_max_scroll: Option<usize>) {
+        if let Some(max_scroll) = trace_max_scroll {
+            if let Some(ref mut trace) = self.interaction.trace_inspector {
+                trace.apply_max_scroll(max_scroll);
+            }
         }
     }
 }

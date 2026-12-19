@@ -40,6 +40,9 @@ impl App {
         if let Some((ref parent_id, _)) = self.interaction.inspected_subagent {
             return (SelectionPane::SubagentInspector, parent_id.clone());
         }
+        if let Some(ref trace) = self.interaction.trace_inspector {
+            return (SelectionPane::TraceInspector, trace.thread_id.clone());
+        }
         let display_thread_id =
             if tree_focused && !self.ui_prefs.sidebar_hidden && self.worktree_panel.sidebar_view == SidebarView::Grein {
                 let sel_id = self.selected_tree_thread_info().0;
@@ -70,7 +73,10 @@ impl App {
             return PaneRects::default();
         }
         let (pane, display_thread_id) = self.visible_right_pane_target();
-        let strip_h = if pane == SelectionPane::SubagentInspector {
+        let strip_h = if matches!(
+            pane,
+            SelectionPane::SubagentInspector | SelectionPane::TraceInspector
+        ) {
             0
         } else {
             self.active_subagent_strip_height()
@@ -155,6 +161,11 @@ impl App {
             SelectionPane::Transcript => self.interaction.last_transcript_scroll_y,
             SelectionPane::WorktreeDiff => self.worktree_panel.worktree_diff_scroll,
             SelectionPane::SubagentInspector => self.interaction.subagent_inspector_scroll.scroll_y,
+            SelectionPane::TraceInspector => self
+                .interaction
+                .trace_inspector
+                .as_ref()
+                .map_or(0, |t| t.scroll_y),
             SelectionPane::SideQuestion => self
                 .interaction
                 .side_question_modal_hit_map
@@ -232,6 +243,7 @@ impl App {
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
+            | SelectionPane::TraceInspector
             | SelectionPane::SideQuestion => {
                 extract_lines_selection(lines, meta, start, end)
             }
@@ -310,7 +322,9 @@ impl App {
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if !matches!(
             pane,
-            SelectionPane::WorktreeDiff | SelectionPane::SubagentInspector
+            SelectionPane::WorktreeDiff
+                | SelectionPane::SubagentInspector
+                | SelectionPane::TraceInspector
         ) && self.is_group_thread(&display_thread_id)
         {
             self.clear_pane_selection();
@@ -377,6 +391,7 @@ impl App {
                     }
                     _ => {
                         self.clear_inspected_subagent();
+                        self.reset_trace_inspector_state();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         if was_selected
                             && self.is_group_thread(&sel_id)
@@ -529,6 +544,14 @@ impl App {
                 self.scroll_subagent_inspector_up(3);
             } else {
                 self.scroll_subagent_inspector_down(3);
+            }
+            return true;
+        }
+        if pane == SelectionPane::TraceInspector {
+            if is_up {
+                self.scroll_trace_inspector_up(3);
+            } else {
+                self.scroll_trace_inspector_down(3);
             }
             return true;
         }

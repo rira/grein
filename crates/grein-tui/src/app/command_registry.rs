@@ -322,6 +322,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: Some(BindableAction::QuickSwitch),
     },
     CommandSpec {
+        name: "trace",
+        aliases: &["waterfall"],
+        category: "View",
+        arg_hint: "[export [path] | close]",
+        description: "Toggle execution trace waterfall inspector or export NDJSON",
+        bindable_action: Some(BindableAction::ToggleTrace),
+    },
+    CommandSpec {
         name: "pin",
         aliases: &[],
         category: "View",
@@ -557,6 +565,10 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         }
         "keybinds" | "binds" if prior.is_empty() => {
             out.push("custom".to_string());
+        }
+        "trace" | "waterfall" if prior.is_empty() => {
+            out.push("export".to_string());
+            out.push("close".to_string());
         }
         _ => {}
     }

@@ -38,6 +38,7 @@ impl App {
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
+            | SelectionPane::TraceInspector
             | SelectionPane::SideQuestion => {
                 crate::selection::resolve_double_click_selection(lines, meta, content_row, local_col)
             }
@@ -164,6 +165,7 @@ impl App {
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
+            | SelectionPane::TraceInspector
             | SelectionPane::SideQuestion => {
                 lines.get(content_row).and_then(|line| {
                     let is_hard_ended = !meta.get(content_row + 1).is_some_and(|m| m.soft_wrapped);
@@ -220,17 +222,23 @@ impl App {
         let stage_slot_id = self.split.stage_slot_id();
         let show_subagent_on_stage =
             !self.is_worktree_diff_preview() && self.interaction.inspected_subagent.is_some();
+        let show_trace_on_stage = !self.is_worktree_diff_preview()
+            && !show_subagent_on_stage
+            && self.interaction.trace_inspector.is_some();
         slots
             .into_iter()
             .map(|slot| {
                 let is_subagent_stage = show_subagent_on_stage && slot.slot_id == stage_slot_id;
-                let tid = if is_subagent_stage {
+                let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
+                let tid = if is_subagent_stage || is_trace_stage {
                     None
                 } else {
                     slot.thread_id.clone()
                 };
                 let kind = if is_subagent_stage {
                     SplitPaneKind::SubagentInspector
+                } else if is_trace_stage {
+                    SplitPaneKind::TraceInspector
                 } else {
                     match tid.as_deref() {
                         None => SplitPaneKind::EmptyStage,
@@ -246,6 +254,11 @@ impl App {
                 });
                 let scroll_y = if is_subagent_stage {
                     self.interaction.subagent_inspector_scroll.scroll_y
+                } else if is_trace_stage {
+                    self.interaction
+                        .trace_inspector
+                        .as_ref()
+                        .map_or(0, |t| t.scroll_y)
                 } else {
                     tid.as_deref()
                         .map(|id| self.transcript_viewport(id).scroll_offset())
@@ -273,12 +286,16 @@ impl App {
         if hit.is_preview {
             return;
         }
-        if hit.kind == SplitPaneKind::SubagentInspector {
+        if matches!(
+            hit.kind,
+            SplitPaneKind::SubagentInspector | SplitPaneKind::TraceInspector
+        ) {
             self.split.focus_slot(hit.slot_id);
             self.set_focus(FocusedPane::Transcript);
             return;
         }
         self.clear_inspected_subagent();
+        self.reset_trace_inspector_state();
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
             self.focus_tree();
@@ -435,6 +452,14 @@ impl App {
                     }
                     return true;
                 }
+                SplitPaneKind::TraceInspector => {
+                    if is_up {
+                        self.scroll_trace_inspector_up(3);
+                    } else {
+                        self.scroll_trace_inspector_down(3);
+                    }
+                    return true;
+                }
                 SplitPaneKind::EmptyStage => return true,
             }
         }
@@ -533,6 +558,7 @@ impl App {
                         SplitPaneKind::Terminal => SelectionPane::Terminal,
                         SplitPaneKind::WorktreeDiff => SelectionPane::WorktreeDiff,
                         SplitPaneKind::SubagentInspector => SelectionPane::SubagentInspector,
+                        SplitPaneKind::TraceInspector => SelectionPane::TraceInspector,
                         _ => SelectionPane::Transcript,
                     };
                     let tid = hit

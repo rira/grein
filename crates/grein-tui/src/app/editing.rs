@@ -171,6 +171,18 @@ impl App {
             }
             return handled;
         }
+        if self.is_focused_trace_inspector_active()
+            && matches!(
+                self.interaction.focused_pane,
+                FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
+            )
+        {
+            self.set_persistent_notice(
+                "Trace inspector is read-only — press Esc to return",
+            );
+            self.sync_focus_out();
+            return true;
+        }
         if self.is_focused_subagent_inspector_active()
             && matches!(
                 self.interaction.focused_pane,
