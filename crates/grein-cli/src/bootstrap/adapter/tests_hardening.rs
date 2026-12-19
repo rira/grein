@@ -297,6 +297,7 @@ impl WorktreeUseCasePort for MockPortEngine {
 impl crate::engine::ProfileUseCasePort for MockPortEngine {}
 impl crate::engine::ServerInfoPort for MockPortEngine {}
 impl crate::engine::AgentSessionPort for MockPortEngine {}
+impl crate::engine::RaceUseCasePort for MockPortEngine {}
 impl AutocompleteContextPort for MockPortEngine {}
 
 #[async_trait::async_trait]

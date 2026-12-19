@@ -55,7 +55,7 @@ impl EngineRuntime {
         paths
     }
 
-    fn effective_thread_dir(&self, thread: &Thread) -> PathBuf {
+    pub(super) fn effective_thread_dir(&self, thread: &Thread) -> PathBuf {
         let raw = thread
             .cwd
             .as_deref()

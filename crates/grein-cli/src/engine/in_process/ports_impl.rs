@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use async_trait::async_trait;
-use grein_core::model::{ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
+    ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest,
     SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
     WorktreeDiffStat, WorktreeEntry,
 };
@@ -14,7 +15,7 @@ use tokio::sync::mpsc;
 
 use super::super::ports::{
     AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
-    ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
     WorktreeUseCasePort,
 };
 use super::super::types::{
@@ -577,5 +578,37 @@ impl EngineEventPort for InProcessEngine {
     async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {
         InProcessEngine::set_tool_approval_policy(self, mode);
         Ok(())
+    }
+}
+
+#[async_trait]
+impl RaceUseCasePort for InProcessEngine {
+    async fn start_race(&self, req: StartRaceRequest) -> Result<RaceSnapshot, EngineError> {
+        self.race_service.start_race(req).await
+    }
+
+    async fn list_races(&self) -> Result<Vec<RaceSnapshot>, EngineError> {
+        self.race_service.list_races().await
+    }
+
+    async fn preflight_race_winner(
+        &self,
+        race_id: &RaceId,
+        winner_thread_id: &ThreadId,
+    ) -> Result<RaceSnapshot, EngineError> {
+        self.race_service
+            .preflight_race_winner(race_id, winner_thread_id)
+            .await
+    }
+
+    async fn resolve_race_winner(
+        &self,
+        req: ResolveRaceWinnerRequest,
+    ) -> Result<ResolveRaceWinnerResult, EngineError> {
+        self.race_service.resolve_race_winner(req).await
+    }
+
+    async fn cancel_race(&self, race_id: &RaceId) -> Result<RaceSnapshot, EngineError> {
+        self.race_service.cancel_race(race_id).await
     }
 }

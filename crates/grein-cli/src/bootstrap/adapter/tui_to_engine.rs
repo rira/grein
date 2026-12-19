@@ -11,7 +11,8 @@ use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
     HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
+    RaceId, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
+    SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest, SubagentSnapshot,
     SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
     WorktreeDiffStat, WorktreeEntry,
 };
@@ -742,6 +743,34 @@ where
         }
         Ok(rx)
     }
+
+    async fn start_race(&self, req: StartRaceRequest) -> Result<RaceSnapshot, String> {
+        self.start_race_impl(req).await
+    }
+
+    async fn list_races(&self) -> Result<Vec<RaceSnapshot>, String> {
+        self.list_races_impl().await
+    }
+
+    async fn preflight_race_winner(
+        &self,
+        race_id: &RaceId,
+        winner_thread_id: &str,
+    ) -> Result<RaceSnapshot, String> {
+        self.preflight_race_winner_impl(race_id, winner_thread_id)
+            .await
+    }
+
+    async fn resolve_race_winner(
+        &self,
+        req: ResolveRaceWinnerRequest,
+    ) -> Result<ResolveRaceWinnerResult, String> {
+        self.resolve_race_winner_impl(req).await
+    }
+
+    async fn cancel_race(&self, race_id: &RaceId) -> Result<RaceSnapshot, String> {
+        self.cancel_race_impl(race_id).await
+    }
 }
 
 #[cfg(test)]
@@ -791,6 +820,7 @@ mod tests {
     impl AgentSessionPort for QuotaErrorEngine {}
     impl TerminalPtyUseCasePort for QuotaErrorEngine {}
     impl WorktreeUseCasePort for QuotaErrorEngine {}
+    impl crate::engine::RaceUseCasePort for QuotaErrorEngine {}
     impl AutocompleteContextPort for QuotaErrorEngine {}
     #[async_trait::async_trait]
     impl EngineEventPort for QuotaErrorEngine {

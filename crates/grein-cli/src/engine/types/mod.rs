@@ -180,7 +180,7 @@ impl AcpBackendConfig {
     }
 }
 
-pub(super) fn parse_typed_id<T: DeserializeOwned>(raw: &str) -> Option<T> {
+pub(crate) fn parse_typed_id<T: DeserializeOwned>(raw: &str) -> Option<T> {
     let trimmed = raw.trim();
     let normalized = trimmed
         .strip_prefix("ThreadId(")
