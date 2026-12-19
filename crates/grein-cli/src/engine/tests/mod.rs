@@ -5,6 +5,7 @@ mod acp_session;
 mod acp_sessions;
 mod hardening;
 mod in_process_hardening;
+mod in_process_hardening_extra;
 mod pty;
 mod rpc;
 mod thread_merge;

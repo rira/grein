@@ -10,7 +10,7 @@ use super::{prepare_link_target, LinkOpenerPort, ValidatedLinkTarget};
 const OPENER_EXIT_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum TargetOs {
     MacOs,
     Linux,

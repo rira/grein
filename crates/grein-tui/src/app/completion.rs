@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use crate::autocomplete::{
-    extract_history_words, extract_transcript_identifiers, is_token_char, AutocompleteContext,
-    AutocompleteFactory, BorrowedAutocompleteContext, CompletionMode,
+    is_token_char, AutocompleteFactory, BorrowedAutocompleteContext, CompletionMode,
 };
 
 use super::command_registry::{resolve_composer_arg_candidates, static_grein_command_names};
@@ -57,57 +56,6 @@ impl App {
             }
         }
         git_branches
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
-        let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
-        let before_cursor = &self.composer.input_buffer[..cursor];
-        let trimmed_input = self.composer.input_buffer.trim_start();
-        let slash_commands = self.build_slash_commands_for_input(trimmed_input);
-        let git_branches = self.build_git_branches_for_completion();
-
-        let transcript_text = if !self.thread_store.active_transcript_md.is_empty() {
-            self.thread_store.active_transcript_md.as_str()
-        } else {
-            self.thread_store.thread_transcripts
-                .get(&self.thread_store.active_thread_id)
-                .map(String::as_str)
-                .unwrap_or("")
-        };
-        let transcript_slice = if transcript_text.len() > 256 * 1024 {
-            let start = clamp_char_boundary(
-                transcript_text,
-                transcript_text.len().saturating_sub(256 * 1024),
-            );
-            &transcript_text[start..]
-        } else {
-            transcript_text
-        };
-        let transcript_tokens = if transcript_slice.is_empty() {
-            Vec::new()
-        } else {
-            extract_transcript_identifiers(&[transcript_slice], 200)
-        };
-
-        let chronological_prompts: Vec<String> = self
-            .composer.autocomplete_recent_prompts
-            .iter()
-            .rev()
-            .cloned()
-            .collect();
-        let history_words = extract_history_words(&chronological_prompts, 200);
-        let command_arg_candidates = resolve_composer_arg_candidates(self, before_cursor);
-
-        AutocompleteContext {
-            slash_commands,
-            command_arg_candidates,
-            workspace_files: self.composer.autocomplete_workspace_files.clone(),
-            git_branches,
-            transcript_tokens,
-            recent_prompts: self.composer.autocomplete_recent_prompts.clone(),
-            history_words,
-        }
     }
 
     pub(crate) fn has_visible_completion(&self) -> bool {

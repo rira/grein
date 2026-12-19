@@ -13,6 +13,7 @@
 | :--- | :--- | :--- | :--- |
 | **`WRITE`** | `WRITE · SHELL` or `WRITE · AGENT` | Embedded `>_` Terminal PTY or Agent `Composer` | Primary workspace input (`Ctrl+G manage · /:help` compact footer by default) |
 | **`MANAGE`** | `MANAGE · GREIN`, `MANAGE · GROUP`, or `MANAGE · WORKTREES` | `ᛇ Grein` context tree (with `Group Overview` when a `Group` is active, showing `GROUP` pill if unfocused) or `⎇ Worktrees` list | Sidebar tree navigation & actions |
+| **`INSPECT`** | `INSPECT · SUBAGENT` | Read-only Subagent Live Inspector (`READ-ONLY`, Composer disabled) | Subagent transcript viewport (`Esc`/`w` exits back to parent) |
 
 > Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill; when attached to the global background server and the event stream drops, a **`disconnected · reconnecting`** (or **`reconnecting`** on narrow panes) badge appears while auto-reconnecting.
 
@@ -61,7 +62,7 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | `↑` / `↓` | On an empty Composer when queued prompts exist, `↑` pops the latest queued item back into Composer for editing; otherwise move cursor up/down across wrapped visual lines (`composer_desired_col`) or, on the top (`↑`) / bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/cmd` history while stashing and restoring your live draft |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
 | `Ctrl+C` | Copies active selection **only** if it belongs to the currently focused pane/slot (`Ctrl+Shift+C` copies any selection across panes); otherwise cancels the active turn if busy (`streaming`/`executing`/`thinking`/`connecting`/`waiting`) with a scoped timed `Cancelling [<scope>]: "<preview>"` notice, `⊘ Cancelled · X.Xs` transcript marker, and `⊘ Cancelled [<thread>]` toast while **pausing the turn queue** (resume with `/:resume-queue`); otherwise clears non-empty input buffer or pending image attachments; if empty, displays hint (`Use Ctrl+G then q (or /:quit) to exit`) |
-| `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy with the same scoped `Cancelling [<scope>]: "<preview>"` notice and queue pause; else clear active right-pane mouse selection |
+| `Esc` | Close active `/:worktree ` or `/` command popup if open, or dismiss inline ghost-text completion if visible; else cancel active turn if busy with the same scoped `Cancelling [<scope>]: "<preview>"` notice and queue pause; else clear active right-pane mouse selection |
 
 ### Readline Editing, Clipboard Text & Image Paste
 
@@ -238,15 +239,15 @@ Mouse events are handled when no modal is open (`Permission`, `SessionPicker`, `
 | :--- | :--- | :--- |
 | **Left click** | Sidebar (`Tree`) | Focus `MANAGE`, select clicked thread/worktree row, and load PTY snapshot / diff preview |
 | **Left click** | `Composer` | Focus `WRITE · AGENT` (`Composer`) and clear pane selection |
-| **Left click** | Markdown / bare URL (`Transcript`, `SubagentInspector`, `/btw`) | Opens clicked `http://`, `https://`, `mailto:`, or `file://` link when not dragging (`Ctrl+Shift+C` / drag-selection stay unaffected); on **Ghostty, Kitty, WezTerm, iTerm2, Alacritty**, `Osc8Backend` also emits native `\x1b]8;;` hyperlinks for `Cmd+click` / hover |
-| **Left click** | **Queued Strip** (above `Composer`) | Recall the clicked queued prompt back into `Composer` for editing and remove it from the turn queue |
+| **Left click** | Markdown / bare URL (`Transcript`, `SubagentInspector`, `/btw`) | Plain single left-click (`modifiers == NONE`, `click_count == 1`, non-drag) opens bare `http://`/`https://` URLs and Markdown `[label](url)` links (`http://`, `https://`, `mailto:`, `file://`); dragging, `Shift`/`Ctrl`/`Alt` clicks, and double/triple clicks select cleanly without triggering links. On **Ghostty, Kitty, WezTerm, iTerm2, Alacritty**, `Osc8Backend` also emits native `\x1b]8;;` hyperlinks for `Cmd+click` / hover |
+| **Left click** | **Queued Strip** (above `Composer`) | Clicking the `[Resume]` pill resumes draining a paused turn queue; clicking a queued prompt recalls it back into `Composer` for editing and removes it from the turn queue |
 | **Left drag** | Right pane (`Transcript`, `Terminal`, `WorktreeDiff`) | Pane-scoped cell highlight clamped strictly inside `right_inner` (zero sidebar or `│` border bleed). Freezes a live PTY snapshot during drag, snaps wide CJK/emoji cells, strips trailing spaces, rejoins soft-wrapped lines, defers split focus changes during drag, and displays a transient bottom-bar copy hint (`Selection active · Ctrl+Shift+C / Right-click copy · Esc clear` on Standard, `Selection active · Cmd+C / Right-click copy · Esc clear` on macOS). Copy explicitly via `Ctrl+Shift+C` (any pane), `Ctrl+C` (focused pane/slot only), or right-click |
 | **Double-click** | Right pane | Select word run (`alphanumeric`/`_`, whitespace, or symbol run) (`400 ms` click window) |
 | **Triple-click** | Right pane | Select logical line (or wrapped Markdown table cell) |
 | **Right-click / `Ctrl+Shift+C` / `Ctrl+C` / `Cmd+C`** | Active selection | Copy the active pane selection (`App::copy_active_selection`) with `150 ms` `theme.success` copy flash (`Ctrl+Shift+C` copies any copyable selection regardless of split slot or sidebar focus; plain `Ctrl+C` copies **only** when the active selection belongs to the currently focused pane/slot, otherwise cancelling a busy turn or clearing input. On Apple `Terminal.app`, `Cmd+C` is intercepted by macOS unless you disable mouse capture via `:mouse off` or drag natively with `Fn+drag` / `Option+drag`) |
 | **`Shift+click/drag` or `Alt+click/drag`** | Live `Terminal` PTY | Bypasses `vt100` PTY mouse forwarding (`pty_screens` `mouse_protocol_mode`) so pane-scoped Grein selection always works inside `nvim`, `htop`, or `tmux` |
 | **Mouse wheel** | Right pane / Sidebar / Help | Scrolls `±3` lines in `Transcript`, `Terminal` scrollback, `WorktreeDiff`, or Help modal; steps selection `±1` row in `MANAGE` sidebar |
-| **Middle-click** | `Composer` / `Terminal` / global | Reads X11/Wayland primary selection (`read_primary`), falling back to clipboard (`read_clipboard`), and pastes into the focused input (`Terminal` click focuses `Terminal`; `Composer` click focuses `Composer`) |
+| **Middle-click** | `Composer` / `Terminal` / Split pane / global | Reads X11/Wayland primary selection (`read_primary`), falling back to clipboard (`read_clipboard`), and pastes into the focused input (`Terminal` click focuses `Terminal`; `Composer` click focuses `Composer`; in Split Screen Mode, middle-clicking a split pane focuses the clicked split slot first) |
 
 ### Clipboard, Mouse Capture (`:mouse`) & Copy Commands
 
@@ -304,7 +305,7 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:keymap` | `:keymap` | Show or switch keymap hint preset: `macos` (`mac`, `leader`) or `standard` (`default`, `linux`), persisted in `grein.db` (`keybinding.preset`) |
 | `/:bind` | `:bind` | Bind a `WRITE` action: `/:bind <action> <chords>` / `:bind <action> <chords>` (persists to `grein.db`) |
 | `/:unbind` | `:unbind` | Reset an action back to its built-in default: `/:unbind <action>` (removes `grein.db` override) |
-| `/:keybinds` | `/:binds`, `:keybinds` | Display current bindings (pass `custom` to show only overridden actions) |
+| `/:keybinds` | `/:binds`, `:keybinds` | Open Help modal filtered to `"keybind"` (or `<query>`); pass `custom` to display a status summary of overridden actions |
 | `/:reload` | `/:reload --server`, `:reload` | Hot-swap an upgraded TUI binary via `exec()` without dropping background sessions (`--server` restarts the background daemon first; requires the background server) |
 | `/:quit` | `/:q`, `/:exit`, `:quit`, `:q`, `:exit` | Quit Grein (cleanly detaches from the background server when attached, or exits `--sandbox` mode) |
 
