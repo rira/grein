@@ -762,8 +762,18 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
     assert!(tui_registry.is_file(), "missing {}", tui_registry.display());
 
     let cli_host = root.join("crates/grein-cli/src/terminal/host.rs");
+    let link_opener_mod = root.join("crates/grein-tui/src/link_opener/mod.rs");
+    let screen_links = root.join("crates/grein-tui/src/render/screen_links.rs");
+    let osc8_backend = root.join("crates/grein-tui/src/terminal/osc8_backend.rs");
     assert!(cli_host.is_file(), "missing {}", cli_host.display());
-    let targets = vec![tui_host, tui_registry, cli_host];
+    assert!(
+        link_opener_mod.is_file(),
+        "missing {}",
+        link_opener_mod.display()
+    );
+    assert!(screen_links.is_file(), "missing {}", screen_links.display());
+    assert!(osc8_backend.is_file(), "missing {}", osc8_backend.display());
+    let targets = vec![tui_host, tui_registry, cli_host, screen_links, osc8_backend];
 
     let forbidden = [
         "providers",
@@ -784,6 +794,8 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
         "AlacrittySetupProvider",
         "TmuxSetupProvider",
         "ZellijSetupProvider",
+        "OsLinkOpener",
+        "default_link_opener",
     ];
 
     let mut violations = Vec::new();
@@ -797,6 +809,37 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
                 path.display(),
                 line
             ));
+        }
+    }
+
+    let link_opener_src = fs::read_to_string(&link_opener_mod)
+        .unwrap_or_else(|e| panic!("read {}: {e}", link_opener_mod.display()));
+    let link_opener_tokens = production_tokens(&link_opener_src);
+    for (line, ident) in find_forbidden_idents(
+        &link_opener_tokens,
+        &["OsLinkOpener", "default_link_opener"],
+    ) {
+        violations.push(format!(
+            "{}:{}: forbidden `{ident}` reference in Tier 1 link_opener/mod.rs",
+            link_opener_mod.display(),
+            line
+        ));
+    }
+    for (idx, tok) in link_opener_tokens.iter().enumerate() {
+        if matches!(&tok.kind, TokenKind::Ident(id) if id == "providers") {
+            let is_mod_decl = idx > 0
+                && matches!(&link_opener_tokens[idx - 1].kind, TokenKind::Ident(id) if id == "mod")
+                && matches!(
+                    link_opener_tokens.get(idx + 1).map(|t| &t.kind),
+                    Some(TokenKind::Punct(';'))
+                );
+            if !is_mod_decl {
+                violations.push(format!(
+                    "{}:{}: forbidden `providers` reference in Tier 1 link_opener/mod.rs",
+                    link_opener_mod.display(),
+                    tok.line
+                ));
+            }
         }
     }
 
@@ -815,6 +858,8 @@ fn rule_7_ttc_005_keymap_tier1_no_target_os() {
         keymap_dir.join("mod.rs"),
         keymap_dir.join("spi.rs"),
         keymap_dir.join("presets.rs"),
+        root.join("crates/grein-tui/src/link_opener/mod.rs"),
+        root.join("crates/grein-tui/src/terminal/osc8_backend.rs"),
     ];
     for p in &targets {
         assert!(p.is_file(), "missing {}", p.display());

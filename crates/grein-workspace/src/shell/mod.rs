@@ -15,3 +15,5 @@ pub(crate) use exec::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_env_and_pty;
