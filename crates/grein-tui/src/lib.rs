@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod composer;
 pub mod diff_card;
 pub mod engine_port;
+pub mod features;
 pub mod focus;
 pub mod fuzzy;
 pub mod keymap;
