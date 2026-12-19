@@ -1,7 +1,10 @@
 pub mod host;
 pub mod keybinds;
+pub mod side_question;
 pub mod spi;
 
+#[cfg(test)]
+mod tests_side_question;
 #[cfg(test)]
 mod tests_spi;
 
@@ -11,6 +14,7 @@ pub use keybinds::{
     verify_descriptor_collisions, verify_no_default_collisions, CoreReservedChord,
     ScopedKeybindConflict,
 };
+pub use side_question::{SideQuestionFeature, SIDE_QUESTION_DESCRIPTOR};
 pub use spi::{
     FeatureCommandSpec, FeatureDescriptor, FeatureEventOutcome, FeatureId, FeatureKeybindSpec,
     FeatureKind, HostEffect, HostView, KeyScope, ModalFeatureComponent, NoticeKind,
