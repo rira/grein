@@ -176,6 +176,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
             DriverEvent::StreamChunk {
                 session_id: "s1".into(),
                 text: "hi".into(),
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -190,6 +191,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
             DriverEvent::ThoughtChunk {
                 session_id: "s1".into(),
                 text: "hmm".into(),
+                parent_tool_use_id: None,
             }
         ))
     );

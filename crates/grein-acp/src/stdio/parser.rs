@@ -1,7 +1,8 @@
 use super::protocol::{
     AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpPermissionOption, AcpPlanEntry,
     AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, AcpSlashCommand, DriverEvent,
-    JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    JSONRPC_VERSION,
 };
 use super::provider_ext::{
     default_provider_extension, extract_prompt_usage, non_empty_str, trimmed_non_empty_str,
@@ -277,39 +278,95 @@ fn parse_u64_field(value: Option<&serde_json::Value>) -> Option<u64> {
     })
 }
 
-fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
-    if let Some(s) = update.pointer("/rawOutput/output").and_then(|v| v.as_str()) {
-        if !s.is_empty() {
-            return s.to_string();
+const OUTPUT_WRAPPER_KEYS: &[&str] = &["output", "result", "content", "text", "error", "message"];
+const MAX_OUTPUT_EXTRACT_DEPTH: usize = 8;
+
+fn join_non_empty_lines(parts: impl Iterator<Item = String>) -> String {
+    let mut out = String::new();
+    for part in parts {
+        if part.is_empty() {
+            continue;
         }
+        if !out.is_empty() && !out.ends_with('\n') && !part.starts_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&part);
     }
-    if let Some(arr) = update.get("content").and_then(|v| v.as_array()) {
-        let mut out = String::new();
-        for item in arr {
-            let text = item
-                .pointer("/content/text")
-                .and_then(|v| v.as_str())
-                .or_else(|| item.get("text").and_then(|v| v.as_str()));
-            if let Some(t) = text.filter(|s| !s.is_empty()) {
-                if !out.is_empty() && !out.ends_with('\n') && !t.starts_with('\n') {
-                    out.push('\n');
-                }
-                out.push_str(t);
+    out
+}
+
+fn extract_output_value(value: &serde_json::Value, depth: usize) -> String {
+    if depth >= MAX_OUTPUT_EXTRACT_DEPTH {
+        return match value {
+            serde_json::Value::Null => String::new(),
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+    }
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(arr) => {
+            join_non_empty_lines(arr.iter().map(|item| extract_output_value(item, depth + 1)))
+        }
+        serde_json::Value::Object(map) => {
+            if map.is_empty() {
+                return String::new();
             }
-        }
-        if !out.is_empty() {
-            return out;
+            for key in OUTPUT_WRAPPER_KEYS {
+                if let Some(inner) = map.get(*key) {
+                    let extracted = extract_output_value(inner, depth + 1);
+                    if !extracted.is_empty() {
+                        return extracted;
+                    }
+                }
+            }
+            if OUTPUT_WRAPPER_KEYS.iter().any(|k| map.contains_key(*k)) {
+                return String::new();
+            }
+            value.to_string()
         }
     }
-    if let Some(v) = update.pointer("/rawOutput/output") {
-        if let Some(s) = v.as_str() {
-            return s.to_string();
-        }
-        if !v.is_null() {
-            return v.to_string();
+}
+
+fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
+    for key in [
+        "rawOutput",
+        "raw_output",
+        "content",
+        "result",
+        "output",
+        "text",
+        "error",
+    ] {
+        if let Some(val) = update.get(key) {
+            let extracted = extract_output_value(val, 0);
+            if !extracted.is_empty() {
+                return extracted;
+            }
         }
     }
     String::new()
+}
+
+fn extract_session_id(params: &serde_json::Value) -> Option<String> {
+    [params.get("sessionId"), params.get("session_id")]
+        .into_iter()
+        .find_map(trimmed_non_empty_str)
+}
+
+pub(super) fn extract_parent_session_id(req: &JsonRpcRequest) -> Option<String> {
+    let params = req.params.as_ref()?;
+    [
+        params.get("parentSessionId"),
+        params.get("parent_session_id"),
+        params.pointer("/_meta/claudeCode/parentSessionId"),
+        params.pointer("/_meta/claudeCode/parent_session_id"),
+    ]
+    .into_iter()
+    .find_map(trimmed_non_empty_str)
 }
 
 /// Parses ACP `plan` update entries, preserving the distinction between a valid empty plan
@@ -365,10 +422,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         return None;
     }
     let params = n.params.as_ref()?;
-    let session_id = params
-        .get("sessionId")
-        .and_then(|v| v.as_str())?
-        .to_string();
+    let session_id = extract_session_id(params)?;
     let update = params.get("update")?;
     let kind = update.get("sessionUpdate").and_then(|v| v.as_str())?;
 
@@ -380,10 +434,12 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         "agent_message_chunk" => DriverEvent::StreamChunk {
             session_id: session_id.clone(),
             text: extract_chunk_text(update),
+            parent_tool_use_id: extract_parent_tool_use_id(params, update),
         },
         "agent_thought_chunk" => DriverEvent::ThoughtChunk {
             session_id: session_id.clone(),
             text: extract_chunk_text(update),
+            parent_tool_use_id: extract_parent_tool_use_id(params, update),
         },
         "tool_call" => DriverEvent::ToolCall {
             session_id: session_id.clone(),
@@ -494,10 +550,7 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
         return None;
     }
     let params = req.params.as_ref()?;
-    let session_id = params
-        .get("sessionId")
-        .and_then(|v| v.as_str())?
-        .to_string();
+    let session_id = extract_session_id(params)?;
     let tool_call = params.get("toolCall");
     let tool_call_id = tool_call
         .map(|tc| str_field(tc, "toolCallId"))
@@ -536,4 +589,107 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
             options,
         },
     ))
+}
+
+fn scan_top_level_json_fields(head: &str) -> (bool, Option<serde_json::Value>) {
+    let trimmed = head.trim_start();
+    if !trimmed.starts_with('{') {
+        return (false, None);
+    }
+    let bytes = trimmed.as_bytes();
+    let mut i = 1;
+    let mut depth = 1usize;
+    let mut found_id = None;
+
+    while i < bytes.len() && depth >= 1 {
+        match bytes[i] {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'"' => {
+                let start = i;
+                let mut j = i + 1;
+                let mut esc = false;
+                while j < bytes.len() {
+                    if esc {
+                        esc = false;
+                    } else if bytes[j] == b'\\' {
+                        esc = true;
+                    } else if bytes[j] == b'"' {
+                        j += 1;
+                        break;
+                    }
+                    j += 1;
+                }
+                if depth == 1 && j <= bytes.len() && bytes.get(j - 1) == Some(&b'"') {
+                    if let Ok(key) = serde_json::from_str::<String>(&trimmed[start..j]) {
+                        let mut k = j;
+                        while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                            k += 1;
+                        }
+                        if bytes.get(k) == Some(&b':') {
+                            k += 1;
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if key == "method" {
+                                return (true, found_id);
+                            }
+                            if key == "id" && found_id.is_none() {
+                                if let Some(Ok(val)) =
+                                    serde_json::Deserializer::from_str(&trimmed[k..])
+                                        .into_iter::<serde_json::Value>()
+                                        .next()
+                                {
+                                    found_id = Some(val);
+                                }
+                            }
+                        }
+                    }
+                }
+                i = j;
+            }
+            _ => i += 1,
+        }
+    }
+    (false, found_id)
+}
+
+fn scan_tail_id(tail: &str) -> Option<serde_json::Value> {
+    let idx = tail.rfind("\"id\"")?;
+    let after_key = tail[idx + 4..].trim_start();
+    let after_colon = after_key.strip_prefix(':')?.trim_start();
+    serde_json::Deserializer::from_str(after_colon)
+        .into_iter::<serde_json::Value>()
+        .next()
+        .transpose()
+        .ok()
+        .flatten()
+}
+
+pub(super) fn oversized_frame_to_error(
+    head: &str,
+    tail: &str,
+    max_bytes: usize,
+) -> Option<JsonRpcMessage> {
+    let (has_method, head_id) = scan_top_level_json_fields(head);
+    if has_method {
+        return None;
+    }
+    let id = head_id
+        .or_else(|| scan_tail_id(tail))
+        .unwrap_or_else(|| serde_json::Value::String("__oversized_frame__".to_string()));
+    Some(JsonRpcMessage::Error(JsonRpcError {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(id),
+        error: serde_json::json!({
+            "code": -32000,
+            "message": format!("oversized JSON-RPC response exceeded {max_bytes} bytes"),
+        }),
+    }))
 }

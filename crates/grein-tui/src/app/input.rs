@@ -10,6 +10,26 @@ use super::types::{
 };
 
 impl App {
+    fn is_subagent_inspector_allowed_action(action: BindableAction) -> bool {
+        matches!(
+            action,
+            BindableAction::EnterManageMode
+                | BindableAction::ToggleZoom
+                | BindableAction::ToggleWorktrees
+                | BindableAction::ScrollUp
+                | BindableAction::ScrollDown
+                | BindableAction::FocusNextPane
+                | BindableAction::FocusPrevPane
+                | BindableAction::FocusPaneLeft
+                | BindableAction::FocusPaneRight
+                | BindableAction::FocusPaneUp
+                | BindableAction::FocusPaneDown
+                | BindableAction::CommandPalette
+                | BindableAction::QuickSwitch
+                | BindableAction::Help
+                | BindableAction::Quit
+        )
+    }
 
     pub fn handle_key_event(&mut self, key: KeyEvent) -> bool {
         if key.kind == KeyEventKind::Release {
@@ -38,13 +58,13 @@ impl App {
                 && self.worktree_panel.worktree_filter_active;
             let in_terminal = !self.has_active_modal()
                 && !self.active_is_group()
-                && !self.is_single_pane_subagent_inspector_active()
+                && !self.is_focused_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
             let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
-                && !self.is_single_pane_subagent_inspector_active()
+                && !self.is_focused_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -142,20 +162,9 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
-            if self.is_single_pane_subagent_inspector_active() {
+            if self.is_focused_subagent_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
-                    if matches!(
-                        action,
-                        BindableAction::EnterManageMode
-                            | BindableAction::ToggleZoom
-                            | BindableAction::ToggleWorktrees
-                            | BindableAction::ScrollUp
-                            | BindableAction::ScrollDown
-                            | BindableAction::CommandPalette
-                            | BindableAction::QuickSwitch
-                            | BindableAction::Help
-                            | BindableAction::Quit
-                    ) {
+                    if Self::is_subagent_inspector_allowed_action(action) {
                         self.execute_bindable_action(action);
                         self.sync_focus_out();
                         return true;
@@ -640,6 +649,16 @@ impl App {
             self.handle_key_transcript_search(key);
             return true;
         }
+        if self.is_focused_subagent_inspector_active() {
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if Self::is_subagent_inspector_allowed_action(action) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            return self.handle_key_subagent_inspector(key);
+        }
         if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
             self.execute_bindable_action(action);
             self.sync_focus_out();
@@ -649,11 +668,6 @@ impl App {
             self.open_help_modal();
             self.sync_focus_out();
             return true;
-        }
-        if self.is_subagent_inspector_visible()
-            && (!self.split.is_split() || self.split.is_stage_focused())
-        {
-            return self.handle_key_subagent_inspector(key);
         }
         match (key.code, ctrl, alt) {
             (KeyCode::Esc, false, false) => {

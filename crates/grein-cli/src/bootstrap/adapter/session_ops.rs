@@ -187,6 +187,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     title: main.title.clone(),
                     custom_name: main.custom_name.clone(),
                     agent_provider: main.agent_provider.clone(),
+                    status: main.status,
                     turns,
                     ..HydratedThread::default()
                 });
@@ -267,6 +268,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             title: summary.title,
             custom_name: summary.custom_name,
             agent_provider: summary.agent_provider,
+            status: summary.status,
             turns,
             queued_turns: queue.map(|q| q.queued_turns.clone()).unwrap_or_default(),
             queue_paused: queue.is_some_and(|q| q.paused),

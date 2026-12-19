@@ -171,7 +171,7 @@ impl App {
             }
             return handled;
         }
-        if self.is_single_pane_subagent_inspector_active()
+        if self.is_focused_subagent_inspector_active()
             && matches!(
                 self.interaction.focused_pane,
                 FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript

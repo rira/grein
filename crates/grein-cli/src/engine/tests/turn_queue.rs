@@ -703,9 +703,9 @@ impl grein_acp::AgentDriver for GateDriver {
             (hold, fail)
         };
         if fail { return Err(grein_acp::AgentDriverError::Transport("mock prompt failed".into())); }
-        self.emit(sid, grein_acp::DriverEvent::StreamChunk { session_id: sid.to_string(), text: format!("start:{prompt}") });
+        self.emit(sid, grein_acp::DriverEvent::StreamChunk { session_id: sid.to_string(), text: format!("start:{prompt}"), parent_tool_use_id: None });
         if let Some(mut h) = hold { let _ = h.wait_for(|v| *v).await; }
-        self.emit(sid, grein_acp::DriverEvent::StreamChunk { session_id: sid.to_string(), text: format!("reply:{prompt}") });
+        self.emit(sid, grein_acp::DriverEvent::StreamChunk { session_id: sid.to_string(), text: format!("reply:{prompt}"), parent_tool_use_id: None });
         self.emit(sid, grein_acp::DriverEvent::PromptCompleted { session_id: sid.to_string(), stop_reason: "end_turn".into(), usage: None });
         Ok(())
     }

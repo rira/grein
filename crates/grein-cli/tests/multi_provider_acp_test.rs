@@ -239,7 +239,7 @@ impl AgentDriver for StubProviderDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("{}:{prompt}", self.provider_label),
+                text: format!("{}:{prompt}", self.provider_label), parent_tool_use_id: None,
             },
         );
         self.emit(

@@ -286,7 +286,7 @@ impl AgentDriver for ChecklistDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: "Checklist complete".into(),
+                    text: "Checklist complete".into(), parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -302,7 +302,7 @@ impl AgentDriver for ChecklistDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("Follow-up: {prompt}"),
+                    text: format!("Follow-up: {prompt}"), parent_tool_use_id: None,
                 },
             );
             self.emit(

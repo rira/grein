@@ -1059,7 +1059,8 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         .await
         .expect("subagent_transcript")
         .expect("synthesized snapshot");
-    assert!(!transcript.has_rich_log);
+    assert!(transcript.has_rich_log);
+    assert!(!transcript.entries.is_empty());
 
     engine.shutdown().await;
 }

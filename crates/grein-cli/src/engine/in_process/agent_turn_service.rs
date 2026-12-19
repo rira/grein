@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use grein_acp::{
     AcpImageAttachment, PermissionDecision, SessionId as AcpSessionId, ThreadId as AcpThreadId,
@@ -8,7 +9,7 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKi
 use grein_core::port::dto::{
     EngineStreamEvent, ImageAttachment, PermissionDecisionScope, PlanEntryStatus,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::super::types::{
     decode_base64, image_extension_for_mime, parse_typed_id, select_permission_option_for_payload,
@@ -16,7 +17,19 @@ use super::super::types::{
     TurnDispatchResult,
 };
 use super::profile_service::ProfileService;
+use super::registries::InFlightTurnGuard;
 use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd, StartupCancelGuard};
+
+enum SubmitOutcome {
+    SubmitFinished(Result<(), String>),
+    TurnFinished(Result<NodeId, EngineError>),
+    StreamClosed,
+    ForceAborted,
+}
+
+async fn wait_force_abort(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|v| *v).await;
+}
 
 fn is_llm_inline_image_mime(mime_type: &str) -> bool {
     let base = mime_type
@@ -519,6 +532,21 @@ impl AgentTurnService {
             self.runtime.mark_thread_error(tid, thread_id, &msg);
             return Err(EngineError::Transport(msg));
         }
+        let (force_abort_tx, mut force_abort_rx) = watch::channel(false);
+        let (done_watch_tx, done_watch_rx) = watch::channel(false);
+        let in_flight_seq = self.runtime.in_flight_turns.register(
+            thread_id,
+            force_abort_tx,
+            done_watch_rx,
+        );
+        let _in_flight_guard = InFlightTurnGuard {
+            runtime: Arc::clone(&self.runtime),
+            thread_id: thread_id.to_string(),
+            seq: in_flight_seq,
+            turn_guard: Some(_turn_guard),
+            active_turn_guard: Some(active_turn_guard),
+            done_tx: done_watch_tx,
+        };
         if startup_cancel.clear_and_check_cancelled() {
             let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
             if session_handle
@@ -554,30 +582,57 @@ impl AgentTurnService {
             }
         });
 
-        let submit_res: Result<(), String> = tokio::select! {
-            res = &mut submit_handle => match res {
+        let submit_res = match tokio::select! {
+            res = &mut submit_handle => SubmitOutcome::SubmitFinished(match res {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(err)) => Err(err.to_string()),
                 Err(join_err) => Err(format!("ACP submit task failed: {join_err}")),
+            }),
+            done = &mut done_rx => match done {
+                Ok(res) => SubmitOutcome::TurnFinished(res),
+                Err(_) => SubmitOutcome::StreamClosed,
             },
-            done = &mut done_rx => {
-                match done {
-                    Ok(Ok(leaf_id)) => {
-                        return Ok(TurnDispatchResult {
-                            node_id: leaf_id.0.to_string(),
-                        });
-                    }
-                    Ok(Err(err)) => return Err(err),
-                    Err(_) => {
-                        let msg = "ACP session listener closed before PromptCompleted".to_string();
-                        self.runtime.mark_thread_error(tid, thread_id, &msg);
-                        return Err(EngineError::Transport(msg));
-                    }
-                }
+            _ = wait_force_abort(&mut force_abort_rx) => SubmitOutcome::ForceAborted,
+        } {
+            SubmitOutcome::SubmitFinished(res) => res,
+            SubmitOutcome::TurnFinished(Ok(leaf_id)) => {
+                return Ok(TurnDispatchResult {
+                    node_id: leaf_id.0.to_string(),
+                });
+            }
+            SubmitOutcome::TurnFinished(Err(err)) => return Err(err),
+            SubmitOutcome::StreamClosed => {
+                let msg = "ACP session listener closed before PromptCompleted".to_string();
+                self.runtime.mark_thread_error(tid, thread_id, &msg);
+                return Err(EngineError::Transport(msg));
+            }
+            SubmitOutcome::ForceAborted => {
+                return self
+                    .abort_hung_turn(
+                        tid,
+                        thread_id,
+                        user_node_id,
+                        &session_handle,
+                        &mut submit_handle,
+                        &mut done_rx,
+                    )
+                    .await;
             }
         };
 
         if let Err(err) = submit_res {
+            if *force_abort_rx.borrow() {
+                return self
+                    .abort_hung_turn(
+                        tid,
+                        thread_id,
+                        user_node_id,
+                        &session_handle,
+                        &mut submit_handle,
+                        &mut done_rx,
+                    )
+                    .await;
+            }
             provider
                 .invalidate_driver_if_dead(
                     &driver_scope_key,
@@ -605,25 +660,76 @@ impl AgentTurnService {
             return Err(EngineError::Transport(msg));
         }
 
-        match done_rx.await {
-            Ok(Ok(leaf_id)) => Ok(TurnDispatchResult {
-                node_id: leaf_id.0.to_string(),
-            }),
-            Ok(Err(err)) => Err(err),
-            Err(_) => {
-                provider
-                    .invalidate_driver_if_dead(
-                        &driver_scope_key,
-                        &driver,
-                        session_handle.driver_gen,
-                        &self.runtime.state,
-                    )
-                    .await;
-                let msg = "ACP stream closed before PromptCompleted".to_string();
-                self.runtime.mark_thread_error(tid, thread_id, &msg);
-                Err(EngineError::Transport(msg))
+        tokio::select! {
+            done = &mut done_rx => match done {
+                Ok(Ok(leaf_id)) => Ok(TurnDispatchResult {
+                    node_id: leaf_id.0.to_string(),
+                }),
+                Ok(Err(err)) => Err(err),
+                Err(_) => {
+                    provider
+                        .invalidate_driver_if_dead(
+                            &driver_scope_key,
+                            &driver,
+                            session_handle.driver_gen,
+                            &self.runtime.state,
+                        )
+                        .await;
+                    let msg = "ACP stream closed before PromptCompleted".to_string();
+                    self.runtime.mark_thread_error(tid, thread_id, &msg);
+                    Err(EngineError::Transport(msg))
+                }
+            },
+            _ = wait_force_abort(&mut force_abort_rx) => {
+                self.abort_hung_turn(
+                    tid,
+                    thread_id,
+                    user_node_id,
+                    &session_handle,
+                    &mut submit_handle,
+                    &mut done_rx,
+                )
+                .await
             }
         }
+    }
+
+    async fn abort_hung_turn(
+        &self,
+        tid: ThreadId,
+        thread_id: &str,
+        user_node_id: NodeId,
+        session_handle: &ActiveSessionHandle,
+        submit_handle: &mut tokio::task::JoinHandle<Result<(), grein_acp::AgentDriverError>>,
+        done_rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>,
+    ) -> Result<TurnDispatchResult, EngineError> {
+        let try_recv_done = |rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>| match rx.try_recv() {
+            Ok(Ok(leaf_id)) => Some(Ok(TurnDispatchResult { node_id: leaf_id.0.to_string() })),
+            Ok(Err(err)) => Some(Err(err)),
+            Err(_) => None,
+        };
+        if let Some(res) = try_recv_done(done_rx) {
+            return res;
+        }
+        submit_handle.abort();
+        if let Ok(mut state) = self.runtime.lock() {
+            EngineRuntime::prune_pending_permissions_locked(&mut state, Some(thread_id), Some(&session_handle.session_id));
+        }
+        let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+        let already_emitted = if session_handle.cmd_tx.send(SessionListenerCmd::CancelSolicited { ack_tx: abort_ack_tx }).is_ok() {
+            tokio::time::timeout(Duration::from_millis(500), abort_ack_rx).await.ok().and_then(Result::ok).unwrap_or(false)
+        } else {
+            false
+        };
+        if let Some(res) = try_recv_done(done_rx) {
+            return res;
+        }
+        if !already_emitted {
+            self.runtime.invalidate_wedged_session(thread_id, &session_handle.session_id, session_handle.driver_gen).await;
+            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+        }
+        self.runtime.reconcile_parent_idle(thread_id, true);
+        Ok(TurnDispatchResult { node_id: user_node_id.0.to_string() })
     }
 
     pub(super) async fn resolve_permission(
@@ -662,7 +768,21 @@ impl AgentTurnService {
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
         if decision.allow {
-            self.restore_waiting_after_permission(&record.thread_id, &record.session_id);
+            self.send_permission_listener_cmd(
+                &record.thread_id,
+                &record.session_id,
+                SessionListenerCmd::RestoreWaitingAfterPermission {
+                    session_id: record.session_id.clone(),
+                },
+            );
+        } else {
+            self.send_permission_listener_cmd(
+                &record.thread_id,
+                &record.session_id,
+                SessionListenerCmd::RearmUnsolicitedAfterPermission {
+                    session_id: record.session_id.clone(),
+                },
+            );
         }
         Ok(EngineEvent::PermissionResolved {
             request_id: decision.request_id,
@@ -695,7 +815,12 @@ impl AgentTurnService {
         }
     }
 
-    fn restore_waiting_after_permission(&self, thread_id: &str, session_id: &str) {
+    fn send_permission_listener_cmd(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cmd: SessionListenerCmd,
+    ) {
         if self.runtime.startup_cancels.is_cancelled(thread_id) {
             return;
         }
@@ -707,9 +832,7 @@ impl AgentTurnService {
                 .map(|s| s.cmd_tx.clone())
         });
         if let Some(tx) = cmd_tx {
-            let _ = tx.send(SessionListenerCmd::RestoreWaitingAfterPermission {
-                session_id: session_id.to_string(),
-            });
+            let _ = tx.send(cmd);
         }
     }
 
@@ -718,16 +841,18 @@ impl AgentTurnService {
             self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());
         }
-        let (session_info, drained_perms) = {
+        let (session_info, drained_perms, listener_cmd_tx) = {
             let mut state = self.runtime.lock()?;
             let session_info = state.active_acp_sessions.get(thread_id).map(|s| {
                 (
                     s.session_id.clone(),
                     s.provider_id.clone(),
                     s.driver_scope_key.clone(),
+                    s.cmd_tx.clone(),
                 )
             });
-            let sid_opt = session_info.as_ref().map(|(sid, _, _)| sid.clone());
+            let sid_opt = session_info.as_ref().map(|(sid, _, _, _)| sid.clone());
+            let cmd_tx = session_info.as_ref().map(|(_, _, _, tx)| tx.clone());
             let keys: Vec<String> = state
                 .pending_permissions
                 .iter()
@@ -743,19 +868,50 @@ impl AgentTurnService {
                     drained.push(rec);
                 }
             }
-            (session_info, drained)
+            (
+                session_info.map(|(sid, pid, scope, _)| (sid, pid, scope)),
+                drained,
+                cmd_tx,
+            )
         };
         for rec in drained_perms {
             let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
         }
-        let Some((sid, provider_id, driver_scope_key)) = session_info else {
-            self.runtime.reconcile_parent_idle(thread_id, true);
-            return Ok(());
-        };
-        if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
-            provider.cancel_session(&driver_scope_key, &sid).await?;
+        self.runtime.reconcile_parent_idle(thread_id, true);
+        let in_flight = self.runtime.in_flight_turns.get(thread_id);
+        let grace = self.runtime.in_flight_turns.grace_timeout();
+        let mut cancel_err: Option<EngineError> = None;
+        if let Some((sid, provider_id, driver_scope_key)) = session_info {
+            if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
+                match tokio::time::timeout(grace, provider.cancel_session(&driver_scope_key, &sid))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => cancel_err = Some(err),
+                    Err(_) => {}
+                }
+            }
+        }
+        if let Some(mut handle) = in_flight {
+            if !*handle.done_watch.borrow()
+                && tokio::time::timeout(grace, handle.done_watch.wait_for(|done| *done))
+                    .await
+                    .is_err()
+            {
+                let _ = handle.force_abort_tx.send(true);
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    handle.done_watch.wait_for(|done| *done),
+                )
+                .await;
+            }
+        } else if let Some(tx) = listener_cmd_tx {
+            let _ = tx.send(SessionListenerCmd::CancelUnsolicited);
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
+        if let Some(err) = cancel_err {
+            return Err(err);
+        }
         Ok(())
     }
 

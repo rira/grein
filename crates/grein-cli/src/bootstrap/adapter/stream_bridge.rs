@@ -99,6 +99,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                 title: summary.title,
                 custom_name: summary.custom_name,
                 agent_provider: summary.agent_provider,
+                status: summary.status,
                 turns,
                 queued_turns: queue.map(|q| q.queued_turns.clone()).unwrap_or_default(),
                 queue_paused: queue.is_some_and(|q| q.paused),
@@ -131,6 +132,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             title: created.title,
             custom_name: created.custom_name,
             agent_provider: created.agent_provider,
+            status: created.status,
             turns: Vec::new(),
             ..HydratedThread::default()
         };
@@ -169,6 +171,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                             title: term.title,
                             custom_name: term.custom_name,
                             agent_provider: term.agent_provider,
+                            status: term.status,
                             turns: Vec::new(),
                             ..HydratedThread::default()
                         }]
@@ -266,6 +269,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     title: forked.title,
                     custom_name: forked.custom_name,
                     agent_provider: forked.agent_provider,
+                    status: forked.status,
                     turns,
                     ..HydratedThread::default()
                 },

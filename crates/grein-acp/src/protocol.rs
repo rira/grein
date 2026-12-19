@@ -244,10 +244,12 @@ pub enum DriverEvent {
     StreamChunk {
         session_id: String,
         text: String,
+        parent_tool_use_id: Option<String>,
     },
     ThoughtChunk {
         session_id: String,
         text: String,
+        parent_tool_use_id: Option<String>,
     },
     ToolCall {
         session_id: String,

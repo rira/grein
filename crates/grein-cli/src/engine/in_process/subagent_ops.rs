@@ -3,11 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grein_core::port::dto::{
-    EngineStreamEvent, SubagentSnapshot, SubagentStatus, SubagentTranscriptSnapshot,
+    EngineStreamEvent, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
 };
 
 use super::EngineRuntime;
-use crate::subagent_watch::{SubagentObserverPort, MAX_SUBAGENTS_PER_THREAD};
+use crate::subagent_watch::{
+    retention::Layer1TranscriptUpdate, SubagentObserverPort, MAX_SUBAGENTS_PER_THREAD,
+};
 
 impl EngineRuntime {
     fn all_observers(&self) -> Vec<Arc<dyn SubagentObserverPort>> {
@@ -39,8 +42,94 @@ impl EngineRuntime {
         }
     }
 
-    pub(super) fn clear_thread_subagents_from_all_observers(&self, thread_id: &str) {
+    pub(super) fn emit_layer1_transcript_update(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+        update: Option<Layer1TranscriptUpdate>,
+    ) {
+        let Some(u) = update else {
+            return;
+        };
+        let mut linked_in_observer = false;
         for observer in self.all_observers() {
+            observer.note_layer1_transcript_seq(thread_id, subagent_id, u.seq);
+            if observer.has_linked_transcript(thread_id, subagent_id) {
+                linked_in_observer = true;
+            }
+        }
+        if linked_in_observer {
+            return;
+        }
+        self.emit_tui(EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: thread_id.to_string(),
+            subagent_id: subagent_id.to_string(),
+            seq: u.seq,
+            entries: u.entries,
+            replace: u.replace,
+            has_rich_log: u.has_rich_log,
+        });
+    }
+
+    pub(super) fn record_layer1_initial_prompt(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+        prompt: &str,
+        timestamp_ms: Option<u64>,
+    ) {
+        let update = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.record_initial_prompt(thread_id, subagent_id, prompt, timestamp_ms)
+        };
+        self.emit_layer1_transcript_update(thread_id, subagent_id, update);
+    }
+
+    pub(super) fn append_layer1_transcript_entry(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+        entry: SubagentTranscriptEntry,
+    ) {
+        let update = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.append_entry(thread_id, subagent_id, entry)
+        };
+        self.emit_layer1_transcript_update(thread_id, subagent_id, update);
+    }
+
+    pub(super) fn append_layer1_text_delta(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+        kind: SubagentTranscriptEntryKind,
+        title: &str,
+        delta: &str,
+        timestamp_ms: Option<u64>,
+    ) {
+        let update = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.append_text_delta(thread_id, subagent_id, kind, title, delta, timestamp_ms)
+        };
+        self.emit_layer1_transcript_update(thread_id, subagent_id, update);
+    }
+
+    pub(super) fn clear_thread_subagents_from_all_observers(&self, thread_id: &str) {
+        let observers = self.all_observers();
+        let mut observer_managed = HashSet::new();
+        for observer in &observers {
+            for snap in observer.list_subagents(thread_id) {
+                observer_managed.insert(snap.id);
+            }
             observer.clear_thread_subagents(thread_id);
         }
         let removed_ids = {
@@ -51,6 +140,9 @@ impl EngineRuntime {
             store.clear_thread(thread_id)
         };
         for subagent_id in removed_ids {
+            if observer_managed.contains(&subagent_id) {
+                continue;
+            }
             self.emit_tui(EngineStreamEvent::SubagentRemoved {
                 thread_id: thread_id.to_string(),
                 subagent_id,
@@ -85,9 +177,16 @@ impl EngineRuntime {
     }
 
     pub(super) fn reconcile_parent_idle(&self, thread_id: &str, force_cancel: bool) {
+        let observers = self.all_observers();
+        let mut observer_managed = HashSet::new();
+        for observer in &observers {
+            for snap in observer.list_subagents(thread_id) {
+                observer_managed.insert(snap.id);
+            }
+        }
         let mut seen_ids = HashSet::new();
         let mut updated = Vec::new();
-        for observer in self.all_observers() {
+        for observer in &observers {
             for snap in observer.reconcile_parent_idle(thread_id, force_cancel) {
                 if seen_ids.insert(snap.id.clone()) {
                     updated.push(snap);
@@ -106,6 +205,9 @@ impl EngineRuntime {
             store.reconcile_parent_idle(thread_id, force_cancel, quiet_threshold)
         };
         for snap in layer1_updates {
+            if observer_managed.contains(&snap.id) {
+                continue;
+            }
             if seen_ids.insert(snap.id.clone()) {
                 updated.push(snap);
             }
@@ -178,14 +280,27 @@ impl EngineRuntime {
         thread_id: &str,
         subagent_id: &str,
     ) -> Option<SubagentTranscriptSnapshot> {
+        let mut fallback_obs: Option<SubagentTranscriptSnapshot> = None;
         for observer in self.all_observers() {
             if let Some(snap) = observer.subagent_transcript(thread_id, subagent_id).await {
-                return Some(snap);
+                if snap.has_rich_log {
+                    return Some(snap);
+                }
+                if fallback_obs.is_none() {
+                    fallback_obs = Some(snap);
+                }
             }
         }
-        self.layer1_subagents
+        let layer1 = self
+            .layer1_subagents
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .synthesize_transcript(thread_id, subagent_id)
+            .synthesize_transcript(thread_id, subagent_id);
+        match (layer1, fallback_obs) {
+            (Some(l1), _) if l1.has_rich_log => Some(l1),
+            (_, Some(obs)) => Some(obs),
+            (Some(l1), None) => Some(l1),
+            (None, None) => None,
+        }
     }
 }

@@ -23,6 +23,22 @@ fn status_label(status: SubagentStatus) -> &'static str {
     }
 }
 
+pub(crate) fn cap_entry_detail_chars(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = raw.chars().count();
+    if count <= max_chars {
+        return raw.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut clipped: String = raw.chars().take(max_chars - 1).collect();
+    clipped.push('…');
+    clipped
+}
+
 pub(crate) fn truncate_detail_preview(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -79,7 +95,7 @@ pub(crate) fn synthesize_transcript_snapshot(
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: false,
+        has_rich_log: false, seq: 0,
         entries: vec![SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::Status,
             title: format!("Status: {}", status_label(snapshot.status)),
@@ -88,36 +104,6 @@ pub(crate) fn synthesize_transcript_snapshot(
         }],
         truncated: false,
     }
-}
-
-pub(super) async fn load_subagent_transcript(
-    brain_root: std::path::PathBuf,
-    thread_id: String,
-    snapshot: SubagentSnapshot,
-    child_conversation_id: Option<String>,
-) -> SubagentTranscriptSnapshot {
-    tokio::task::spawn_blocking(move || {
-        read_subagent_transcript_blocking(
-            &brain_root,
-            &thread_id,
-            &snapshot,
-            child_conversation_id.as_deref(),
-        )
-    })
-    .await
-    .unwrap_or_else(|_| SubagentTranscriptSnapshot {
-        thread_id: String::new(),
-        subagent_id: String::new(),
-        role: String::new(),
-        agent_type: String::new(),
-        model: None,
-        status: SubagentStatus::Failed,
-        started_at_ms: 0,
-        activity: None,
-        has_rich_log: false,
-        entries: Vec::new(),
-        truncated: false,
-    })
 }
 
 pub(super) fn read_subagent_transcript_blocking(
@@ -161,7 +147,7 @@ pub(super) fn read_subagent_transcript_blocking(
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: true,
+        has_rich_log: true, seq: 0,
         entries,
         truncated: exceeded_window || exceeded_entries,
     }
@@ -203,7 +189,7 @@ fn read_tail_lines(path: &Path, max_bytes: u64) -> std::io::Result<(Vec<String>,
     Ok((lines, exceeded_window))
 }
 
-fn parse_timestamp_ms(val: &Value) -> Option<u64> {
+pub(super) fn parse_timestamp_ms(val: &Value) -> Option<u64> {
     for key in ["timestamp_ms", "ts_ms", "ts", "timestamp"] {
         if let Some(v) = val.get(key) {
             if let Some(ms) = v.as_u64() {
@@ -221,7 +207,7 @@ fn parse_timestamp_ms(val: &Value) -> Option<u64> {
     None
 }
 
-fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
+pub(crate) fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
     let args = args?;
     if args.is_null() {
         return None;
@@ -246,7 +232,7 @@ fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
     truncate_detail_preview(&args.to_string())
 }
 
-fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTranscriptEntry>) {
+pub(super) fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTranscriptEntry>) {
     let ts = parse_timestamp_ms(val);
     let ty = val.get("type").and_then(Value::as_str).unwrap_or("");
     let status = val.get("status").and_then(Value::as_str).unwrap_or("");

@@ -436,7 +436,7 @@ async fn merge_thread_syncs_active_listener_leaf_before_unsolicited_turn() {
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-sync-leaf".into(),
-            text: "unsolicited reply after merge".into(),
+            text: "unsolicited reply after merge".into(), parent_tool_use_id: None,
         })
         .unwrap();
     // Wait slightly, then close stream so listener finalizes the unsolicited turn.
@@ -660,7 +660,7 @@ async fn listener_drains_queued_events_before_start_solicited_and_syncs_user_lea
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-bias".into(),
-            text: "fresh reply".into(),
+            text: "fresh reply".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -722,7 +722,7 @@ async fn listener_unsolicited_after_user_node_insert_does_not_fork_onto_pre_user
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-leaf-gap".into(),
-            text: "early reply".into(),
+            text: "early reply".into(), parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx);
@@ -785,7 +785,7 @@ async fn listener_prompt_completed_unsolicited_reloads_storage_leaf() {
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-unsolicited-complete".into(),
-            text: "unsolicited reply".into(),
+            text: "unsolicited reply".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx

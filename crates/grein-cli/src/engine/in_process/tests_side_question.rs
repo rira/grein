@@ -143,11 +143,11 @@ impl AgentDriver for FakeSideQuestionDriver {
                 }
                 let _ = tx.send(DriverEvent::ThoughtChunk {
                     session_id: session_id.to_string(),
-                    text: "thinking".into(),
+                    text: "thinking".into(), parent_tool_use_id: None,
                 });
                 let _ = tx.send(DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("ans:{prompt}"),
+                    text: format!("ans:{prompt}"), parent_tool_use_id: None,
                 });
                 let _ = tx.send(DriverEvent::PromptCompleted {
                     session_id: session_id.to_string(),
@@ -169,7 +169,7 @@ impl AgentDriver for FakeSideQuestionDriver {
                 let (tx, rx) = mpsc::unbounded_channel();
                 let _ = tx.send(DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("late:{prompt}"),
+                    text: format!("late:{prompt}"), parent_tool_use_id: None,
                 });
                 if *keep_open {
                     std::mem::forget(tx);

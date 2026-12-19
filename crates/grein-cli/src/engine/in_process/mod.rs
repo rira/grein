@@ -37,6 +37,7 @@ mod event_bus;
 mod listener;
 mod listener_meta;
 mod listener_tools;
+mod listener_unsolicited;
 mod ports_impl;
 mod profile_delete;
 mod profile_helpers;
@@ -52,6 +53,10 @@ mod shell_service;
 mod side_question_service;
 mod subagent_ops;
 mod task_tracker;
+#[cfg(test)]
+mod tests_hang_hardening;
+#[cfg(test)]
+mod tests_hang_remediation;
 #[cfg(test)]
 mod tests_permission_and_listener_fixes;
 #[cfg(test)]
@@ -89,7 +94,8 @@ pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use quota_service::QuotaService;
 use registries::{
-    DriverRegistry, StartupCancelGuard, StartupCancelRegistry, ThreadLockRegistry,
+    DriverRegistry, InFlightTurnRegistry, StartupCancelGuard, StartupCancelRegistry,
+    ThreadLockRegistry,
 };
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
@@ -175,6 +181,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) state: Mutex<EngineState>,
     pub(in crate::engine::in_process) thread_locks: ThreadLockRegistry,
     pub(in crate::engine::in_process) startup_cancels: StartupCancelRegistry,
+    pub(in crate::engine::in_process) in_flight_turns: InFlightTurnRegistry,
     pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) next_perm_seq: AtomicU64,
@@ -325,6 +332,43 @@ impl EngineRuntime {
         .await
         .unwrap_or_default()
     }
+
+    pub(super) async fn invalidate_wedged_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        driver_gen: u64,
+    ) {
+        let removed = if let Ok(mut state) = self.lock() {
+            let matches = state
+                .active_acp_sessions
+                .get(thread_id)
+                .is_some_and(|s| s.session_id == session_id && s.driver_gen == driver_gen);
+            let entry = if matches {
+                state.active_acp_sessions.remove(thread_id).map(|s| {
+                    (
+                        s.session_id.clone(),
+                        s.driver_gen,
+                        s.provider_id.clone(),
+                        s.driver_scope_key.clone(),
+                    )
+                })
+            } else {
+                None
+            };
+            Self::prune_pending_permissions_locked(&mut state, Some(thread_id), Some(session_id));
+            entry
+        } else {
+            None
+        };
+        if let Some((sid, dgen, provider_id, scope_key)) = removed {
+            if let Some(provider) = self.driver_registry.get(&provider_id) {
+                provider
+                    .close_session_if_running(&scope_key, &sid, dgen)
+                    .await;
+            }
+        }
+    }
 }
 
 /// Engine backed by constructor-injected hexagonal outbound ports.
@@ -422,6 +466,7 @@ impl InProcessEngine {
             }),
             thread_locks: ThreadLockRegistry::default(),
             startup_cancels: StartupCancelRegistry::default(),
+            in_flight_turns: InFlightTurnRegistry::default(),
             turn_queues: TurnQueueRegistry::default(),
             event_bus,
             next_perm_seq: AtomicU64::new(1),
@@ -544,6 +589,11 @@ impl InProcessEngine {
             .unsolicited_quiet_timeout
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = dur;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_cancel_grace_timeout(&self, dur: Duration) {
+        self.runtime.in_flight_turns.set_grace_timeout(dur);
     }
 
     #[doc(hidden)]

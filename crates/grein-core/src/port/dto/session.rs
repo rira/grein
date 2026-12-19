@@ -91,6 +91,8 @@ pub struct HydratedThread {
     pub custom_name: Option<String>,
     #[serde(default)]
     pub agent_provider: Option<String>,
+    #[serde(default)]
+    pub status: ThreadStatus,
     pub turns: Vec<HydratedTurn>,
     #[serde(default)]
     pub queued_turns: Vec<QueuedTurnSummary>,

@@ -172,7 +172,7 @@ impl AgentDriver for StartupCancelStubDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"),
+                text: format!("ok:{prompt}"), parent_tool_use_id: None,
             },
         );
         self.emit(

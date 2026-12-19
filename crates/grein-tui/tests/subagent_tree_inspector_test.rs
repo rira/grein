@@ -310,7 +310,7 @@ impl TuiEnginePort for MockInspectorEngine {
             status: SubagentStatus::Running,
             started_at_ms: 100,
             activity: Some("reading".to_string()),
-            has_rich_log: true,
+            has_rich_log: true, seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Message,
                 title: "Message".to_string(),
@@ -809,6 +809,7 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
         started_at_ms: 100,
         activity: Some("streaming output".to_string()),
         has_rich_log: true,
+        seq: 0,
         entries: (0..count)
             .map(|i| SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Message,

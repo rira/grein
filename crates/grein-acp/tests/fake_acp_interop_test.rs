@@ -139,6 +139,7 @@ async fn test_fake_acp_initialize_auth_system_prompt_echo_and_default_turn() {
             DriverEvent::StreamChunk {
                 session_id: "sess-1".into(),
                 text: "SECRET_WB=42".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-1".into(),
@@ -162,6 +163,7 @@ async fn test_fake_acp_initialize_auth_system_prompt_echo_and_default_turn() {
             DriverEvent::StreamChunk {
                 session_id: "sess-1".into(),
                 text: prefixed_prompt.into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-1".into(),
@@ -187,14 +189,17 @@ async fn test_fake_acp_initialize_auth_system_prompt_echo_and_default_turn() {
             DriverEvent::ThoughtChunk {
                 session_id: "sess-1".into(),
                 text: "Thinking through request".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: "sess-1".into(),
                 text: "Hello ".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: "sess-1".into(),
                 text: "from Fake ACP".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::UsageUpdate {
                 session_id: "sess-1".into(),
@@ -295,6 +300,7 @@ async fn test_fake_acp_concurrent_multiplexed_sessions_and_slow_cancel() {
             DriverEvent::StreamChunk {
                 session_id: s2.session_id.clone(),
                 text: "SECOND_SECRET=beta".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: s2.session_id.clone(),
@@ -313,6 +319,7 @@ async fn test_fake_acp_concurrent_multiplexed_sessions_and_slow_cancel() {
         DriverEvent::StreamChunk {
             session_id: s1.session_id.clone(),
             text: "PART1 ".into(),
+            parent_tool_use_id: None,
         }
     );
 
@@ -343,6 +350,7 @@ async fn test_fake_acp_concurrent_multiplexed_sessions_and_slow_cancel() {
             DriverEvent::StreamChunk {
                 session_id: s1.session_id.clone(),
                 text: "FIRST_SECRET=alpha".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: s1.session_id.clone(),
@@ -383,10 +391,12 @@ async fn test_fake_acp_stream_slow_completes_when_uncancelled() {
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "PART1 ".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "PART2".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: sess.session_id.clone(),
@@ -502,6 +512,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "PERMISSION:allow".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: sess.session_id.clone(),
@@ -561,6 +572,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "PERMISSION:deny".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: sess.session_id.clone(),
@@ -659,6 +671,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "Spawned background subagent.".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: sess.session_id.clone(),
@@ -673,7 +686,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
         .expect("timed out waiting for unsolicited wakeup chunk")
         .expect("persistent receiver should stay open for unsolicited wakeup");
     match &wakeup_chunk {
-        DriverEvent::StreamChunk { session_id, text } => {
+        DriverEvent::StreamChunk { session_id, text, .. } => {
             assert_eq!(session_id, &sess.session_id);
             assert!(
                 text.contains("WAKEUP_OK"),
@@ -708,6 +721,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
                 text: "ECHO_LAST_PROMPT after wakeup".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: sess.session_id.clone(),

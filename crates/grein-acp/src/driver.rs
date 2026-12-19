@@ -182,6 +182,10 @@ pub trait AgentDriver: Send + Sync {
         rx
     }
 
+    async fn alias_session(&self, _alias_session_id: &str, _target_session_id: &str) -> bool {
+        false
+    }
+
     async fn submit_prompt(
         &self,
         _session_id: &str,

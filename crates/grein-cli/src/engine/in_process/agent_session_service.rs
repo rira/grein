@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grein_acp::{filter_supported_mcp_servers, AgentDriverError};
+use grein_acp::{filter_supported_mcp_servers, AgentDriverError, DriverEvent};
 use grein_core::model::{AuthorRole, ConversationNode, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentSessionListResult, AgentSessionSummary, EngineStreamEvent, HydratedTurn,
 };
+use tokio::sync::mpsc;
 
 use super::super::types::{
     format_driver_failure, is_unsupported_method_error, parse_typed_id, storage_err,
@@ -495,7 +496,7 @@ impl AgentSessionService {
         let persist_history = !thread_has_non_system_turns(&self.runtime, thread)?;
 
         if caps.load_session || caps.session_capabilities.load {
-            let mut events_rx = driver.subscribe_session(session_id);
+            let requested_rx = driver.subscribe_session(session_id);
             let info = match driver
                 .load_session(session_id, &session_cwd, &filtered_mcp)
                 .await
@@ -520,6 +521,17 @@ impl AgentSessionService {
                         EngineError::Transport(msg)
                     });
                 }
+            };
+
+            let mut events_rx = if !info.session_id.is_empty() && info.session_id != session_id {
+                if driver.alias_session(&info.session_id, session_id).await {
+                    requested_rx
+                } else {
+                    let remapped_rx = driver.subscribe_session(&info.session_id);
+                    merge_remapped_session_streams(requested_rx, remapped_rx)
+                }
+            } else {
+                requested_rx
             };
 
             let outcome = drain_load_replay_events(
@@ -575,6 +587,18 @@ impl AgentSessionService {
             }
         };
 
+        let events_rx = if !info.session_id.is_empty() && info.session_id != session_id {
+            let remapped_rx = driver.subscribe_session(&info.session_id);
+            if driver.alias_session(session_id, &info.session_id).await {
+                Some(remapped_rx)
+            } else {
+                let requested_rx = driver.subscribe_session(session_id);
+                Some(merge_remapped_session_streams(requested_rx, remapped_rx))
+            }
+        } else {
+            None
+        };
+
         self.runtime
             .activate_session_for_thread(
                 &provider,
@@ -586,11 +610,50 @@ impl AgentSessionService {
                 &thread_id,
                 thread.active_leaf_id,
                 &info,
-                None,
+                events_rx,
                 None,
                 true,
             )
             .await?;
         Ok((info.session_id, None))
     }
+}
+
+fn merge_remapped_session_streams(
+    mut requested_rx: mpsc::UnboundedReceiver<DriverEvent>,
+    mut remapped_rx: mpsc::UnboundedReceiver<DriverEvent>,
+) -> mpsc::UnboundedReceiver<DriverEvent> {
+    let (merged_tx, merged_rx) = mpsc::unbounded_channel();
+    while let Ok(ev) = requested_rx.try_recv() {
+        let _ = merged_tx.send(ev);
+    }
+    while let Ok(ev) = remapped_rx.try_recv() {
+        let _ = merged_tx.send(ev);
+    }
+    tokio::spawn(async move {
+        let mut req_open = true;
+        let mut remap_open = true;
+        while req_open || remap_open {
+            tokio::select! {
+                _ = merged_tx.closed() => break,
+                ev = requested_rx.recv(), if req_open => match ev {
+                    Some(e) => {
+                        if merged_tx.send(e).is_err() {
+                            break;
+                        }
+                    }
+                    None => req_open = false,
+                },
+                ev = remapped_rx.recv(), if remap_open => match ev {
+                    Some(e) => {
+                        if merged_tx.send(e).is_err() {
+                            break;
+                        }
+                    }
+                    None => remap_open = false,
+                },
+            }
+        }
+    });
+    merged_rx
 }

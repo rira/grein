@@ -14,6 +14,7 @@ use tokio_util::bytes::BytesMut;
 use tokio_util::codec::Decoder;
 
 use super::lock;
+use super::parser::oversized_frame_to_error;
 use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
 use super::rpc_client::JsonRpcTransport;
 
@@ -23,6 +24,10 @@ const NOTIFICATION_CAPACITY: usize = 256;
 const STDERR_BUFFER_LINES: usize = 256;
 pub(super) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const SHRINK_BUF_CAPACITY: usize = 64 * 1024;
+const OVERSIZED_HEAD_BYTES: usize = 4096;
+const OVERSIZED_TAIL_BYTES: usize = 512;
+const POST_EXIT_STDOUT_DRAIN: Duration = Duration::from_millis(50);
+const POST_EXIT_STDERR_DRAIN: Duration = Duration::from_millis(80);
 
 impl From<StdioRunnerError> for AgentDriverError {
     fn from(err: StdioRunnerError) -> Self {
@@ -88,7 +93,6 @@ impl StdioProcessConfig {
 }
 
 pub struct StdioProcessRunner {
-    child: Arc<Mutex<Option<tokio::process::Child>>>,
     pid: Option<u32>,
     stdin_tx: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
     raw_rx: Arc<Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>>,
@@ -101,19 +105,31 @@ pub struct StdioProcessRunner {
     stderr_done: Arc<Notify>,
     stderr_finished: Arc<AtomicBool>,
     last_exit_status: Arc<Mutex<Option<std::process::ExitStatus>>>,
+    child_exited: Arc<AtomicBool>,
+    child_exit_notify: Arc<Notify>,
+    child_exit_rx: tokio::sync::watch::Receiver<Option<Result<std::process::ExitStatus, String>>>,
+    kill_requested: Arc<AtomicBool>,
+    kill_notify: Arc<Notify>,
+    terminated_claimed: AtomicBool,
     is_running_flag: Arc<AtomicBool>,
     task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    exit_monitor_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 #[derive(Default)]
 pub(super) struct LossyBoundedLineCodec {
     next_index: usize,
     discarding: bool,
+    oversized_event: Option<(String, String)>,
 }
 
 impl LossyBoundedLineCodec {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn take_oversized_event(&mut self) -> Option<(String, String)> {
+        self.oversized_event.take()
     }
 
     fn shrink_oversized_bytes(buf: &mut BytesMut) {
@@ -157,10 +173,14 @@ impl Decoder for LossyBoundedLineCodec {
                     tracing::warn!(
                         "dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes"
                     );
+                    let head = Self::decode_frame(&src[..segment_len.min(OVERSIZED_HEAD_BYTES)]);
+                    let tail_start = segment_len.saturating_sub(OVERSIZED_TAIL_BYTES);
+                    let tail = Self::decode_frame(&src[tail_start..segment_len]);
+                    self.oversized_event = Some((head, tail));
                     let _ = src.split_to(segment_len);
                     self.next_index = 0;
                     Self::shrink_oversized_bytes(src);
-                    continue;
+                    return Ok(None);
                 }
                 let frame = src.split_to(segment_len);
                 self.next_index = 0;
@@ -172,6 +192,8 @@ impl Decoder for LossyBoundedLineCodec {
 
             if src.len() > MAX_FRAME_BYTES {
                 tracing::warn!("dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes");
+                let head = Self::decode_frame(&src[..src.len().min(OVERSIZED_HEAD_BYTES)]);
+                self.oversized_event = Some((head, String::new()));
                 self.discarding = true;
                 self.next_index = 0;
                 src.clear();
@@ -204,6 +226,11 @@ impl Decoder for LossyBoundedLineCodec {
     }
 }
 
+pub(super) enum ReadLineEvent {
+    Line(String),
+    OversizedFrame { head: String, tail: String },
+}
+
 pub(super) struct LossyLineReader<R> {
     reader: R,
     pub(super) buf: BytesMut,
@@ -221,20 +248,32 @@ impl<R: AsyncRead + Unpin> LossyLineReader<R> {
         }
     }
 
-    pub(super) async fn next_line(&mut self) -> Option<String> {
+    pub(super) async fn next_event(&mut self) -> Option<ReadLineEvent> {
         loop {
+            if let Some((head, tail)) = self.codec.take_oversized_event() {
+                return Some(ReadLineEvent::OversizedFrame { head, tail });
+            }
             if self.eof {
-                return match self.codec.decode_eof(&mut self.buf) {
-                    Ok(line) => line,
+                let res = match self.codec.decode_eof(&mut self.buf) {
+                    Ok(Some(line)) => Some(ReadLineEvent::Line(line)),
+                    Ok(None) => self
+                        .codec
+                        .take_oversized_event()
+                        .map(|(head, tail)| ReadLineEvent::OversizedFrame { head, tail }),
                     Err(err) => {
                         tracing::debug!("stdio line codec eof error: {err}");
                         None
                     }
                 };
+                return res;
             }
             match self.codec.decode(&mut self.buf) {
-                Ok(Some(line)) => return Some(line),
-                Ok(None) => {}
+                Ok(Some(line)) => return Some(ReadLineEvent::Line(line)),
+                Ok(None) => {
+                    if let Some((head, tail)) = self.codec.take_oversized_event() {
+                        return Some(ReadLineEvent::OversizedFrame { head, tail });
+                    }
+                }
                 Err(err) => {
                     tracing::debug!("stdio line codec decode error: {err}");
                     return None;
@@ -247,6 +286,16 @@ impl<R: AsyncRead + Unpin> LossyLineReader<R> {
                     tracing::debug!("stdio reader I/O error: {err}");
                     return None;
                 }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn next_line(&mut self) -> Option<String> {
+        loop {
+            match self.next_event().await? {
+                ReadLineEvent::Line(line) => return Some(line),
+                ReadLineEvent::OversizedFrame { .. } => continue,
             }
         }
     }
@@ -274,6 +323,40 @@ fn format_exit_status(status: std::process::ExitStatus) -> String {
         }
     }
     status.to_string()
+}
+
+async fn next_event_with_exit_drain<R: AsyncRead + Unpin>(
+    reader: &mut LossyLineReader<R>,
+    child_exited: &AtomicBool,
+    child_exit_notify: &Notify,
+    post_exit_drain: Duration,
+    exit_deadline: &mut Option<tokio::time::Instant>,
+) -> Option<ReadLineEvent> {
+    loop {
+        if let Some(deadline) = *exit_deadline {
+            return tokio::time::timeout_at(deadline, reader.next_event())
+                .await
+                .unwrap_or(None);
+        }
+        if child_exited.load(Ordering::SeqCst) {
+            *exit_deadline = Some(tokio::time::Instant::now() + post_exit_drain);
+            continue;
+        }
+        let notified = child_exit_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if child_exited.load(Ordering::SeqCst) {
+            *exit_deadline = Some(tokio::time::Instant::now() + post_exit_drain);
+            continue;
+        }
+        tokio::select! {
+            biased;
+            ev = reader.next_event() => return ev,
+            _ = notified => {
+                *exit_deadline = Some(tokio::time::Instant::now() + post_exit_drain);
+            }
+        }
+    }
 }
 
 impl StdioProcessRunner {
@@ -333,6 +416,56 @@ impl StdioProcessRunner {
         let stderr_done = Arc::new(Notify::new());
         let stderr_finished = Arc::new(AtomicBool::new(false));
         let last_exit_status = Arc::new(Mutex::new(None));
+        let child_exited = Arc::new(AtomicBool::new(false));
+        let child_exit_notify = Arc::new(Notify::new());
+        let (exit_tx, child_exit_rx) =
+            tokio::sync::watch::channel::<Option<Result<std::process::ExitStatus, String>>>(None);
+        let kill_requested = Arc::new(AtomicBool::new(false));
+        let kill_notify = Arc::new(Notify::new());
+
+        // Child exit monitor: ensures dead direct child unblocks pipes even if a grandchild inherited fds.
+        let exit_status_for_mon = Arc::clone(&last_exit_status);
+        let running_for_mon = Arc::clone(&is_running_flag);
+        let exited_for_mon = Arc::clone(&child_exited);
+        let exit_notify_for_mon = Arc::clone(&child_exit_notify);
+        let kill_req_for_mon = Arc::clone(&kill_requested);
+        let kill_notify_for_mon = Arc::clone(&kill_notify);
+        let exit_monitor_handle = tokio::spawn(async move {
+            let result = if kill_req_for_mon.load(Ordering::SeqCst) {
+                let _ = child.start_kill();
+                child.wait().await
+            } else {
+                let notified = kill_notify_for_mon.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if kill_req_for_mon.load(Ordering::SeqCst) {
+                    let _ = child.start_kill();
+                    child.wait().await
+                } else {
+                    tokio::select! {
+                        biased;
+                        res = child.wait() => res,
+                        _ = notified => {
+                            if let Err(err) = child.start_kill() {
+                                tracing::debug!("child start_kill failed: {err}");
+                            }
+                            child.wait().await
+                        }
+                    }
+                }
+            };
+            let watch_val = match result {
+                Ok(status) => {
+                    *lock(&exit_status_for_mon) = Some(status);
+                    Ok(status)
+                }
+                Err(err) => Err(err.to_string()),
+            };
+            running_for_mon.store(false, Ordering::SeqCst);
+            exited_for_mon.store(true, Ordering::SeqCst);
+            let _ = exit_tx.send(Some(watch_val));
+            exit_notify_for_mon.notify_waiters();
+        });
 
         // Writer: newline-delimited JSON-RPC 2.0 envelopes.
         let writer_handle = tokio::spawn(async move {
@@ -363,9 +496,33 @@ impl StdioProcessRunner {
 
         // Reader: decode and validate frames in strict arrival order.
         let flag_clone = Arc::clone(&is_running_flag);
+        let exited_for_reader = Arc::clone(&child_exited);
+        let exit_notify_for_reader = Arc::clone(&child_exit_notify);
         let reader_handle = tokio::spawn(async move {
             let mut reader = LossyLineReader::new(stdout);
-            while let Some(line) = reader.next_line().await {
+            let mut exit_deadline = None;
+            while let Some(ev) = next_event_with_exit_drain(
+                &mut reader,
+                &exited_for_reader,
+                &exit_notify_for_reader,
+                POST_EXIT_STDOUT_DRAIN,
+                &mut exit_deadline,
+            )
+            .await
+            {
+                let line = match ev {
+                    ReadLineEvent::OversizedFrame { head, tail } => {
+                        if let Some(err_msg) = oversized_frame_to_error(&head, &tail, MAX_FRAME_BYTES)
+                        {
+                            if raw_tx.send(err_msg).await.is_err() {
+                                tracing::debug!("raw message receiver closed");
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    ReadLineEvent::Line(line) => line,
+                };
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -393,9 +550,23 @@ impl StdioProcessRunner {
         let buffer = Arc::clone(&stderr_lines);
         let stderr_done_clone = Arc::clone(&stderr_done);
         let stderr_finished_clone = Arc::clone(&stderr_finished);
+        let exited_for_stderr = Arc::clone(&child_exited);
+        let exit_notify_for_stderr = Arc::clone(&child_exit_notify);
         let stderr_handle = tokio::spawn(async move {
             let mut reader = LossyLineReader::new(stderr);
-            while let Some(line) = reader.next_line().await {
+            let mut exit_deadline = None;
+            while let Some(ev) = next_event_with_exit_drain(
+                &mut reader,
+                &exited_for_stderr,
+                &exit_notify_for_stderr,
+                POST_EXIT_STDERR_DRAIN,
+                &mut exit_deadline,
+            )
+            .await
+            {
+                let ReadLineEvent::Line(line) = ev else {
+                    continue;
+                };
                 tracing::debug!(target: "grein_acp::stderr", "{line}");
                 let mut guard = lock(&buffer);
                 if guard.len() >= STDERR_BUFFER_LINES {
@@ -408,7 +579,6 @@ impl StdioProcessRunner {
         });
 
         Ok(Self {
-            child: Arc::new(Mutex::new(Some(child))),
             pid,
             stdin_tx: Arc::new(Mutex::new(Some(stdin_tx))),
             raw_rx: Arc::new(Mutex::new(Some(raw_rx))),
@@ -421,12 +591,19 @@ impl StdioProcessRunner {
             stderr_done,
             stderr_finished,
             last_exit_status,
+            child_exited,
+            child_exit_notify,
+            child_exit_rx,
+            kill_requested,
+            kill_notify,
+            terminated_claimed: AtomicBool::new(false),
             is_running_flag,
             task_handles: Arc::new(Mutex::new(vec![
                 writer_handle,
                 reader_handle,
                 stderr_handle,
             ])),
+            exit_monitor_handle: Arc::new(Mutex::new(Some(exit_monitor_handle))),
         })
     }
 
@@ -480,6 +657,9 @@ impl StdioProcessRunner {
         for handle in lock(&self.task_handles).drain(..) {
             handle.abort();
         }
+        if let Some(handle) = lock(&self.exit_monitor_handle).take() {
+            handle.abort();
+        }
     }
 
     pub(super) fn take_raw_rx(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
@@ -489,30 +669,8 @@ impl StdioProcessRunner {
         lock(&self.raw_rx).take()
     }
 
-    fn harvest_exit_status(&self) -> Option<bool> {
-        let mut guard = lock(&self.child);
-        let child = guard.as_mut()?;
-        match child.try_wait() {
-            Ok(None) => Some(true),
-            Ok(Some(status)) => {
-                *lock(&self.last_exit_status) = Some(status);
-                self.is_running_flag.store(false, Ordering::SeqCst);
-                Some(false)
-            }
-            Err(err) => {
-                tracing::debug!("child try_wait failed: {err}");
-                Some(false)
-            }
-        }
-    }
-
     pub fn is_running(&self) -> bool {
-        let flag_running = self.is_running_flag.load(Ordering::SeqCst);
-        if !flag_running && lock(&self.last_exit_status).is_some() {
-            return false;
-        }
-        let child_running = self.harvest_exit_status().unwrap_or(false);
-        flag_running && child_running
+        self.is_running_flag.load(Ordering::SeqCst) && !self.child_exited.load(Ordering::SeqCst)
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -538,20 +696,19 @@ impl StdioProcessRunner {
     }
 
     pub(super) async fn harvest_exit_status_briefly(&self, max_wait: Duration) {
-        let deadline = tokio::time::Instant::now() + max_wait;
-        while lock(&self.last_exit_status).is_none() && lock(&self.child).is_some() {
-            let _ = self.harvest_exit_status();
-            if lock(&self.last_exit_status).is_some() || tokio::time::Instant::now() >= deadline {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
+        if self.child_exited.load(Ordering::SeqCst) {
+            return;
         }
+        let notified = self.child_exit_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.child_exited.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = tokio::time::timeout(max_wait, notified).await;
     }
 
     pub fn exit_status_summary(&self) -> Option<String> {
-        if lock(&self.last_exit_status).is_none() {
-            let _ = self.harvest_exit_status();
-        }
         lock(&self.last_exit_status).map(format_exit_status)
     }
 
@@ -576,39 +733,44 @@ impl StdioProcessRunner {
         &self,
         timeout_dur: Duration,
     ) -> Result<std::process::ExitStatus, StdioRunnerError> {
+        if self.terminated_claimed.swap(true, Ordering::SeqCst) {
+            self.abort_tasks();
+            return Err(StdioRunnerError::ProcessTerminated(
+                "Subprocess already terminated or claimed".into(),
+            ));
+        }
         lock(&self.stdin_tx).take();
 
-        let maybe_child = lock(&self.child).take();
-
-        if let Some(mut child) = maybe_child {
-            let status = match tokio::time::timeout(timeout_dur, child.wait()).await {
-                Ok(Ok(status)) => status,
-                Ok(Err(err)) => {
-                    self.abort_tasks();
-                    return Err(StdioRunnerError::SpawnFailed(err));
-                }
-                Err(_) => {
-                    if let Err(err) = child.start_kill() {
-                        tracing::debug!("child start_kill failed during terminate: {err}");
-                    }
-                    match child.wait().await {
-                        Ok(status) => status,
-                        Err(err) => {
-                            self.abort_tasks();
-                            return Err(StdioRunnerError::SpawnFailed(err));
-                        }
-                    }
-                }
-            };
-            *lock(&self.last_exit_status) = Some(status);
-            self.is_running_flag.store(false, Ordering::SeqCst);
-            self.abort_tasks();
-            Ok(status)
+        let mut exit_rx = self.child_exit_rx.clone();
+        let initial = exit_rx.borrow().clone();
+        let wait_result = if let Some(res) = initial {
+            res
         } else {
-            self.abort_tasks();
-            Err(StdioRunnerError::ProcessTerminated(
-                "Subprocess already terminated or claimed".into(),
-            ))
+            let timed = tokio::time::timeout(timeout_dur, exit_rx.wait_for(|v| v.is_some()))
+                .await
+                .map(|res| res.map(|guard| guard.clone()));
+            match timed {
+                Ok(Ok(Some(res))) => res,
+                Ok(Ok(None)) => Err("child exit state missing".into()),
+                Ok(Err(_)) => Err("exit monitor stopped unexpectedly".into()),
+                Err(_) => {
+                    self.kill_requested.store(true, Ordering::SeqCst);
+                    self.kill_notify.notify_one();
+                    match exit_rx.wait_for(|v| v.is_some()).await {
+                        Ok(guard) => guard
+                            .clone()
+                            .unwrap_or_else(|| Err("child exit state missing".into())),
+                        Err(_) => Err("exit monitor stopped unexpectedly".into()),
+                    }
+                }
+            }
+        };
+
+        self.is_running_flag.store(false, Ordering::SeqCst);
+        self.abort_tasks();
+        match wait_result {
+            Ok(status) => Ok(status),
+            Err(err) => Err(StdioRunnerError::SpawnFailed(std::io::Error::other(err))),
         }
     }
 
@@ -619,49 +781,51 @@ impl StdioProcessRunner {
         mut self,
     ) -> (mpsc::Sender<JsonRpcMessage>, mpsc::Receiver<JsonRpcMessage>) {
         self.ensure_splitter_started();
+        self.terminated_claimed.store(true, Ordering::SeqCst);
         let handles: Vec<JoinHandle<()>> = lock(&self.task_handles).drain(..).collect();
+        let exit_monitor_handle = lock(&self.exit_monitor_handle).take();
         let stdin_tx = lock(&self.stdin_tx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).0);
         let stdout_rx = lock(&self.stdout_rx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).1);
-        if let Some(mut child) = lock(&self.child).take() {
-            let mut iter = handles.into_iter();
-            let writer_handle = iter.next();
-            let reader_handle = iter.next();
-            let stderr_handle = iter.next();
-            let splitter_handle = iter.next();
-            let remaining: Vec<_> = iter.collect();
-            tokio::spawn(async move {
-                let channels_closed = async {
-                    if let Some(h) = writer_handle {
+        let mut exit_rx = self.child_exit_rx.clone();
+        let kill_requested = Arc::clone(&self.kill_requested);
+        let kill_notify = Arc::clone(&self.kill_notify);
+
+        let mut iter = handles.into_iter();
+        let writer_handle = iter.next();
+        let reader_handle = iter.next();
+        let stderr_handle = iter.next();
+        let splitter_handle = iter.next();
+        let remaining: Vec<_> = iter.collect();
+        tokio::spawn(async move {
+            let channels_closed = async {
+                if let Some(h) = writer_handle {
+                    let _ = h.await;
+                }
+                if let Some(h) = splitter_handle {
+                    let _ = h.await;
+                }
+            };
+            let child_done = async {
+                let _ = exit_rx.wait_for(|v| v.is_some()).await;
+            };
+            tokio::select! {
+                _ = child_done => {}
+                _ = channels_closed => {
+                    kill_requested.store(true, Ordering::SeqCst);
+                    kill_notify.notify_one();
+                    if let Some(h) = exit_monitor_handle {
                         let _ = h.await;
                     }
-                    if let Some(h) = splitter_handle {
-                        let _ = h.await;
-                    }
-                };
-                tokio::select! {
-                    res = child.wait() => {
-                        if let Err(err) = res {
-                            tracing::debug!("into_channels child wait error: {err}");
-                        }
-                    }
-                    _ = channels_closed => {
-                        if let Err(err) = child.start_kill() {
-                            tracing::debug!("into_channels child kill error: {err}");
-                        }
-                        if let Err(err) = child.wait().await {
-                            tracing::debug!("into_channels child reap error: {err}");
-                        }
-                        for h in [reader_handle, stderr_handle].into_iter().flatten().chain(remaining) {
-                            h.abort();
-                        }
+                    for h in [reader_handle, stderr_handle].into_iter().flatten().chain(remaining) {
+                        h.abort();
                     }
                 }
-            });
-        }
+            }
+        });
         (stdin_tx, stdout_rx)
     }
 }

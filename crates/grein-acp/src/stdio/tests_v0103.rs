@@ -268,6 +268,7 @@ done
         DriverEvent::StreamChunk {
             session_id: "sess-old".into(),
             text: "Hello human".into(),
+            parent_tool_use_id: None,
         }
     );
 

@@ -1,11 +1,180 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
 use grein_core::model::AuthorRole;
 
-use crate::app::{normalize_custom_name, App, FocusedPane, SidebarView, ThreadItem};
+use crate::app::{
+    normalize_custom_name, ActiveToolActivity, App, FocusedPane, PendingPermission,
+    PermissionUiMeta, SidebarView, ThreadItem, UrgentModal,
+};
 use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMeta};
 
 use crate::runner::transcript_sync::{
     build_blocks_from_turns, parse_anchors_for_transcript, prune_split_for_threads, render_node,
 };
+
+pub fn hydration_thread_status_str(thread: &HydratedThread) -> &'static str {
+    if thread.status != crate::engine_port::ThreadStatus::Idle {
+        thread.status.as_str()
+    } else if thread.active_user_node_id.is_some() {
+        "streaming"
+    } else {
+        "idle"
+    }
+}
+
+pub fn hydration_thread_is_active(thread: &HydratedThread) -> bool {
+    !matches!(hydration_thread_status_str(thread), "idle" | "error")
+}
+
+pub(in crate::runner) struct ReconnectRuntimeSnapshot {
+    thread_statuses: BTreeMap<String, String>,
+    thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
+    thread_active_tool: HashMap<String, Option<String>>,
+    thread_turn_started_ms: HashMap<String, u64>,
+    streaming_assistant_threads: BTreeSet<String>,
+    thread_thoughts: BTreeMap<String, String>,
+    cancelling_threads: HashMap<String, String>,
+    urgent_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
+    deferred_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
+}
+
+impl ReconnectRuntimeSnapshot {
+    pub(in crate::runner) fn capture(app: &App) -> Self {
+        let urgent_permissions = app
+            .modals
+            .urgent_queue
+            .iter()
+            .filter_map(|u| match u {
+                UrgentModal::Permission(p) => {
+                    let meta = app
+                        .modals
+                        .permission_meta(&p.request_id)
+                        .cloned()
+                        .unwrap_or_default();
+                    Some((p.clone(), meta))
+                }
+                _ => None,
+            })
+            .collect();
+        let deferred_permissions = app
+            .modals
+            .deferred_permissions
+            .iter()
+            .map(|p| {
+                let meta = app
+                    .modals
+                    .permission_meta(&p.request_id)
+                    .cloned()
+                    .unwrap_or_default();
+                (p.clone(), meta)
+            })
+            .collect();
+        Self {
+            thread_statuses: app.thread_store.thread_statuses.clone(),
+            thread_active_tools: app.thread_store.thread_active_tools.clone(),
+            thread_active_tool: app.thread_store.thread_active_tool.clone(),
+            thread_turn_started_ms: app.thread_store.thread_turn_started_ms.clone(),
+            streaming_assistant_threads: app.thread_store.streaming_assistant_threads.clone(),
+            thread_thoughts: app.thread_store.thread_thoughts.clone(),
+            cancelling_threads: app.thread_store.cancelling_threads.clone(),
+            urgent_permissions,
+            deferred_permissions,
+        }
+    }
+
+    pub(in crate::runner) fn restore(mut self, app: &mut App, session: &HydratedSession) {
+        let active_ids: HashSet<&str> = session
+            .threads
+            .iter()
+            .filter(|t| hydration_thread_is_active(t))
+            .map(|t| t.id.as_str())
+            .collect();
+
+        for &tid in &active_ids {
+            if let Some(prev_status) = self.thread_statuses.get(tid) {
+                let is_non_idle = !matches!(prev_status.as_str(), "idle" | "error");
+                if is_non_idle {
+                    let hydrated_is_coarse = app
+                        .thread_store
+                        .thread_statuses
+                        .get(tid)
+                        .map(String::as_str)
+                        == Some("streaming");
+                    if hydrated_is_coarse || prev_status == "cancelling" {
+                        app.thread_store
+                            .thread_statuses
+                            .insert(tid.to_string(), prev_status.clone());
+                    }
+                }
+            }
+            if let Some(tools) = self.thread_active_tools.remove(tid) {
+                if !tools.is_empty() {
+                    app.thread_store
+                        .thread_active_tools
+                        .insert(tid.to_string(), tools);
+                }
+            }
+            if let Some(tool) = self.thread_active_tool.remove(tid) {
+                app.thread_store
+                    .thread_active_tool
+                    .insert(tid.to_string(), tool);
+            }
+            if let Some(started_ms) = self.thread_turn_started_ms.remove(tid) {
+                app.thread_store
+                    .thread_turn_started_ms
+                    .insert(tid.to_string(), started_ms);
+            }
+            if self.streaming_assistant_threads.contains(tid)
+                && session
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .is_some_and(|t| {
+                        t.turns
+                            .last()
+                            .is_some_and(|turn| turn.role.eq_ignore_ascii_case("assistant"))
+                    })
+            {
+                app.thread_store
+                    .streaming_assistant_threads
+                    .insert(tid.to_string());
+            }
+            if let Some(thought) = self.thread_thoughts.remove(tid) {
+                app.thread_store
+                    .thread_thoughts
+                    .insert(tid.to_string(), thought);
+            }
+            if let Some(cancel) = self.cancelling_threads.remove(tid) {
+                app.thread_store
+                    .cancelling_threads
+                    .insert(tid.to_string(), cancel);
+            }
+        }
+
+        let keep_perm = |perm: &PendingPermission| -> bool {
+            perm.thread_id
+                .as_deref()
+                .map_or_else(|| !active_ids.is_empty(), |tid| active_ids.contains(tid))
+        };
+        for (perm, meta) in self.urgent_permissions {
+            if keep_perm(&perm) {
+                app.modals.push_permission_with_meta(perm, meta);
+            }
+        }
+        for (perm, mut meta) in self.deferred_permissions {
+            if keep_perm(&perm) && !app.modals.has_permission_id(&perm.request_id) {
+                if let Some(ref tid) = perm.thread_id {
+                    app.mark_unread_badge(tid, crate::app::UnreadBadge::Attention);
+                }
+                meta.deferred = true;
+                app.modals
+                    .permission_meta
+                    .insert(perm.request_id.clone(), meta);
+                app.modals.deferred_permissions.push_back(perm);
+            }
+        }
+    }
+}
 
 pub(super) fn render_turns_md(turns: &[HydratedTurn]) -> String {
     let mut transcript = String::new();
@@ -86,13 +255,29 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.tree_hidden_counts.clear();
     app.thread_store.last_visited_child.clear();
     app.interaction.expanded_subagent_groups.clear();
+    app.interaction.subagent_transcript_seqs.clear();
+    app.interaction.subagent_transcript_generations.clear();
+    app.interaction.subagent_latest_dispatch_ids.clear();
+    app.interaction.subagent_pending_deltas.clear();
     app.reset_subagent_inspector_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();
 
     for t in &session.threads {
-        let transcript = render_turns_md(&t.turns);
+        let last_is_assistant = t
+            .turns
+            .last()
+            .is_some_and(|turn| turn.role.eq_ignore_ascii_case("assistant"));
+        let mut transcript = render_turns_md(&t.turns);
+        if hydration_thread_is_active(t) && last_is_assistant {
+            if let Some(stripped) = transcript.strip_suffix("\n\n") {
+                transcript.truncate(stripped.len());
+            }
+            app.thread_store
+                .streaming_assistant_threads
+                .insert(t.id.clone());
+        }
         let blocks = build_blocks_from_turns(&t.turns, t.active_user_node_id.as_deref());
         let anchors = parse_anchors_for_transcript(&transcript);
         app.thread_store.thread_blocks_synced_md
@@ -107,10 +292,11 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
         if t.queue_paused {
             app.thread_store.thread_queue_paused.insert(t.id.clone());
         }
-        if t.active_user_node_id.is_some() {
+        let hydrated_status = hydration_thread_status_str(t);
+        if hydrated_status != "idle" {
             app.thread_store
                 .thread_statuses
-                .insert(t.id.clone(), "streaming".to_string());
+                .insert(t.id.clone(), hydrated_status.to_string());
         } else {
             app.thread_store
                 .thread_statuses
@@ -188,10 +374,11 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     } else {
         app.thread_store.thread_queue_paused.remove(&tid);
     }
-    if thread.active_user_node_id.is_some() {
+    let hydrated_status = hydration_thread_status_str(&thread);
+    if hydrated_status != "idle" {
         app.thread_store
             .thread_statuses
-            .insert(tid.clone(), "streaming".to_string());
+            .insert(tid.clone(), hydrated_status.to_string());
     } else {
         app.thread_store
             .thread_statuses

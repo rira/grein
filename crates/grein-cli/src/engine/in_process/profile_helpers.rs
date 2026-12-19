@@ -304,6 +304,7 @@ impl EngineRuntime {
                 title: summary.title,
                 custom_name: summary.custom_name,
                 agent_provider: summary.agent_provider,
+                status: summary.status,
                 turns: Vec::new(),
                 ..HydratedThread::default()
             },

@@ -416,6 +416,7 @@ impl PtyTerminalService {
                 title: summary.title.clone(),
                 custom_name: summary.custom_name.clone(),
                 agent_provider: summary.agent_provider.clone(),
+                status: summary.status,
                 turns: Vec::new(),
                 ..HydratedThread::default()
             },

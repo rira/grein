@@ -81,7 +81,17 @@ pub(super) async fn drain_load_replay_events(
                     }
                     pending_text.push_str(&text);
                 }
-                DriverEvent::StreamChunk { text, .. } => {
+                DriverEvent::StreamChunk {
+                    text,
+                    parent_tool_use_id,
+                    ..
+                } => {
+                    if parent_tool_use_id
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                    {
+                        continue;
+                    }
                     if pending_role != Some(AuthorRole::Assistant) {
                         flush_replay_chunk(
                             runtime,

@@ -109,6 +109,8 @@ pub struct SubagentTranscriptSnapshot {
     pub activity: Option<String>,
     pub has_rich_log: bool,
     #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
     pub entries: Vec<SubagentTranscriptEntry>,
     #[serde(default)]
     pub truncated: bool,

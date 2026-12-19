@@ -329,12 +329,17 @@ impl App {
     pub(super) fn handle_manage_cycle_split_pane(&mut self) {
         if self.split.is_split() {
             self.cycle_split_focus(true);
-        } else if !self.active_is_group() {
-            self.interaction.focused_pane = if self.active_is_terminal() {
-                FocusedPane::Terminal
-            } else {
-                FocusedPane::Composer
-            };
+        } else {
+            if self.interaction.inspected_subagent.is_some() {
+                self.exit_subagent_inspector();
+            }
+            if !self.active_is_group() {
+                self.interaction.focused_pane = if self.active_is_terminal() {
+                    FocusedPane::Terminal
+                } else {
+                    FocusedPane::Composer
+                };
+            }
         }
     }
 
@@ -407,6 +412,9 @@ impl App {
 
     pub fn cycle_split_focus(&mut self, forward: bool) {
         if !self.split.is_split() {
+            if self.interaction.inspected_subagent.is_some() {
+                self.exit_subagent_inspector();
+            }
             if self.interaction.focused_pane == FocusedPane::Tree && !self.active_is_group() {
                 self.interaction.focused_pane = if self.active_is_terminal() {
                     FocusedPane::Terminal

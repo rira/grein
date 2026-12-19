@@ -197,7 +197,7 @@ impl AgentDriver for MockAcpDriver {
                 }
                 let _ = tx.send(DriverEvent::StreamChunk {
                     session_id: sid.clone(),
-                    text: reply,
+                    text: reply, parent_tool_use_id: None,
                 });
                 let _ = tx.send(DriverEvent::PromptCompleted {
                     session_id: sid,
