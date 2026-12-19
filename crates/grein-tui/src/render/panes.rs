@@ -9,6 +9,7 @@ use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::split::SlotId;
+use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -29,6 +30,7 @@ pub(super) struct TranscriptPaneRenderResult {
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) lines: Arc<Vec<Line<'static>>>,
     pub(super) meta: Arc<Vec<LineMeta>>,
+    pub(super) link_runs: Vec<ScreenLinkRun>,
 }
 
 pub(super) struct WorktreeDiffRenderResult {
@@ -541,6 +543,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             updated_search: None,
             lines: Arc::new(Vec::new()),
             meta: Arc::new(Vec::new()),
+            link_runs: Vec::new(),
         };
     }
 
@@ -699,6 +702,12 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     } else {
         display_lines[start..end].to_vec()
     };
+    let link_runs = match (state.interaction.screen_link_overlay.as_ref(), inner_rect) {
+        (Some(_), Some(rect)) => {
+            super::screen_links::collect_screen_link_runs_from_meta(rect, scroll_y, &base_meta)
+        }
+        _ => Vec::new(),
+    };
     let lines = if capture_lines {
         display_lines
     } else {
@@ -730,5 +739,6 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         updated_search,
         lines,
         meta,
+        link_runs,
     }
 }
