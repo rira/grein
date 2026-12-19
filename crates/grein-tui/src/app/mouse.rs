@@ -396,10 +396,7 @@ impl App {
                         self.inspect_subagent(parent_thread_id, subagent_id);
                     }
                     _ => {
-                        self.clear_inspected_subagent();
-                        self.reset_trace_inspector_state();
-                        self.reset_control_tower_state();
-                        self.reset_race_scorecard_state();
+                        self.close_all_right_pane_previews();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         if was_selected
                             && self.is_group_thread(&sel_id)
@@ -628,8 +625,7 @@ impl App {
         if self.thread_store.tree.selected_index() != prev {
             self.clear_pane_selection();
             self.reset_trace_inspector_state();
-            self.reset_control_tower_state();
-            self.reset_race_scorecard_state();
+            self.reset_stage_overlays();
             let landed_node = self
                 .thread_store
                 .tree

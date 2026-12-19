@@ -89,8 +89,7 @@ impl App {
                 true
             }
             "/trace" | "/waterfall" => {
-                self.reset_control_tower_state();
-                self.reset_race_scorecard_state();
+                self.reset_stage_overlays();
                 self.execute_trace_command(rest, from_palette);
                 true
             }

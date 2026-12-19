@@ -6,6 +6,7 @@ mod group_pane;
 mod help_modal;
 mod layout;
 pub mod live_phase;
+mod modal_dispatch;
 mod modals;
 pub mod pane_telemetry;
 mod palette_modal;
@@ -26,6 +27,7 @@ mod sidebar_subagents;
 mod sidebar_worktrees;
 mod slash_popup;
 mod split_panes;
+mod stage_dispatch;
 mod subagent_pane;
 mod terminal_pane;
 pub mod tower_pane;
@@ -67,7 +69,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
-    AppState, FocusedPane, OverlayModal, PaneFocus, RaceHitRow, TranscriptRenderCache, UrgentModal,
+    AppState, FocusedPane, PaneFocus, RaceHitRow, TranscriptRenderCache,
 };
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
@@ -79,26 +81,19 @@ use crate::theme::ThemePalette;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use agent_picker::render_agent_picker_modal;
 use checklist::render_plan_strip_with_theme;
 use chrome::{render_status_bar_with_theme, render_subagent_strip};
 use composer::render_composer_pane;
-use group_pane::render_group_pane;
-use help_modal::render_help_modal;
 use layout::compute_app_layout_with_home;
-use modals::{
-    render_action_confirm_modal, render_config_picker_modal, render_quit_confirm_modal,
-    render_theme_picker_modal, render_thread_delete_modal, render_worktree_delete_modal,
-};
-use panes::{render_agent_transcript_pane, render_terminal_pane_with_color_support, render_worktree_diff_pane};
-use permission_modal::render_permission_modal;
+use modal_dispatch::render_active_modal_overlay;
 use queued_strip::render_queued_strip_with_theme;
-use quick_switcher_modal::render_quick_switcher_modal;
-use session_picker::render_session_picker_modal;
 use sidebar::{render_tree_view_inner_with_theme, selected_tree_thread, TreeRenderResult};
+use stage_dispatch::{
+    render_single_pane_right_pane, single_pane_overlay_flags, SinglePaneRightContext,
+};
 
 fn resolve_runtime_truecolor() -> bool {
     static TRUECOLOR_CACHE: OnceLock<bool> = OnceLock::new();
@@ -423,35 +418,16 @@ fn render_app_inner(
         };
     }
 
-    let showing_subagent_inspector =
-        !showing_worktrees_diff && state.interaction.inspected_subagent.is_some();
-    let showing_trace_inspector = !showing_worktrees_diff
-        && !showing_subagent_inspector
-        && state.is_trace_inspector_visible();
-    let active_stage_view = (!showing_worktrees_diff
-        && !showing_subagent_inspector
-        && !showing_trace_inspector)
-        .then(|| state.active_stage_view())
-        .flatten();
-    let showing_control_tower =
-        active_stage_view == Some(crate::stage_views::StageViewId::ControlTower)
-            && state.interaction.control_tower.is_some();
-    let showing_race_scorecard =
-        active_stage_view == Some(crate::stage_views::StageViewId::RaceScorecard)
-            && state.interaction.race_scorecard.is_some();
-    let show_composer = !active_is_terminal
-        && !display_is_terminal
-        && !display_is_group
-        && !showing_worktrees_diff
-        && !showing_subagent_inspector
-        && !showing_trace_inspector
-        && !showing_control_tower
-        && !showing_race_scorecard;
+    let overlay_flags = single_pane_overlay_flags(
+        state,
+        showing_worktrees_diff,
+        active_is_terminal,
+        display_is_terminal,
+        display_is_group,
+    );
+    let show_composer = overlay_flags.show_composer;
     let strip_h = if state.ui_prefs.chrome_visibility.show_subagents
-        && !showing_subagent_inspector
-        && !showing_trace_inspector
-        && !showing_control_tower
-        && !showing_race_scorecard
+        && !overlay_flags.suppress_subagent_strip
     {
         subagent_strip_height(active_subagents.len())
     } else {
@@ -495,245 +471,49 @@ fn render_app_inner(
         render_tree_view_inner_with_theme(f, layout.tree_area, state, theme, home_dir)
     };
 
-    let mut max_scroll_usize = 0usize;
-    let mut transcript_inner_height = layout.transcript_area.height.saturating_sub(2);
-    let mut terminal_inner_size = None;
-    let mut updated_search: Option<TranscriptSearchState> = None;
-    let mut worktree_diff_scroll = state.worktree_panel.worktree_diff_scroll;
-    let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
-    let mut subagent_max_scroll: Option<usize> = None;
-    let mut trace_max_scroll: Option<usize> = None;
-    let mut trace_scroll_y = 0usize;
-    let mut tower_max_scroll: Option<usize> = None;
-    let mut tower_scroll_y = 0usize;
-    let mut tower_hit_map = Vec::new();
-    let mut race_max_scroll: Option<usize> = None;
-    let mut race_scroll_y = 0usize;
-    let mut race_hit_map = Vec::new();
-    let right_inner: Option<Rect>;
-    let mut transcript_scroll_y_usize = 0usize;
-    let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
-    let mut rendered_meta: Arc<Vec<LineMeta>> = Arc::new(Vec::new());
-    let collect_links = state.interaction.screen_link_overlay.is_some();
-    let mut link_runs = Vec::new();
-
-    if showing_worktrees_diff {
-        let diff_res = render_worktree_diff_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            capture_lines,
-            home_dir,
-        );
-        worktree_diff_scroll = diff_res.scroll_y;
-        worktree_diff_max_scroll = diff_res.max_scroll;
-        right_inner = diff_res.inner_rect;
-        rendered_lines = diff_res.lines;
-        rendered_meta = diff_res.meta;
-    } else if let Some((ref parent_id, ref sa_id)) = state
-        .interaction
-        .inspected_subagent
-        .as_ref()
-        .filter(|_| showing_subagent_inspector)
-    {
-        let borders = if state.ui_prefs.sidebar_hidden {
-            Borders::TOP | Borders::BOTTOM
-        } else {
-            Borders::ALL
-        };
-        let sub_res = subagent_pane::render_subagent_inspector_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            subagent_pane::SubagentPaneOptions {
-                parent_thread_id: parent_id,
-                subagent_id: sa_id,
-                borders,
-                pane_focused: !tree_focused,
-                selection_active: true,
-                slot_id: None,
-                slot_badge: None,
-                capture_lines: capture_lines || collect_links,
-            },
-        );
-        subagent_max_scroll = Some(sub_res.max_scroll);
-        max_scroll_usize = sub_res.max_scroll;
-        transcript_scroll_y_usize = sub_res.scroll_y;
-        right_inner = sub_res.inner_rect;
-        if collect_links {
-            if let Some(rect) = right_inner {
-                link_runs.extend(screen_links::collect_screen_link_runs_from_meta(
-                    rect,
-                    transcript_scroll_y_usize,
-                    &sub_res.meta,
-                ));
-            }
-        }
-        if capture_lines {
-            rendered_lines = sub_res.lines;
-            rendered_meta = sub_res.meta;
-        }
-    } else if let Some(trace) = state
-        .interaction
-        .trace_inspector
-        .as_ref()
-        .filter(|_| showing_trace_inspector)
-    {
-        let borders = if state.ui_prefs.sidebar_hidden {
-            Borders::TOP | Borders::BOTTOM
-        } else {
-            Borders::ALL
-        };
-        let tr_res = trace_pane::render_state_trace_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            trace,
-            borders,
-            !tree_focused,
-            capture_lines || collect_links,
-        );
-        trace_max_scroll = Some(tr_res.max_scroll);
-        trace_scroll_y = tr_res.scroll_y;
-        max_scroll_usize = tr_res.max_scroll;
-        transcript_scroll_y_usize = tr_res.scroll_y;
-        right_inner = tr_res.inner_rect;
-        if collect_links {
-            if let Some(rect) = right_inner {
-                link_runs.extend(screen_links::collect_screen_link_runs_from_meta(
-                    rect,
-                    transcript_scroll_y_usize,
-                    &tr_res.meta,
-                ));
-            }
-        }
-        if capture_lines {
-            rendered_lines = tr_res.lines;
-            rendered_meta = tr_res.meta;
-        }
-    } else if let Some(tower) = state
-        .interaction
-        .control_tower
-        .as_ref()
-        .filter(|_| showing_control_tower)
-    {
-        let borders = if state.ui_prefs.sidebar_hidden {
-            Borders::TOP | Borders::BOTTOM
-        } else {
-            Borders::ALL
-        };
-        let tw_res = tower_pane::render_control_tower_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            tower,
-            borders,
-            !tree_focused,
-            None,
-            home_dir,
-        );
-        tower_max_scroll = Some(tw_res.max_scroll);
-        tower_scroll_y = tw_res.scroll_y;
-        tower_hit_map = tw_res.hit_map;
-        max_scroll_usize = tw_res.max_scroll;
-        transcript_scroll_y_usize = tw_res.scroll_y;
-        right_inner = tw_res.inner_rect;
-    } else if let Some(scorecard) = state
-        .interaction
-        .race_scorecard
-        .as_ref()
-        .filter(|_| showing_race_scorecard)
-    {
-        let borders = if state.ui_prefs.sidebar_hidden {
-            Borders::TOP | Borders::BOTTOM
-        } else {
-            Borders::ALL
-        };
-        let rc_res = race_pane::render_race_scorecard_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            scorecard,
-            borders,
-            !tree_focused,
-            None,
-        );
-        race_max_scroll = Some(rc_res.max_scroll);
-        race_scroll_y = rc_res.scroll_y;
-        race_hit_map = rc_res.hit_map;
-        max_scroll_usize = rc_res.max_scroll;
-        transcript_scroll_y_usize = rc_res.scroll_y;
-        right_inner = rc_res.inner_rect;
-    } else if display_is_terminal {
-        right_inner = render_terminal_pane_with_color_support(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
+    let right_out = render_single_pane_right_pane(
+        f,
+        state,
+        theme,
+        SinglePaneRightContext {
+            area: layout.transcript_area,
             display_thread_id,
-            preview.map(|(_, title)| title),
-            terminal_focused,
-            truecolor,
-            home_dir,
-        );
-        terminal_inner_size = right_inner.map(|r| (r.height, r.width));
-    } else if display_is_group {
-        let g_res = render_group_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            group_pane::GroupPaneOptions {
-                group_id: display_thread_id,
-                is_preview: preview.is_some(),
-                focused: tree_focused,
-                borders: Borders::ALL,
-                slot_badge: None,
-                home_dir,
-            },
-        );
-        max_scroll_usize = g_res.max_scroll;
-        transcript_scroll_y_usize = g_res.scroll_y;
-        right_inner = g_res.inner_rect;
-    } else {
-        let transcript_borders = if state.ui_prefs.sidebar_hidden {
-            Borders::TOP | Borders::BOTTOM
-        } else {
-            Borders::ALL
-        };
-        transcript_inner_height = layout.transcript_area.height.saturating_sub(2);
-        let t_res = render_agent_transcript_pane(
-            f,
-            layout.transcript_area,
-            state,
-            theme,
-            display_thread_id,
-            preview.is_some(),
-            false,
+            preview_title: preview.map(|(_, title)| title),
+            is_preview: preview.is_some(),
+            display_is_terminal,
+            display_is_group,
+            tree_focused,
             transcript_focused,
-            transcript_borders,
-            true,
-            true,
-            preview.is_some() || !show_composer,
+            terminal_focused,
+            show_composer,
+            showing_worktrees_diff,
             capture_lines,
             truecolor,
             home_dir,
             initial_cwd,
-            cache,
-        );
-        max_scroll_usize = t_res.max_scroll;
-        right_inner = t_res.inner_rect;
-        transcript_scroll_y_usize = t_res.scroll_y;
-        updated_search = t_res.updated_search;
-        rendered_lines = t_res.lines;
-        rendered_meta = t_res.meta;
-        link_runs = t_res.link_runs;
-    }
+        },
+        cache,
+    );
+    let max_scroll_usize = right_out.max_scroll;
+    let transcript_inner_height = right_out.transcript_inner_height;
+    let terminal_inner_size = right_out.terminal_inner_size;
+    let updated_search = right_out.updated_search;
+    let worktree_diff_scroll = right_out.worktree_diff_scroll;
+    let worktree_diff_max_scroll = right_out.worktree_diff_max_scroll;
+    let subagent_max_scroll = right_out.subagent_max_scroll;
+    let trace_max_scroll = right_out.trace_max_scroll;
+    let trace_scroll_y = right_out.trace_scroll_y;
+    let tower_max_scroll = right_out.tower_max_scroll;
+    let tower_scroll_y = right_out.tower_scroll_y;
+    let tower_hit_map = right_out.tower_hit_map;
+    let race_max_scroll = right_out.race_max_scroll;
+    let race_scroll_y = right_out.race_scroll_y;
+    let race_hit_map = right_out.race_hit_map;
+    let right_inner = right_out.right_inner;
+    let transcript_scroll_y_usize = right_out.transcript_scroll_y;
+    let rendered_lines = right_out.rendered_lines;
+    let rendered_meta = right_out.rendered_meta;
+    let link_runs = right_out.link_runs;
 
     if let Some(plan_area) = layout.plan_strip_area {
         render_plan_strip_with_theme(f, plan_area, state, theme);
@@ -881,96 +661,6 @@ fn finalize_screen_link_overlay(
         }
     }
     screen_links::sync_screen_link_overlay(Some(overlay), link_runs);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_active_modal_overlay(
-    f: &mut Frame,
-    state: &AppState,
-    theme: &ThemePalette,
-    truecolor: bool,
-    home_dir: Option<&str>,
-    rendered_help_scroll: &mut u16,
-    help_max_scroll: &mut u16,
-    rendered_permission_scroll: &mut u16,
-    permission_max_scroll: &mut u16,
-) -> (Option<SettingsModalHitMap>, Option<SideQuestionModalHitMap>) {
-    let mut settings_modal_hit_map = None;
-    let mut side_question_modal_hit_map = None;
-    if let Some(urgent) = state.modals.urgent_queue.front() {
-        match urgent {
-            UrgentModal::Permission(perm) => {
-                let extra_count = state.modals.pending_permission_count().saturating_sub(1);
-                let (scroll, max_s) = render_permission_modal(
-                    f,
-                    f.area(),
-                    perm,
-                    state,
-                    extra_count,
-                    state.modals.permission_scroll_offset,
-                    theme,
-                );
-                *rendered_permission_scroll = scroll;
-                *permission_max_scroll = max_s;
-            }
-            UrgentModal::ProfileEnterConfirm(pending) => {
-                profile_modal::render_profile_enter_confirm_modal(f, f.area(), pending, theme);
-            }
-            UrgentModal::WorktreeDelete(pending) => {
-                render_worktree_delete_modal(f, f.area(), pending, theme);
-            }
-            UrgentModal::ThreadDelete(pending) => {
-                render_thread_delete_modal(f, f.area(), pending, state, theme);
-            }
-            UrgentModal::ActionConfirm(pending) => {
-                render_action_confirm_modal(f, f.area(), pending, theme);
-            }
-            UrgentModal::QuitConfirm(pending) => {
-                render_quit_confirm_modal(f, f.area(), pending, theme);
-            }
-        }
-    } else if let Some(overlay) = state.modals.active.as_ref() {
-        match overlay {
-            OverlayModal::Palette(_) => {
-                palette_modal::render_palette_modal(f, f.area(), state, theme);
-            }
-            OverlayModal::Settings(picker) => {
-                settings_modal_hit_map =
-                    render_theme_picker_modal(f, f.area(), picker, state, theme, truecolor);
-            }
-            OverlayModal::AgentPicker(picker) => {
-                render_agent_picker_modal(f, f.area(), picker, state, theme);
-            }
-            OverlayModal::ProfilePicker(picker) => {
-                profile_modal::render_profile_picker_modal(f, f.area(), picker, state, theme);
-            }
-            OverlayModal::ConfigPicker(picker) => {
-                render_config_picker_modal(f, f.area(), picker, theme);
-            }
-            OverlayModal::SessionPicker(picker) => {
-                render_session_picker_modal(f, f.area(), picker, state, theme, home_dir);
-            }
-            OverlayModal::QuickSwitcher(modal) => {
-                render_quick_switcher_modal(f, f.area(), modal, state, theme);
-            }
-            OverlayModal::PinSlotPicker(picker) => {
-                pin_modal::render_pin_slot_picker_modal(f, f.area(), picker, theme);
-            }
-            OverlayModal::Help(_) => {
-                let (scroll, max_s) = render_help_modal(f, f.area(), state, theme);
-                *rendered_help_scroll = scroll;
-                *help_max_scroll = max_s;
-            }
-            OverlayModal::SideQuestion(sq) => {
-                side_question_modal_hit_map =
-                    side_question_modal::render_side_question_modal(f, f.area(), sq, state, theme);
-            }
-            OverlayModal::RaceLaunch(race_modal) => {
-                race_modal::render_race_launch_modal(f, f.area(), race_modal, state, theme);
-            }
-        }
-    }
-    (settings_modal_hit_map, side_question_modal_hit_map)
 }
 
 #[cfg(test)]

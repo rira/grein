@@ -137,8 +137,7 @@ impl App {
         }
 
         self.clear_inspected_subagent();
-        self.reset_control_tower_state();
-        self.reset_race_scorecard_state();
+        self.reset_stage_overlays();
         self.clear_pane_selection();
         let already_same = self
             .interaction

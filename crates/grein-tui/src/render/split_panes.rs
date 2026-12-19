@@ -30,7 +30,6 @@ use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
 use super::layout::{rounded_block, theme_text_style};
 use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
-    render_worktree_diff_pane_opts,
 };
 
 pub fn visible_split_subagent_count(state: &AppState) -> usize {
@@ -235,217 +234,71 @@ pub(super) fn render_split_workspace(
         let selection_active =
             state.interaction.pane_selection.is_some() && state.split.selection_slot == Some(slot.slot_id);
 
-        if is_stage && showing_worktrees_diff {
-            let diff_res = render_worktree_diff_pane_opts(
+        if is_stage {
+            if let Some(overlay) = super::stage_dispatch::try_render_stage_overlay(
                 f,
-                slot.rect,
                 state,
                 theme,
-                capture_lines,
-                Borders::ALL,
-                selection_active,
-                Some(slot.slot_id),
-                home_dir,
-            );
-            worktree_diff_scroll = diff_res.scroll_y;
-            worktree_diff_max_scroll = diff_res.max_scroll;
-            if right_inner_fallback.is_none() {
-                right_inner_fallback = diff_res.inner_rect;
-            }
-            rendered_panes.push(SplitPaneHit {
-                slot_id: slot.slot_id,
-                outer_rect: slot.rect,
-                content_inner: diff_res.inner_rect,
-                composer_inner: None,
-                thread_id: None,
-                kind: SplitPaneKind::WorktreeDiff,
-                is_pinned: false,
-                is_focused: pane_focused,
-                is_preview: false,
-                scroll_y: diff_res.scroll_y,
-                rendered_lines: diff_res.lines,
-                rendered_meta: diff_res.meta,
-            });
-            continue;
-        }
-
-        if is_stage && !showing_worktrees_diff {
-            if let Some((ref parent_id, ref sa_id)) = state.interaction.inspected_subagent {
-                let sub_res = super::subagent_pane::render_subagent_inspector_pane(
-                    f,
-                    slot.rect,
-                    state,
-                    theme,
-                    super::subagent_pane::SubagentPaneOptions {
-                        parent_thread_id: parent_id,
-                        subagent_id: sa_id,
-                        borders: Borders::ALL,
-                        pane_focused,
-                        selection_active,
-                        slot_id: Some(slot.slot_id),
-                        slot_badge: Some(slot.label.as_str()),
-                        capture_lines: capture_lines || collect_links,
-                    },
-                );
-                if collect_links {
-                    if let Some(rect) = sub_res.inner_rect {
-                        link_runs.extend(super::screen_links::collect_screen_link_runs_from_meta(
-                            rect,
-                            sub_res.scroll_y,
-                            &sub_res.meta,
-                        ));
-                    }
-                }
-                subagent_max_scroll = Some(sub_res.max_scroll);
-                if pane_focused || right_inner_fallback.is_none() {
-                    right_inner_fallback = sub_res.inner_rect;
-                }
-                rendered_panes.push(SplitPaneHit {
-                    slot_id: slot.slot_id,
-                    outer_rect: slot.rect,
-                    content_inner: sub_res.inner_rect,
-                    composer_inner: None,
-                    thread_id: None,
-                    kind: SplitPaneKind::SubagentInspector,
-                    is_pinned: false,
-                    is_focused: pane_focused,
-                    is_preview: false,
-                    scroll_y: sub_res.scroll_y,
-                    rendered_lines: if capture_lines {
-                        sub_res.lines
-                    } else {
-                        Arc::new(Vec::new())
-                    },
-                    rendered_meta: if capture_lines {
-                        sub_res.meta
-                    } else {
-                        Arc::new(Vec::new())
-                    },
-                });
-                continue;
-            }
-            if let Some(ref trace) = state.interaction.trace_inspector {
-                let tr_res = super::trace_pane::render_state_trace_pane(
-                    f,
-                    slot.rect,
-                    state,
-                    theme,
-                    trace,
-                    Borders::ALL,
+                super::stage_dispatch::StageOverlayContext {
+                    area: slot.rect,
+                    showing_worktrees_diff,
+                    borders: Borders::ALL,
                     pane_focused,
-                    capture_lines || collect_links,
-                );
-                if collect_links {
-                    if let Some(rect) = tr_res.inner_rect {
-                        link_runs.extend(super::screen_links::collect_screen_link_runs_from_meta(
-                            rect,
-                            tr_res.scroll_y,
-                            &tr_res.meta,
-                        ));
+                    selection_active,
+                    slot_id: Some(slot.slot_id),
+                    slot_badge: Some(slot.label.as_str()),
+                    capture_lines,
+                    collect_links,
+                    home_dir,
+                },
+            ) {
+                match overlay.kind {
+                    SplitPaneKind::WorktreeDiff => {
+                        worktree_diff_scroll = overlay.scroll_y;
+                        worktree_diff_max_scroll = overlay.max_scroll;
                     }
+                    SplitPaneKind::SubagentInspector => {
+                        subagent_max_scroll = Some(overlay.max_scroll);
+                    }
+                    SplitPaneKind::TraceInspector => {
+                        trace_max_scroll = Some(overlay.max_scroll);
+                        trace_scroll_y = overlay.scroll_y;
+                    }
+                    SplitPaneKind::StageView(StageViewId::ControlTower) => {
+                        tower_max_scroll = Some(overlay.max_scroll);
+                        tower_scroll_y = overlay.scroll_y;
+                        tower_hit_map = overlay.tower_hit_map;
+                    }
+                    SplitPaneKind::StageView(StageViewId::RaceScorecard) => {
+                        race_max_scroll = Some(overlay.max_scroll);
+                        race_scroll_y = overlay.scroll_y;
+                        race_hit_map = overlay.race_hit_map;
+                    }
+                    _ => {}
                 }
-                trace_max_scroll = Some(tr_res.max_scroll);
-                trace_scroll_y = tr_res.scroll_y;
-                if pane_focused || right_inner_fallback.is_none() {
-                    right_inner_fallback = tr_res.inner_rect;
+                if collect_links && !overlay.link_runs.is_empty() {
+                    link_runs.extend(overlay.link_runs);
+                }
+                let allow_focus_fallback =
+                    overlay.kind != SplitPaneKind::WorktreeDiff && pane_focused;
+                if allow_focus_fallback || right_inner_fallback.is_none() {
+                    right_inner_fallback = overlay.inner_rect;
                 }
                 rendered_panes.push(SplitPaneHit {
                     slot_id: slot.slot_id,
                     outer_rect: slot.rect,
-                    content_inner: tr_res.inner_rect,
+                    content_inner: overlay.inner_rect,
                     composer_inner: None,
                     thread_id: None,
-                    kind: SplitPaneKind::TraceInspector,
+                    kind: overlay.kind,
                     is_pinned: false,
                     is_focused: pane_focused,
                     is_preview: false,
-                    scroll_y: tr_res.scroll_y,
-                    rendered_lines: if capture_lines {
-                        tr_res.lines
-                    } else {
-                        Arc::new(Vec::new())
-                    },
-                    rendered_meta: if capture_lines {
-                        tr_res.meta
-                    } else {
-                        Arc::new(Vec::new())
-                    },
+                    scroll_y: overlay.scroll_y,
+                    rendered_lines: overlay.lines,
+                    rendered_meta: overlay.meta,
                 });
                 continue;
-            }
-            match state.active_stage_view() {
-                Some(StageViewId::ControlTower) => {
-                    if let Some(ref tower) = state.interaction.control_tower {
-                        let tw_res = super::tower_pane::render_control_tower_pane(
-                            f,
-                            slot.rect,
-                            state,
-                            theme,
-                            tower,
-                            Borders::ALL,
-                            pane_focused,
-                            Some(slot.label.as_str()),
-                            home_dir,
-                        );
-                        tower_max_scroll = Some(tw_res.max_scroll);
-                        tower_scroll_y = tw_res.scroll_y;
-                        tower_hit_map = tw_res.hit_map;
-                        if pane_focused || right_inner_fallback.is_none() {
-                            right_inner_fallback = tw_res.inner_rect;
-                        }
-                        rendered_panes.push(SplitPaneHit {
-                            slot_id: slot.slot_id,
-                            outer_rect: slot.rect,
-                            content_inner: tw_res.inner_rect,
-                            composer_inner: None,
-                            thread_id: None,
-                            kind: SplitPaneKind::StageView(StageViewId::ControlTower),
-                            is_pinned: false,
-                            is_focused: pane_focused,
-                            is_preview: false,
-                            scroll_y: tw_res.scroll_y,
-                            rendered_lines: Arc::new(Vec::new()),
-                            rendered_meta: Arc::new(Vec::new()),
-                        });
-                        continue;
-                    }
-                }
-                Some(StageViewId::RaceScorecard) => {
-                    if let Some(ref scorecard) = state.interaction.race_scorecard {
-                        let rc_res = super::race_pane::render_race_scorecard_pane(
-                            f,
-                            slot.rect,
-                            state,
-                            theme,
-                            scorecard,
-                            Borders::ALL,
-                            pane_focused,
-                            Some(slot.label.as_str()),
-                        );
-                        race_max_scroll = Some(rc_res.max_scroll);
-                        race_scroll_y = rc_res.scroll_y;
-                        race_hit_map = rc_res.hit_map;
-                        if pane_focused || right_inner_fallback.is_none() {
-                            right_inner_fallback = rc_res.inner_rect;
-                        }
-                        rendered_panes.push(SplitPaneHit {
-                            slot_id: slot.slot_id,
-                            outer_rect: slot.rect,
-                            content_inner: rc_res.inner_rect,
-                            composer_inner: None,
-                            thread_id: None,
-                            kind: SplitPaneKind::StageView(StageViewId::RaceScorecard),
-                            is_pinned: false,
-                            is_focused: pane_focused,
-                            is_preview: false,
-                            scroll_y: rc_res.scroll_y,
-                            rendered_lines: Arc::new(Vec::new()),
-                            rendered_meta: Arc::new(Vec::new()),
-                        });
-                        continue;
-                    }
-                }
-                None => {}
             }
         }
 

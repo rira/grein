@@ -37,11 +37,13 @@ mod side_question;
 mod slash_popup;
 mod split_mouse;
 mod split_ops;
+mod stage_overlays;
 mod subagent_inspector;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_v0102;
+mod thread_labels;
 mod thread_store;
 mod threads;
 pub mod tower_rows;

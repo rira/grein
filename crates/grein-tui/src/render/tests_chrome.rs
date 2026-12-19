@@ -1,6 +1,6 @@
 use super::chrome::*;
 use super::*;
-use crate::app::SidebarView;
+use crate::app::{OverlayModal, SidebarView};
 use crate::search::SearchDirection;
 use ratatui::layout::Rect;
 

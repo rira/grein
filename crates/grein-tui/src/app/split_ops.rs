@@ -335,18 +335,7 @@ impl App {
         if self.split.is_split() {
             self.cycle_split_focus(true);
         } else {
-            if self.interaction.inspected_subagent.is_some() {
-                self.exit_subagent_inspector();
-            }
-            if self.interaction.trace_inspector.is_some() {
-                self.exit_trace_inspector();
-            }
-            if self.interaction.control_tower.is_some() {
-                self.exit_control_tower();
-            }
-            if self.interaction.race_scorecard.is_some() {
-                self.exit_race_scorecard();
-            }
+            self.exit_active_right_pane_overlay();
             if !self.active_is_group() {
                 self.interaction.focused_pane = if self.active_is_terminal() {
                     FocusedPane::Terminal
@@ -361,10 +350,7 @@ impl App {
         if slot.index() >= self.split.pane_count() {
             return false;
         }
-        self.clear_inspected_subagent();
-        self.reset_trace_inspector_state();
-        self.reset_control_tower_state();
-        self.reset_race_scorecard_state();
+        self.close_all_right_pane_previews();
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
             if !self.thread_store.threads.iter().any(|t| t.id == tid) {
                 return false;
@@ -429,18 +415,7 @@ impl App {
 
     pub fn cycle_split_focus(&mut self, forward: bool) {
         if !self.split.is_split() {
-            if self.interaction.inspected_subagent.is_some() {
-                self.exit_subagent_inspector();
-            }
-            if self.interaction.trace_inspector.is_some() {
-                self.exit_trace_inspector();
-            }
-            if self.interaction.control_tower.is_some() {
-                self.exit_control_tower();
-            }
-            if self.interaction.race_scorecard.is_some() {
-                self.exit_race_scorecard();
-            }
+            self.exit_active_right_pane_overlay();
             if self.interaction.focused_pane == FocusedPane::Tree && !self.active_is_group() {
                 self.interaction.focused_pane = if self.active_is_terminal() {
                     FocusedPane::Terminal
