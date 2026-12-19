@@ -148,6 +148,56 @@ impl RaceCoordinatorHost {
         });
     }
 
+    pub(super) fn mutate_and_emit<F>(&self, race_id: &RaceId, mutator: F) -> Option<RaceSnapshot>
+    where
+        F: FnOnce(&mut RaceSnapshot) -> bool,
+    {
+        let in_cache = {
+            let guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.races.contains_key(race_id)
+        };
+        let persisted = if in_cache {
+            None
+        } else {
+            self.shared.storage.get_race(race_id).ok().flatten()
+        };
+
+        let (snapshot, changed) = {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !guard.races.contains_key(race_id) {
+                if let Some(race) = persisted {
+                    for racer in &race.racers {
+                        guard
+                            .thread_to_race
+                            .insert(racer.thread_id.0.to_string(), race.id);
+                    }
+                    guard.races.insert(race.id, race);
+                }
+            }
+            let race = guard.races.get_mut(race_id)?;
+            let changed = mutator(race);
+            if changed {
+                for racer in &race.racers {
+                    guard
+                        .thread_to_race
+                        .insert(racer.thread_id.0.to_string(), race.id);
+                }
+            }
+            (race.clone(), changed)
+        };
+
+        if changed {
+            if let Err(err) = self.shared.storage.upsert_race(&snapshot) {
+                tracing::warn!(error = %err, race_id = %snapshot.id, "failed to persist race snapshot");
+            }
+            (self.shared.emitter)(EngineStreamEvent::RaceUpdated {
+                race: Box::new(snapshot.clone()),
+            });
+        }
+
+        Some(snapshot)
+    }
+
     pub fn on_stream_event(&self, event: &EngineStreamEvent) {
         if matches!(event, EngineStreamEvent::RaceUpdated { .. }) {
             return;
@@ -162,69 +212,83 @@ impl RaceCoordinatorHost {
             match event {
                 EngineStreamEvent::UserTurnStarted { thread_id, .. } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::Running;
-                            if racer.started_at_ms.is_none() {
-                                racer.started_at_ms = Some(now);
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::Running;
+                                if racer.started_at_ms.is_none() {
+                                    racer.started_at_ms = Some(now);
+                                }
+                                racer.live_phase = Some(LiveThreadPhase::WaitingForModel {
+                                    elapsed_s: racer_elapsed_s(racer, now),
+                                });
+                                persist_emit = Some(race.clone());
                             }
-                            racer.live_phase = Some(LiveThreadPhase::WaitingForModel {
-                                elapsed_s: racer_elapsed_s(racer, now),
-                            });
-                            persist_emit = Some(race.clone());
                         }
                     }
                 }
                 EngineStreamEvent::ThreadStatusChanged { thread_id, status } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished()
-                            && racer.status == RacerStatus::WaitingPermission
-                            && matches!(status.as_str(), "streaming" | "waiting")
-                        {
-                            racer.status = RacerStatus::Running;
-                            racer.live_phase = Some(LiveThreadPhase::Responding {
-                                elapsed_s: racer_elapsed_s(racer, now),
-                            });
-                            persist_emit = Some(race.clone());
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished()
+                                && racer.status == RacerStatus::WaitingPermission
+                                && matches!(status.as_str(), "streaming" | "waiting")
+                            {
+                                racer.status = RacerStatus::Running;
+                                racer.live_phase = Some(LiveThreadPhase::Responding {
+                                    elapsed_s: racer_elapsed_s(racer, now),
+                                });
+                                persist_emit = Some(race.clone());
+                            }
                         }
                     }
                 }
                 EngineStreamEvent::StreamChunk { thread_id, .. } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished()
-                            && (racer.status != RacerStatus::Running
-                                || !matches!(racer.live_phase, Some(LiveThreadPhase::Responding { .. })))
-                        {
-                            racer.status = RacerStatus::Running;
-                            if racer.started_at_ms.is_none() {
-                                racer.started_at_ms = Some(now);
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished()
+                                && (racer.status != RacerStatus::Running
+                                    || !matches!(
+                                        racer.live_phase,
+                                        Some(LiveThreadPhase::Responding { .. })
+                                    ))
+                            {
+                                racer.status = RacerStatus::Running;
+                                if racer.started_at_ms.is_none() {
+                                    racer.started_at_ms = Some(now);
+                                }
+                                racer.live_phase = Some(LiveThreadPhase::Responding {
+                                    elapsed_s: racer_elapsed_s(racer, now),
+                                });
+                                persist_emit = Some(race.clone());
                             }
-                            racer.live_phase = Some(LiveThreadPhase::Responding {
-                                elapsed_s: racer_elapsed_s(racer, now),
-                            });
-                            persist_emit = Some(race.clone());
                         }
                     }
                 }
                 EngineStreamEvent::ThoughtChunk { thread_id, content } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            let snippet = concise_snippet(content);
-                            let should_emit = racer.status != RacerStatus::Running
-                                || !matches!(racer.live_phase, Some(LiveThreadPhase::Thinking { .. }));
-                            if should_emit {
-                                racer.status = RacerStatus::Running;
-                                if racer.started_at_ms.is_none() {
-                                    racer.started_at_ms = Some(now);
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                let snippet = concise_snippet(content);
+                                let should_emit = racer.status != RacerStatus::Running
+                                    || !matches!(
+                                        racer.live_phase,
+                                        Some(LiveThreadPhase::Thinking { .. })
+                                    );
+                                if should_emit {
+                                    racer.status = RacerStatus::Running;
+                                    if racer.started_at_ms.is_none() {
+                                        racer.started_at_ms = Some(now);
+                                    }
+                                    racer.live_phase = Some(LiveThreadPhase::Thinking {
+                                        snippet,
+                                        elapsed_s: racer_elapsed_s(racer, now),
+                                    });
+                                    persist_emit = Some(race.clone());
                                 }
-                                racer.live_phase = Some(LiveThreadPhase::Thinking {
-                                    snippet,
-                                    elapsed_s: racer_elapsed_s(racer, now),
-                                });
-                                persist_emit = Some(race.clone());
                             }
                         }
                     }
@@ -236,20 +300,22 @@ impl RaceCoordinatorHost {
                     ..
                 } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::Running;
-                            if racer.started_at_ms.is_none() {
-                                racer.started_at_ms = Some(now);
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::Running;
+                                if racer.started_at_ms.is_none() {
+                                    racer.started_at_ms = Some(now);
+                                }
+                                racer.live_phase = Some(LiveThreadPhase::RunningTools {
+                                    primary_name: tool_name.clone(),
+                                    summary: summary.clone(),
+                                    extra_count: 0,
+                                    live_status: None,
+                                    elapsed_s: racer_elapsed_s(racer, now),
+                                });
+                                persist_emit = Some(race.clone());
                             }
-                            racer.live_phase = Some(LiveThreadPhase::RunningTools {
-                                primary_name: tool_name.clone(),
-                                summary: summary.clone(),
-                                extra_count: 0,
-                                live_status: None,
-                                elapsed_s: racer_elapsed_s(racer, now),
-                            });
-                            persist_emit = Some(race.clone());
                         }
                     }
                 }
@@ -259,22 +325,26 @@ impl RaceCoordinatorHost {
                     ..
                 } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::WaitingPermission;
-                            racer.live_phase = Some(LiveThreadPhase::PermissionRequired {
-                                tool_name: tool_name.clone(),
-                            });
-                            persist_emit = Some(race.clone());
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::WaitingPermission;
+                                racer.live_phase = Some(LiveThreadPhase::PermissionRequired {
+                                    tool_name: tool_name.clone(),
+                                });
+                                persist_emit = Some(race.clone());
+                            }
                         }
                     }
                 }
                 EngineStreamEvent::ContextUsageUpdated { thread_id, usage } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if usage.used_tokens > racer.input_tokens {
-                            racer.input_tokens = usage.used_tokens;
-                            persist_emit = Some(race.clone());
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if usage.used_tokens > racer.input_tokens {
+                                racer.input_tokens = usage.used_tokens;
+                                persist_emit = Some(race.clone());
+                            }
                         }
                     }
                 }
@@ -284,8 +354,10 @@ impl RaceCoordinatorHost {
                     ..
                 } if !*is_error => {
                     let canonical = normalize_thread_id(thread_id);
-                    if guard.thread_to_race.contains_key(&canonical) {
-                        queue_delta_for = Some((canonical, false));
+                    if let Some((race, _)) = lookup_racer_mut(&mut guard, &canonical) {
+                        if !race.status.is_terminal() {
+                            queue_delta_for = Some((canonical, false));
+                        }
                     }
                 }
                 EngineStreamEvent::TurnCompleted {
@@ -294,54 +366,60 @@ impl RaceCoordinatorHost {
                 } => {
                     let canonical = normalize_thread_id(thread_id);
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, &canonical) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::Completed;
-                            racer.live_phase = Some(LiveThreadPhase::Idle);
-                            racer.ended_at_ms = Some(now);
-                            racer.elapsed_ms =
-                                racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
-                        }
-                        if let Some(billed) = billed_tokens {
-                            if racer.input_tokens == 0 && racer.output_tokens == 0 {
-                                racer.output_tokens = *billed;
-                            } else if *billed > racer.input_tokens {
-                                racer.output_tokens = racer
-                                    .output_tokens
-                                    .max(billed.saturating_sub(racer.input_tokens));
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::Completed;
+                                racer.live_phase = Some(LiveThreadPhase::Idle);
+                                racer.ended_at_ms = Some(now);
+                                racer.elapsed_ms =
+                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
                             }
+                            if let Some(billed) = billed_tokens {
+                                if racer.input_tokens == 0 && racer.output_tokens == 0 {
+                                    racer.output_tokens = *billed;
+                                } else if *billed > racer.input_tokens {
+                                    racer.output_tokens = racer
+                                        .output_tokens
+                                        .max(billed.saturating_sub(racer.input_tokens));
+                                }
+                            }
+                            recompute_race_status(race);
+                            persist_emit = Some(race.clone());
+                            queue_delta_for = Some((canonical, true));
                         }
-                        recompute_race_status(race);
-                        persist_emit = Some(race.clone());
-                        queue_delta_for = Some((canonical, true));
                     }
                 }
                 EngineStreamEvent::TurnCancelled { thread_id, .. } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::Cancelled;
-                            racer.live_phase = Some(LiveThreadPhase::Idle);
-                            racer.ended_at_ms = Some(now);
-                            racer.elapsed_ms =
-                                racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
-                            recompute_race_status(race);
-                            persist_emit = Some(race.clone());
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::Cancelled;
+                                racer.live_phase = Some(LiveThreadPhase::Idle);
+                                racer.ended_at_ms = Some(now);
+                                racer.elapsed_ms =
+                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
+                                recompute_race_status(race);
+                                persist_emit = Some(race.clone());
+                            }
                         }
                     }
                 }
                 EngineStreamEvent::ThreadError { thread_id, message } => {
                     if let Some((race, idx)) = lookup_racer_mut(&mut guard, thread_id) {
-                        let racer = &mut race.racers[idx];
-                        if !racer.status.is_finished() {
-                            racer.status = RacerStatus::Failed;
-                            racer.live_phase = Some(LiveThreadPhase::Error);
-                            racer.error = Some(message.clone());
-                            racer.ended_at_ms = Some(now);
-                            racer.elapsed_ms =
-                                racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
-                            recompute_race_status(race);
-                            persist_emit = Some(race.clone());
+                        if !race.status.is_terminal() {
+                            let racer = &mut race.racers[idx];
+                            if !racer.status.is_finished() {
+                                racer.status = RacerStatus::Failed;
+                                racer.live_phase = Some(LiveThreadPhase::Error);
+                                racer.error = Some(message.clone());
+                                racer.ended_at_ms = Some(now);
+                                racer.elapsed_ms =
+                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
+                                recompute_race_status(race);
+                                persist_emit = Some(race.clone());
+                            }
                         }
                     }
                 }
@@ -534,6 +612,9 @@ async fn run_delta_worker(weak_shared: Weak<RaceCoordinatorShared>) {
                 let Some(race) = guard.races.get(&race_id) else {
                     continue;
                 };
+                if race.status.is_terminal() {
+                    continue;
+                }
                 let Some(racer) = race
                     .racers
                     .iter()
@@ -568,6 +649,9 @@ async fn run_delta_worker(weak_shared: Weak<RaceCoordinatorShared>) {
             };
             let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(race) = guard.races.get_mut(&race_id) {
+                if race.status.is_terminal() {
+                    continue;
+                }
                 if let Some(racer) = race.racers.iter_mut().find(|r| r.thread_id == thread_id) {
                     if racer.files_changed != stats.files_changed
                         || racer.insertions != stats.insertions
