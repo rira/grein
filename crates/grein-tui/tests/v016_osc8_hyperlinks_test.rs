@@ -391,9 +391,10 @@ fn render_pipeline_clips_osc8_links_behind_active_slash_popup() {
     );
 
     // Open slash autocomplete popup above the composer, occluding the bottom transcript rows.
-    terminal.backend_mut().inner_mut().stream.clear();
     app.composer.input_buffer = "/:".to_string();
     app.composer.cursor_position = 2;
+    terminal.clear().unwrap();
+    terminal.backend_mut().inner_mut().stream.clear();
     terminal.draw(|f| render_mut(f, &mut app)).unwrap();
 
     let runs = overlay.snapshot();
@@ -443,8 +444,9 @@ fn render_pipeline_clips_osc8_links_behind_sidebar_overflow_overlay() {
     assert!(before.contains("\x1b]8;;https://grein.dev/safe\x1b\\"), "{before:?}");
 
     // Focusing the sidebar draws the overflow overlay over row 1, clipping the covered link.
-    terminal.backend_mut().inner_mut().stream.clear();
     app.set_focus(PaneFocus::Tree);
+    terminal.clear().unwrap();
+    terminal.backend_mut().inner_mut().stream.clear();
     terminal.draw(|f| render_mut(f, &mut app)).unwrap();
 
     let runs = overlay.snapshot();

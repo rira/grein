@@ -803,8 +803,12 @@ fn split_pane_unfocused_click_opening_profile_confirm_never_opens_link_underneat
             ],
         },
     );
+    app.execute_sidebar_command(":pin a2 2");
+    app.switch_thread("a1");
+    app.split.align_focus_with_active(Some("a1"));
     app.set_focus(FocusedPane::Composer);
-    app.execute_sidebar_command(":pin a2 1");
+    assert_eq!(app.thread_store.active_thread_id, "a1");
+    assert_eq!(app.top_modal(), None);
     app.pending_actions.clear();
 
     let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();

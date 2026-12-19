@@ -39,7 +39,7 @@ pub(super) fn render_config_picker_modal(
     f.render_widget(block, popup_area);
 
     if inner.width == 0 || inner.height == 0 {
-        return Some(popup_area);
+        return;
     }
 
     let scope_style = if picker.set_default {
