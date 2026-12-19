@@ -795,8 +795,6 @@ fn activating_active_anchor_or_folding_group_closes_snapshots_timeline() {
             anchors: vec![AnchorItem {
                 id: "anc-1".to_string(),
                 label: "Intro".to_string(),
-                line: 0,
-                thread_id: a_str.clone(),
             }],
         },
     ];
@@ -814,6 +812,13 @@ fn activating_active_anchor_or_folding_group_closes_snapshots_timeline() {
     );
     app.thread_store.active_thread_id = a_str.clone();
     rebuild_tree_nodes(&mut app);
+    app.thread_store.tree.nodes.push(crate::ui::tree::TreeNode::Anchor(
+        crate::ui::tree::AnchorNode {
+            id: "anc-1".to_string(),
+            thread_id: a_str.clone(),
+            label: "Intro".to_string(),
+        },
+    ));
 
     // Activate Anchor on active thread -> closes snapshots_timeline
     app.open_snapshots_timeline(Some(&a_str), None);

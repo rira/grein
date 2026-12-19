@@ -1449,6 +1449,8 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         policy: Some(Arc::clone(&policy) as Arc<dyn PermissionPolicyPort>),
         pty_spawner: Arc::clone(&pty_spawner) as Arc<dyn PtySpawnerPort>,
         workspace: Arc::clone(&workspace) as Arc<dyn WorkspaceIsolationPort>,
+        worktree_patch: Arc::new(grein_workspace::RoutingWorkspaceIsolator::new()),
+        worktree_snapshot: Arc::new(grein_workspace::RoutingWorkspaceIsolator::new()),
         git_inspector: Arc::clone(&git_inspector) as Arc<dyn GitInspectorPort>,
         shell: Arc::clone(&shell) as Arc<dyn ShellExecutorPort>,
         subagent_observer: Arc::clone(&observer) as Arc<dyn SubagentObserverPort>,
@@ -1478,6 +1480,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         profile_name: None,
         worktrees_base_dir: None,
         shadow_base_dir: None,
+        snapshots_base_dir: None,
         command_discovery: None,
     };
 

@@ -392,27 +392,21 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort /:commands · /:btw /:ask /:zoom /:tower".to_string(),
-            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask zoom tower control dashboard fleet triage",
+            keys: "/:agent /:model /:mode /:btw".to_string(),
+            description: "/:effort /:commands /:cd /:zoom /:tower /:checkpoint".to_string(),
+            keywords: "agent provider model mode thinking effort reasoning config commands cd /:cd btw ask /:btw /:ask zoom tower control dashboard fleet triage checkpoint",
         },
         HelpEntry {
             section: CMD_SEC,
             keys: "/:root /:fork /:group /:join".to_string(),
-            description: "/:term --root !cmd /:cd /:wt /:prune /:race /:quit".to_string(),
-            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune race fork-and-race scorecard quit exit",
+            description: "/:term --root !cmd /:ask /:wt /:prune /:race /:quit".to_string(),
+            keywords: "root fork group structural join merge term --root shell ask /:ask cd /:cd worktree prune race fork-and-race scorecard quit exit",
         },
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:trace".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall",
-        },
-        HelpEntry {
-            section: CMD_SEC,
-            keys: "/:snapshots /:checkpoint".to_string(),
-            description: "Time-travel timeline & manual checkpoint [label]".to_string(),
-            keywords: "snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork pin time-travel",
+            description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork time-travel",
         },
     ]);
 

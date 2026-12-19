@@ -813,6 +813,7 @@ pub(super) fn dispatch_action(
         | AppAction::PreviewSnapshotDiff { .. }
         | AppAction::RewindAndForkSnapshot { .. }
         | AppAction::RestoreSnapshot { .. }
+        | AppAction::SetSnapshotPinned { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }

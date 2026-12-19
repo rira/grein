@@ -801,8 +801,9 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
                 fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf());
             let meta_matches = crate::shadow::read_shadow_primary_root(&parent_canon)
                 .is_some_and(|meta_primary| {
+                    let meta_matches_raw = meta_primary == primary_root;
                     let meta_canon = fs::canonicalize(&meta_primary).unwrap_or(meta_primary);
-                    meta_canon == primary_canon || meta_primary == primary_root
+                    meta_canon == primary_canon || meta_matches_raw
                 });
             if !meta_matches {
                 return Err(WorkspaceError::InvalidPath);

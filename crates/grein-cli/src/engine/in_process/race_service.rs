@@ -9,9 +9,7 @@ use grein_core::port::dto::{
     RaceStatus, RacerSnapshot, RacerSpec, RacerStatus, ResolveRaceWinnerRequest,
     ResolveRaceWinnerResult, StartRaceRequest,
 };
-use grein_workspace::port::{
-    AllocatedWorktree, ApplyPreflightStatus, WorktreeDeltaStats, WorkspaceIsolationPort,
-};
+use grein_workspace::port::{AllocatedWorktree, ApplyPreflightStatus, WorktreeDeltaStats};
 use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};

@@ -9,7 +9,7 @@ use grein_core::port::dto::{
     RestoreSnapshotResult, RewindAndForkRequest, RewindAndForkResult, SnapshotBackend,
     SnapshotDiffSummary, SnapshotTrigger, WorkspaceSnapshot, DEFAULT_MAX_SNAPSHOTS_PER_THREAD,
 };
-use grein_workspace::port::{CapturedSnapshot, SnapshotHandle, WorkspaceIsolationPort};
+use grein_workspace::port::{CapturedSnapshot, SnapshotHandle};
 
 use super::super::types::{
     normalize_custom_name, now_epoch_ms, parse_typed_id, storage_err, EngineError,

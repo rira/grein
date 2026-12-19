@@ -1127,7 +1127,7 @@ async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
         .await
         .expect("TuiEnginePort pin"));
     let mut saw_pinned_event = false;
-    while let Ok(Ok(ev)) = timeout(Duration::from_millis(100), tui_rx.recv()).await {
+    while let Ok(Some(ev)) = timeout(Duration::from_millis(100), tui_rx.recv()).await {
         if let EngineStreamEvent::SnapshotCreated { snapshot } = ev {
             if snapshot.id == first.id && snapshot.pinned {
                 saw_pinned_event = true;
