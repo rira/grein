@@ -248,13 +248,10 @@ impl BindableAction {
                 KeyChord::new(KeyCode::Char('o'), KeyModifiers::ALT),
             ],
             Self::ToggleCards => vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
-            Self::ToggleTrace => vec![
-                KeyChord::new(
-                    KeyCode::Char('t'),
-                    KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-                ),
-                KeyChord::new(KeyCode::Char('t'), KeyModifiers::ALT),
-            ],
+            Self::ToggleTrace => vec![KeyChord::new(
+                KeyCode::Char('t'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            )],
             Self::FocusPaneLeft => vec![KeyChord::new(
                 KeyCode::Left,
                 KeyModifiers::CONTROL | KeyModifiers::SHIFT,

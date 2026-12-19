@@ -27,14 +27,14 @@ impl EventBus {
         tap: Option<&Mutex<Option<EventTap>>>,
         event: EngineStreamEvent,
     ) {
+        if let Ok(mut subs) = subscribers.lock() {
+            subs.retain(|tx| tx.send(event.clone()).is_ok());
+        }
         if let Some(tap_lock) = tap {
             let tap_fn = tap_lock.lock().ok().and_then(|g| g.clone());
             if let Some(cb) = tap_fn {
                 cb(&event);
             }
-        }
-        if let Ok(mut subs) = subscribers.lock() {
-            subs.retain(|tx| tx.send(event.clone()).is_ok());
         }
     }
 

@@ -884,8 +884,9 @@ pub(super) fn dispatch_action(
         AppAction::ExportExecutionTrace { path, spans } => {
             let count = spans.len();
             tokio::spawn(async move {
-                let ndjson = grein_core::encode_spans_ndjson(&spans);
                 let write_res = tokio::task::spawn_blocking(move || {
+                    let ndjson =
+                        grein_core::encode_spans_ndjson(&spans).map_err(std::io::Error::other)?;
                     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                         if !parent.exists() {
                             std::fs::create_dir_all(parent)?;

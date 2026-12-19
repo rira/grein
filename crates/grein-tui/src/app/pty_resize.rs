@@ -114,7 +114,7 @@ impl App {
                 .subagent_inspector_scroll
                 .apply_max_scroll(sub_max);
         }
-        self.apply_trace_inspector_max_scroll(None);
+        self.apply_trace_inspector_max_scroll(output.trace_max_scroll);
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;
         self.composer.last_composer_inner_width = output.composer_inner_width;

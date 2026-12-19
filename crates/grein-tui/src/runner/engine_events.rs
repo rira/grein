@@ -946,7 +946,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             );
         }
         TuiEngineEvent::ExecutionSpanUpdated { thread_id, span } => {
-            trace::on_execution_span_updated(app, &thread_id, span);
+            trace::on_execution_span_updated(app, &thread_id, *span);
         }
         TuiEngineEvent::SideQuestionChunk {
             question_id,

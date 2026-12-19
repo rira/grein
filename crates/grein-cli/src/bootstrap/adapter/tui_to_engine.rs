@@ -403,6 +403,10 @@ where
         }
     }
 
+    async fn list_execution_spans(&self, thread_id: &str) -> io::Result<Vec<grein_core::ExecutionSpan>> {
+        self.fetch_execution_spans(thread_id).await
+    }
+
     async fn rename_thread(&self, thread_id: &str, title: &str) -> io::Result<()> {
         let renamed = self
             .client

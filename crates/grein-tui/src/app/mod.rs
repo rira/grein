@@ -295,3 +295,5 @@ impl App {
 
 #[cfg(test)]
 mod tests_threads;
+#[cfg(test)]
+mod tests_trace_inspector;

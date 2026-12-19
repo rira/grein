@@ -83,16 +83,25 @@ async fn test_run_shell_command_surfaces_timeout_indicator_in_stderr() {
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
+    async fn recv_shell_output(rx: &mut tokio::sync::mpsc::UnboundedReceiver<TuiEngineEvent>) -> TuiEngineEvent {
+        loop {
+            let ev = timeout(Duration::from_secs(1), rx.recv())
+                .await
+                .expect("event timeout")
+                .expect("event");
+            if !matches!(ev, TuiEngineEvent::ExecutionSpanUpdated { .. }) {
+                return ev;
+            }
+        }
+    }
+
     let res_empty = engine
         .run_shell_command(&main.thread_id, "sleep 60")
         .await
         .expect("timed out empty stderr");
     assert!(res_empty.timed_out);
     assert_eq!(res_empty.stderr, "[command timed out after 30s]");
-    let ev_empty = timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("event timeout")
-        .expect("event");
+    let ev_empty = recv_shell_output(&mut rx).await;
     assert!(matches!(
         ev_empty,
         TuiEngineEvent::ShellOutput { stderr, .. } if stderr == "[command timed out after 30s]"
@@ -107,10 +116,7 @@ async fn test_run_shell_command_surfaces_timeout_indicator_in_stderr() {
         res_non_empty.stderr,
         "err line\n[command timed out after 30s]"
     );
-    let ev_non_empty = timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("event timeout")
-        .expect("event");
+    let ev_non_empty = recv_shell_output(&mut rx).await;
     assert!(matches!(
         ev_non_empty,
         TuiEngineEvent::ShellOutput { stderr, .. }

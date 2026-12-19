@@ -162,6 +162,7 @@ const GROUPED_WRITE_ACTIONS: &[BindableAction] = &[
     BindableAction::TreeParent,
     BindableAction::TreeChild,
     BindableAction::ToggleCards,
+    BindableAction::ToggleTrace,
     BindableAction::AcceptCompletion,
     BindableAction::NextCompletion,
     BindableAction::PrevCompletion,
@@ -299,9 +300,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: toggle_cards_key,
-            description: "Expand/collapse tool calls & cards".to_string(),
-            keywords: "keybind ctrl+o toggle cards tool call shell expand collapse",
+            keys: format!("{toggle_cards_key}, Ctrl+Shift+T"),
+            description: "Toggle cards/tools; waterfall trace".to_string(),
+            keywords: "keybind ctrl+o ctrl+shift+t toggle cards tool call shell expand collapse trace waterfall",
         },
         HelpEntry {
             section: WRITE_SEC,

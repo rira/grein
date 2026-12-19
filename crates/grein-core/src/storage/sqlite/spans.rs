@@ -244,7 +244,7 @@ mod tests {
         let root = ConversationNode::new_root(AuthorRole::User, "root");
         storage.insert_node(&root).expect("insert root node");
         storage
-            .create_thread(&root.id.0, &Uuid::now_v7())
+            .create_thread(root.id.0, Uuid::now_v7())
             .expect("create thread")
             .to_string()
     }

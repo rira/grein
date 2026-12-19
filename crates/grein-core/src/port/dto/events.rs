@@ -181,7 +181,7 @@ pub enum EngineStreamEvent {
     },
     ExecutionSpanUpdated {
         thread_id: String,
-        span: ExecutionSpan,
+        span: Box<ExecutionSpan>,
     },
     ToolActivityUpdated {
         thread_id: String,

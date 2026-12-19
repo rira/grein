@@ -1,6 +1,9 @@
+use std::collections::HashSet;
+
+use super::trace_inspector::*;
 use super::*;
-use crossterm::event::KeyModifiers;
-use grein_core::{SpanKind, SpanPhase};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use grein_core::{ExecutionSpan, SpanKind, SpanPhase, EXECUTION_SPAN_SCHEMA_VERSION};
 
 fn make_span(
     span_id: &str,
@@ -12,6 +15,7 @@ fn make_span(
     ended_at_ms: Option<u64>,
 ) -> ExecutionSpan {
     ExecutionSpan {
+        schema_version: EXECUTION_SPAN_SCHEMA_VERSION.to_string(),
         span_id: span_id.to_string(),
         trace_id: trace_id.to_string(),
         thread_id: "t1".to_string(),
@@ -29,7 +33,7 @@ fn make_span(
         detail: Some(format!("{name} detail")),
         input_tokens: Some(10),
         output_tokens: Some(20),
-        subagent_id: (kind == SpanKind::Subagent).then(|| format!("sa-{span_id}")),
+        exit_code: None,
         error: None,
         file_paths: vec!["src/lib.rs".to_string()],
     }
@@ -117,7 +121,7 @@ fn trace_command_rejects_invalid_export_paths_and_jumps_to_subagent() {
         "t1",
         vec![
             make_span("s1", "tr-1", None, SpanKind::Turn, "Turn 1", 10, Some(20)),
-            make_span("s2", "tr-1", Some("s1"), SpanKind::Subagent, "Explore", 12, Some(18)),
+            make_span("subagent:sa-s2", "tr-1", Some("s1"), SpanKind::Subagent, "Explore", 12, Some(18)),
         ],
     );
 

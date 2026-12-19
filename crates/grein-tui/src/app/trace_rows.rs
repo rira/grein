@@ -25,7 +25,7 @@ pub struct TraceTurnSummary {
 pub enum TraceDisplayRow {
     TurnHeader(TraceTurnSummary),
     SpanRow {
-        span: ExecutionSpan,
+        span: Box<ExecutionSpan>,
         depth: u8,
         turn_start_ms: u64,
         turn_end_ms: u64,
@@ -237,7 +237,7 @@ pub fn build_trace_display_rows(
                 let collapsed_summary =
                     (!is_sub_expanded).then(|| summarize_subagent_children(&children));
                 rows.push(TraceDisplayRow::SpanRow {
-                    span: span.clone(),
+                    span: Box::new(span.clone()),
                     depth: 0,
                     turn_start_ms,
                     turn_end_ms,
@@ -248,7 +248,7 @@ pub fn build_trace_display_rows(
                 if is_sub_expanded {
                     for child in children {
                         rows.push(TraceDisplayRow::SpanRow {
-                            span: child.clone(),
+                            span: Box::new(child.clone()),
                             depth: 1,
                             turn_start_ms,
                             turn_end_ms,
@@ -260,7 +260,7 @@ pub fn build_trace_display_rows(
                 }
             } else {
                 rows.push(TraceDisplayRow::SpanRow {
-                    span: span.clone(),
+                    span: Box::new(span.clone()),
                     depth: 0,
                     turn_start_ms,
                     turn_end_ms,

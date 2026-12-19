@@ -13,7 +13,7 @@ pub use super::trace_rows::{build_trace_display_rows, TraceDisplayRow, TraceTurn
 use super::types::{App, AppAction, FocusedPane};
 use super::workspace_label::effective_thread_workspace_path;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceInspectorState {
     pub thread_id: String,
     pub spans: Vec<ExecutionSpan>,
@@ -183,7 +183,12 @@ impl App {
 
     fn resolve_trace_target_thread_id(&self) -> String {
         if self.interaction.focused_pane == FocusedPane::Tree {
-            if let Some(node) = self.thread_store.tree.selected_node() {
+            if let Some(node) = self
+                .thread_store
+                .tree
+                .selected_index()
+                .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+            {
                 match node {
                     TreeNode::Thread(t) => return t.id.clone(),
                     TreeNode::Subagent {
@@ -520,15 +525,19 @@ impl App {
         let subagent_target = self.interaction.trace_inspector.as_ref().and_then(|trace| {
             let rows = trace.display_rows();
             match rows.get(trace.selected_row) {
-                Some(TraceDisplayRow::SpanRow { span, .. })
-                    if span.kind == SpanKind::Subagent || span.subagent_id.is_some() =>
-                {
+                Some(TraceDisplayRow::SpanRow { span, .. }) if span.kind == SpanKind::Subagent => {
                     let sub_id = span
-                        .subagent_id
-                        .clone()
-                        .unwrap_or_else(|| span.span_id.clone());
+                        .span_id
+                        .strip_prefix("subagent:")
+                        .unwrap_or(&span.span_id)
+                        .to_string();
                     Some((trace.thread_id.clone(), sub_id))
                 }
+                Some(TraceDisplayRow::SpanRow { span, .. }) => span
+                    .parent_span_id
+                    .as_deref()
+                    .and_then(|parent| parent.strip_prefix("subagent:"))
+                    .map(|sub_id| (trace.thread_id.clone(), sub_id.to_string())),
                 _ => None,
             }
         });
@@ -661,7 +670,3 @@ impl App {
             .push_back(AppAction::ExportExecutionTrace { path, spans });
     }
 }
-
-#[cfg(test)]
-#[path = "trace_inspector_tests.rs"]
-mod tests;

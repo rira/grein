@@ -37,7 +37,7 @@ On **macOS** and **Linux**, Grein avoids terminal-conflicting `Alt+1..9` and `Al
 | `Ctrl+Shift+↑/↓/←/→` (`Ctrl+Shift+Arrows`) | `focus_pane_up/down/left/right` | Move split focus geometrically in the chosen direction across visible split panes (`SplitDirection`: Up, Down, Left, Right). Users on Kitty/WezTerm can `:bind focus_pane_left alt+shift+left` etc. if preferred. |
 | `Ctrl+G z` / `Ctrl+G+z` *(customizable via `toggle_zoom`)* | `toggle_zoom` | Unbound by default (`Alt+Z` removed to avoid collisions). `Ctrl+G` then `z` (or `Ctrl+Z`) toggles sidebar zoom symmetrically: it hides the sidebar and returns to `WRITE`, and when `Ctrl+G` just unhid a hidden sidebar, pressing `z`/`Ctrl+Z` immediately returns to `WRITE` while keeping the sidebar visible. |
 | `Ctrl+O` | `toggle_cards` | Expand or collapse all tool-call and shell-execution cards in the active transcript and toggle the live plan checklist (`WRITE · AGENT` and `MANAGE`; passes straight through to the PTY in `WRITE · SHELL`). |
-| `Ctrl+Shift+T` / `Alt+T` | *(built-in)* | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector in the right `Stage` pane (`WRITE` mode; also `t` in `MANAGE · GREIN` or `/:trace` / `/:trace close`). |
+| `Ctrl+Shift+T` | *(built-in)* | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector in the right `Stage` pane (`WRITE` mode; also `t` in `MANAGE · GREIN` or `/:trace` / `/:trace close`). |
 | `Ctrl+G 1..9` | *(built-in)* | Jump directly to depth-0 root thread `1..9` and immediately return to `WRITE`. |
 | `PageUp` / `PageDown` *(customizable via `scroll_up` / `scroll_down`)* | `scroll_up` / `scroll_down` | Unbound by default (`Alt+K`/`Alt+J` removed to avoid collisions). `PageUp`/`PageDown` scroll transcripts (`WRITE · AGENT`) and previews (`MANAGE`), while `Ctrl+U/D/B/F` scroll right-pane previews in `MANAGE` (`WRITE · SHELL` forwards `PageUp`/`PageDown` to the PTY). |
 | `Shift+↑` / `Shift+↓` | `tree_up` / `tree_down` | Step to the previous or next sibling thread at the current `parent_thread_id` depth (wraps around) and switch `sidebar_view` to `ᛇ Grein` (`prev_sibling`/`next_sibling` are unbound by default). |
@@ -213,7 +213,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 
 ### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
 
-Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` / `Alt+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
+Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
 
 | Key | Behavior |
 | :--- | :--- |

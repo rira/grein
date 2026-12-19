@@ -141,12 +141,18 @@ fn group_turns<'a>(spans: &'a [ExecutionSpan], now_ms: u64) -> Vec<TurnGroup<'a>
         };
         let subagent_count = trace_spans.iter().filter(|s| s.kind == SpanKind::Subagent).count();
         let wait_count = trace_spans.iter().filter(|s| s.kind == SpanKind::WaitPermission).count();
-        let trace_ids: HashSet<&'a str> = trace_spans.iter().map(|s| s.span_id.as_str()).collect();
+        let subagent_ids: HashSet<&str> = trace_spans
+            .iter()
+            .filter(|s| s.kind == SpanKind::Subagent)
+            .map(|s| s.span_id.as_str())
+            .collect();
         let (mut children_by_parent, mut direct_children): (HashMap<&'a str, Vec<&'a ExecutionSpan>>, Vec<&'a ExecutionSpan>) = (HashMap::new(), Vec::new());
         for &span in &trace_spans {
             if Some(span.span_id.as_str()) == turn_span_id { continue; }
             match span.parent_span_id.as_deref() {
-                Some(pid) if Some(pid) != turn_span_id && trace_ids.contains(pid) => children_by_parent.entry(pid).or_default().push(span),
+                Some(pid) if pid != span.span_id && subagent_ids.contains(pid) => {
+                    children_by_parent.entry(pid).or_default().push(span)
+                }
                 _ => direct_children.push(span),
             }
         }
@@ -456,6 +462,46 @@ fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) 
         }
     }
     (out, selected_raw_range)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_state_trace_pane(
+    f: &mut Frame,
+    area: Rect,
+    state: &crate::app::AppState,
+    theme: &ThemePalette,
+    trace: &crate::app::TraceInspectorState,
+    borders: Borders,
+    pane_focused: bool,
+    capture_lines: bool,
+) -> TracePaneRenderResult {
+    let thread_title = state
+        .thread_store
+        .threads
+        .iter()
+        .find(|t| t.id == trace.thread_id)
+        .map(|t| state.display_title_for(&t.id, &t.title))
+        .unwrap_or_else(|| trace.thread_id.clone());
+    render_trace_pane(
+        f,
+        area,
+        TracePaneRenderInput {
+            thread_title: &thread_title,
+            spans: &trace.spans,
+            expanded_turns: &trace.expanded_turns,
+            expanded_subagents: &trace.expanded_subagents,
+            selected_row: trace.selected_row,
+            drilldown_open: trace.drilldown_open,
+            scroll_y: trace.scroll_y,
+            auto_follow: trace.auto_follow,
+            now_ms: crate::status::now_epoch_ms(),
+            loading: trace.loading,
+            capture_lines,
+            is_focused: pane_focused,
+            borders,
+            theme,
+        },
+    )
 }
 
 pub fn render_trace_pane(f: &mut Frame, area: Rect, input: TracePaneRenderInput<'_>) -> TracePaneRenderResult {

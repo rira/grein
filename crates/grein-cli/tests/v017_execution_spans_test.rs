@@ -11,9 +11,9 @@ use grein_acp::{
 };
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AgentTurnPort, EngineDependencies, EngineEventPort, GreinEngine,
-    InProcessEngine, PermissionDecisionPayload, RegisteredAgentProvider, ShellUseCasePort,
-    ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AgentTurnPort, EngineDependencies, GreinEngine, InProcessEngine,
+    PermissionDecisionPayload, RegisteredAgentProvider, ShellUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{

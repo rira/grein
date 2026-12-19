@@ -462,7 +462,7 @@ impl SpanCollectorHost {
         for span in fx.emit {
             (self.emitter)(EngineStreamEvent::ExecutionSpanUpdated {
                 thread_id: span.thread_id.clone(),
-                span,
+                span: Box::new(span),
             });
         }
     }
@@ -491,8 +491,8 @@ mod tests {
         SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
     };
     use grein_core::storage::sqlite::SqliteStorage;
+    use grein_core::model::ThreadId;
     use serde_json::json;
-    use uuid::Uuid;
 
     fn setup_collector() -> (
         Arc<SqliteStorage>,
@@ -504,7 +504,7 @@ mod tests {
         let root = ConversationNode::new_root(AuthorRole::User, "root");
         storage.insert_node(&root).expect("node");
         let tid = storage
-            .create_thread(&root.id.0, &Uuid::now_v7())
+            .create_thread(root.id.0, ThreadId::new().0)
             .expect("thread")
             .to_string();
         let emitted = Arc::new(Mutex::new(Vec::new()));
