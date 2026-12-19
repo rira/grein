@@ -311,6 +311,12 @@ fn diff_tree_binary(
     let out = run_git_capture(
         repo_dir,
         &[
+            OsStr::new("-c"),
+            OsStr::new("diff.noprefix=false"),
+            OsStr::new("-c"),
+            OsStr::new("diff.mnemonicPrefix=false"),
+            OsStr::new("-c"),
+            OsStr::new("diff.external="),
             OsStr::new("diff"),
             OsStr::new("--binary"),
             OsStr::new(base_ref),
@@ -373,8 +379,12 @@ fn preview_via_apply_check(
     let check_out = run_git_capture(
         target_dir,
         &[
+            OsStr::new("-c"),
+            OsStr::new("core.quotePath=false"),
             OsStr::new("apply"),
             OsStr::new("--check"),
+            OsStr::new("--3way"),
+            OsStr::new("--"),
             patch_path.as_os_str(),
         ],
         &[],
@@ -681,7 +691,7 @@ pub(crate) fn apply_winner_3way(
 
     let racer_tree = capture_worktree_tree(racer_dir)?;
     let base_oid = match base_ref {
-        Some(raw) => resolve_git_ref_oid(racer_dir, raw)?,
+        Some(raw) => resolve_git_ref_oid(target_dir, raw)?,
         None => {
             if let Some(head) = resolve_head_commit(target_dir).or_else(|| resolve_head_commit(racer_dir)) {
                 head
@@ -728,6 +738,7 @@ pub(crate) fn apply_winner_3way(
         &[
             OsStr::new("apply"),
             OsStr::new("--3way"),
+            OsStr::new("--"),
             patch_path.as_os_str(),
         ],
         &[],

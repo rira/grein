@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, TransactionBehavior};
+use serde::de::DeserializeOwned;
 
 use crate::error::{CoreError, Result};
 use crate::model::{NodeId, RaceId, ThreadId};
@@ -94,6 +95,29 @@ fn race_session_from_row(row: &rusqlite::Row<'_>) -> Result<RaceSnapshot> {
     })
 }
 
+fn deserialize_optional_json<T: DeserializeOwned>(
+    raw: Option<String>,
+    column: &str,
+    thread_id: &str,
+) -> Option<T> {
+    let raw = raw?;
+    if raw.trim().is_empty() {
+        return None;
+    }
+    match serde_json::from_str::<T>(&raw) {
+        Ok(value) => Some(value),
+        Err(err) => {
+            tracing::warn!(
+                column,
+                thread_id,
+                error = %err,
+                "Ignoring corrupt optional race JSON payload"
+            );
+            None
+        }
+    }
+}
+
 fn racer_from_row(row: &rusqlite::Row<'_>) -> Result<RacerSnapshot> {
     let slot_raw: i64 = row.get(0)?;
     let thread_id_str: String = row.get(1)?;
@@ -119,22 +143,22 @@ fn racer_from_row(row: &rusqlite::Row<'_>) -> Result<RacerSnapshot> {
     let slot = u8::try_from(slot_raw).map_err(|e| conversion_error(0, e))?;
     let thread_id = ThreadId(parse_uuid(1, &thread_id_str)?);
     let status: RacerStatus = status_str.parse()?;
-    let live_phase = match live_phase_json {
-        Some(raw) if !raw.trim().is_empty() => Some(serde_json::from_str::<LiveThreadPhase>(&raw)?),
-        _ => None,
-    };
+    let live_phase = deserialize_optional_json::<LiveThreadPhase>(
+        live_phase_json,
+        "live_phase_json",
+        &thread_id_str,
+    );
     let elapsed_ms = elapsed_ms_raw.map(|v| i64_to_u64(12, v)).transpose()?;
     let files_changed = i64_to_usize(13, files_changed_raw)?;
     let insertions = i64_to_usize(14, insertions_raw)?;
     let deletions = i64_to_usize(15, deletions_raw)?;
     let input_tokens = i64_to_u64(16, input_tokens_raw)?;
     let output_tokens = i64_to_u64(17, output_tokens_raw)?;
-    let preflight = match preflight_json {
-        Some(raw) if !raw.trim().is_empty() => {
-            Some(serde_json::from_str::<RaceApplyPreflight>(&raw)?)
-        }
-        _ => None,
-    };
+    let preflight = deserialize_optional_json::<RaceApplyPreflight>(
+        preflight_json,
+        "preflight_json",
+        &thread_id_str,
+    );
 
     Ok(RacerSnapshot {
         slot,

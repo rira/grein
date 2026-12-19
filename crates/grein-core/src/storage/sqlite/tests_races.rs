@@ -260,3 +260,78 @@ fn defensive_upsert_handles_missing_winner_or_deleted_racer_and_validates_bounds
     assert!(storage.delete_thread(parent_id).expect("delete parent"));
     assert!(storage.get_race(&race_id).expect("get after parent delete").is_none());
 }
+
+#[test]
+fn corrupt_optional_racer_json_is_ignored_across_all_race_queries() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let (node_id, parent_id) = setup_node_and_thread(&storage);
+    let r0_tid = create_child_thread(&storage, node_id, parent_id);
+    let r1_tid = create_child_thread(&storage, node_id, parent_id);
+
+    let race_id = RaceId::new_v7();
+    let workspace = "/ws/corrupt-json";
+    let race = sample_race(
+        race_id,
+        parent_id,
+        node_id,
+        workspace,
+        1_700_000_000_123,
+        vec![sample_racer(0, r0_tid), sample_racer(1, r1_tid)],
+    );
+    storage.upsert_race(&race).expect("upsert race");
+
+    {
+        let conn = storage.lock().expect("lock sqlite");
+        conn.execute(
+            "UPDATE race_racers SET live_phase_json = ?1, preflight_json = ?2 WHERE thread_id = ?3",
+            rusqlite::params![
+                "{not valid json",
+                "\"InvalidPreflightVariant\"",
+                r0_tid.to_string(),
+            ],
+        )
+        .expect("corrupt r0 optional json");
+        conn.execute(
+            "UPDATE race_racers SET live_phase_json = ?1, preflight_json = ?2 WHERE thread_id = ?3",
+            rusqlite::params![
+                "\"InvalidPhaseVariant\"",
+                "{\"unexpected\": [1, 2, 3",
+                r1_tid.to_string(),
+            ],
+        )
+        .expect("corrupt r1 optional json");
+    }
+
+    let assert_corrupt_fields_cleared = |snapshot: &RaceSnapshot| {
+        assert_eq!(snapshot.id, race_id);
+        assert_eq!(snapshot.racers.len(), 2);
+        for racer in &snapshot.racers {
+            assert_eq!(racer.live_phase, None);
+            assert_eq!(racer.preflight, None);
+        }
+    };
+
+    let by_id = storage
+        .get_race(&race_id)
+        .expect("get_race succeeds with corrupt optional json")
+        .expect("race exists");
+    assert_corrupt_fields_cleared(&by_id);
+
+    let all_races = storage
+        .list_races()
+        .expect("list_races succeeds with corrupt optional json");
+    assert_eq!(all_races.len(), 1);
+    assert_corrupt_fields_cleared(&all_races[0]);
+
+    let ws_races = storage
+        .list_races_for_workspace(workspace)
+        .expect("list_races_for_workspace succeeds with corrupt optional json");
+    assert_eq!(ws_races.len(), 1);
+    assert_corrupt_fields_cleared(&ws_races[0]);
+
+    let by_racer = storage
+        .find_race_by_racer_thread(&r0_tid)
+        .expect("find_race_by_racer_thread succeeds with corrupt optional json")
+        .expect("race exists by racer thread");
+    assert_corrupt_fields_cleared(&by_racer);
+}

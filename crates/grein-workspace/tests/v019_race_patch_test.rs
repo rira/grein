@@ -400,3 +400,82 @@ async fn routing_isolator_delegates_patch_port_for_git_and_shadow_workspaces() {
         .expect("create git racer");
     assert_eq!(git_racer.branch.as_deref(), Some("race/git-racer"));
 }
+
+#[tokio::test]
+async fn apply_winner_3way_succeeds_when_diff_noprefix_is_enabled() {
+    let temp = TempDir::new().expect("tempdir");
+    let wt_base = temp.path().join("wt-base");
+    let repo = init_repo_with_files(temp.path(), "repo", &[("file.txt", "before\n")]);
+    run_git(&repo, &["config", "diff.noprefix", "true"]);
+    run_git(&repo, &["config", "diff.mnemonicPrefix", "true"]);
+
+    let inspector = GitCliInspector::new();
+    let base_sha = inspector.resolve_head_commit(&repo).expect("HEAD");
+    let driver = GitWorktreeDriver::with_worktrees_base(&wt_base);
+
+    let racer = driver
+        .create_worktree_at_ref(&repo, "racer-noprefix", "race/noprefix", Some(&base_sha))
+        .await
+        .expect("create racer");
+
+    fs::write(racer.path.join("file.txt"), "after\n").expect("edit racer file");
+
+    let preview = driver
+        .preview_apply_3way(&repo, Some(&base_sha), &racer.path)
+        .await
+        .expect("preview with diff.noprefix=true");
+    assert_eq!(preview.status, ApplyPreflightStatus::Clean);
+
+    let outcome = driver
+        .apply_winner_3way(&repo, Some(&base_sha), &racer.path, false)
+        .await
+        .expect("apply with diff.noprefix=true");
+    assert!(outcome.applied);
+    assert_eq!(outcome.files_changed, 1);
+    assert!(outcome.conflicting_files.is_empty());
+    assert_eq!(
+        fs::read_to_string(repo.join("file.txt")).expect("read applied file"),
+        "after\n"
+    );
+}
+
+#[tokio::test]
+async fn apply_winner_3way_resolves_symbolic_head_base_ref_when_racer_commits() {
+    let temp = TempDir::new().expect("tempdir");
+    let wt_base = temp.path().join("wt-base");
+    let repo = init_repo_with_files(temp.path(), "repo", &[("tracked.txt", "v1\n")]);
+
+    let driver = GitWorktreeDriver::with_worktrees_base(&wt_base);
+    let racer = driver
+        .create_worktree_at_ref(&repo, "racer-head-sym", "race/head-sym", None)
+        .await
+        .expect("create racer");
+
+    fs::write(racer.path.join("tracked.txt"), "v2\n").expect("edit tracked");
+    fs::write(racer.path.join("new_committed.txt"), "committed\n").expect("write new file");
+    run_git(&racer.path, &["add", "."]);
+    run_git(&racer.path, &["commit", "-m", "racer committed change"]);
+
+    let preview = driver
+        .preview_apply_3way(&repo, Some("HEAD"), &racer.path)
+        .await
+        .expect("preview with symbolic HEAD");
+    assert_eq!(preview.status, ApplyPreflightStatus::Clean);
+    assert!(!preview.target_head_moved);
+
+    let outcome = driver
+        .apply_winner_3way(&repo, Some("HEAD"), &racer.path, false)
+        .await
+        .expect("apply with symbolic HEAD");
+    assert!(outcome.applied);
+    assert_eq!(outcome.files_changed, 2);
+    assert!(outcome.conflicting_files.is_empty());
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked.txt")).expect("read tracked"),
+        "v2\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("new_committed.txt")).expect("read new file"),
+        "committed\n"
+    );
+}
