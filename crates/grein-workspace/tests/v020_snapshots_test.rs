@@ -721,13 +721,24 @@ async fn racy_same_size_overwrite_immediately_after_commit_is_captured_consisten
     run_git_ok(&repo, &["checkout", "-b", "main"]);
     run_git_ok(&repo, &["config", "user.name", "Test User"]);
     run_git_ok(&repo, &["config", "user.email", "test@example.com"]);
+    let t_racy = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let set_mtime = |p: &std::path::Path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(p)
+            .and_then(|f| f.set_modified(t_racy))
+            .expect("set mtime");
+    };
+
     fs::write(repo.join("app.txt"), "v1\n").expect("write v1");
+    set_mtime(&repo.join("app.txt"));
     run_git_ok(&repo, &["add", "app.txt"]);
     run_git_ok(&repo, &["commit", "-m", "initial"]);
 
-    // Overwrite immediately with identical byte length inside the commit mtime tick.
+    // Construct a deterministic racy-git state: identical byte length and identical mtime on both worktree file and .git/index.
     fs::write(repo.join("app.txt"), "v2\n").expect("overwrite v2");
-    std::thread::sleep(std::time::Duration::from_millis(25));
+    set_mtime(&repo.join("app.txt"));
+    set_mtime(&repo.join(".git/index"));
 
     let driver = GitWorktreeDriver::with_worktrees_base(temp.path().join("worktrees"));
     let snap_a = driver
@@ -769,11 +780,14 @@ async fn racy_same_size_overwrite_immediately_after_commit_is_captured_consisten
     assert!(head_to_snap.diff_text.contains("+v2"));
 
     fs::write(repo.join("app.txt"), "xx\n").expect("overwrite app with xx");
+    set_mtime(&repo.join("app.txt"));
     let live_diff = driver
         .diff_snapshots(&repo, &snap_a.handle, None, 200)
         .await
         .expect("diff snap_a vs live");
     assert!(live_diff.files_changed >= 1);
+    assert!(live_diff.diff_text.contains("-v2"));
+    assert!(live_diff.diff_text.contains("+xx"));
 
     let restore_stats = driver
         .restore_snapshot_in_place(&repo, &snap_a.handle)
