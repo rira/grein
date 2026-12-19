@@ -24,6 +24,7 @@ use grein_core::port::dto::{
 use grein_core::port::outbound::SessionRepository;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_tui::engine_port::TuiEnginePort;
+use grein_workspace::{GitWorktreeDriver, RoutingWorkspaceIsolator, ShadowCopyIsolator};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
@@ -372,6 +373,16 @@ fn build_race_engine(
     deps.providers = providers;
     deps.worktrees_base_dir = Some(temp_root.join("worktrees"));
     deps.shadow_base_dir = Some(temp_root.join("shadows"));
+    deps.snapshots_base_dir = Some(temp_root.join("snapshots"));
+    deps.workspace = Arc::new(RoutingWorkspaceIsolator::with_drivers(
+        Arc::new(GitWorktreeDriver::with_worktrees_base(
+            temp_root.join("worktrees"),
+        )),
+        Arc::new(
+            ShadowCopyIsolator::with_shadow_base(temp_root.join("shadows"))
+                .with_snapshots_base_dir(temp_root.join("snapshots")),
+        ),
+    ));
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     (engine, storage)
 }
@@ -555,6 +566,22 @@ async fn two_racer_parallel_execution_committed_delta_preflight_dirty_refusal_an
         .expect("start_race");
 
     assert_eq!(started.racers.len(), 2);
+    let expected_worktrees_root =
+        std::fs::canonicalize(temp.path().join("worktrees")).expect("canonicalize worktrees root");
+    for racer in &started.racers {
+        let wt_path = racer
+            .worktree_path
+            .as_deref()
+            .expect("racer must have worktree_path");
+        let canonical_wt =
+            std::fs::canonicalize(wt_path).expect("canonicalize racer worktree_path");
+        assert!(
+            canonical_wt.starts_with(&expected_worktrees_root),
+            "racer worktree {} must live inside {}",
+            canonical_wt.display(),
+            expected_worktrees_root.display()
+        );
+    }
     assert_ne!(
         started.racers[0].worktree_path,
         started.racers[1].worktree_path

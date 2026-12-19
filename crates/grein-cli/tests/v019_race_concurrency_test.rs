@@ -22,6 +22,7 @@ use grein_core::port::dto::{
 };
 use grein_core::port::outbound::SessionRepository;
 use grein_core::storage::sqlite::SqliteStorage;
+use grein_workspace::{GitWorktreeDriver, RoutingWorkspaceIsolator, ShadowCopyIsolator};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 use tokio::time::timeout;
@@ -343,6 +344,16 @@ fn build_engine(
     deps.providers = providers;
     deps.worktrees_base_dir = Some(temp_root.join("worktrees"));
     deps.shadow_base_dir = Some(temp_root.join("shadows"));
+    deps.snapshots_base_dir = Some(temp_root.join("snapshots"));
+    deps.workspace = Arc::new(RoutingWorkspaceIsolator::with_drivers(
+        Arc::new(GitWorktreeDriver::with_worktrees_base(
+            temp_root.join("worktrees"),
+        )),
+        Arc::new(
+            ShadowCopyIsolator::with_shadow_base(temp_root.join("shadows"))
+                .with_snapshots_base_dir(temp_root.join("snapshots")),
+        ),
+    ));
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     (engine, storage)
 }
