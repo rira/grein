@@ -8,15 +8,20 @@ use grein_core::port::dto::{
 };
 use tokio::sync::Notify;
 
+pub(crate) mod claude_observer;
+mod claude_parser;
 mod parser;
 pub(crate) mod retention;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_claude_observer;
+#[cfg(test)]
 mod tests_hardening;
 pub(crate) mod transcript;
 mod watcher_poll;
 
+pub use claude_observer::ClaudeSubagentObserver;
 pub use parser::{extract_created_subagent, shorten_model_name, DiscoveredSubagent};
 pub use retention::MAX_SUBAGENTS_PER_THREAD;
 
@@ -90,6 +95,18 @@ pub trait SubagentObserverPort: Send + Sync {
         _subagent_id: &str,
     ) -> Option<SubagentTranscriptSnapshot> {
         None
+    }
+
+    fn accepts_claude_subagents(&self) -> bool {
+        false
+    }
+
+    fn note_subagent_prompt(&self, _thread_id: &str, _subagent_id: &str, _prompt: &str) {}
+
+    fn note_layer1_transcript_seq(&self, _thread_id: &str, _subagent_id: &str, _seq: u64) {}
+
+    fn has_linked_transcript(&self, _thread_id: &str, _subagent_id: &str) -> bool {
+        false
     }
 
     fn shutdown(&self);
@@ -472,19 +489,41 @@ impl SubagentWatcher {
 
         let now = SystemTime::now();
         let mut stale_keys = Vec::new();
-        for (key, cid_opt, gen_id, last_activity_at) in candidates {
-            let last_update = if let Some(cid) = cid_opt.as_deref() {
-                let c_path = child_transcript_path(&self.shared.brain_root, cid);
-                std::fs::metadata(&c_path)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(last_activity_at)
-            } else {
-                last_activity_at
-            };
-            let elapsed = now.duration_since(last_update).unwrap_or(Duration::ZERO);
-            if elapsed >= threshold {
+        if force_cancel {
+            for (key, _, gen_id, _) in candidates {
                 stale_keys.push((key, gen_id));
             }
+        } else {
+            let check_candidates = || {
+                let mut stale = Vec::new();
+                for (key, cid_opt, gen_id, last_activity_at) in candidates {
+                    let elapsed_mem = now.duration_since(last_activity_at).unwrap_or(Duration::ZERO);
+                    let last_update = if elapsed_mem >= threshold {
+                        if let Some(cid) = cid_opt.as_deref() {
+                            let c_path = child_transcript_path(&self.shared.brain_root, cid);
+                            std::fs::metadata(&c_path)
+                                .and_then(|m| m.modified())
+                                .unwrap_or(last_activity_at)
+                        } else {
+                            last_activity_at
+                        }
+                    } else {
+                        last_activity_at
+                    };
+                    let elapsed = now.duration_since(last_update).unwrap_or(Duration::ZERO);
+                    if elapsed >= threshold {
+                        stale.push((key, gen_id));
+                    }
+                }
+                stale
+            };
+            stale_keys = if tokio::runtime::Handle::try_current()
+                .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            {
+                tokio::task::block_in_place(check_candidates)
+            } else {
+                check_candidates()
+            };
         }
         if stale_keys.is_empty() {
             return Vec::new();
@@ -609,6 +648,7 @@ impl SubagentWatcher {
             .collect();
         let mut out = Vec::new();
         for k in keys {
+            guard.transcript_seqs.remove(&k);
             if let Some(entry) = guard.entries.remove(&k) {
                 if let Some(cid) = entry.child_conversation_id {
                     guard.child_to_subagent.remove(&cid);
@@ -625,6 +665,7 @@ impl SubagentWatcher {
             guard.shut_down = true;
             guard.polling_active = false;
             guard.entries.clear();
+            guard.transcript_seqs.clear();
             guard.child_to_subagent.clear();
             guard.session_to_thread.clear();
             guard.thread_to_session.clear();
@@ -723,6 +764,24 @@ impl SubagentObserverPort for SubagentWatcher {
         subagent_id: &str,
     ) -> Option<SubagentTranscriptSnapshot> {
         SubagentWatcher::subagent_transcript(self, thread_id, subagent_id).await
+    }
+
+    fn note_layer1_transcript_seq(&self, thread_id: &str, subagent_id: &str, seq: u64) {
+        let key = subagent_key(thread_id, subagent_id);
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = guard.transcript_seqs.entry(key).or_insert(0);
+        if seq > *entry {
+            *entry = seq;
+        }
+    }
+
+    fn has_linked_transcript(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let key = subagent_key(thread_id, subagent_id);
+        let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .entries
+            .get(&key)
+            .is_some_and(|e| e.child_conversation_id.is_some())
     }
 
     fn shutdown(&self) {

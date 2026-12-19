@@ -2,11 +2,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grein_core::port::dto::{
-    EngineStreamEvent, PlanEntry, SubagentSnapshot, SubagentStatus,
+    EngineStreamEvent, PlanEntry, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind,
 };
 use serde_json::Value;
 
 use crate::subagent_watch::SubagentObserverPort;
+
+#[path = "listener_subagent_stream.rs"]
+mod stream;
 
 use super::super::types::{
     extract_subagent_role, extract_subagent_type, extract_tool_call_summary_with_raw_input,
@@ -152,7 +156,7 @@ impl ListenerToolTracker {
                 (ctx.solicited_turn_seq, ctx.wakeup_seq),
             );
             self.active_subagents.insert(
-                ev.tool_call_id,
+                ev.tool_call_id.clone(),
                 TrackedLayer1Subagent {
                     snapshot: snap.clone(),
                     origin,
@@ -166,14 +170,11 @@ impl ListenerToolTracker {
                 thread_id: ctx.thread_id.to_string(),
                 subagent: snap.clone(),
             });
-            if is_invoke_subagent {
+            ctx.runtime.record_layer1_subagent(ctx.thread_id, snap.clone());
+            if is_invoke_subagent || ctx.observer.accepts_claude_subagents() {
                 ctx.observer.register_subagent(ctx.thread_id, snap.clone());
-                if ctx.observer.subagent_status(ctx.thread_id, &snap.id).is_none() {
-                    ctx.runtime.record_layer1_subagent(ctx.thread_id, snap);
-                }
-            } else {
-                ctx.runtime.record_layer1_subagent(ctx.thread_id, snap);
             }
+            stream::record_subagent_initial_prompt(ctx, &snap, effective_args, &ev.title);
         }
     }
 
@@ -268,7 +269,12 @@ impl ListenerToolTracker {
                         self.active_subagents.remove(&id);
                         self.last_active_seq.remove(&id);
                     }
-                    None => self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id),
+                    None => self.complete_layer1_subagent_if_not_terminal(
+                        runtime,
+                        observer,
+                        thread_id,
+                        &id,
+                    ),
                     Some(SubagentStatus::Running) => {
                         if !observer.is_confirmed_running(thread_id, &id) {
                             observer.mark_terminal(
@@ -283,7 +289,12 @@ impl ListenerToolTracker {
                     }
                 },
                 SubagentOrigin::ClaudeAgent => {
-                    self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id);
+                    self.complete_layer1_subagent_if_not_terminal(
+                        runtime,
+                        observer,
+                        thread_id,
+                        &id,
+                    );
                 }
             }
         }
@@ -292,6 +303,7 @@ impl ListenerToolTracker {
     fn complete_layer1_subagent_if_not_terminal(
         &mut self,
         runtime: &Arc<EngineRuntime>,
+        observer: &dyn SubagentObserverPort,
         thread_id: &str,
         id: &str,
     ) {
@@ -308,6 +320,24 @@ impl ListenerToolTracker {
         sa.snapshot.status = SubagentStatus::Completed;
         sa.snapshot.activity = Some("done".to_string());
         runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
+        runtime.append_layer1_transcript_entry(
+            thread_id,
+            id,
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Status,
+                title: "Completed".to_string(),
+                detail: None,
+                timestamp_ms: Some(now_epoch_ms()),
+            },
+        );
+        if observer.accepts_claude_subagents() {
+            observer.mark_terminal(
+                thread_id,
+                id,
+                SubagentStatus::Completed,
+                Some("done".to_string()),
+            );
+        }
         runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
             thread_id: thread_id.to_string(),
             subagent: sa.snapshot,
@@ -361,12 +391,82 @@ impl ListenerToolTracker {
                     sa.snapshot.status = SubagentStatus::Failed;
                     sa.snapshot.activity = Some(err_activity.clone());
                     runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
+                    runtime.append_layer1_transcript_entry(
+                        thread_id,
+                        &id,
+                        SubagentTranscriptEntry {
+                            kind: SubagentTranscriptEntryKind::Error,
+                            title: "Failed".to_string(),
+                            detail: Some(err_activity.clone()),
+                            timestamp_ms: Some(now_epoch_ms()),
+                        },
+                    );
+                    if observer.accepts_claude_subagents() {
+                        observer.mark_terminal(
+                            thread_id,
+                            &id,
+                            SubagentStatus::Failed,
+                            Some(err_activity.clone()),
+                        );
+                    }
                     runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                         thread_id: thread_id.to_string(),
                         subagent: sa.snapshot,
                     });
                 }
             }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn handle_child_stream_chunk(
+        &mut self,
+        ctx: &ListenerToolContext<'_>,
+        parent_tool_use_id: &str,
+        text: &str,
+    ) {
+        let Some(tid) = self.resolve_target_subagent_id(parent_tool_use_id) else {
+            return;
+        };
+        self.last_active_seq
+            .insert(tid.clone(), (ctx.solicited_turn_seq, ctx.wakeup_seq));
+        stream::record_child_text_chunk(
+            ctx,
+            &tid,
+            SubagentTranscriptEntryKind::Message,
+            "Message",
+            text,
+        );
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn handle_child_thought_chunk(
+        &mut self,
+        ctx: &ListenerToolContext<'_>,
+        parent_tool_use_id: &str,
+        text: &str,
+    ) {
+        let Some(tid) = self.resolve_target_subagent_id(parent_tool_use_id) else {
+            return;
+        };
+        self.last_active_seq
+            .insert(tid.clone(), (ctx.solicited_turn_seq, ctx.wakeup_seq));
+        stream::record_child_text_chunk(
+            ctx,
+            &tid,
+            SubagentTranscriptEntryKind::Thought,
+            "Thought",
+            text,
+        );
+    }
+
+    fn resolve_target_subagent_id(&self, pid: &str) -> Option<String> {
+        if !pid.is_empty() && self.active_subagents.contains_key(pid) {
+            Some(pid.to_string())
+        } else if self.active_subagents.len() == 1 {
+            self.active_subagents.keys().next().cloned()
+        } else {
+            None
         }
     }
 
@@ -388,6 +488,16 @@ impl ListenerToolTracker {
             ev.raw_input.as_ref(),
             &ev.args,
         );
+        if let Some(tid) = self.resolve_target_subagent_id(pid) {
+            stream::record_child_tool_call_entry(
+                ctx,
+                &tid,
+                &child_name,
+                ev.raw_input.as_ref(),
+                &ev.args,
+                summary.as_deref(),
+            );
+        }
         let activity = format_child_activity(&child_name, summary.as_deref(), false);
         self.update_subagent_activity(ctx, pid, &activity, false);
     }
@@ -418,6 +528,16 @@ impl ListenerToolTracker {
                 .or(claude_name)
                 .unwrap_or_else(|| "tool".to_string())
         };
+        if let Some(tid) = self.resolve_target_subagent_id(pid) {
+            stream::record_child_tool_update_entry(
+                ctx,
+                &tid,
+                &child_name,
+                &ev.output,
+                is_done,
+                is_failed,
+            );
+        }
         let detail = extract_tool_call_summary_with_raw_input(
             &child_name,
             ev.title.as_deref().unwrap_or(""),
@@ -435,14 +555,7 @@ impl ListenerToolTracker {
         activity: &str,
         skip_if_unchanged: bool,
     ) {
-        let target_id = if self.active_subagents.contains_key(pid) {
-            Some(pid.to_string())
-        } else if self.active_subagents.len() == 1 {
-            self.active_subagents.keys().next().cloned()
-        } else {
-            None
-        };
-        let Some(tid) = target_id else {
+        let Some(tid) = self.resolve_target_subagent_id(pid) else {
             return;
         };
         self.last_active_seq
@@ -525,6 +638,25 @@ impl ListenerToolTracker {
                         sa.snapshot.activity = Some("background active".to_string());
                         ctx.runtime
                             .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+                        if ctx.observer.accepts_claude_subagents() {
+                            ctx.observer.ingest_tool_output(
+                                ctx.thread_id,
+                                &ev.tool_call_id,
+                                &resolved_output,
+                            );
+                            ctx.observer.update_activity_if_unlinked(
+                                ctx.thread_id,
+                                &ev.tool_call_id,
+                                "background active",
+                            );
+                        }
+                        stream::record_parent_subagent_finish(
+                            ctx,
+                            &ev.tool_call_id,
+                            false,
+                            &resolved_output,
+                            true,
+                        );
                         ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                             thread_id: ctx.thread_id.to_string(),
                             subagent: sa.snapshot.clone(),
@@ -545,9 +677,29 @@ impl ListenerToolTracker {
                             (SubagentStatus::Completed, "done".to_string())
                         };
                         finished.snapshot.status = term_status;
-                        finished.snapshot.activity = Some(term_act);
+                        finished.snapshot.activity = Some(term_act.clone());
                         ctx.runtime
                             .record_layer1_subagent(ctx.thread_id, finished.snapshot.clone());
+                        stream::record_parent_subagent_finish(
+                            ctx,
+                            &ev.tool_call_id,
+                            is_failed,
+                            &resolved_output,
+                            false,
+                        );
+                        if ctx.observer.accepts_claude_subagents() {
+                            ctx.observer.ingest_tool_output(
+                                ctx.thread_id,
+                                &ev.tool_call_id,
+                                &resolved_output,
+                            );
+                            ctx.observer.mark_terminal(
+                                ctx.thread_id,
+                                &ev.tool_call_id,
+                                term_status,
+                                Some(term_act),
+                            );
+                        }
                         ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                             thread_id: ctx.thread_id.to_string(),
                             subagent: finished.snapshot,
@@ -641,6 +793,7 @@ impl ListenerToolTracker {
                 ev.tool_call_id.clone(),
                 (ctx.solicited_turn_seq, ctx.wakeup_seq),
             );
+            stream::record_parent_tool_progress(ctx, &ev.tool_call_id, &ev.status, &ev.output);
             if sa.origin == SubagentOrigin::ClaudeAgent {
                 if let Some(inp) = ev.raw_input.as_ref().filter(|v| !v.is_null()) {
                     if let Some(bg) = inp.get("run_in_background").and_then(Value::as_bool) {

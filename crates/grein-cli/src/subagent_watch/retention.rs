@@ -3,12 +3,15 @@ use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grein_core::port::dto::{
-    SubagentSnapshot, SubagentStatus, SubagentTranscriptSnapshot,
+    SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
+    SubagentTranscriptSnapshot,
 };
 
-use super::transcript::synthesize_transcript_snapshot;
+use super::transcript::{cap_entry_detail_chars, synthesize_transcript_snapshot};
 
 pub const MAX_SUBAGENTS_PER_THREAD: usize = 50;
+pub(crate) const MAX_LAYER1_TRANSCRIPT_ENTRIES: usize = 500;
+pub(crate) const MAX_LAYER1_ENTRY_CHARS: usize = 4_000;
 
 pub(crate) fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -33,12 +36,24 @@ pub(crate) fn retention_sort_key(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Layer1TranscriptUpdate {
+    pub(crate) seq: u64,
+    pub(crate) entries: Vec<SubagentTranscriptEntry>,
+    pub(crate) replace: bool,
+    pub(crate) has_rich_log: bool,
+}
+
 #[derive(Debug, Clone)]
 struct RetainedEntry {
     snapshot: SubagentSnapshot,
     completed_at_ms: Option<u64>,
     order_seq: u64,
     last_activity_at: SystemTime,
+    entries: Vec<SubagentTranscriptEntry>,
+    truncated: bool,
+    transcript_seq: u64,
+    has_rich_log: bool,
 }
 
 #[derive(Default)]
@@ -76,6 +91,10 @@ impl Layer1SubagentStore {
                 completed_at_ms: completed_at,
                 order_seq: seq,
                 last_activity_at: now,
+                entries: Vec::new(),
+                truncated: false,
+                transcript_seq: 0,
+                has_rich_log: false,
             });
         }
 
@@ -184,6 +203,157 @@ impl Layer1SubagentStore {
             .collect()
     }
 
+    fn push_entry_on(
+        entry: &mut RetainedEntry,
+        mut item: SubagentTranscriptEntry,
+    ) -> Layer1TranscriptUpdate {
+        item.detail = item
+            .detail
+            .map(|d| cap_entry_detail_chars(&d, MAX_LAYER1_ENTRY_CHARS));
+        entry.has_rich_log = true;
+        entry.transcript_seq += 1;
+        entry.last_activity_at = SystemTime::now();
+        entry.entries.push(item.clone());
+
+        let mut replace = false;
+        if entry.entries.len() > MAX_LAYER1_TRANSCRIPT_ENTRIES {
+            let drop_count = entry.entries.len() - MAX_LAYER1_TRANSCRIPT_ENTRIES;
+            entry.entries.drain(..drop_count);
+            entry.truncated = true;
+            replace = true;
+        }
+
+        Layer1TranscriptUpdate {
+            seq: entry.transcript_seq,
+            entries: if replace {
+                entry.entries.clone()
+            } else {
+                vec![item]
+            },
+            replace,
+            has_rich_log: true,
+        }
+    }
+
+    pub(crate) fn record_initial_prompt(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+        prompt: &str,
+        timestamp_ms: Option<u64>,
+    ) -> Option<Layer1TranscriptUpdate> {
+        let trimmed = prompt.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let entry = self
+            .by_thread
+            .get_mut(thread_id)?
+            .iter_mut()
+            .find(|e| e.snapshot.id == subagent_id)?;
+        if entry.entries.first().is_some_and(|e| {
+            e.kind == SubagentTranscriptEntryKind::Status && e.title == "Prompt"
+        }) {
+            return None;
+        }
+        let item = SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Status,
+            title: "Prompt".to_string(),
+            detail: Some(cap_entry_detail_chars(trimmed, MAX_LAYER1_ENTRY_CHARS)),
+            timestamp_ms,
+        };
+        Some(Self::push_entry_on(entry, item))
+    }
+
+    pub(crate) fn append_entry(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+        item: SubagentTranscriptEntry,
+    ) -> Option<Layer1TranscriptUpdate> {
+        let entry = self
+            .by_thread
+            .get_mut(thread_id)?
+            .iter_mut()
+            .find(|e| e.snapshot.id == subagent_id)?;
+        Some(Self::push_entry_on(entry, item))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn append_text_delta(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+        kind: SubagentTranscriptEntryKind,
+        title: &str,
+        delta: &str,
+        timestamp_ms: Option<u64>,
+    ) -> Option<Layer1TranscriptUpdate> {
+        if delta.is_empty() {
+            return None;
+        }
+        if !matches!(
+            kind,
+            SubagentTranscriptEntryKind::Message | SubagentTranscriptEntryKind::Thought
+        ) {
+            return self.append_entry(
+                thread_id,
+                subagent_id,
+                SubagentTranscriptEntry {
+                    kind,
+                    title: title.to_string(),
+                    detail: Some(delta.to_string()),
+                    timestamp_ms,
+                },
+            );
+        }
+
+        let entry = self
+            .by_thread
+            .get_mut(thread_id)?
+            .iter_mut()
+            .find(|e| e.snapshot.id == subagent_id)?;
+
+        if let Some(last) = entry
+            .entries
+            .last_mut()
+            .filter(|last| last.kind == kind && last.title == title)
+        {
+            let detail = last.detail.get_or_insert_with(String::new);
+            let cur_chars = detail.chars().count();
+            if cur_chars >= MAX_LAYER1_ENTRY_CHARS {
+                return None;
+            }
+            detail.push_str(delta);
+            if detail.chars().count() > MAX_LAYER1_ENTRY_CHARS {
+                *detail = cap_entry_detail_chars(detail, MAX_LAYER1_ENTRY_CHARS);
+            }
+            if timestamp_ms.is_some() {
+                last.timestamp_ms = timestamp_ms;
+            }
+            entry.has_rich_log = true;
+            entry.transcript_seq += 1;
+            entry.last_activity_at = SystemTime::now();
+            return Some(Layer1TranscriptUpdate {
+                seq: entry.transcript_seq,
+                entries: entry.entries.clone(),
+                replace: true,
+                has_rich_log: true,
+            });
+        }
+
+        if delta.trim().is_empty() {
+            return None;
+        }
+        let item = SubagentTranscriptEntry {
+            kind,
+            title: title.to_string(),
+            detail: Some(cap_entry_detail_chars(delta, MAX_LAYER1_ENTRY_CHARS)),
+            timestamp_ms,
+        };
+        Some(Self::push_entry_on(entry, item))
+    }
+
     pub(crate) fn synthesize_transcript(
         &self,
         thread_id: &str,
@@ -193,6 +363,24 @@ impl Layer1SubagentStore {
             .get(thread_id)?
             .iter()
             .find(|e| e.snapshot.id == subagent_id)
-            .map(|e| synthesize_transcript_snapshot(thread_id, &e.snapshot))
+            .map(|e| {
+                if e.has_rich_log {
+                    SubagentTranscriptSnapshot {
+                        thread_id: thread_id.to_string(),
+                        subagent_id: e.snapshot.id.clone(),
+                        role: e.snapshot.role.clone(),
+                        agent_type: e.snapshot.agent_type.clone(),
+                        model: e.snapshot.model.clone(),
+                        status: e.snapshot.status,
+                        started_at_ms: e.snapshot.started_at_ms,
+                        activity: e.snapshot.activity.clone(),
+                        has_rich_log: true,
+                        entries: e.entries.clone(),
+                        truncated: e.truncated,
+                    }
+                } else {
+                    synthesize_transcript_snapshot(thread_id, &e.snapshot)
+                }
+            })
     }
 }
