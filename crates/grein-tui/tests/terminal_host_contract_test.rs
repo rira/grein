@@ -54,6 +54,7 @@ impl TerminalAdapter for StubTerminalAdapter {
             color: ColorCapability::TrueColor,
             keyboard_protocol: KeyboardProtocolPolicy::KittyDisambiguate,
             osc52_clipboard: true,
+            osc8_hyperlinks: true,
             focus_events: true,
             bracketed_paste: true,
             notes: vec!["stub".to_string()],

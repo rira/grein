@@ -31,6 +31,7 @@ impl TerminalAdapter for TmuxProvider {
             color,
             keyboard_protocol: KeyboardProtocolPolicy::ModifyOtherKeys,
             osc52_clipboard: true,
+            osc8_hyperlinks: false,
             focus_events: true,
             bracketed_paste: true,
             notes: vec![

@@ -27,10 +27,13 @@ impl TerminalAdapter for GenericXtermProvider {
             ColorCapability::Xterm256
         };
 
+        let osc8_hyperlinks = env.supports_truecolor_hint();
+
         TerminalCapabilities {
             color,
             keyboard_protocol: KeyboardProtocolPolicy::BoundedProbeKitty { timeout_ms: 120 },
             osc52_clipboard: true,
+            osc8_hyperlinks,
             focus_events: true,
             bracketed_paste: true,
             notes: vec!["Baseline generic xterm adapter".to_string()],

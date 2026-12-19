@@ -99,6 +99,7 @@ pub struct TerminalCapabilities {
     pub color: ColorCapability,
     pub keyboard_protocol: KeyboardProtocolPolicy,
     pub osc52_clipboard: bool,
+    pub osc8_hyperlinks: bool,
     pub focus_events: bool,
     pub bracketed_paste: bool,
     pub notes: Vec<String>,

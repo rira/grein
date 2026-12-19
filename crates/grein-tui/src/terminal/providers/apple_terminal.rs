@@ -40,6 +40,7 @@ impl TerminalAdapter for AppleTerminalProvider {
             color,
             keyboard_protocol: KeyboardProtocolPolicy::None,
             osc52_clipboard: false,
+            osc8_hyperlinks: false,
             focus_events: false,
             bracketed_paste: true,
             notes: vec![

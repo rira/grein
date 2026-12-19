@@ -100,6 +100,7 @@ impl TerminalAdapter for SpyTerminalAdapter {
             color: ColorCapability::TrueColor,
             keyboard_protocol: KeyboardProtocolPolicy::KittyDisambiguate,
             osc52_clipboard: true,
+            osc8_hyperlinks: true,
             focus_events: true,
             bracketed_paste: true,
             notes: Vec::new(),

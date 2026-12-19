@@ -13,6 +13,7 @@ use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
 use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
+use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
 
 use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
@@ -88,6 +89,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) subagent_max_scroll: Option<usize>,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
+    pub(super) link_runs: Vec<ScreenLinkRun>,
 }
 
 fn render_empty_stage_pane(
@@ -196,6 +198,8 @@ pub(super) fn render_split_workspace(
     let mut subagent_max_scroll: Option<usize> = None;
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
+    let collect_links = state.interaction.screen_link_overlay.is_some();
+    let mut link_runs = Vec::new();
 
     for slot in slots {
         let pane_focused = focused_slot == Some(slot.slot_id);
@@ -252,9 +256,18 @@ pub(super) fn render_split_workspace(
                         selection_active,
                         slot_id: Some(slot.slot_id),
                         slot_badge: Some(slot.label.as_str()),
-                        capture_lines,
+                        capture_lines: capture_lines || collect_links,
                     },
                 );
+                if collect_links {
+                    if let Some(rect) = sub_res.inner_rect {
+                        link_runs.extend(super::screen_links::collect_screen_link_runs_from_meta(
+                            rect,
+                            sub_res.scroll_y,
+                            &sub_res.meta,
+                        ));
+                    }
+                }
                 subagent_max_scroll = Some(sub_res.max_scroll);
                 if pane_focused || right_inner_fallback.is_none() {
                     right_inner_fallback = sub_res.inner_rect;
@@ -270,8 +283,16 @@ pub(super) fn render_split_workspace(
                     is_focused: pane_focused,
                     is_preview: false,
                     scroll_y: sub_res.scroll_y,
-                    rendered_lines: sub_res.lines,
-                    rendered_meta: sub_res.meta,
+                    rendered_lines: if capture_lines {
+                        sub_res.lines
+                    } else {
+                        Arc::new(Vec::new())
+                    },
+                    rendered_meta: if capture_lines {
+                        sub_res.meta
+                    } else {
+                        Arc::new(Vec::new())
+                    },
                 });
                 continue;
             }
@@ -536,6 +557,9 @@ pub(super) fn render_split_workspace(
             cache.as_deref_mut(),
         );
         agent_max_scrolls.push((tid.to_string(), t_res.max_scroll));
+        if collect_links {
+            link_runs.extend(t_res.link_runs);
+        }
         if t_res.updated_search.is_some() {
             updated_search = t_res.updated_search;
         }
@@ -624,6 +648,7 @@ pub(super) fn render_split_workspace(
         subagent_max_scroll,
         updated_search,
         queued_strip_hit_map,
+        link_runs,
     }
 }
 
