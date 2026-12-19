@@ -399,8 +399,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:root /:fork /:group /:join".to_string(),
-            description: "/:term --root, !cmd, /:cd, /:wt, /:prune".to_string(),
-            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune",
+            description: "/:term --root, !cmd, /:cd, /:wt, /:prune, /:race".to_string(),
+            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune race fork-and-race scorecard",
         },
         HelpEntry {
             section: CMD_SEC,
