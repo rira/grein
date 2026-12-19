@@ -1,95 +1,29 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use grein_core::{ThreadKind, WorktreeDiffStat};
 use ratatui::layout::Position;
 
+#[allow(unused_imports)]
+pub(crate) use crate::features::control_tower::format_tower_permission_preview;
+use crate::features::control_tower::{
+    apply_tower_layout, expire_selection_grace, handle_tower_key_with_intent,
+    handle_tower_press_with_intent, sync_tower_selection, TowerControlIntent,
+};
+pub use crate::features::control_tower::{
+    ArmedProtectedApproval, ControlTowerState, TOWER_APPROVAL_GRACE,
+};
+use crate::features::{FeatureId, HostEffect};
 use crate::stage_views::StageViewId;
 use crate::ui::tree::TreeNode;
 
 use super::render_cache::StatusNoticeKind;
 use super::tower_rows::{
     build_tower_snapshot, TowerFilter, TowerHitRow, TowerPendingPermissionPreview,
-    TowerPermissionMode, TowerPhaseTone, TowerProjectionInput, TowerRow, TowerScope,
-    TowerSnapshot,
+    TowerPhaseTone, TowerProjectionInput, TowerRow, TowerScope, TowerSnapshot,
 };
 use super::types::{App, AppAction, FocusedPane, SidebarView};
-
-pub const TOWER_APPROVAL_GRACE: Duration = Duration::from_millis(300);
-const TOWER_DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArmedProtectedApproval {
-    pub request_id: String,
-    pub thread_id: String,
-    pub mode: TowerPermissionMode,
-    pub profile_badge: Option<String>,
-    pub tool_name: Option<String>,
-    pub armed_at: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ControlTowerState {
-    pub scope: TowerScope,
-    pub filter: TowerFilter,
-    pub selected_row: usize,
-    pub selected_thread_id: Option<String>,
-    pub selected_at: Instant,
-    pub armed_protected_approval: Option<ArmedProtectedApproval>,
-    pub scroll_y: usize,
-    pub max_scroll: usize,
-    pub ensure_selected_visible: bool,
-    pub hit_map: Vec<TowerHitRow>,
-    pub last_clicked_row: Option<(String, Instant)>,
-}
-
-impl ControlTowerState {
-    pub fn new(scope: TowerScope) -> Self {
-        Self {
-            scope,
-            filter: TowerFilter::All,
-            selected_row: 0,
-            selected_thread_id: None,
-            selected_at: Instant::now(),
-            armed_protected_approval: None,
-            scroll_y: 0,
-            max_scroll: 0,
-            ensure_selected_visible: true,
-            hit_map: Vec::new(),
-            last_clicked_row: None,
-        }
-    }
-
-    pub fn scroll_up(&mut self, lines: usize) {
-        self.scroll_y = self.scroll_y.saturating_sub(lines);
-        self.ensure_selected_visible = false;
-    }
-
-    pub fn scroll_down(&mut self, lines: usize) {
-        self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
-        self.ensure_selected_visible = false;
-    }
-}
-
-pub(crate) fn format_tower_permission_preview(
-    description: &str,
-    tool_name: Option<&str>,
-) -> String {
-    let mut text = description.trim();
-    if let Some(tool) = tool_name.map(str::trim).filter(|t| !t.is_empty()) {
-        if text.len() > tool.len()
-            && text.is_char_boundary(tool.len())
-            && text[..tool.len()].eq_ignore_ascii_case(tool)
-        {
-            let after = &text[tool.len()..];
-            if let Some(rest) = after.strip_prefix(':').or_else(|| after.strip_prefix(' ')) {
-                text = rest.trim_start();
-            }
-        }
-    }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
 
 impl App {
     pub fn is_control_tower_visible(&self) -> bool {
@@ -107,8 +41,7 @@ impl App {
 
     pub fn expire_tower_selection_grace_for_test(&mut self) {
         if let Some(ref mut tower) = self.interaction.control_tower {
-            tower.selected_at =
-                Instant::now() - TOWER_APPROVAL_GRACE - Duration::from_millis(50);
+            expire_selection_grace(tower);
         }
     }
 
@@ -138,10 +71,8 @@ impl App {
         if self.split.is_split() {
             let stage_slot = self.split.stage_slot_id();
             let _ = self.split.focus_slot(stage_slot);
-            self.interaction.focused_pane = FocusedPane::Transcript;
-        } else {
-            self.interaction.focused_pane = FocusedPane::Transcript;
         }
+        self.interaction.focused_pane = FocusedPane::Transcript;
 
         self.sync_focus_out();
         self.pending_actions
@@ -240,16 +171,9 @@ impl App {
         scroll_y: usize,
         hit_map: Vec<TowerHitRow>,
     ) {
-        let Some(max_scroll) = max_scroll else {
-            return;
-        };
-        let Some(ref mut tower) = self.interaction.control_tower else {
-            return;
-        };
-        tower.max_scroll = max_scroll;
-        tower.scroll_y = scroll_y.min(max_scroll);
-        tower.hit_map = hit_map;
-        tower.ensure_selected_visible = false;
+        if let Some(ref mut tower) = self.interaction.control_tower {
+            apply_tower_layout(tower, max_scroll, scroll_y, hit_map);
+        }
     }
 
     fn resolved_profile_override(&self, thread_id: &str) -> (Option<String>, Option<String>, bool) {
@@ -283,7 +207,8 @@ impl App {
                     thread.id.clone(),
                     crate::render::live_phase::resolve_live_thread_phase(self, &thread.id),
                 );
-                profile_overrides.insert(thread.id.clone(), self.resolved_profile_override(&thread.id));
+                profile_overrides
+                    .insert(thread.id.clone(), self.resolved_profile_override(&thread.id));
             }
         }
 
@@ -338,49 +263,14 @@ impl App {
     }
 
     pub fn sync_control_tower_selection(&mut self) -> Option<TowerSnapshot> {
-        let (scope, filter, prev_tid, prev_row) = {
+        let (scope, filter) = {
             let tower = self.interaction.control_tower.as_ref()?;
-            (
-                tower.scope.clone(),
-                tower.filter,
-                tower.selected_thread_id.clone(),
-                tower.selected_row,
-            )
+            (tower.scope.clone(), tower.filter)
         };
         let snapshot = self.build_current_tower_snapshot(&scope, filter);
-        let Some(ref mut tower) = self.interaction.control_tower else {
-            return Some(snapshot);
-        };
-
-        if snapshot.rows.is_empty() {
-            tower.selected_row = 0;
-            tower.selected_thread_id = None;
-            tower.armed_protected_approval = None;
-            return Some(snapshot);
+        if let Some(ref mut tower) = self.interaction.control_tower {
+            sync_tower_selection(tower, &snapshot);
         }
-
-        let matched_idx = prev_tid
-            .as_deref()
-            .and_then(|tid| snapshot.rows.iter().position(|r| r.thread_id == tid));
-        let new_idx = matched_idx.unwrap_or_else(|| prev_row.min(snapshot.rows.len() - 1));
-        let new_tid = snapshot.rows[new_idx].thread_id.clone();
-        let changed = prev_tid.as_deref() != Some(new_tid.as_str());
-
-        tower.selected_row = new_idx;
-        tower.selected_thread_id = Some(new_tid);
-        if changed {
-            tower.selected_at = Instant::now();
-            tower.armed_protected_approval = None;
-        } else if let Some(ref armed) = tower.armed_protected_approval {
-            let still_matches = snapshot.rows[new_idx]
-                .pending_permission
-                .as_ref()
-                .is_some_and(|p| p.request_id == armed.request_id);
-            if !still_matches {
-                tower.armed_protected_approval = None;
-            }
-        }
-
         Some(snapshot)
     }
 
@@ -398,39 +288,6 @@ impl App {
                 meta.git_added = stat.insertions;
                 meta.git_deleted = stat.deletions;
             }
-        }
-    }
-
-    fn current_selected_tower_row(&mut self) -> Option<TowerRow> {
-        let snapshot = self.sync_control_tower_selection()?;
-        let idx = self.interaction.control_tower.as_ref()?.selected_row;
-        snapshot.rows.get(idx).cloned()
-    }
-
-    fn move_tower_selection(&mut self, target_idx: usize) {
-        let (scope, filter) = match self.interaction.control_tower.as_ref() {
-            Some(tower) => (tower.scope.clone(), tower.filter),
-            None => return,
-        };
-        let snapshot = self.build_current_tower_snapshot(&scope, filter);
-        let Some(ref mut tower) = self.interaction.control_tower else {
-            return;
-        };
-        if snapshot.rows.is_empty() {
-            tower.selected_row = 0;
-            tower.selected_thread_id = None;
-            tower.armed_protected_approval = None;
-            return;
-        }
-        let clamped = target_idx.min(snapshot.rows.len() - 1);
-        let new_tid = snapshot.rows[clamped].thread_id.clone();
-        let changed = tower.selected_thread_id.as_deref() != Some(new_tid.as_str());
-        tower.selected_row = clamped;
-        tower.selected_thread_id = Some(new_tid);
-        tower.ensure_selected_visible = true;
-        if changed {
-            tower.selected_at = Instant::now();
-            tower.armed_protected_approval = None;
         }
     }
 
@@ -550,82 +407,6 @@ impl App {
         }
     }
 
-    fn handle_tower_permission_key(&mut self, mode: TowerPermissionMode) {
-        let Some(row) = self.current_selected_tower_row() else {
-            return;
-        };
-        let Some(perm) = row.pending_permission else {
-            return;
-        };
-
-        let in_grace = self
-            .interaction
-            .control_tower
-            .as_ref()
-            .is_some_and(|t| t.selected_at.elapsed() < TOWER_APPROVAL_GRACE);
-        if in_grace {
-            let notice = if mode == TowerPermissionMode::Deny {
-                "Hold a moment before denying background permission"
-            } else {
-                "Hold a moment before approving background permission"
-            };
-            self.set_typed_notice(StatusNoticeKind::Warning, notice, None);
-            return;
-        }
-
-        if mode == TowerPermissionMode::Deny {
-            if self.resolve_permission_by_request_id(&perm.request_id, TowerPermissionMode::Deny) {
-                if let Some(ref mut tower) = self.interaction.control_tower {
-                    tower.armed_protected_approval = None;
-                }
-                self.clear_status_notice();
-                self.sync_control_tower_selection();
-            }
-            return;
-        }
-
-        if row.profile_prompt_on_enter {
-            let already_armed = self
-                .interaction
-                .control_tower
-                .as_ref()
-                .and_then(|t| t.armed_protected_approval.as_ref())
-                .is_some_and(|armed| armed.request_id == perm.request_id && armed.mode == mode);
-            if !already_armed {
-                let label = row
-                    .profile_badge
-                    .as_deref()
-                    .filter(|b| !b.is_empty())
-                    .unwrap_or("protected")
-                    .to_string();
-                if let Some(ref mut tower) = self.interaction.control_tower {
-                    tower.armed_protected_approval = Some(ArmedProtectedApproval {
-                        request_id: perm.request_id,
-                        thread_id: row.thread_id,
-                        mode,
-                        profile_badge: row.profile_badge,
-                        tool_name: perm.tool_name,
-                        armed_at: Instant::now(),
-                    });
-                }
-                self.set_typed_notice(
-                    StatusNoticeKind::Warning,
-                    format!("Armed [{label}] approval — press again to confirm or Esc to disarm"),
-                    None,
-                );
-                return;
-            }
-        }
-
-        if self.resolve_permission_by_request_id(&perm.request_id, mode) {
-            if let Some(ref mut tower) = self.interaction.control_tower {
-                tower.armed_protected_approval = None;
-            }
-            self.clear_status_notice();
-            self.sync_control_tower_selection();
-        }
-    }
-
     fn cancel_tower_row_turn(&mut self, row: TowerRow) {
         if self.is_terminal_thread(&row.thread_id) || self.is_group_thread(&row.thread_id) {
             return;
@@ -670,266 +451,104 @@ impl App {
             .push_back(AppAction::CancelTurn { thread_id: tid });
     }
 
-    pub(super) fn handle_key_control_tower(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let no_ctrl_alt = !ctrl && !alt;
-
-        if self.interaction.control_tower.is_none() {
-            return false;
-        }
-
-        if key.code == KeyCode::Esc && no_ctrl_alt {
-            let was_armed = self
-                .interaction
-                .control_tower
-                .as_mut()
-                .is_some_and(|t| t.armed_protected_approval.take().is_some());
-            if was_armed {
-                self.set_typed_notice(StatusNoticeKind::Info, "Approval disarmed", None);
-            } else if self.interaction.pane_selection.is_some() {
-                self.clear_pane_selection();
-            } else {
-                self.exit_control_tower();
+    fn apply_tower_intent(&mut self, intent: TowerControlIntent) {
+        match intent {
+            TowerControlIntent::None => {}
+            TowerControlIntent::JumpToThread(thread_id) => {
+                self.jump_to_tower_thread(&thread_id);
             }
-            self.sync_focus_out();
-            return true;
-        }
-
-        if (key.code == KeyCode::Char('q') || key.code == KeyCode::Char('c'))
-            && no_ctrl_alt
-            && !shift
-        {
-            self.exit_control_tower();
-            self.sync_focus_out();
-            return true;
-        }
-
-        match (key.code, ctrl, alt, shift) {
-            (KeyCode::PageUp, false, false, false)
-            | (KeyCode::Char('u' | 'U'), true, false, _) => {
-                let step = self.half_page_scroll_lines();
-                self.scroll_control_tower_up(step);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::PageDown, false, false, false)
-            | (KeyCode::Char('d' | 'D'), true, false, _) => {
-                let step = self.half_page_scroll_lines();
-                self.scroll_control_tower_down(step);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('b' | 'B'), true, false, _) => {
-                let step = self.full_page_scroll_lines();
-                self.scroll_control_tower_up(step);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('f' | 'F'), true, false, _) => {
-                let step = self.full_page_scroll_lines();
-                self.scroll_control_tower_down(step);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Up, false, false, false) | (KeyCode::Char('k'), false, false, false) => {
-                let cur = self
-                    .sync_control_tower_selection()
-                    .and(self.interaction.control_tower.as_ref())
-                    .map_or(0, |t| t.selected_row);
-                self.move_tower_selection(cur.saturating_sub(1));
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Down, false, false, false) | (KeyCode::Char('j'), false, false, false) => {
-                let snapshot = self.sync_control_tower_selection();
-                let max_idx = snapshot.map_or(0, |s| s.rows.len().saturating_sub(1));
-                let cur = self
-                    .interaction
-                    .control_tower
-                    .as_ref()
-                    .map_or(0, |t| t.selected_row);
-                self.move_tower_selection(cur.saturating_add(1).min(max_idx));
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Home, false, false, false) => {
-                self.move_tower_selection(0);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::End, false, false, false) => {
-                if let Some(snapshot) = self.sync_control_tower_selection() {
-                    if !snapshot.rows.is_empty() {
-                        self.move_tower_selection(snapshot.rows.len() - 1);
-                    }
+            TowerControlIntent::OpenTrace(thread_id) => {
+                if self.is_terminal_thread(&thread_id) || self.is_group_thread(&thread_id) {
+                    self.set_persistent_notice(
+                        "Execution trace is only available for agent threads",
+                    );
+                } else {
+                    self.reset_control_tower_state();
+                    self.open_trace_inspector(&thread_id);
                 }
+            }
+            TowerControlIntent::OpenWorktreeDiff(thread_id) => {
+                self.open_worktree_diff_for_tower_row(&thread_id);
+            }
+            TowerControlIntent::TogglePin(thread_id) => {
+                self.toggle_pin_for_thread(&thread_id);
                 self.sync_focus_out();
-                true
             }
-            (KeyCode::Enter, false, false, false) => {
-                if let Some(row) = self.current_selected_tower_row() {
-                    self.jump_to_tower_thread(&row.thread_id);
-                }
-                true
+            TowerControlIntent::CancelTurn(row) => {
+                self.cancel_tower_row_turn(row);
             }
-            (KeyCode::Char('y'), false, false, false) => {
-                self.handle_tower_permission_key(TowerPermissionMode::AllowOnce);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('a') | KeyCode::Char('s'), false, false, false) => {
-                self.handle_tower_permission_key(TowerPermissionMode::AllowSession);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('n'), false, false, false) => {
-                self.handle_tower_permission_key(TowerPermissionMode::Deny);
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('t'), false, false, false) => {
-                if let Some(row) = self.current_selected_tower_row() {
-                    if self.is_terminal_thread(&row.thread_id)
-                        || self.is_group_thread(&row.thread_id)
-                    {
-                        self.set_persistent_notice(
-                            "Execution trace is only available for agent threads",
-                        );
-                    } else {
-                        self.reset_control_tower_state();
-                        self.open_trace_inspector(&row.thread_id);
-                    }
-                }
-                true
-            }
-            (KeyCode::Char('d'), false, false, false) => {
-                if let Some(row) = self.current_selected_tower_row() {
-                    self.open_worktree_diff_for_tower_row(&row.thread_id);
-                }
-                true
-            }
-            (KeyCode::Char('p'), false, false, false) => {
-                if let Some(row) = self.current_selected_tower_row() {
-                    self.toggle_pin_for_thread(&row.thread_id);
-                    self.sync_focus_out();
-                }
-                true
-            }
-            (KeyCode::Char('x'), false, false, false) => {
-                if let Some(row) = self.current_selected_tower_row() {
-                    self.cancel_tower_row_turn(row);
-                }
-                self.sync_focus_out();
-                true
-            }
-            (KeyCode::Char('f'), false, false, false) => {
-                if let Some(ref mut tower) = self.interaction.control_tower {
-                    tower.filter = tower.filter.next();
-                    tower.armed_protected_approval = None;
-                    tower.ensure_selected_visible = true;
-                    tower.scroll_y = 0;
-                }
+            TowerControlIntent::FilterChanged | TowerControlIntent::ScopeChanged => {
                 self.sync_control_tower_selection();
-                self.sync_focus_out();
-                true
             }
-            (KeyCode::Char('g'), false, false, false) => {
-                let selected_tid = self
-                    .current_selected_tower_row()
-                    .map(|r| r.thread_id);
-                let current_scope = self
-                    .interaction
-                    .control_tower
-                    .as_ref()
-                    .map(|t| t.scope.clone());
-                match current_scope {
-                    Some(TowerScope::Group(_)) => {
-                        if let Some(ref mut tower) = self.interaction.control_tower {
-                            tower.scope = TowerScope::Workspace;
-                            tower.armed_protected_approval = None;
-                            tower.ensure_selected_visible = true;
-                            tower.scroll_y = 0;
-                        }
-                        self.sync_control_tower_selection();
+            TowerControlIntent::RequestGroupScope { selected_thread_id } => {
+                if let Some(group_id) =
+                    self.resolve_tower_group_scope_id(selected_thread_id.as_deref())
+                {
+                    if let Some(ref mut tower) = self.interaction.control_tower {
+                        tower.scope = TowerScope::Group(group_id);
+                        tower.armed_protected_approval = None;
+                        tower.ensure_selected_visible = true;
+                        tower.scroll_y = 0;
                     }
-                    Some(TowerScope::Workspace) => {
-                        if let Some(group_id) =
-                            self.resolve_tower_group_scope_id(selected_tid.as_deref())
-                        {
-                            if let Some(ref mut tower) = self.interaction.control_tower {
-                                tower.scope = TowerScope::Group(group_id);
-                                tower.armed_protected_approval = None;
-                                tower.ensure_selected_visible = true;
-                                tower.scroll_y = 0;
-                            }
-                            self.sync_control_tower_selection();
-                        } else {
-                            self.set_typed_notice(
-                                StatusNoticeKind::Info,
-                                "No parent group for selected thread",
-                                None,
-                            );
-                        }
-                    }
-                    None => {}
+                    self.sync_control_tower_selection();
+                } else {
+                    self.set_typed_notice(
+                        StatusNoticeKind::Info,
+                        "No parent group for selected thread",
+                        None,
+                    );
                 }
-                self.sync_focus_out();
-                true
             }
-            (KeyCode::Char('r'), false, false, false) => {
-                self.pending_actions
-                    .push_back(AppAction::FetchWorktreeDiffStats { thread_ids: None });
-                self.set_typed_notice(
-                    StatusNoticeKind::Info,
-                    "Refreshing worktree diff stats...",
-                    None,
-                );
-                self.sync_focus_out();
-                true
+            TowerControlIntent::ResolvePermission {
+                request_id,
+                thread_id: _,
+                mode,
+            } => {
+                if self.resolve_permission_by_request_id(&request_id, mode) {
+                    if let Some(ref mut tower) = self.interaction.control_tower {
+                        tower.armed_protected_approval = None;
+                    }
+                    self.clear_status_notice();
+                    self.sync_control_tower_selection();
+                }
             }
-            _ => false,
         }
     }
 
+    pub(super) fn handle_key_control_tower(&mut self, key: KeyEvent) -> bool {
+        let Some(mut tower) = self.interaction.control_tower.take() else {
+            return false;
+        };
+        let snapshot = self.build_current_tower_snapshot(&tower.scope, tower.filter);
+        let dispatch = {
+            let host = self.host_view();
+            handle_tower_key_with_intent(&mut tower, &snapshot, key, &host)
+        };
+        self.interaction.control_tower = Some(tower);
+        self.apply_tower_intent(dispatch.intent);
+        self.apply_host_effects_for(Some(FeatureId::ControlTower), dispatch.outcome.effects);
+        dispatch.outcome.handled
+    }
+
     pub(super) fn handle_control_tower_press(&mut self, pos: Position) -> bool {
-        let Some(hit_tid) = self
-            .interaction
-            .control_tower
-            .as_ref()
-            .and_then(|tower| tower.hit_map.iter().find(|h| h.screen_y == pos.y))
-            .map(|h| h.thread_id.clone())
-        else {
+        let Some(mut tower) = self.interaction.control_tower.take() else {
             self.clear_pane_selection();
-            return self.is_control_tower_visible();
+            return false;
         };
-
-        let snapshot = self.sync_control_tower_selection();
-        let Some(row_idx) = snapshot
-            .as_ref()
-            .and_then(|s| s.rows.iter().position(|r| r.thread_id == hit_tid))
-        else {
-            return true;
-        };
-
-        let is_double_click = self
-            .interaction
-            .control_tower
-            .as_ref()
-            .and_then(|t| t.last_clicked_row.as_ref())
-            .is_some_and(|(prev_tid, prev_at)| {
-                prev_tid == &hit_tid && prev_at.elapsed() <= TOWER_DOUBLE_CLICK_WINDOW
-            });
-
-        self.move_tower_selection(row_idx);
-        if let Some(ref mut tower) = self.interaction.control_tower {
-            tower.last_clicked_row = Some((hit_tid.clone(), Instant::now()));
+        let snapshot = self.build_current_tower_snapshot(&tower.scope, tower.filter);
+        let dispatch = handle_tower_press_with_intent(&mut tower, &snapshot, pos);
+        let missed = dispatch
+            .outcome
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, HostEffect::ClearPaneSelection));
+        self.interaction.control_tower = Some(tower);
+        self.apply_tower_intent(dispatch.intent);
+        self.apply_host_effects_for(Some(FeatureId::ControlTower), dispatch.outcome.effects);
+        if missed {
+            self.is_control_tower_visible()
+        } else {
+            true
         }
-
-        if is_double_click {
-            self.jump_to_tower_thread(&hit_tid);
-        }
-        true
     }
 }
