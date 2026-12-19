@@ -242,13 +242,6 @@ impl App {
         }
     }
 
-    pub(super) fn copy_side_question_answer(&mut self) -> bool {
-        let effect = copy_selection_or_answer(self.modals.side_question(), false);
-        let copied = matches!(effect, HostEffect::CopyText { .. });
-        self.apply_host_effects_for(Some(FeatureId::SideQuestions), vec![effect]);
-        copied
-    }
-
     pub(super) fn handle_key_side_question_modal(
         &mut self,
         key: KeyEvent,
