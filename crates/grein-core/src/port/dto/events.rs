@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::model::SnapshotId;
+
 use super::agent::{
     AgentConfigOption, AgentSlashCommand, ContextUsage, PermissionOption, PlanEntry,
     SideQuestionContextMode, SubagentSnapshot, SubagentTranscriptEntry,
@@ -9,6 +11,7 @@ use super::race::RaceSnapshot;
 use super::session::{
     HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta, WorktreeDiffStat,
 };
+use super::snapshot::WorkspaceSnapshot;
 use super::span::ExecutionSpan;
 
 /// Live execution phase reported for an active thread or racer.
@@ -241,6 +244,13 @@ pub enum EngineStreamEvent {
     },
     RaceUpdated {
         race: Box<RaceSnapshot>,
+    },
+    SnapshotCreated {
+        snapshot: Box<WorkspaceSnapshot>,
+    },
+    SnapshotPruned {
+        thread_id: String,
+        snapshot_ids: Vec<SnapshotId>,
     },
     ToolActivityUpdated {
         thread_id: String,

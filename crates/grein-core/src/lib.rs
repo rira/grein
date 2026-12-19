@@ -17,8 +17,12 @@ pub use blackboard::{
     BoundedScratchpad, DecisionLandmark, KnowledgeImport, ParsedDecisionLandmark,
 };
 pub use error::{CoreError, Result};
-pub use model::{NodeId, RaceId, ThreadId, ThreadKind};
+pub use model::{NodeId, RaceId, SnapshotId, ThreadId, ThreadKind};
+pub use paths::{
+    snapshots_base_dir, snapshots_dir_for_workspace, snapshots_dir_for_workspace_with_base,
+};
 pub use port::dto::race::*;
+pub use port::dto::snapshot::*;
 pub use port::dto::span::*;
 pub use port::dto::{
     ContextUsage, ImageAttachment, LiveThreadPhase, SubagentSnapshot, SubagentStatus,
@@ -28,7 +32,7 @@ pub use port::dto::{
 pub use port::outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
     PreferenceRepository, ProfileRepository, RaceRepository, SessionRepository, SettingsCodec,
-    SettingsTransferPort, SpanRepository, ThreadRepository,
+    SettingsTransferPort, SnapshotRepository, SpanRepository, ThreadRepository,
 };
 pub use prefs::{
     default_prefs_db_path, ChromeVisibilityPrefs, ImportReport, JsonSettingsCodec, SectionPatch,

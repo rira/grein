@@ -272,6 +272,14 @@ impl super::types::App {
         {
             self.exit_race_scorecard();
         }
+        if !self
+            .interaction
+            .stage_views
+            .is_enabled(crate::stage_views::StageViewId::Snapshots)
+            && self.is_snapshots_visible()
+        {
+            self.exit_snapshots_timeline();
+        }
     }
 
     pub fn sync_stage_views_from_ui_prefs(&mut self, ui: &BTreeMap<String, String>) {

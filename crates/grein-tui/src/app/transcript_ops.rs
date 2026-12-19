@@ -139,6 +139,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.snapshots_timeline.is_some() {
+            if forward {
+                self.scroll_snapshots_timeline_down(lines);
+            } else {
+                self.scroll_snapshots_timeline_up(lines);
+            }
+            return;
+        }
         if self.interaction.trace_inspector.is_some() {
             if forward {
                 self.scroll_trace_inspector_down(lines);

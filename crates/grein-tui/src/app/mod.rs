@@ -35,13 +35,16 @@ mod settings_modal;
 mod settings_rows;
 mod side_question;
 mod slash_popup;
+pub mod snapshots;
 mod split_mouse;
 mod split_ops;
+mod stage_overlays;
 mod subagent_inspector;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_v0102;
+mod thread_labels;
 mod thread_store;
 mod threads;
 pub mod tower_rows;
@@ -101,6 +104,9 @@ pub use render_cache::{
 pub use session_picker::SessionPickerModal;
 pub use side_question::{SideQuestionExchange, SideQuestionModal};
 pub use slash_popup::SlashPopupCandidate;
+pub use snapshots::{
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsTimelineState,
+};
 pub use crate::split::{
     PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
     SplitPaneSlot, SplitState, MAX_PINNED_PANES,
@@ -304,6 +310,8 @@ impl App {
 mod tests_control_tower;
 #[cfg(test)]
 mod tests_race;
+#[cfg(test)]
+mod tests_snapshots;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]

@@ -2,21 +2,22 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use async_trait::async_trait;
-use grein_core::model::{RaceId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
-    ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest,
-    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
-    WorktreeDiffStat, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
+    EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
+    PtyScreenSnapshot, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
+    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
+    RewindAndForkResult, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    SnapshotDiffSummary, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot,
+    ThreadMeta, ThreadQueueSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
 use super::super::ports::{
     AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
-    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
-    WorktreeUseCasePort,
+    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort,
+    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::super::types::{
     AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
@@ -610,5 +611,56 @@ impl RaceUseCasePort for InProcessEngine {
 
     async fn cancel_race(&self, race_id: &RaceId) -> Result<RaceSnapshot, EngineError> {
         self.race_service.cancel_race(race_id).await
+    }
+}
+
+#[async_trait]
+impl SnapshotUseCasePort for InProcessEngine {
+    async fn list_snapshots(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Vec<WorkspaceSnapshot>, EngineError> {
+        self.snapshot_service.list_snapshots(thread_id).await
+    }
+
+    async fn create_snapshot(
+        &self,
+        req: CreateSnapshotRequest,
+    ) -> Result<WorkspaceSnapshot, EngineError> {
+        self.snapshot_service.create_snapshot(req).await
+    }
+
+    async fn snapshot_diff(
+        &self,
+        snapshot_id: &SnapshotId,
+        compare_to: Option<&SnapshotId>,
+    ) -> Result<SnapshotDiffSummary, EngineError> {
+        self.snapshot_service
+            .snapshot_diff(snapshot_id, compare_to)
+            .await
+    }
+
+    async fn rewind_and_fork_snapshot(
+        &self,
+        req: RewindAndForkRequest,
+    ) -> Result<RewindAndForkResult, EngineError> {
+        self.snapshot_service.rewind_and_fork_snapshot(req).await
+    }
+
+    async fn restore_snapshot(
+        &self,
+        req: RestoreSnapshotRequest,
+    ) -> Result<RestoreSnapshotResult, EngineError> {
+        self.snapshot_service.restore_snapshot(req).await
+    }
+
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, EngineError> {
+        self.snapshot_service
+            .set_snapshot_pinned(snapshot_id, pinned)
+            .await
     }
 }

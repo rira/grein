@@ -3,10 +3,13 @@ mod dispatch_loop;
 mod dispatch_clipboard;
 mod dispatch_prefs;
 mod dispatch_race;
+mod dispatch_snapshots;
 mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
+mod local_event_types;
 mod local_events;
+mod local_events_snapshots;
 mod quota_format;
 pub mod reconnect;
 pub(crate) mod split_pty;
@@ -478,6 +481,17 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
         Err(err) => {
             app.interaction.status_notice = Some(format!("Races sync failed: {err}"));
+        }
+    }
+    let active_tid = app.thread_store.active_thread_id.clone();
+    if !active_tid.is_empty()
+        && !app.is_terminal_thread(&active_tid)
+        && !app.is_group_thread(&active_tid)
+    {
+        if let Ok(snapshots) = engine.list_snapshots(Some(&active_tid)).await {
+            if !snapshots.is_empty() {
+                app.apply_snapshots_loaded(&active_tid, snapshots);
+            }
         }
     }
 

@@ -360,6 +360,7 @@ impl ListenerContext {
                 title,
                 args,
                 claude_tool_name,
+                kind,
                 raw_input,
                 parent_tool_use_id,
                 ..
@@ -385,6 +386,9 @@ impl ListenerContext {
                     solicited_turn_seq: self.solicited_turn_seq,
                     wakeup_seq: self.wakeup_seq,
                 };
+                self.runtime
+                    .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &name, kind.as_deref(), claude_tool_name.as_deref(), raw_input.as_ref().unwrap_or(&args))
+                    .await;
                 self.tool_tracker.handle_tool_call(
                     &ctx,
                     ToolCallInput {
@@ -405,6 +409,7 @@ impl ListenerContext {
                 status,
                 output,
                 claude_tool_name,
+                kind: _,
                 raw_input,
                 parent_tool_use_id,
                 ..
@@ -556,6 +561,11 @@ impl ListenerContext {
                 } else {
                     PolicyDecision::PromptUser
                 };
+                if !matches!(decision, PolicyDecision::Deny) {
+                    self.runtime
+                        .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &tool_name, kind.as_deref(), claude_tool_name.as_deref(), &args)
+                        .await;
+                }
                 match decision {
                     PolicyDecision::Allow => {
                         let option_id = select_permission_option(&options, true);

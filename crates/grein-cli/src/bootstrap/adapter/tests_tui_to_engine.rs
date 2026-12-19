@@ -44,6 +44,7 @@ impl AgentSessionPort for StreamOnlyEngine {}
 impl TerminalPtyUseCasePort for StreamOnlyEngine {}
 impl WorktreeUseCasePort for StreamOnlyEngine {}
 impl crate::engine::RaceUseCasePort for StreamOnlyEngine {}
+impl crate::engine::SnapshotUseCasePort for StreamOnlyEngine {}
 impl AutocompleteContextPort for StreamOnlyEngine {}
 #[async_trait::async_trait]
 impl EngineEventPort for StreamOnlyEngine {
@@ -149,6 +150,7 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
     impl TerminalPtyUseCasePort for SubagentStubEngine {}
     impl WorktreeUseCasePort for SubagentStubEngine {}
     impl crate::engine::RaceUseCasePort for SubagentStubEngine {}
+    impl crate::engine::SnapshotUseCasePort for SubagentStubEngine {}
     impl AutocompleteContextPort for SubagentStubEngine {}
     #[async_trait::async_trait]
     impl EngineEventPort for SubagentStubEngine {

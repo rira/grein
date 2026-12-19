@@ -6,9 +6,10 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, RaceId, Thread, ThreadId, ThreadKind, ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
+    ThreadStatus,
 };
-use crate::port::dto::{ExecutionSpan, RaceSnapshot};
+use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 
 /// Narrow outbound persistence port for conversation DAG nodes.
 pub trait NodeRepository: Send + Sync {
@@ -146,6 +147,22 @@ pub trait RaceRepository: Send + Sync {
     fn list_races(&self) -> Result<Vec<RaceSnapshot>>;
     fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>>;
     fn delete_race(&self, race_id: &RaceId) -> Result<bool>;
+}
+
+/// Narrow outbound persistence port for workspace snapshots.
+pub trait SnapshotRepository: Send + Sync {
+    fn insert_snapshot(&self, snapshot: &WorkspaceSnapshot) -> Result<()>;
+    fn get_snapshot(&self, snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>>;
+    fn list_snapshots_for_thread(&self, thread_id: &ThreadId) -> Result<Vec<WorkspaceSnapshot>>;
+    fn list_snapshots_for_workspace(&self, workspace_root: &str) -> Result<Vec<WorkspaceSnapshot>>;
+    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>>;
+    fn set_snapshot_pinned(&self, snapshot_id: &SnapshotId, pinned: bool) -> Result<bool>;
+    fn delete_snapshot(&self, snapshot_id: &SnapshotId) -> Result<bool>;
+    fn prune_snapshots_for_thread(
+        &self,
+        thread_id: &ThreadId,
+        max_snapshots: usize,
+    ) -> Result<Vec<WorkspaceSnapshot>>;
 }
 
 /// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
@@ -302,6 +319,48 @@ pub trait SessionRepository: DagStorage + Send + Sync {
 
     fn delete_race(&self, _race_id: &RaceId) -> Result<bool> {
         Ok(false)
+    }
+
+    fn insert_snapshot(&self, _snapshot: &WorkspaceSnapshot) -> Result<()> {
+        Ok(())
+    }
+
+    fn get_snapshot(&self, _snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>> {
+        Ok(None)
+    }
+
+    fn list_snapshots_for_thread(&self, _thread_id: &ThreadId) -> Result<Vec<WorkspaceSnapshot>> {
+        Ok(Vec::new())
+    }
+
+    fn list_snapshots_for_workspace(
+        &self,
+        _workspace_root: &str,
+    ) -> Result<Vec<WorkspaceSnapshot>> {
+        Ok(Vec::new())
+    }
+
+    fn latest_snapshot_for_thread(
+        &self,
+        _thread_id: &ThreadId,
+    ) -> Result<Option<WorkspaceSnapshot>> {
+        Ok(None)
+    }
+
+    fn set_snapshot_pinned(&self, _snapshot_id: &SnapshotId, _pinned: bool) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn delete_snapshot(&self, _snapshot_id: &SnapshotId) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn prune_snapshots_for_thread(
+        &self,
+        _thread_id: &ThreadId,
+        _max_snapshots: usize,
+    ) -> Result<Vec<WorkspaceSnapshot>> {
+        Ok(Vec::new())
     }
 }
 
@@ -594,5 +653,43 @@ impl<T: SessionRepository + ?Sized> RaceRepository for T {
 
     fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
         SessionRepository::delete_race(self, race_id)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> SnapshotRepository for T {
+    fn insert_snapshot(&self, snapshot: &WorkspaceSnapshot) -> Result<()> {
+        SessionRepository::insert_snapshot(self, snapshot)
+    }
+
+    fn get_snapshot(&self, snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>> {
+        SessionRepository::get_snapshot(self, snapshot_id)
+    }
+
+    fn list_snapshots_for_thread(&self, thread_id: &ThreadId) -> Result<Vec<WorkspaceSnapshot>> {
+        SessionRepository::list_snapshots_for_thread(self, thread_id)
+    }
+
+    fn list_snapshots_for_workspace(&self, workspace_root: &str) -> Result<Vec<WorkspaceSnapshot>> {
+        SessionRepository::list_snapshots_for_workspace(self, workspace_root)
+    }
+
+    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>> {
+        SessionRepository::latest_snapshot_for_thread(self, thread_id)
+    }
+
+    fn set_snapshot_pinned(&self, snapshot_id: &SnapshotId, pinned: bool) -> Result<bool> {
+        SessionRepository::set_snapshot_pinned(self, snapshot_id, pinned)
+    }
+
+    fn delete_snapshot(&self, snapshot_id: &SnapshotId) -> Result<bool> {
+        SessionRepository::delete_snapshot(self, snapshot_id)
+    }
+
+    fn prune_snapshots_for_thread(
+        &self,
+        thread_id: &ThreadId,
+        max_snapshots: usize,
+    ) -> Result<Vec<WorkspaceSnapshot>> {
+        SessionRepository::prune_snapshots_for_thread(self, thread_id, max_snapshots)
     }
 }

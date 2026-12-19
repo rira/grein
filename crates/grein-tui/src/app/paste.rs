@@ -176,6 +176,7 @@ pub(super) fn try_attach_image_from_pasted_path(
 impl App {
     pub(super) fn can_attach_image_in_composer(&self) -> bool {
         !self.has_active_modal()
+            && !self.is_focused_snapshots_active()
             && !self.interaction.transcript_search.editing
             && self.interaction.focused_pane == FocusedPane::Composer
             && !self.active_is_group()

@@ -289,6 +289,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.reset_subagent_inspector_state();
     app.interaction.races.clear();
     app.reset_race_scorecard_state();
+    app.interaction.thread_snapshots.clear();
+    app.reset_snapshots_timeline_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();

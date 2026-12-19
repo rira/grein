@@ -3,6 +3,7 @@ mod events;
 mod pty;
 pub mod race;
 mod session;
+pub mod snapshot;
 pub mod span;
 
 #[cfg(test)]
@@ -28,4 +29,5 @@ pub use session::{
     ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
     UserPreferencesSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
+pub use snapshot::*;
 pub use span::*;

@@ -2,9 +2,12 @@ mod migrate;
 mod nodes;
 mod profile_root_migrate;
 mod races;
+mod snapshots;
 mod spans;
 #[cfg(test)]
 mod tests_races;
+#[cfg(test)]
+mod tests_snapshots;
 mod threads;
 
 use std::collections::HashSet;
@@ -18,9 +21,10 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, RaceId, Thread, ThreadId, ThreadKind, ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
+    ThreadStatus,
 };
-use crate::port::dto::{ExecutionSpan, RaceSnapshot};
+use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 use crate::port::outbound::SessionRepository;
 
 pub struct SqliteStorage {
@@ -242,7 +246,37 @@ impl SqliteStorage {
                 FOREIGN KEY (race_id) REFERENCES race_sessions(id) ON DELETE CASCADE,
                 FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
             );
-            CREATE INDEX IF NOT EXISTS idx_race_racers_thread ON race_racers(thread_id);",
+            CREATE INDEX IF NOT EXISTS idx_race_racers_thread ON race_racers(thread_id);
+
+            CREATE TABLE IF NOT EXISTS workspace_snapshots (
+                id TEXT PRIMARY KEY NOT NULL,
+                thread_id TEXT NOT NULL,
+                node_id TEXT,
+                turn_id TEXT,
+                tool_call_id TEXT,
+                tool_name TEXT,
+                trigger TEXT NOT NULL,
+                label TEXT,
+                workspace_root TEXT NOT NULL,
+                worktree_path TEXT NOT NULL,
+                backend TEXT NOT NULL,
+                git_ref TEXT,
+                commit_oid TEXT,
+                tree_oid TEXT,
+                base_head_oid TEXT,
+                base_branch TEXT,
+                shadow_path TEXT,
+                files_changed INTEGER NOT NULL DEFAULT 0,
+                insertions INTEGER NOT NULL DEFAULT 0,
+                deletions INTEGER NOT NULL DEFAULT 0,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE,
+                FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_thread_created ON workspace_snapshots(thread_id, created_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_workspace_created ON workspace_snapshots(workspace_root, created_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_node ON workspace_snapshots(node_id);",
         )?;
 
         let existing_columns = {
@@ -563,6 +597,42 @@ impl SessionRepository for SqliteStorage {
 
     fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
         SqliteStorage::delete_race(self, race_id)
+    }
+
+    fn insert_snapshot(&self, snapshot: &WorkspaceSnapshot) -> Result<()> {
+        SqliteStorage::insert_snapshot(self, snapshot)
+    }
+
+    fn get_snapshot(&self, snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>> {
+        SqliteStorage::get_snapshot(self, snapshot_id)
+    }
+
+    fn list_snapshots_for_thread(&self, thread_id: &ThreadId) -> Result<Vec<WorkspaceSnapshot>> {
+        SqliteStorage::list_snapshots_for_thread(self, thread_id)
+    }
+
+    fn list_snapshots_for_workspace(&self, workspace_root: &str) -> Result<Vec<WorkspaceSnapshot>> {
+        SqliteStorage::list_snapshots_for_workspace(self, workspace_root)
+    }
+
+    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>> {
+        SqliteStorage::latest_snapshot_for_thread(self, thread_id)
+    }
+
+    fn set_snapshot_pinned(&self, snapshot_id: &SnapshotId, pinned: bool) -> Result<bool> {
+        SqliteStorage::set_snapshot_pinned(self, snapshot_id, pinned)
+    }
+
+    fn delete_snapshot(&self, snapshot_id: &SnapshotId) -> Result<bool> {
+        SqliteStorage::delete_snapshot(self, snapshot_id)
+    }
+
+    fn prune_snapshots_for_thread(
+        &self,
+        thread_id: &ThreadId,
+        max_snapshots: usize,
+    ) -> Result<Vec<WorkspaceSnapshot>> {
+        SqliteStorage::prune_snapshots_for_thread(self, thread_id, max_snapshots)
     }
 }
 

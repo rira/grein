@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
-use grein_core::model::{RaceId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
-    ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest,
-    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
-    WorktreeDiffStat, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
+    EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
+    PtyScreenSnapshot, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
+    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
+    RewindAndForkResult, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    SnapshotDiffSummary, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot,
+    ThreadMeta, ThreadQueueSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use tokio::sync::mpsc;
@@ -588,11 +589,63 @@ pub trait RaceUseCasePort: Send + Sync {
     }
 }
 
+#[async_trait]
+pub trait SnapshotUseCasePort: Send + Sync {
+    async fn list_snapshots(
+        &self,
+        _thread_id: Option<&str>,
+    ) -> Result<Vec<WorkspaceSnapshot>, EngineError> {
+        Ok(Vec::new())
+    }
+    async fn create_snapshot(
+        &self,
+        _req: CreateSnapshotRequest,
+    ) -> Result<WorkspaceSnapshot, EngineError> {
+        Err(EngineError::Protocol(
+            "create_snapshot not supported".to_string(),
+        ))
+    }
+    async fn snapshot_diff(
+        &self,
+        _snapshot_id: &SnapshotId,
+        _compare_to: Option<&SnapshotId>,
+    ) -> Result<SnapshotDiffSummary, EngineError> {
+        Err(EngineError::Protocol(
+            "snapshot_diff not supported".to_string(),
+        ))
+    }
+    async fn rewind_and_fork_snapshot(
+        &self,
+        _req: RewindAndForkRequest,
+    ) -> Result<RewindAndForkResult, EngineError> {
+        Err(EngineError::Protocol(
+            "rewind_and_fork_snapshot not supported".to_string(),
+        ))
+    }
+    async fn restore_snapshot(
+        &self,
+        _req: RestoreSnapshotRequest,
+    ) -> Result<RestoreSnapshotResult, EngineError> {
+        Err(EngineError::Protocol(
+            "restore_snapshot not supported".to_string(),
+        ))
+    }
+    async fn set_snapshot_pinned(
+        &self,
+        _snapshot_id: SnapshotId,
+        _pinned: bool,
+    ) -> Result<bool, EngineError> {
+        Err(EngineError::Protocol(
+            "set_snapshot_pinned not supported".to_string(),
+        ))
+    }
+}
+
 pub trait UtcClockPort: Send + Sync {
     fn now_rfc3339(&self) -> String;
 }
 
-/// Composed inbound engine port combining all 11 segregated use-case ports.
+/// Composed inbound engine port combining all 12 segregated use-case ports.
 pub trait GreinEngine:
     ThreadUseCasePort
     + ProfileUseCasePort
@@ -605,6 +658,7 @@ pub trait GreinEngine:
     + AutocompleteContextPort
     + EngineEventPort
     + RaceUseCasePort
+    + SnapshotUseCasePort
     + Send
     + Sync
 {
@@ -622,6 +676,7 @@ impl<T> GreinEngine for T where
         + AutocompleteContextPort
         + EngineEventPort
         + RaceUseCasePort
+        + SnapshotUseCasePort
         + Send
         + Sync
         + ?Sized

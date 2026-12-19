@@ -151,6 +151,30 @@ fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
+pub(crate) fn compute_directory_restore_counts(
+    current_dir: &Path,
+    snapshot_dir: &Path,
+    exclude_paths: &[PathBuf],
+) -> io::Result<(usize, usize)> {
+    let current_files = collect_all_relative_files(current_dir, exclude_paths)?;
+    let snapshot_files = collect_all_relative_files(snapshot_dir, exclude_paths)?;
+    let mut files_restored = 0usize;
+    let mut files_removed = 0usize;
+    for rel in &snapshot_files {
+        if !current_files.contains(rel)
+            || !files_equal(&current_dir.join(rel), &snapshot_dir.join(rel))?
+        {
+            files_restored = files_restored.saturating_add(1);
+        }
+    }
+    for rel in &current_files {
+        if !snapshot_files.contains(rel) {
+            files_removed = files_removed.saturating_add(1);
+        }
+    }
+    Ok((files_restored, files_removed))
+}
+
 pub fn count_dirty_files(
     primary: &Path,
     shadow: &Path,

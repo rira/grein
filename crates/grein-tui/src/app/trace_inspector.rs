@@ -8,6 +8,7 @@ use crate::split::SlotId;
 use crate::status::now_epoch_ms;
 use crate::ui::tree::TreeNode;
 
+use super::snapshots::{find_snapshot_for_span_in, find_snapshot_for_turn_in};
 use super::trace_rows::{format_row_copy_text, newest_trace_id};
 pub use super::trace_rows::{build_trace_display_rows, TraceDisplayRow, TraceTurnSummary};
 use super::types::{App, AppAction, FocusedPane};
@@ -137,8 +138,7 @@ impl App {
         }
 
         self.clear_inspected_subagent();
-        self.reset_control_tower_state();
-        self.reset_race_scorecard_state();
+        self.reset_stage_overlays();
         self.clear_pane_selection();
         let already_same = self
             .interaction
@@ -155,6 +155,10 @@ impl App {
 
         self.pending_actions
             .push_back(AppAction::FetchExecutionTrace {
+                thread_id: thread_id.to_string(),
+            });
+        self.pending_actions
+            .push_back(AppAction::ListSnapshots {
                 thread_id: thread_id.to_string(),
             });
 
@@ -501,6 +505,15 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
+            (KeyCode::Char('f'), false, false, false) => {
+                self.trace_rewind_and_fork_selected();
+                self.sync_focus_out();
+                return true;
+            }
+            (KeyCode::Char('s'), false, false, false) => {
+                self.trace_open_snapshots_timeline();
+                return true;
+            }
             _ => {}
         }
 
@@ -579,6 +592,50 @@ impl App {
             }
             None => {}
         }
+    }
+
+    fn selected_trace_snapshot_match(&self) -> Option<(String, Option<grein_core::SnapshotId>)> {
+        let trace = self.interaction.trace_inspector.as_ref()?;
+        let rows = trace.display_rows();
+        let row = rows.get(trace.selected_row)?;
+        let snapshots = self.snapshots_for_thread(&trace.thread_id);
+        let snap_id = match row {
+            TraceDisplayRow::TurnHeader(t) => find_snapshot_for_turn_in(snapshots, &t.trace_id),
+            TraceDisplayRow::SpanRow { span, .. } => find_snapshot_for_span_in(snapshots, span),
+        }
+        .map(|s| s.id);
+        Some((trace.thread_id.clone(), snap_id))
+    }
+
+    fn trace_rewind_and_fork_selected(&mut self) {
+        let snap_id = self.selected_trace_snapshot_match().and_then(|(_, id)| id);
+        if let Some(snapshot_id) = snap_id {
+            self.pending_actions
+                .push_back(AppAction::RewindAndForkSnapshot {
+                    snapshot_id,
+                    title: None,
+                });
+            self.set_typed_notice(
+                super::render_cache::StatusNoticeKind::Info,
+                "Rewinding & forking from snapshot...",
+                None,
+            );
+        } else {
+            self.set_typed_notice(
+                super::render_cache::StatusNoticeKind::Info,
+                "No snapshot recorded for this step — press s to inspect timeline",
+                None,
+            );
+        }
+    }
+
+    fn trace_open_snapshots_timeline(&mut self) {
+        let Some(trace) = self.interaction.trace_inspector.as_ref() else {
+            return;
+        };
+        let thread_id = trace.thread_id.clone();
+        let matched = self.selected_trace_snapshot_match().and_then(|(_, id)| id);
+        self.open_snapshots_timeline(Some(&thread_id), matched);
     }
 
     fn trace_copy_selected(&mut self) {

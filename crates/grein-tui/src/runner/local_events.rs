@@ -242,6 +242,11 @@ pub(super) fn process_runner_local_event(
     engine_events: &mut mpsc::UnboundedReceiver<TuiEngineEvent>,
     dispatch_state: &mut RunnerDispatchState,
 ) {
+    let Some(local_event) =
+        super::local_events_snapshots::try_handle_snapshot_local_event(app, local_event)
+    else {
+        return;
+    };
     match local_event {
         RunnerLocalEvent::Engine(event) => {
             if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
@@ -909,6 +914,13 @@ pub(super) fn process_runner_local_event(
                 app.set_positive_toast(summary);
             }
         }
+        RunnerLocalEvent::SnapshotsLoaded { .. }
+        | RunnerLocalEvent::SnapshotCreated(_)
+        | RunnerLocalEvent::SnapshotDiffLoaded(_)
+        | RunnerLocalEvent::SnapshotDiffFailed { .. }
+        | RunnerLocalEvent::SnapshotRewoundAndForked(_)
+        | RunnerLocalEvent::SnapshotRestored(_)
+        | RunnerLocalEvent::SnapshotPinUpdated { .. } => {}
     }
 }
 

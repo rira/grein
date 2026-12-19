@@ -9,12 +9,14 @@ use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
 use grein_core::port::dto::ExecutionSpan;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
-    HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RaceId, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
-    SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest, SubagentSnapshot,
-    SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
-    WorktreeDiffStat, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
+    EnqueueTurnResult, HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot,
+    PtyScreenSnapshot, RaceId, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
+    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
+    RewindAndForkResult, SideQuestionContextMode, SideQuestionDispatchResult, SnapshotDiffSummary,
+    SnapshotId, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
+    TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat,
+    WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -771,6 +773,44 @@ where
     async fn cancel_race(&self, race_id: &RaceId) -> Result<RaceSnapshot, String> {
         self.cancel_race_impl(race_id).await
     }
+
+    async fn list_snapshots(&self, thread_id: Option<&str>) -> Result<Vec<WorkspaceSnapshot>, String> {
+        self.list_snapshots_impl(thread_id).await
+    }
+
+    async fn create_snapshot(&self, req: CreateSnapshotRequest) -> Result<WorkspaceSnapshot, String> {
+        self.create_snapshot_impl(req).await
+    }
+
+    async fn snapshot_diff(
+        &self,
+        snapshot_id: &SnapshotId,
+        compare_to: Option<&SnapshotId>,
+    ) -> Result<SnapshotDiffSummary, String> {
+        self.snapshot_diff_impl(snapshot_id, compare_to).await
+    }
+
+    async fn rewind_and_fork_snapshot(
+        &self,
+        req: RewindAndForkRequest,
+    ) -> Result<RewindAndForkResult, String> {
+        self.rewind_and_fork_snapshot_impl(req).await
+    }
+
+    async fn restore_snapshot(
+        &self,
+        req: RestoreSnapshotRequest,
+    ) -> Result<RestoreSnapshotResult, String> {
+        self.restore_snapshot_impl(req).await
+    }
+
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: &SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, String> {
+        self.set_snapshot_pinned_impl(snapshot_id, pinned).await
+    }
 }
 
 #[cfg(test)]
@@ -821,6 +861,7 @@ mod tests {
     impl TerminalPtyUseCasePort for QuotaErrorEngine {}
     impl WorktreeUseCasePort for QuotaErrorEngine {}
     impl crate::engine::RaceUseCasePort for QuotaErrorEngine {}
+    impl crate::engine::SnapshotUseCasePort for QuotaErrorEngine {}
     impl AutocompleteContextPort for QuotaErrorEngine {}
     #[async_trait::async_trait]
     impl EngineEventPort for QuotaErrorEngine {

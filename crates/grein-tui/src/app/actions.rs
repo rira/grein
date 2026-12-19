@@ -463,4 +463,29 @@ pub enum AppAction {
     CancelRace {
         race_id: grein_core::RaceId,
     },
+    ListSnapshots {
+        thread_id: String,
+    },
+    CreateSnapshot {
+        thread_id: String,
+        label: Option<String>,
+        pinned: bool,
+    },
+    PreviewSnapshotDiff {
+        snapshot_id: grein_core::SnapshotId,
+        compare_to: Option<grein_core::SnapshotId>,
+    },
+    RewindAndForkSnapshot {
+        snapshot_id: grein_core::SnapshotId,
+        title: Option<String>,
+    },
+    RestoreSnapshot {
+        snapshot_id: grein_core::SnapshotId,
+        restore_conversation: bool,
+    },
+    SetSnapshotPinned {
+        thread_id: String,
+        snapshot_id: grein_core::SnapshotId,
+        pinned: bool,
+    },
 }

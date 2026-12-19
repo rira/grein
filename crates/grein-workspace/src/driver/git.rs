@@ -10,8 +10,9 @@ use crate::files::list_workspace_files;
 use crate::git::{inspect_git_remote_org_repo, GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
 use crate::port::{
-    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, GitInspectorPort,
-    WorkspaceIsolationPort, WorktreeDeltaStats, WorktreePatchPort,
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, CapturedSnapshot, GitInspectorPort,
+    SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats, WorkspaceIsolationPort,
+    WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 use crate::worktrees::{
     list_worktrees_across_paths_with, prune_worktrees as git_prune_worktrees,
@@ -216,6 +217,60 @@ impl WorktreePatchPort for GitWorktreeDriver {
             racer_dir,
             allow_dirty_target,
         )
+    }
+}
+
+#[async_trait]
+impl WorkspaceSnapshotPort for GitWorktreeDriver {
+    async fn capture_snapshot(
+        &self,
+        worktree_dir: &Path,
+        snapshot_id: &str,
+    ) -> Result<CapturedSnapshot, WorkspaceError> {
+        crate::snapshot_git::capture_git_snapshot(worktree_dir, snapshot_id)
+    }
+
+    async fn restore_snapshot_in_place(
+        &self,
+        worktree_dir: &Path,
+        handle: &SnapshotHandle,
+    ) -> Result<SnapshotRestoreStats, WorkspaceError> {
+        crate::snapshot_git::restore_git_snapshot_in_place(worktree_dir, handle)
+    }
+
+    async fn fork_worktree_from_snapshot(
+        &self,
+        primary_root: &Path,
+        handle: &SnapshotHandle,
+        slug: &str,
+        branch_name: &str,
+    ) -> Result<AllocatedWorktree, WorkspaceError> {
+        let base_dir = self.resolve_worktrees_base_dir();
+        crate::snapshot_git::fork_git_worktree_from_snapshot(
+            &base_dir,
+            primary_root,
+            handle,
+            slug,
+            branch_name,
+        )
+    }
+
+    async fn diff_snapshots(
+        &self,
+        worktree_dir: &Path,
+        from: &SnapshotHandle,
+        to: Option<&SnapshotHandle>,
+        max_lines: usize,
+    ) -> Result<SnapshotDiffOutput, WorkspaceError> {
+        crate::snapshot_git::diff_git_snapshots(worktree_dir, from, to, max_lines)
+    }
+
+    async fn delete_snapshot(
+        &self,
+        primary_root: &Path,
+        handle: &SnapshotHandle,
+    ) -> Result<(), WorkspaceError> {
+        crate::snapshot_git::delete_git_snapshot(primary_root, handle)
     }
 }
 

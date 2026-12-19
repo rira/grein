@@ -3,7 +3,9 @@ use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use grein_core::{summarize_subagent_children, ExecutionSpan, SpanKind, SpanPhase};
+use grein_core::{
+    summarize_subagent_children, ExecutionSpan, SpanKind, SpanPhase, WorkspaceSnapshot,
+};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -26,6 +28,7 @@ const MAX_DRILLDOWN_DETAIL_LINES: usize = 12;
 pub struct TracePaneRenderInput<'a> {
     pub thread_title: &'a str,
     pub spans: &'a [ExecutionSpan],
+    pub snapshots: &'a [WorkspaceSnapshot],
     pub expanded_turns: &'a HashSet<String>,
     pub expanded_subagents: &'a HashSet<String>,
     pub selected_row: usize,
@@ -230,7 +233,15 @@ fn format_header_title(thread_title: &str, turn_count: usize, total_duration_ms:
     (Line::from(vec![Span::raw(" "), Span::styled(compact, bold_text), Span::raw(" ")]), None)
 }
 
-fn render_turn_header_line(turn: &TurnGroup<'_>, expanded: bool, selected: bool, max_width: usize, theme: &ThemePalette) -> WrappableLine {
+fn find_turn_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], trace_id: &str) -> Option<&'a WorkspaceSnapshot> {
+    crate::app::snapshots::find_snapshot_for_turn_in(snapshots, trace_id)
+}
+
+fn find_span_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], span: &ExecutionSpan) -> Option<&'a WorkspaceSnapshot> {
+    crate::app::snapshots::find_snapshot_for_span_in(snapshots, span)
+}
+
+fn render_turn_header_line(turn: &TurnGroup<'_>, expanded: bool, selected: bool, has_snapshot: bool, max_width: usize, theme: &ThemePalette) -> WrappableLine {
     let arrow = if expanded { "▾ " } else { "▸ " };
     let mut parts = vec![format!("Turn #{} · {}", turn.turn_number, format_duration_ms(turn.duration_ms))];
     if turn.input_tokens > 0 || turn.output_tokens > 0 {
@@ -240,12 +251,16 @@ fn render_turn_header_line(turn: &TurnGroup<'_>, expanded: bool, selected: bool,
     if turn.wait_count > 0 { parts.push(format!("{} {}", turn.wait_count, if turn.wait_count == 1 { "wait" } else { "waits" })); }
     let status_phase = turn.turn_span.map(|s| s.phase).unwrap_or(SpanPhase::Completed);
     let accent_style = Style::default().fg(phase_color(status_phase, theme)).add_modifier(Modifier::BOLD);
-    let summary_text = truncate_single_line(&parts.join(" · "), max_width.saturating_sub(4));
+    let summary_text = truncate_single_line(&parts.join(" · "), max_width.saturating_sub(if has_snapshot { 8 } else { 4 }));
     let mut line = if selected {
         let sel = selection_row_style(theme);
-        Line::from(vec![Span::styled(" ", sel), Span::styled(arrow, sel.add_modifier(Modifier::BOLD)), Span::styled(summary_text, sel.add_modifier(Modifier::BOLD))]).style(sel)
+        let mut spans = vec![Span::styled(" ", sel), Span::styled(arrow, sel.add_modifier(Modifier::BOLD)), Span::styled(summary_text, sel.add_modifier(Modifier::BOLD))];
+        if has_snapshot { spans.push(Span::styled(" · ⟲", sel.add_modifier(Modifier::BOLD))); }
+        Line::from(spans).style(sel)
     } else {
-        Line::from(vec![Span::raw(" "), Span::styled(arrow, accent_style), Span::styled(summary_text, theme_text_style(theme).add_modifier(Modifier::BOLD))])
+        let mut spans = vec![Span::raw(" "), Span::styled(arrow, accent_style), Span::styled(summary_text, theme_text_style(theme).add_modifier(Modifier::BOLD))];
+        if has_snapshot { spans.push(Span::styled(" · ⟲", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))); }
+        Line::from(spans)
     };
     if selected {
         let pad = max_width.saturating_sub(line.width());
@@ -263,6 +278,7 @@ fn span_label(span: &ExecutionSpan) -> String {
 fn render_span_waterfall_line(
     view: &SpanRowView<'_>,
     selected: bool,
+    has_snapshot: bool,
     now_ms: u64,
     max_width: usize,
     theme: &ThemePalette,
@@ -300,7 +316,8 @@ fn render_span_waterfall_line(
         phase_glyph(span.phase).to_string()
     };
 
-    let fixed_w = display_width(connector) + label_w + if bar_w > 0 { bar_w + 4 } else { 2 } + display_width(&dur_str) + 2;
+    let snap_w = if has_snapshot { 2 } else { 0 };
+    let fixed_w = display_width(connector) + label_w + if bar_w > 0 { bar_w + 4 } else { 2 } + display_width(&dur_str) + snap_w + 2;
     let summary_budget = max_width.saturating_sub(fixed_w);
     let summary = if summary_budget >= 2 { truncate_single_line(&summary_raw, summary_budget) } else { String::new() };
 
@@ -330,6 +347,10 @@ fn render_span_waterfall_line(
         spans.push(Span::styled("  ", style_for(muted)));
     }
     spans.push(Span::styled(dur_str, style_for(muted)));
+    if has_snapshot {
+        let badge_style = if selected { sel_style.add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.accent).add_modifier(Modifier::BOLD) };
+        spans.push(Span::styled(" ⟲", badge_style));
+    }
     if !summary.is_empty() {
         spans.push(Span::styled("  ", style_for(muted)));
         let sum_style = if selected { sel_style } else if span.phase == SpanPhase::Failed { Style::default().fg(theme.error) } else { muted };
@@ -451,6 +472,7 @@ fn rail_row(rail: Style, rest: Vec<Span<'static>>) -> WrappableLine {
 
 fn push_drilldown_card_lines(
     span: &ExecutionSpan,
+    snapshot: Option<&WorkspaceSnapshot>,
     thread_cwd: Option<&str>,
     now_ms: u64,
     theme: &ThemePalette,
@@ -510,7 +532,16 @@ fn push_drilldown_card_lines(
         out.push(wline);
     }
 
-    let footer_hint = if has_detail { " [y] copy full detail · Enter close" } else { " Enter close" };
+    if let Some(snap) = snapshot {
+        out.push(rail_row(rail, super::snapshots_pane::format_checkpoint_rail_spans(snap, theme)));
+    }
+
+    let footer_hint = match (snapshot.is_some(), has_detail) {
+        (true, true) => " [f] fork · [s] timeline · [y] copy full detail · Enter close",
+        (true, false) => " [f] fork · [s] timeline · Enter close",
+        (false, true) => " [s] timeline · [y] copy full detail · Enter close",
+        (false, false) => " [s] timeline · Enter close",
+    };
     out.push(WrappableLine::plain(Line::from(vec![Span::styled("   ╰─", rail), Span::styled(footer_hint, label)])));
 }
 
@@ -541,15 +572,21 @@ fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) 
         let start_raw = out.len();
         match &row.kind {
             TraceRowKind::Turn(turn) => out.push(render_turn_header_line(
-                turn, input.expanded_turns.contains(turn.trace_id), is_selected, inner_width, input.theme,
+                turn, input.expanded_turns.contains(turn.trace_id), is_selected,
+                find_turn_snapshot(input.snapshots, turn.trace_id).is_some(), inner_width, input.theme,
             )),
             TraceRowKind::Span(view) => out.push(render_span_waterfall_line(
-                view, is_selected, input.now_ms, inner_width, input.theme,
+                view, is_selected, find_span_snapshot(input.snapshots, view.span).is_some(),
+                input.now_ms, inner_width, input.theme,
             )),
         }
         if is_selected && input.drilldown_open {
             if let Some(span) = row.target_span {
-                push_drilldown_card_lines(span, input.thread_cwd.as_deref(), input.now_ms, input.theme, &mut next_link_id, &mut out);
+                let row_snap = match &row.kind {
+                    TraceRowKind::Turn(turn) => find_turn_snapshot(input.snapshots, turn.trace_id),
+                    TraceRowKind::Span(view) => find_span_snapshot(input.snapshots, view.span),
+                };
+                push_drilldown_card_lines(span, row_snap, input.thread_cwd.as_deref(), input.now_ms, input.theme, &mut next_link_id, &mut out);
             }
         }
         if is_selected {
@@ -583,6 +620,7 @@ pub fn render_state_trace_pane(
         TracePaneRenderInput {
             thread_title: &thread_title,
             spans: &trace.spans,
+            snapshots: state.snapshots_for_thread(&trace.thread_id),
             expanded_turns: &trace.expanded_turns,
             expanded_subagents: &trace.expanded_subagents,
             selected_row: trace.selected_row,
@@ -700,7 +738,7 @@ mod tests {
 
     fn base_input<'a>(thread_title: &'a str, spans: &'a [ExecutionSpan], expanded_turns: &'a HashSet<String>, expanded_subagents: &'a HashSet<String>, theme: &'a ThemePalette) -> TracePaneRenderInput<'a> {
         TracePaneRenderInput {
-            thread_title, spans, expanded_turns, expanded_subagents,
+            thread_title, spans, snapshots: &[], expanded_turns, expanded_subagents,
             selected_row: 0, drilldown_open: false, scroll_y: 0, auto_follow: true,
             ensure_selected_visible: true, thread_cwd: Some("/repo".to_string()),
             now_ms: 8_000, loading: false, capture_lines: false, is_focused: true, borders: Borders::ALL, theme,
