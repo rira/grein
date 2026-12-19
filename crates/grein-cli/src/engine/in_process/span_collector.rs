@@ -439,14 +439,14 @@ impl SpanCollectorHost {
             }
         }
 
-        let mut trace_latest: HashMap<String, u64> = HashMap::new();
+        let mut trace_started: HashMap<String, u64> = HashMap::new();
         for span in merged.values() {
-            trace_latest
+            trace_started
                 .entry(span.trace_id.clone())
-                .and_modify(|ts| *ts = (*ts).max(span.started_at_ms))
+                .and_modify(|ts| *ts = (*ts).min(span.started_at_ms))
                 .or_insert(span.started_at_ms);
         }
-        let mut traces: Vec<(String, u64)> = trace_latest.into_iter().collect();
+        let mut traces: Vec<(String, u64)> = trace_started.into_iter().collect();
         traces.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
         traces.truncate(DEFAULT_MAX_TRACE_TURNS);
         let allowed_traces: HashSet<String> = traces.into_iter().map(|(id, _)| id).collect();
@@ -458,6 +458,7 @@ impl SpanCollectorHost {
         out.sort_by(|a, b| {
             a.started_at_ms
                 .cmp(&b.started_at_ms)
+                .then_with(|| a.parent_span_id.is_some().cmp(&b.parent_span_id.is_some()))
                 .then_with(|| a.span_id.cmp(&b.span_id))
         });
         Ok(out)
@@ -465,7 +466,17 @@ impl SpanCollectorHost {
 
     fn flush_effects(&self, fx: PendingEffects) {
         for (tid, parent_id) in fx.delete_children_of {
-            let _ = (&tid, &parent_id); // wired to delete_execution_spans_by_parent on core merge
+            if let Err(err) = self
+                .storage
+                .delete_execution_spans_by_parent(&tid, &parent_id)
+            {
+                tracing::debug!(
+                    error = %err,
+                    thread_id = %tid,
+                    parent_span_id = %parent_id,
+                    "failed to delete replaced child execution spans"
+                );
+            }
         }
         for span in &fx.persist {
             if let Err(err) = self.storage.upsert_execution_span(span) {
@@ -818,5 +829,89 @@ mod tests {
                 _ => None,
             });
         assert_eq!(last_turn_ev, Some(SpanPhase::Running));
+    }
+
+    #[test]
+    fn subagent_transcript_replace_deletes_persisted_child_spans() {
+        use grein_core::port::dto::{SubagentTranscriptEntry, SubagentTranscriptEntryKind};
+        let (storage, tid, host, _emitted) = setup_collector();
+
+        host.on_stream_event(&EngineStreamEvent::UserTurnStarted {
+            thread_id: tid.clone(),
+            queue_id: None,
+            user_node_id: "u-rep".into(),
+            content: "go".into(),
+            attachment_count: 0,
+        });
+        host.on_stream_event(&EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: tid.clone(),
+            subagent_id: "sa-rep".into(),
+            has_rich_log: false,
+            seq: 1,
+            replace: false,
+            entries: vec![
+                SubagentTranscriptEntry {
+                    kind: SubagentTranscriptEntryKind::ToolCall,
+                    title: "Read".into(),
+                    detail: Some("a.rs".into()),
+                    timestamp_ms: Some(10),
+                },
+                SubagentTranscriptEntry {
+                    kind: SubagentTranscriptEntryKind::Message,
+                    title: "Summary".into(),
+                    detail: Some("ok".into()),
+                    timestamp_ms: Some(11),
+                },
+                SubagentTranscriptEntry {
+                    kind: SubagentTranscriptEntryKind::ToolCall,
+                    title: "Grep".into(),
+                    detail: Some("b.rs".into()),
+                    timestamp_ms: Some(12),
+                },
+            ],
+        });
+        assert!(
+            !storage
+                .list_execution_spans(&tid, 10)
+                .expect("pre-replace sqlite")
+                .iter()
+                .filter(|s| s.parent_span_id.as_deref() == Some("subagent:sa-rep"))
+                .collect::<Vec<_>>()
+                .is_empty(),
+            "pre-replace batch must persist child spans in sqlite"
+        );
+
+        host.on_stream_event(&EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: tid.clone(),
+            subagent_id: "sa-rep".into(),
+            has_rich_log: false,
+            seq: 2,
+            replace: true,
+            entries: vec![SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Glob".into(),
+                detail: Some("*.rs".into()),
+                timestamp_ms: Some(20),
+            }],
+        });
+
+        let after: Vec<String> = host
+            .list_spans(&tid)
+            .expect("after replace")
+            .into_iter()
+            .filter(|s| s.parent_span_id.as_deref() == Some("subagent:sa-rep"))
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(after, vec!["Glob"]);
+        assert!(
+            storage
+                .list_execution_spans(&tid, 10)
+                .expect("post-replace sqlite")
+                .iter()
+                .filter(|s| s.parent_span_id.as_deref() == Some("subagent:sa-rep"))
+                .collect::<Vec<_>>()
+                .is_empty(),
+            "old persisted child span must be deleted from sqlite on replace"
+        );
     }
 }
