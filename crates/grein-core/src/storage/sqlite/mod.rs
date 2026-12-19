@@ -1,7 +1,10 @@
 mod migrate;
 mod nodes;
 mod profile_root_migrate;
+mod races;
 mod spans;
+#[cfg(test)]
+mod tests_races;
 mod threads;
 
 use std::collections::HashSet;
@@ -15,9 +18,9 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeId, RaceId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
-use crate::port::dto::ExecutionSpan;
+use crate::port::dto::{ExecutionSpan, RaceSnapshot};
 use crate::port::outbound::SessionRepository;
 
 pub struct SqliteStorage {
@@ -189,7 +192,57 @@ impl SqliteStorage {
                 FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_start ON execution_spans(thread_id, started_at_ms, span_id);
-            CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_trace_start ON execution_spans(thread_id, trace_id, started_at_ms);",
+            CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_trace_start ON execution_spans(thread_id, trace_id, started_at_ms);
+
+            CREATE TABLE IF NOT EXISTS race_sessions (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_thread_id TEXT NOT NULL,
+                fork_node_id TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                workspace_root TEXT NOT NULL,
+                base_cwd TEXT NOT NULL,
+                base_ref TEXT,
+                base_branch TEXT,
+                base_dirty INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                winner_thread_id TEXT,
+                resolution_mode TEXT,
+                created_at_ms INTEGER NOT NULL,
+                resolved_at_ms INTEGER,
+                FOREIGN KEY (parent_thread_id) REFERENCES threads(id) ON DELETE CASCADE,
+                FOREIGN KEY (fork_node_id) REFERENCES nodes(id) ON DELETE RESTRICT,
+                FOREIGN KEY (winner_thread_id) REFERENCES threads(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_race_sessions_workspace_created ON race_sessions(workspace_root, created_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_race_sessions_parent_thread ON race_sessions(parent_thread_id);
+
+            CREATE TABLE IF NOT EXISTS race_racers (
+                race_id TEXT NOT NULL,
+                slot INTEGER NOT NULL CHECK (slot >= 0 AND slot < 3),
+                thread_id TEXT NOT NULL UNIQUE,
+                provider_id TEXT,
+                model_override TEXT,
+                effort_override TEXT,
+                label TEXT,
+                worktree_path TEXT,
+                branch_name TEXT,
+                status TEXT NOT NULL,
+                live_phase_json TEXT,
+                started_at_ms INTEGER,
+                ended_at_ms INTEGER,
+                elapsed_ms INTEGER,
+                files_changed INTEGER NOT NULL DEFAULT 0,
+                insertions INTEGER NOT NULL DEFAULT 0,
+                deletions INTEGER NOT NULL DEFAULT 0,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                preflight_json TEXT,
+                error TEXT,
+                PRIMARY KEY (race_id, slot),
+                FOREIGN KEY (race_id) REFERENCES race_sessions(id) ON DELETE CASCADE,
+                FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_race_racers_thread ON race_racers(thread_id);",
         )?;
 
         let existing_columns = {
@@ -486,6 +539,30 @@ impl SessionRepository for SqliteStorage {
         parent_span_id: &str,
     ) -> Result<usize> {
         SqliteStorage::delete_execution_spans_by_parent(self, thread_id, parent_span_id)
+    }
+
+    fn upsert_race(&self, race: &RaceSnapshot) -> Result<()> {
+        SqliteStorage::upsert_race(self, race)
+    }
+
+    fn get_race(&self, race_id: &RaceId) -> Result<Option<RaceSnapshot>> {
+        SqliteStorage::get_race(self, race_id)
+    }
+
+    fn list_races_for_workspace(&self, workspace_root: &str) -> Result<Vec<RaceSnapshot>> {
+        SqliteStorage::list_races_for_workspace(self, workspace_root)
+    }
+
+    fn list_races(&self) -> Result<Vec<RaceSnapshot>> {
+        SqliteStorage::list_races(self)
+    }
+
+    fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>> {
+        SqliteStorage::find_race_by_racer_thread(self, thread_id)
+    }
+
+    fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
+        SqliteStorage::delete_race(self, race_id)
     }
 }
 

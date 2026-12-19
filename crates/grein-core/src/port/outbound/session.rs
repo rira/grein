@@ -6,9 +6,9 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeId, RaceId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
-use crate::port::dto::ExecutionSpan;
+use crate::port::dto::{ExecutionSpan, RaceSnapshot};
 
 /// Narrow outbound persistence port for conversation DAG nodes.
 pub trait NodeRepository: Send + Sync {
@@ -136,6 +136,16 @@ pub trait SpanRepository: Send + Sync {
         thread_id: &str,
         parent_span_id: &str,
     ) -> Result<usize>;
+}
+
+/// Narrow outbound persistence port for multi-agent race sessions and racer state.
+pub trait RaceRepository: Send + Sync {
+    fn upsert_race(&self, race: &RaceSnapshot) -> Result<()>;
+    fn get_race(&self, race_id: &RaceId) -> Result<Option<RaceSnapshot>>;
+    fn list_races_for_workspace(&self, workspace_root: &str) -> Result<Vec<RaceSnapshot>>;
+    fn list_races(&self) -> Result<Vec<RaceSnapshot>>;
+    fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>>;
+    fn delete_race(&self, race_id: &RaceId) -> Result<bool>;
 }
 
 /// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
@@ -268,6 +278,30 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         _parent_span_id: &str,
     ) -> Result<usize> {
         Ok(0)
+    }
+
+    fn upsert_race(&self, _race: &RaceSnapshot) -> Result<()> {
+        Ok(())
+    }
+
+    fn get_race(&self, _race_id: &RaceId) -> Result<Option<RaceSnapshot>> {
+        Ok(None)
+    }
+
+    fn list_races_for_workspace(&self, _workspace_root: &str) -> Result<Vec<RaceSnapshot>> {
+        Ok(Vec::new())
+    }
+
+    fn list_races(&self) -> Result<Vec<RaceSnapshot>> {
+        Ok(Vec::new())
+    }
+
+    fn find_race_by_racer_thread(&self, _thread_id: &ThreadId) -> Result<Option<RaceSnapshot>> {
+        Ok(None)
+    }
+
+    fn delete_race(&self, _race_id: &RaceId) -> Result<bool> {
+        Ok(false)
     }
 }
 
@@ -534,5 +568,31 @@ impl<T: SessionRepository + ?Sized> SpanRepository for T {
         parent_span_id: &str,
     ) -> Result<usize> {
         SessionRepository::delete_execution_spans_by_parent(self, thread_id, parent_span_id)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> RaceRepository for T {
+    fn upsert_race(&self, race: &RaceSnapshot) -> Result<()> {
+        SessionRepository::upsert_race(self, race)
+    }
+
+    fn get_race(&self, race_id: &RaceId) -> Result<Option<RaceSnapshot>> {
+        SessionRepository::get_race(self, race_id)
+    }
+
+    fn list_races_for_workspace(&self, workspace_root: &str) -> Result<Vec<RaceSnapshot>> {
+        SessionRepository::list_races_for_workspace(self, workspace_root)
+    }
+
+    fn list_races(&self) -> Result<Vec<RaceSnapshot>> {
+        SessionRepository::list_races(self)
+    }
+
+    fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>> {
+        SessionRepository::find_race_by_racer_thread(self, thread_id)
+    }
+
+    fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
+        SessionRepository::delete_race(self, race_id)
     }
 }

@@ -1,6 +1,7 @@
 mod agent;
 mod events;
 mod pty;
+pub mod race;
 mod session;
 pub mod span;
 
@@ -18,8 +19,9 @@ pub use agent::{
     SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus,
     SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
 };
-pub use events::{EngineControlEvent, EngineStreamEvent, TuiEngineEvent};
+pub use events::{EngineControlEvent, EngineStreamEvent, LiveThreadPhase, TuiEngineEvent};
 pub use pty::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};
+pub use race::*;
 pub use session::{
     EnqueueTurnResult, HydratedSession, HydratedThread, HydratedTurn, QueuedTurnSummary,
     RemovedQueuedTurn, ServerInfo, SessionSnapshot, ShellCommandResult, ThreadMeta,
