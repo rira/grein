@@ -146,6 +146,31 @@ impl SnapshotService {
         Ok(snap)
     }
 
+    pub(super) async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, EngineError> {
+        let updated = self
+            .runtime
+            .storage
+            .set_snapshot_pinned(&snapshot_id, pinned)
+            .map_err(storage_err)?;
+        if updated {
+            if let Some(snapshot) = self
+                .runtime
+                .storage
+                .get_snapshot(&snapshot_id)
+                .map_err(storage_err)?
+            {
+                self.runtime.emit_tui(EngineStreamEvent::SnapshotCreated {
+                    snapshot: Box::new(snapshot),
+                });
+            }
+        }
+        Ok(updated)
+    }
+
     pub(super) async fn snapshot_diff(
         &self,
         snapshot_id: &SnapshotId,
@@ -210,30 +235,13 @@ impl SnapshotService {
             .get_thread(&snapshot.thread_id)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {}", snapshot.thread_id)))?;
-        if source.kind == ThreadKind::Group {
+        if source.kind != ThreadKind::Agent {
             return Err(EngineError::InvalidParams(format!(
                 "cannot rewind-and-fork from a {} thread",
                 source.kind
             )));
         }
 
-        let base_cwd = self.runtime.effective_thread_dir(&source);
-        let tail_hex = SnapshotId::new_v7().0.simple().to_string();
-        let short = &tail_hex[tail_hex.len().saturating_sub(12)..];
-        let slug = format!("snap-{short}");
-        let branch_name = format!("grein/{slug}");
-        let handle = snapshot_to_handle(&snapshot);
-
-        let alloc = self
-            .runtime
-            .worktree_snapshot
-            .fork_worktree_from_snapshot(&base_cwd, &handle, &slug, &branch_name)
-            .await
-            .map_err(|e| {
-                EngineError::Transport(format!("fork_worktree_from_snapshot failed: {e}"))
-            })?;
-
-        let wt_str = alloc.path.to_string_lossy().into_owned();
         let explicit_custom = normalize_custom_name(req.title.as_deref());
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let non_group_count = existing_threads
@@ -254,10 +262,28 @@ impl SnapshotService {
             }
             _ => source.active_leaf_id,
         };
+        let profile_id = self.runtime.resolve_thread_profile_id(&source);
+
+        let anchor_dir = self.runtime.resolve_snapshot_anchor_dir(&snapshot);
+        let tail_hex = SnapshotId::new_v7().0.simple().to_string();
+        let short = &tail_hex[tail_hex.len().saturating_sub(12)..];
+        let slug = format!("snap-{short}");
+        let branch_name = format!("grein/{slug}");
+        let handle = snapshot_to_handle(&snapshot);
+
+        let alloc = self
+            .runtime
+            .worktree_snapshot
+            .fork_worktree_from_snapshot(&anchor_dir, &handle, &slug, &branch_name)
+            .await
+            .map_err(|e| {
+                EngineError::Transport(format!("fork_worktree_from_snapshot failed: {e}"))
+            })?;
+
+        let wt_str = alloc.path.to_string_lossy().into_owned();
         let workspace_root = self
             .runtime
             .resolve_fork_workspace_root(Some(&source), Some(&wt_str));
-        let profile_id = self.runtime.resolve_thread_profile_id(&source);
 
         let created = match self.runtime.insert_new_thread_with_anchor_and_profile(
             anchor_node,
@@ -272,11 +298,11 @@ impl SnapshotService {
         ) {
             Ok(thread) => thread,
             Err(err) => {
-                let isolator = Arc::clone(&self.runtime.worktree_patch_isolator);
+                let workspace = Arc::clone(&self.runtime.workspace);
                 let primary_root = alloc.primary_root.clone();
                 let wt_path = alloc.path.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    isolator.remove_worktree(&primary_root, &wt_path, true, true)
+                    workspace.remove_worktree(&primary_root, &wt_path, true, true)
                 })
                 .await;
                 return Err(err);
@@ -297,46 +323,112 @@ impl SnapshotService {
         })
     }
 
+    fn collect_same_dir_lock_ids(
+        &self,
+        threads: &[Thread],
+        target_thread_id: &ThreadId,
+        canon_cwd: &Path,
+    ) -> Vec<String> {
+        let mut lock_ids: Vec<String> = threads
+            .iter()
+            .filter(|t| t.kind != ThreadKind::Group)
+            .filter(|t| {
+                let dir = self.runtime.effective_thread_dir(t);
+                let dir_canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+                dir_canon == canon_cwd
+            })
+            .map(|t| t.id.0.to_string())
+            .collect();
+        let target_str = target_thread_id.0.to_string();
+        if !lock_ids.contains(&target_str) {
+            lock_ids.push(target_str);
+        }
+        lock_ids.sort();
+        lock_ids.dedup();
+        lock_ids
+    }
+
     pub(super) async fn restore_snapshot(
         &self,
         req: RestoreSnapshotRequest,
     ) -> Result<RestoreSnapshotResult, EngineError> {
-        let initial = self
-            .runtime
-            .storage
-            .get_snapshot(&req.snapshot_id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::NotFound(format!("snapshot {}", req.snapshot_id)))?;
-        let canonical_id = initial.thread_id.0.to_string();
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
+        let (_turn_guards, target_snapshot, thread, cwd) = loop {
+            let initial_snapshot = self
+                .runtime
+                .storage
+                .get_snapshot(&req.snapshot_id)
+                .map_err(storage_err)?
+                .ok_or_else(|| EngineError::NotFound(format!("snapshot {}", req.snapshot_id)))?;
+            let initial_thread = self
+                .runtime
+                .storage
+                .get_thread(&initial_snapshot.thread_id)
+                .map_err(storage_err)?
+                .ok_or_else(|| {
+                    EngineError::NotFound(format!("thread {}", initial_snapshot.thread_id))
+                })?;
+            let initial_cwd = self.runtime.effective_thread_dir(&initial_thread);
+            let initial_canon_cwd =
+                std::fs::canonicalize(&initial_cwd).unwrap_or_else(|_| initial_cwd.clone());
+            let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+            let lock_ids = self.collect_same_dir_lock_ids(
+                &initial_threads,
+                &initial_snapshot.thread_id,
+                &initial_canon_cwd,
+            );
+            let mut guards = Vec::with_capacity(lock_ids.len());
+            for id in &lock_ids {
+                guards.push(self.runtime.acquire_thread_turn_lock(id).await?);
+            }
 
-        let target_snapshot = self
-            .runtime
-            .storage
-            .get_snapshot(&req.snapshot_id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::NotFound(format!("snapshot {}", req.snapshot_id)))?;
-        let thread = self
-            .runtime
-            .storage
-            .get_thread(&target_snapshot.thread_id)
-            .map_err(storage_err)?
-            .ok_or_else(|| {
-                EngineError::NotFound(format!("thread {}", target_snapshot.thread_id))
-            })?;
+            let fresh_snapshot = self
+                .runtime
+                .storage
+                .get_snapshot(&req.snapshot_id)
+                .map_err(storage_err)?
+                .ok_or_else(|| EngineError::NotFound(format!("snapshot {}", req.snapshot_id)))?;
+            let fresh_thread = self
+                .runtime
+                .storage
+                .get_thread(&fresh_snapshot.thread_id)
+                .map_err(storage_err)?
+                .ok_or_else(|| {
+                    EngineError::NotFound(format!("thread {}", fresh_snapshot.thread_id))
+                })?;
+            let fresh_cwd = self.runtime.effective_thread_dir(&fresh_thread);
+            let fresh_canon_cwd =
+                std::fs::canonicalize(&fresh_cwd).unwrap_or_else(|_| fresh_cwd.clone());
+            let fresh_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+            let fresh_lock_ids = self.collect_same_dir_lock_ids(
+                &fresh_threads,
+                &fresh_snapshot.thread_id,
+                &fresh_canon_cwd,
+            );
+            if fresh_lock_ids == lock_ids {
+                break (guards, fresh_snapshot, fresh_thread, fresh_canon_cwd);
+            }
+        };
+
         if thread.kind == ThreadKind::Group {
             return Err(EngineError::InvalidParams(format!(
                 "cannot restore snapshot on a {} thread",
                 thread.kind
             )));
         }
-
-        let cwd = self.runtime.effective_thread_dir(&thread);
-        let ws_root = self.runtime.resolve_thread_workspace_root_str(&thread);
-        if target_snapshot.thread_id != thread.id && target_snapshot.workspace_root != ws_root {
+        if !cwd.is_dir() {
             return Err(EngineError::InvalidParams(format!(
-                "snapshot {} does not belong to thread {} workspace",
-                target_snapshot.id, thread.id
+                "thread {} workspace directory does not exist: {}",
+                thread.id,
+                cwd.display()
+            )));
+        }
+
+        let canonical_id = thread.id.0.to_string();
+        let ws_root = self.runtime.resolve_canonical_workspace_root_str(&cwd);
+        if ws_root != target_snapshot.workspace_root {
+            return Err(EngineError::InvalidParams(format!(
+                "snapshot {} workspace root ({}) does not match current directory workspace root ({})",
+                target_snapshot.id, target_snapshot.workspace_root, ws_root
             )));
         }
 
@@ -390,6 +482,13 @@ impl SnapshotService {
             .persist_snapshot_and_prune(&safety_snapshot, &cwd, false)
             .await?;
 
+        if target_node.is_some() {
+            self.runtime
+                .reset_thread_acp_session(thread.id, &canonical_id)
+                .await?;
+            self.runtime.turn_queues.clear_for_thread(&canonical_id);
+        }
+
         let target_handle = snapshot_to_handle(&target_snapshot);
         let stats = self
             .runtime
@@ -401,12 +500,11 @@ impl SnapshotService {
             })?;
 
         self.runtime
-            .prune_thread_snapshots_and_emit(&thread.id, &cwd)
+            .prune_thread_snapshots_and_emit(&thread.id)
             .await;
 
         if let Some(target_node) = target_node {
-            self.rewind_thread_conversation(&thread, &canonical_id, target_node)
-                .await?;
+            self.rewind_thread_conversation(&thread, &canonical_id, target_node)?;
         }
 
         self.runtime.diff_stat_refresh.trigger_refresh(&canonical_id);
@@ -429,7 +527,7 @@ impl SnapshotService {
         })
     }
 
-    async fn rewind_thread_conversation(
+    fn rewind_thread_conversation(
         &self,
         thread: &Thread,
         canonical_id: &str,
@@ -443,10 +541,6 @@ impl SnapshotService {
             .storage
             .update_thread_status(&thread.id, ThreadStatus::Idle)
             .map_err(storage_err)?;
-        self.runtime
-            .reset_thread_acp_session(thread.id, canonical_id)
-            .await?;
-        self.runtime.turn_queues.clear_for_thread(canonical_id);
         {
             let mut state = self.runtime.lock()?;
             state.last_node = Some(target_node);
@@ -587,7 +681,7 @@ impl EngineRuntime {
         if !req.is_write_tool() && !req.is_command_tool() {
             return;
         }
-        if !tool_call_id.is_empty() && !self.record_pre_tool_dedup(thread_id, tool_call_id) {
+        if !tool_call_id.is_empty() && self.has_pre_tool_dedup(thread_id, tool_call_id) {
             return;
         }
 
@@ -616,6 +710,14 @@ impl EngineRuntime {
             }
         };
 
+        if !tool_call_id.is_empty() && !self.record_pre_tool_dedup(thread_id, tool_call_id) {
+            let _ = self
+                .worktree_snapshot
+                .delete_snapshot(&cwd, &captured.handle)
+                .await;
+            return;
+        }
+
         if let Ok(Some(latest)) = self.storage.latest_snapshot_for_thread(&tid) {
             if self.is_redundant_pre_tool_capture(&cwd, &latest, &captured.handle).await {
                 let _ = self.worktree_snapshot.delete_snapshot(&cwd, &captured.handle).await;
@@ -623,8 +725,11 @@ impl EngineRuntime {
             }
         }
 
-        let turn_id = (thread.status == ThreadStatus::Streaming)
-            .then(|| thread.active_leaf_id.0.to_string());
+        let turn_id = matches!(
+            thread.status,
+            ThreadStatus::Streaming | ThreadStatus::PermissionRequired
+        )
+        .then(|| thread.active_leaf_id.0.to_string());
         let resolved_tool_name = claude_tool_name
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -667,6 +772,15 @@ impl EngineRuntime {
                 tracing::debug!(error = %err, snapshot_id = %snap.id, thread_id = %thread.id, "failed to delete snapshot backing ref on thread delete");
             }
         }
+    }
+
+    fn has_pre_tool_dedup(&self, thread_id: &str, tool_call_id: &str) -> bool {
+        let Ok(guard) = self.snapshot_dedup.lock() else {
+            return false;
+        };
+        guard
+            .iter()
+            .any(|(tid, cid)| tid == thread_id && cid == tool_call_id)
     }
 
     fn record_pre_tool_dedup(&self, thread_id: &str, tool_call_id: &str) -> bool {
@@ -731,13 +845,12 @@ impl EngineRuntime {
             snapshot: Box::new(snap.clone()),
         });
         if prune_now {
-            self.prune_thread_snapshots_and_emit(&snap.thread_id, cwd)
-                .await;
+            self.prune_thread_snapshots_and_emit(&snap.thread_id).await;
         }
         Ok(())
     }
 
-    async fn prune_thread_snapshots_and_emit(&self, thread_id: &ThreadId, cwd: &Path) {
+    async fn prune_thread_snapshots_and_emit(&self, thread_id: &ThreadId) {
         let Ok(pruned) = self
             .storage
             .prune_snapshots_for_thread(thread_id, DEFAULT_MAX_SNAPSHOTS_PER_THREAD)
@@ -750,12 +863,11 @@ impl EngineRuntime {
         let mut pruned_ids = Vec::with_capacity(pruned.len());
         for old in pruned {
             pruned_ids.push(old.id);
-            let anchor = if cwd.is_dir() {
-                cwd.to_path_buf()
-            } else {
-                self.resolve_snapshot_anchor_dir(&old)
-            };
-            let _ = self.worktree_snapshot.delete_snapshot(&anchor, &snapshot_to_handle(&old)).await;
+            let anchor = self.resolve_snapshot_anchor_dir(&old);
+            let _ = self
+                .worktree_snapshot
+                .delete_snapshot(&anchor, &snapshot_to_handle(&old))
+                .await;
         }
         self.emit_tui(EngineStreamEvent::SnapshotPruned {
             thread_id: thread_id.0.to_string(),

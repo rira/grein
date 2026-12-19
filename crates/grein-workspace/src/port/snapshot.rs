@@ -79,4 +79,8 @@ pub trait WorkspaceSnapshotPort: Send + Sync {
         primary_root: &Path,
         handle: &SnapshotHandle,
     ) -> Result<(), WorkspaceError>;
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }

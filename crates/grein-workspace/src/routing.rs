@@ -74,14 +74,22 @@ impl RoutingWorkspaceIsolator {
         git: Arc<dyn WorkspaceIsolationPort>,
         shadow: Arc<dyn WorkspaceIsolationPort>,
     ) -> Self {
+        let shadow_concrete = shadow
+            .as_any()
+            .and_then(|a| a.downcast_ref::<ShadowCopyIsolator>())
+            .cloned();
+        let shadow_snapshot: Arc<dyn WorkspaceSnapshotPort> = shadow_concrete
+            .as_ref()
+            .map(|s| Arc::new(s.clone()) as Arc<dyn WorkspaceSnapshotPort>)
+            .unwrap_or_else(|| Arc::new(ShadowCopyIsolator::new()));
         Self {
             git,
             shadow,
             git_patch: Arc::new(GitWorktreeDriver::new()),
             shadow_patch: Arc::new(ShadowCopyIsolator::new()),
             git_snapshot: Arc::new(GitWorktreeDriver::new()),
-            shadow_snapshot: Arc::new(ShadowCopyIsolator::new()),
-            shadow_concrete: None,
+            shadow_snapshot,
+            shadow_concrete,
         }
     }
 
@@ -91,13 +99,18 @@ impl RoutingWorkspaceIsolator {
         git_patch: Arc<dyn WorktreePatchPort>,
         shadow_patch: Arc<dyn WorktreePatchPort>,
     ) -> Self {
+        let shadow_snapshot: Arc<dyn WorkspaceSnapshotPort> = shadow
+            .as_any()
+            .and_then(|a| a.downcast_ref::<ShadowCopyIsolator>())
+            .map(|s| Arc::new(s.clone()) as Arc<dyn WorkspaceSnapshotPort>)
+            .unwrap_or_else(|| Arc::new(ShadowCopyIsolator::new()));
         Self {
             git,
             shadow,
             git_patch,
             shadow_patch,
             git_snapshot: Arc::new(GitWorktreeDriver::new()),
-            shadow_snapshot: Arc::new(ShadowCopyIsolator::new()),
+            shadow_snapshot,
             shadow_concrete: None,
         }
     }
@@ -110,6 +123,13 @@ impl RoutingWorkspaceIsolator {
             self.shadow = updated.clone();
             self.shadow_patch = updated.clone();
             self.shadow_snapshot = updated;
+        } else if let Some(existing_shadow_snap) = self
+            .shadow_snapshot
+            .as_any()
+            .and_then(|a| a.downcast_ref::<ShadowCopyIsolator>())
+        {
+            self.shadow_snapshot =
+                Arc::new(existing_shadow_snap.clone().with_snapshots_base_dir(dir));
         } else {
             self.shadow_snapshot =
                 Arc::new(ShadowCopyIsolator::new().with_snapshots_base_dir(dir));
@@ -318,7 +338,7 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         worktree_dir: &Path,
         handle: &SnapshotHandle,
     ) -> Result<SnapshotRestoreStats, WorkspaceError> {
-        if Self::is_git_workspace(worktree_dir) {
+        if handle.backend_is_git {
             self.git_snapshot
                 .restore_snapshot_in_place(worktree_dir, handle)
                 .await
@@ -336,7 +356,7 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         slug: &str,
         branch_name: &str,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
-        if Self::is_git_workspace(primary_root) {
+        if handle.backend_is_git {
             self.git_snapshot
                 .fork_worktree_from_snapshot(primary_root, handle, slug, branch_name)
                 .await
@@ -354,7 +374,14 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         to: Option<&SnapshotHandle>,
         max_lines: usize,
     ) -> Result<SnapshotDiffOutput, WorkspaceError> {
-        if Self::is_git_workspace(worktree_dir) {
+        if let Some(target) = to {
+            if target.backend_is_git != from.backend_is_git {
+                return Err(WorkspaceError::GitError(
+                    "Cannot diff snapshots from different backends".to_string(),
+                ));
+            }
+        }
+        if from.backend_is_git {
             self.git_snapshot
                 .diff_snapshots(worktree_dir, from, to, max_lines)
                 .await
@@ -370,7 +397,7 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         primary_root: &Path,
         handle: &SnapshotHandle,
     ) -> Result<(), WorkspaceError> {
-        if Self::is_git_workspace(primary_root) {
+        if handle.backend_is_git {
             self.git_snapshot
                 .delete_snapshot(primary_root, handle)
                 .await

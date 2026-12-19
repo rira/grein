@@ -30,6 +30,10 @@ pub trait WorkspaceIsolationPort: Send + Sync {
     ) -> Result<Option<String>, WorkspaceError>;
 
     fn prune_worktrees(&self, repo_hint: &Path) -> Result<String, WorkspaceError>;
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }
 
 /// Outbound port for read-only git repository inspection and tracked/untracked file discovery.

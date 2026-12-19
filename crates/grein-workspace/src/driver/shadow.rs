@@ -185,7 +185,14 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             return Ok(fs::canonicalize(&existing).unwrap_or(existing));
         }
 
-        let snapshot = ShadowSnapshot::create_in_base(&primary_root, &shadow_base, tid)?;
+        let cache_base = self.resolve_cache_base_dir();
+        let snapshot = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
+            &primary_root,
+            &primary_root,
+            &shadow_base,
+            tid,
+            &cache_base,
+        )?;
         Ok(fs::canonicalize(snapshot.shadow_path())
             .unwrap_or_else(|_| snapshot.shadow_path().to_path_buf()))
     }
@@ -364,6 +371,10 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         }
         Ok("Shadow workspaces clean (nothing to prune)".to_string())
     }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 #[async_trait]
@@ -386,7 +397,14 @@ impl WorktreePatchPort for ShadowCopyIsolator {
                 dest.display()
             )));
         }
-        let snapshot = ShadowSnapshot::create_in_base(&actual_primary, &shadow_base, sid)?;
+        let cache_base = self.resolve_cache_base_dir();
+        let snapshot = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
+            &actual_primary,
+            &actual_primary,
+            &shadow_base,
+            sid,
+            &cache_base,
+        )?;
         let path = fs::canonicalize(snapshot.shadow_path())
             .unwrap_or_else(|_| snapshot.shadow_path().to_path_buf());
         Ok(AllocatedWorktree {
@@ -504,7 +522,11 @@ impl WorktreePatchPort for ShadowCopyIsolator {
                 summary: "No file changes to apply".to_string(),
             });
         }
-        ShadowSnapshot::from_paths(target_canon, shadow_root).merge_back()?;
+        let cache_base = self.resolve_cache_base_dir();
+        let excludes =
+            build_diff_exclude_paths_with_cache_base(&target_canon, &shadow_root, &cache_base);
+        ShadowSnapshot::from_paths(target_canon, shadow_root)
+            .merge_back_with_excludes(&excludes)?;
         Ok(ApplyOutcome {
             applied: true,
             files_changed,
@@ -535,17 +557,18 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
             .unwrap_or_else(|| worktree_canon.clone());
         let snapshots_dir = self.snapshots_dir_for_workspace(&primary_root);
 
-        let snap = ShadowSnapshot::create_in_base_with_meta_root(
+        let cache_base = self.resolve_cache_base_dir();
+        let snap = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
             &worktree_canon,
             &primary_root,
             &snapshots_dir,
             snapshot_id,
+            &cache_base,
         )?;
         let snap_path =
             fs::canonicalize(snap.shadow_path()).unwrap_or_else(|_| snap.shadow_path().to_path_buf());
 
         let (files_changed, insertions, deletions) = if worktree_canon != primary_root {
-            let cache_base = self.resolve_cache_base_dir();
             let excludes =
                 build_diff_exclude_paths_with_cache_base(&primary_root, &snap_path, &cache_base);
             compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
@@ -613,7 +636,8 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
             });
         }
 
-        ShadowSnapshot::from_paths(worktree_canon, snap_canon).merge_back()?;
+        ShadowSnapshot::from_paths(worktree_canon, snap_canon)
+            .merge_back_with_excludes(&excludes)?;
         Ok(SnapshotRestoreStats {
             files_restored,
             files_removed,
@@ -654,11 +678,13 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
                 dest.display()
             )));
         }
-        let forked = ShadowSnapshot::create_in_base_with_meta_root(
+        let cache_base = self.resolve_cache_base_dir();
+        let forked = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
             &snap_canon,
             &actual_primary,
             &shadow_base,
             sid,
+            &cache_base,
         )?;
         let path = fs::canonicalize(forked.shadow_path())
             .unwrap_or_else(|_| forked.shadow_path().to_path_buf());
@@ -746,10 +772,39 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
         if snap_path.file_name().and_then(|n| n.to_str()) != Some(snapshot_id) {
             return Err(WorkspaceError::InvalidPath);
         }
+        let Some(snap_parent) = snap_path.parent() else {
+            return Err(WorkspaceError::InvalidPath);
+        };
+        let parent_canon =
+            fs::canonicalize(snap_parent).unwrap_or_else(|_| snap_parent.to_path_buf());
+
         if let Some(actual_primary) = Self::resolve_primary_dir(primary_root) {
             let snap_canon =
                 fs::canonicalize(snap_path).unwrap_or_else(|_| snap_path.to_path_buf());
             if snap_canon == actual_primary {
+                return Err(WorkspaceError::InvalidPath);
+            }
+            let expected_dir = self.snapshots_dir_for_workspace(&actual_primary);
+            let expected_canon = fs::canonicalize(&expected_dir).unwrap_or(expected_dir);
+            let in_expected_dir = parent_canon == expected_canon;
+            let meta_primary = crate::shadow::read_shadow_primary_root(&parent_canon)
+                .map(|p| fs::canonicalize(&p).unwrap_or(p));
+            let meta_matches = meta_primary.as_ref() == Some(&actual_primary);
+            let meta_conflicts = meta_primary
+                .as_ref()
+                .is_some_and(|p| p != &actual_primary);
+            if meta_conflicts || !(in_expected_dir || meta_matches) {
+                return Err(WorkspaceError::InvalidPath);
+            }
+        } else {
+            let primary_canon =
+                fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf());
+            let meta_matches = crate::shadow::read_shadow_primary_root(&parent_canon)
+                .is_some_and(|meta_primary| {
+                    let meta_canon = fs::canonicalize(&meta_primary).unwrap_or(meta_primary);
+                    meta_canon == primary_canon || meta_primary == primary_root
+                });
+            if !meta_matches {
                 return Err(WorkspaceError::InvalidPath);
             }
         }
@@ -765,6 +820,10 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
             Err(err) => return Err(WorkspaceError::Io(err)),
         }
         Ok(())
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 

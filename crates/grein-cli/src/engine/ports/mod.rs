@@ -630,6 +630,15 @@ pub trait SnapshotUseCasePort: Send + Sync {
             "restore_snapshot not supported".to_string(),
         ))
     }
+    async fn set_snapshot_pinned(
+        &self,
+        _snapshot_id: SnapshotId,
+        _pinned: bool,
+    ) -> Result<bool, EngineError> {
+        Err(EngineError::Protocol(
+            "set_snapshot_pinned not supported".to_string(),
+        ))
+    }
 }
 
 pub trait UtcClockPort: Send + Sync {

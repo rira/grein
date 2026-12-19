@@ -741,11 +741,11 @@ impl RaceService {
             }
             let _ = self.thread_service.delete_thread(&tid.0.to_string()).await;
             if let Some(alloc) = alloc_opt {
-                let isolator = Arc::clone(&self.runtime.worktree_patch_isolator);
+                let workspace = Arc::clone(&self.runtime.workspace);
                 let primary = alloc.primary_root.clone();
                 let path = alloc.path.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    isolator.remove_worktree(&primary, &path, true, true)
+                    workspace.remove_worktree(&primary, &path, true, true)
                 })
                 .await;
             }
@@ -803,9 +803,9 @@ impl RaceService {
                 .git_inspector
                 .resolve_primary_repo_root(Path::new(&race.base_cwd))
                 .unwrap_or_else(|| PathBuf::from(&race.workspace_root));
-            let isolator = Arc::clone(&self.runtime.worktree_patch_isolator);
+            let workspace = Arc::clone(&self.runtime.workspace);
             let res = tokio::task::spawn_blocking(move || {
-                isolator.remove_worktree(&primary_root, &wt_path, true, true)
+                workspace.remove_worktree(&primary_root, &wt_path, true, true)
             })
             .await;
             if let Ok(Err(err)) = res {

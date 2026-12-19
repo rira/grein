@@ -544,4 +544,11 @@ impl<T: SnapshotUseCasePort + ?Sized> SnapshotUseCasePort for Arc<T> {
     ) -> Result<RestoreSnapshotResult, EngineError> {
         (**self).restore_snapshot(req).await
     }
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, EngineError> {
+        (**self).set_snapshot_pinned(snapshot_id, pinned).await
+    }
 }

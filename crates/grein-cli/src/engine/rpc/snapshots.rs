@@ -1,7 +1,7 @@
 use grein_core::model::SnapshotId;
 use grein_core::port::dto::{CreateSnapshotRequest, RestoreSnapshotRequest, RewindAndForkRequest};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::super::ports::GreinEngine;
 use super::super::types::EngineError;
@@ -18,6 +18,12 @@ struct SnapshotDiffParams {
     snapshot_id: SnapshotId,
     #[serde(default)]
     compare_to: Option<SnapshotId>,
+}
+
+#[derive(Deserialize)]
+struct PinSnapshotParams {
+    snapshot_id: SnapshotId,
+    pinned: bool,
 }
 
 pub(super) async fn route(
@@ -54,6 +60,13 @@ pub(super) async fn route(
         "session.restore_snapshot" | "restore_snapshot" => {
             let req: RestoreSnapshotRequest = parse_params(params)?;
             to_json(&engine.restore_snapshot(req).await?)?
+        }
+        "snapshots.pin" | "session.set_snapshot_pinned" | "set_snapshot_pinned" => {
+            let args: PinSnapshotParams = parse_params(params)?;
+            let updated = engine
+                .set_snapshot_pinned(args.snapshot_id, args.pinned)
+                .await?;
+            json!({ "pinned": updated })
         }
         _ => return Ok(None),
     };

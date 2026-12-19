@@ -803,6 +803,14 @@ where
     ) -> Result<RestoreSnapshotResult, String> {
         self.restore_snapshot_impl(req).await
     }
+
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: &SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, String> {
+        self.set_snapshot_pinned_impl(snapshot_id, pinned).await
+    }
 }
 
 #[cfg(test)]

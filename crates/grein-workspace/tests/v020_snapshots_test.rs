@@ -545,3 +545,167 @@ async fn rejects_invalid_snapshot_ids_on_both_drivers() {
         );
     }
 }
+
+#[tokio::test]
+async fn routing_resolves_pre_git_shadow_handles_after_git_init_and_rejects_mixed_diff() {
+    let temp = TempDir::new().expect("tempdir");
+    let ws = temp.path().join("upgraded-ws");
+    fs::create_dir_all(&ws).expect("mkdir ws");
+    fs::write(ws.join("notes.txt"), "before git init\n").expect("write notes");
+    let ws = fs::canonicalize(&ws).expect("canon ws");
+
+    let shadow_base = temp.path().join("cache/shadow");
+    let snapshots_base = temp.path().join("cache/snapshots");
+    let git_driver = Arc::new(GitWorktreeDriver::with_worktrees_base(
+        temp.path().join("data/worktrees"),
+    ));
+    let shadow_driver = Arc::new(ShadowCopyIsolator::with_shadow_base(&shadow_base));
+    let router = RoutingWorkspaceIsolator::with_collaborators(git_driver, shadow_driver)
+        .with_snapshots_base_dir(&snapshots_base);
+
+    let pre_git_snap = router
+        .capture_snapshot(&ws, "pre-git-snap")
+        .await
+        .expect("capture shadow snapshot");
+    assert!(!pre_git_snap.handle.backend_is_git);
+    let snap_dir = pre_git_snap.handle.shadow_path.clone().expect("shadow path");
+
+    // Initialize git in the workspace after capturing the ShadowCopy snapshot.
+    run_git_ok(&ws, &["init"]);
+    run_git_ok(&ws, &["config", "user.name", "Test User"]);
+    run_git_ok(&ws, &["config", "user.email", "test@example.com"]);
+    fs::write(ws.join("notes.txt"), "after git init\n").expect("mutate notes");
+    fs::write(ws.join("tracked.txt"), "git file\n").expect("write tracked");
+    run_git_ok(&ws, &["add", "."]);
+    run_git_ok(&ws, &["commit", "-m", "init"]);
+
+    let post_git_snap = router
+        .capture_snapshot(&ws, "post-git-snap")
+        .await
+        .expect("capture git snapshot");
+    assert!(post_git_snap.handle.backend_is_git);
+
+    let mixed_err = router
+        .diff_snapshots(&ws, &pre_git_snap.handle, Some(&post_git_snap.handle), 50)
+        .await
+        .expect_err("mixed-backend diff must be rejected");
+    assert!(mixed_err.to_string().contains("different backends"));
+
+    let diff_live = router
+        .diff_snapshots(&ws, &pre_git_snap.handle, None, 50)
+        .await
+        .expect("diff pre-git shadow handle after git init");
+    assert!(diff_live.diff_text.contains("-before git init"));
+    assert!(diff_live.diff_text.contains("+after git init"));
+
+    let forked = router
+        .fork_worktree_from_snapshot(&ws, &pre_git_snap.handle, "fork-pre-git", "ignored")
+        .await
+        .expect("fork pre-git shadow handle after git init");
+    assert!(forked
+        .path
+        .starts_with(fs::canonicalize(&shadow_base).unwrap_or(shadow_base)));
+    assert_eq!(
+        fs::read_to_string(forked.path.join("notes.txt")).expect("read forked notes"),
+        "before git init\n"
+    );
+
+    let restored = router
+        .restore_snapshot_in_place(&ws, &pre_git_snap.handle)
+        .await
+        .expect("restore pre-git shadow handle after git init");
+    assert!(!restored.was_noop);
+    assert_eq!(
+        fs::read_to_string(ws.join("notes.txt")).expect("read restored notes"),
+        "before git init\n"
+    );
+    assert!(!ws.join("tracked.txt").exists());
+    assert!(ws.join(".git").is_dir());
+
+    router
+        .delete_snapshot(&ws, &pre_git_snap.handle)
+        .await
+        .expect("delete pre-git shadow handle after git init");
+    assert!(!snap_dir.exists());
+}
+
+#[tokio::test]
+async fn shadow_delete_snapshot_enforces_path_containment_and_env_cache_excludes() {
+    let temp = TempDir::new().expect("tempdir");
+    let ws = temp.path().join("plain-ws");
+    let custom_cache = ws.join(".custom-grein-cache");
+    let outside_dir = temp.path().join("outside");
+    fs::create_dir_all(&ws).expect("mkdir ws");
+    fs::create_dir_all(&custom_cache).expect("mkdir custom cache");
+    fs::create_dir_all(&outside_dir).expect("mkdir outside");
+    fs::write(ws.join("doc.txt"), "v1\n").expect("write doc");
+    fs::write(custom_cache.join("keep.txt"), "cache data\n").expect("write cache file");
+    let ws = fs::canonicalize(&ws).expect("canon ws");
+    let custom_cache_str = fs::canonicalize(&custom_cache)
+        .expect("canon cache")
+        .to_string_lossy()
+        .into_owned();
+
+    let outside_victim = outside_dir.join("evil-snap");
+    fs::create_dir_all(&outside_victim).expect("mkdir outside victim");
+    fs::write(outside_victim.join("precious.txt"), "keep\n").expect("write precious");
+
+    let in_ws_victim = ws.join("ws-victim");
+    fs::create_dir_all(&in_ws_victim).expect("mkdir ws victim");
+    fs::write(in_ws_victim.join("keep.txt"), "keep\n").expect("write ws victim");
+
+    let isolator = ShadowCopyIsolator::with_env_lookup(Arc::new(move |key| match key {
+        "GREIN_CACHE_DIR" => Some(custom_cache_str.clone()),
+        _ => None,
+    }));
+
+    // Outside path with matching filename must be rejected without deletion.
+    let evil_outside_handle = SnapshotHandle {
+        snapshot_id: "evil-snap".to_string(),
+        backend_is_git: false,
+        git_ref: None,
+        commit_oid: None,
+        tree_oid: None,
+        shadow_path: Some(outside_victim.clone()),
+    };
+    assert!(isolator
+        .delete_snapshot(&ws, &evil_outside_handle)
+        .await
+        .is_err());
+    assert!(outside_victim.join("precious.txt").is_file());
+
+    // Workspace subdirectory with matching filename must be rejected without deletion.
+    let evil_ws_handle = SnapshotHandle {
+        snapshot_id: "ws-victim".to_string(),
+        backend_is_git: false,
+        git_ref: None,
+        commit_oid: None,
+        tree_oid: None,
+        shadow_path: Some(in_ws_victim.clone()),
+    };
+    assert!(isolator
+        .delete_snapshot(&ws, &evil_ws_handle)
+        .await
+        .is_err());
+    assert!(in_ws_victim.join("keep.txt").is_file());
+
+    // Restore via env_lookup isolator must preserve custom GREIN_CACHE_DIR inside workspace.
+    let snap = isolator
+        .capture_snapshot(&ws, "env-cache-snap")
+        .await
+        .expect("capture env cache snap");
+    fs::write(ws.join("doc.txt"), "v2\n").expect("mutate doc");
+    fs::write(ws.join("stray.txt"), "remove-me\n").expect("write stray");
+
+    let stats = isolator
+        .restore_snapshot_in_place(&ws, &snap.handle)
+        .await
+        .expect("restore env cache snap");
+    assert!(!stats.was_noop);
+    assert_eq!(fs::read_to_string(ws.join("doc.txt")).unwrap(), "v1\n");
+    assert!(!ws.join("stray.txt").exists());
+    assert_eq!(
+        fs::read_to_string(ws.join(".custom-grein-cache/keep.txt")).unwrap(),
+        "cache data\n"
+    );
+}

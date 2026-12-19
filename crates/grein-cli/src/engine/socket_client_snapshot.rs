@@ -4,11 +4,17 @@ use grein_core::port::dto::{
     CreateSnapshotRequest, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
     RewindAndForkResult, SnapshotDiffSummary, WorkspaceSnapshot,
 };
+use serde::Deserialize;
 use serde_json::json;
 
 use super::ports::SnapshotUseCasePort;
 use super::socket_client::UnixSocketEngineClient;
 use super::types::EngineError;
+
+#[derive(Deserialize)]
+struct PinSnapshotResponse {
+    pinned: bool,
+}
 
 #[async_trait]
 impl SnapshotUseCasePort for UnixSocketEngineClient {
@@ -68,5 +74,22 @@ impl SnapshotUseCasePort for UnixSocketEngineClient {
             .map_err(|e| EngineError::Protocol(format!("serialize restore_snapshot: {e}")))?;
         self.call_dedicated_typed("session.restore_snapshot", params)
             .await
+    }
+
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, EngineError> {
+        let resp: PinSnapshotResponse = self
+            .call_dedicated_typed(
+                "snapshots.pin",
+                json!({
+                    "snapshot_id": snapshot_id,
+                    "pinned": pinned,
+                }),
+            )
+            .await?;
+        Ok(resp.pinned)
     }
 }

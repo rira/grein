@@ -60,15 +60,23 @@ impl<E: GreinEngine> EngineClientPort<E> {
             .map_err(|e| e.to_string())?;
         if !self.has_live_stream.load(Ordering::SeqCst) {
             let thread_id = result.thread_id.0.to_string();
+            let meta = self.client.thread_metadata().await.ok();
+            let agent_provider = meta
+                .as_ref()
+                .and_then(|items| items.iter().find(|m| m.thread_id == thread_id))
+                .and_then(|m| m.agent_provider.clone());
             self.emit(TuiEngineEvent::ThreadCreated {
                 thread: HydratedThread {
                     id: thread_id,
                     title: result.title.clone(),
+                    agent_provider,
                     turns: Vec::new(),
                     ..HydratedThread::default()
                 },
             });
-            let _ = self.fetch_and_emit_thread_metadata().await;
+            if let Some(meta) = meta.filter(|m| !m.is_empty()) {
+                self.emit(TuiEngineEvent::ThreadMetadataUpdated { meta });
+            }
         }
         Ok(result)
     }
@@ -91,11 +99,45 @@ impl<E: GreinEngine> EngineClientPort<E> {
             if result.conversation_restored {
                 let thread_id = result.snapshot.thread_id.0.to_string();
                 if let Ok(turns) = self.load_hydrated_turns(&thread_id).await {
-                    self.emit(TuiEngineEvent::ThreadTranscriptUpdated { thread_id, turns });
+                    self.emit(TuiEngineEvent::ThreadTranscriptUpdated {
+                        thread_id: thread_id.clone(),
+                        turns,
+                    });
                 }
+                self.emit(TuiEngineEvent::TurnQueueUpdated {
+                    thread_id: thread_id.clone(),
+                    queued: Vec::new(),
+                    paused: false,
+                });
+                self.emit(TuiEngineEvent::ThreadStatusChanged {
+                    thread_id,
+                    status: "idle".to_string(),
+                });
             }
             let _ = self.fetch_and_emit_thread_metadata().await;
         }
         Ok(result)
+    }
+
+    pub(super) async fn set_snapshot_pinned_impl(
+        &self,
+        snapshot_id: &SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, String> {
+        let updated = self
+            .client
+            .set_snapshot_pinned(*snapshot_id, pinned)
+            .await
+            .map_err(|e| e.to_string())?;
+        if updated && !self.has_live_stream.load(Ordering::SeqCst) {
+            if let Ok(snaps) = self.client.list_snapshots(None).await {
+                if let Some(snap) = snaps.into_iter().find(|s| &s.id == snapshot_id) {
+                    self.emit(TuiEngineEvent::SnapshotCreated {
+                        snapshot: Box::new(snap),
+                    });
+                }
+            }
+        }
+        Ok(updated)
     }
 }

@@ -16,7 +16,8 @@ use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
     dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
-    GreinEngine, InProcessEngine, SnapshotUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    GreinEngine, InProcessEngine, SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient,
 };
 use grein_core::model::{SnapshotId, ThreadId};
 use grein_core::port::dto::{
@@ -929,4 +930,213 @@ async fn json_rpc_roundtrip_and_stale_daemon_fallback() {
 
     stale_server.abort();
     let _ = stale_server.await;
+}
+
+#[tokio::test]
+async fn moved_cwd_restore_rejected_and_terminal_fork_rejected_and_same_cwd_concurrent_restore() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _env = isolate_test_env(temp.path()).await;
+    let repo_a = init_snapshot_test_repo(&temp.path().join("repo-a"));
+    let repo_b = init_snapshot_test_repo(&temp.path().join("repo-b"));
+    let (_storage, engine) = build_mock_engine(&repo_a);
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let sibling = engine
+        .fork_thread_with_title(Some(&main.thread_id), Some("Same CWD Sibling"))
+        .await
+        .expect("fork sibling");
+    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse main tid");
+    let sibling_tid: ThreadId =
+        serde_json::from_value(json!(&sibling.thread_id)).expect("parse sibling tid");
+
+    let snap_main = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("main snap".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create main snap");
+    std::fs::write(repo_a.join("app.txt"), "between-snaps\n").expect("write between");
+    let snap_sibling = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: sibling_tid,
+            label: Some("sibling snap".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create sibling snap");
+
+    // Concurrent restores on threads sharing the same cwd serialize cleanly without deadlock.
+    let (res_a, res_b) = tokio::join!(
+        engine.restore_snapshot(RestoreSnapshotRequest {
+            snapshot_id: snap_main.id,
+            restore_conversation: false,
+        }),
+        engine.restore_snapshot(RestoreSnapshotRequest {
+            snapshot_id: snap_sibling.id,
+            restore_conversation: false,
+        }),
+    );
+    res_a.expect("concurrent restore main");
+    res_b.expect("concurrent restore sibling");
+
+    // Terminal thread snapshots cannot be rewind-and-forked into agent branches.
+    let term = engine
+        .create_terminal(Some(&main.thread_id), Some("Term"), None, 24, 80)
+        .await
+        .expect("create terminal");
+    let term_tid: ThreadId = serde_json::from_value(json!(&term.thread_id)).expect("parse term tid");
+    let term_snap = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: term_tid,
+            label: Some("term snap".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create terminal snap");
+    let term_fork_err = engine
+        .rewind_and_fork_snapshot(RewindAndForkRequest {
+            snapshot_id: term_snap.id,
+            title: Some("Bad Term Fork".to_string()),
+        })
+        .await
+        .expect_err("rewind_and_fork_snapshot must reject Terminal thread");
+    assert!(matches!(term_fork_err, EngineError::InvalidParams(_)));
+
+    // Moving a thread's cwd to a different workspace must reject restoring an earlier snapshot.
+    engine
+        .set_thread_cwd(&main.thread_id, repo_b.to_str().expect("repo_b utf8"))
+        .await
+        .expect("move main cwd to repo_b");
+    std::fs::write(repo_b.join("app.txt"), "repo-b-live\n").expect("mutate repo_b");
+    let moved_err = engine
+        .restore_snapshot(RestoreSnapshotRequest {
+            snapshot_id: snap_main.id,
+            restore_conversation: false,
+        })
+        .await
+        .expect_err("restoring snapshot after moving cwd to another workspace must fail");
+    assert!(matches!(moved_err, EngineError::InvalidParams(_)));
+    assert_eq!(
+        std::fs::read_to_string(repo_b.join("app.txt")).expect("read repo_b"),
+        "repo-b-live\n"
+    );
+}
+
+#[tokio::test]
+async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _env = isolate_test_env(temp.path()).await;
+    let repo = init_snapshot_test_repo(&temp.path().join("repo"));
+    let (_storage, engine) = build_mock_engine(&repo);
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
+
+    // Missing snapshot returns false.
+    assert!(
+        !engine
+            .set_snapshot_pinned(SnapshotId::new_v7(), true)
+            .await
+            .expect("pin missing snapshot")
+    );
+
+    // Create an unpinned snapshot, then pin it via RPC before hitting retention limit.
+    let first = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("initially-unpinned".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create first");
+    assert!(!first.pinned);
+
+    let pin_rpc_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "snapshots.pin",
+        "params": { "snapshot_id": first.id, "pinned": true }
+    });
+    let pin_rpc_raw = dispatch_json_rpc(&engine, &pin_rpc_req.to_string()).await;
+    let pin_rpc_val: Value = serde_json::from_str(&pin_rpc_raw).expect("decode pin rpc");
+    assert_eq!(pin_rpc_val["result"]["pinned"], Value::Bool(true));
+
+    // Create enough unpinned snapshots to trigger pruning; `first` must be protected.
+    let mut later_unpinned = Vec::new();
+    for i in 0..(DEFAULT_MAX_SNAPSHOTS_PER_THREAD + 2) {
+        std::fs::write(repo.join("app.txt"), format!("pin-iter-{i}\n")).expect("write iter");
+        let snap = engine
+            .create_snapshot(CreateSnapshotRequest {
+                thread_id: main_tid,
+                label: Some(format!("unpinned-{i}")),
+                pinned: false,
+            })
+            .await
+            .expect("create unpinned");
+        later_unpinned.push(snap.id);
+    }
+
+    let kept = engine
+        .list_snapshots(Some(&main.thread_id))
+        .await
+        .expect("list after prune");
+    let first_kept = kept
+        .iter()
+        .find(|s| s.id == first.id)
+        .expect("pinned snapshot must survive pruning");
+    assert!(first_kept.pinned);
+    assert!(!kept.iter().any(|s| s.id == later_unpinned[0]));
+
+    // Exercise UnixSocketEngineClient + TuiEnginePort::set_snapshot_pinned roundtrip.
+    let sock_path = temp.path().join("pin-daemon.sock");
+    let daemon_engine: Arc<dyn GreinEngine> = Arc::new(engine);
+    let sock_clone = sock_path.clone();
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, daemon_engine).await;
+    });
+    for _ in 0..50 {
+        if sock_path.exists() && tokio::net::UnixStream::connect(&sock_path).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let client = UnixSocketEngineClient::connect(&sock_path)
+        .await
+        .expect("connect socket client");
+    assert!(client
+        .set_snapshot_pinned(first.id, false)
+        .await
+        .expect("socket unpin"));
+    let after_unpin = client
+        .list_snapshots(Some(&main.thread_id))
+        .await
+        .expect("list after socket unpin");
+    assert!(
+        after_unpin
+            .iter()
+            .find(|s| s.id == first.id)
+            .is_some_and(|s| !s.pinned)
+    );
+
+    let tui_port = EngineClientPort::new_with_mode(client, InitialSessionMode::Agent);
+    let mut tui_rx = tui_port.subscribe_events().await.expect("subscribe tui");
+    assert!(tui_port
+        .set_snapshot_pinned(&first.id, true)
+        .await
+        .expect("TuiEnginePort pin"));
+    let mut saw_pinned_event = false;
+    while let Ok(Ok(ev)) = timeout(Duration::from_millis(100), tui_rx.recv()).await {
+        if let EngineStreamEvent::SnapshotCreated { snapshot } = ev {
+            if snapshot.id == first.id && snapshot.pinned {
+                saw_pinned_event = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_pinned_event, "expected SnapshotCreated with pinned=true");
+
+    server.abort();
+    let _ = server.await;
 }

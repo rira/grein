@@ -19,7 +19,10 @@ use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore};
 use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
+use grein_workspace::driver::{
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+};
+use grein_workspace::{RoutingWorkspaceIsolator, WorkspaceSnapshotPort, WorktreePatchPort};
 
 use crate::args::Cli;
 use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
@@ -182,6 +185,30 @@ pub fn build_prefs_repository(
     )))
 }
 
+fn build_routing_patch_and_snapshot(
+    worktrees_base_dir: Option<&PathBuf>,
+    shadow_base_dir: Option<&PathBuf>,
+) -> (
+    Arc<dyn WorktreePatchPort>,
+    Arc<dyn WorkspaceSnapshotPort>,
+    PathBuf,
+) {
+    let git_patch = match worktrees_base_dir {
+        Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base.clone())),
+        None => Arc::new(GitWorktreeDriver::new()),
+    };
+    let shadow_patch = match shadow_base_dir {
+        Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
+        None => Arc::new(ShadowCopyIsolator::new()),
+    };
+    let snapshots_base = grein_core::paths::snapshots_base_dir();
+    let isolator = Arc::new(
+        RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
+            .with_snapshots_base_dir(snapshots_base.clone()),
+    );
+    (isolator.clone(), isolator, snapshots_base)
+}
+
 pub fn build_engine_dependencies(
     storage: Arc<dyn SessionRepository>,
     config: &BootstrapConfig,
@@ -287,12 +314,19 @@ pub fn build_engine_dependencies_with_prefs(
         )),
     );
 
+    let (worktree_patch, worktree_snapshot, snapshots_base_dir) = build_routing_patch_and_snapshot(
+        config.worktrees_base_dir.as_ref(),
+        config.shadow_base_dir.as_ref(),
+    );
+
     EngineDependencies {
         storage,
         agent_factory,
         policy: Some(policy_gate),
         pty_spawner: Arc::new(UnixPtySpawner::new()),
         workspace,
+        worktree_patch,
+        worktree_snapshot,
         git_inspector,
         shell: Arc::new(PtyShellExecutor::new()),
         subagent_observer,
@@ -305,6 +339,7 @@ pub fn build_engine_dependencies_with_prefs(
         profile_name: config.profile_name.clone(),
         worktrees_base_dir: config.worktrees_base_dir.clone(),
         shadow_base_dir: config.shadow_base_dir.clone(),
+        snapshots_base_dir: Some(snapshots_base_dir),
         command_discovery: Some(Arc::new(
             crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
         )),
@@ -442,12 +477,19 @@ pub fn build_headless_deps(
                 IsolationBackend::Podman.into(),
                 Arc::new(profile_runtime::PodmanPodIsolationProvider::default()),
             );
+            let (worktree_patch, worktree_snapshot, snapshots_base_dir) =
+                build_routing_patch_and_snapshot(
+                    worktrees_base_dir.as_ref(),
+                    shadow_base_dir.as_ref(),
+                );
             let deps = EngineDependencies {
                 storage: Arc::new(storage),
                 agent_factory: Arc::new(StdioAgentDriverFactory::new()),
                 policy: Some(policy_gate),
                 pty_spawner: Arc::new(UnixPtySpawner::new()),
                 workspace: Arc::clone(&workspace),
+                worktree_patch,
+                worktree_snapshot,
                 git_inspector: Arc::clone(&git_inspector),
                 shell: Arc::new(PtyShellExecutor::new()),
                 subagent_observer: Arc::new(NoopSubagentObserver::new()),
@@ -460,6 +502,7 @@ pub fn build_headless_deps(
                 profile_name: None,
                 worktrees_base_dir: worktrees_base_dir.clone(),
                 shadow_base_dir: shadow_base_dir.clone(),
+                snapshots_base_dir: Some(snapshots_base_dir),
                 command_discovery: Some(Arc::new(
                     crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
                 )),
