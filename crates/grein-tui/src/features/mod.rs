@@ -3,6 +3,7 @@ pub mod keybinds;
 pub mod side_question;
 pub mod snapshots;
 pub mod spi;
+pub mod trace_inspector;
 
 #[cfg(test)]
 mod tests_side_question;
@@ -10,6 +11,8 @@ mod tests_side_question;
 mod tests_snapshots_feature;
 #[cfg(test)]
 mod tests_spi;
+#[cfg(test)]
+mod tests_trace_inspector_feature;
 
 pub use host::{FeatureHost, FeatureRegistrationError, FeatureRegistry};
 pub use keybinds::{
@@ -24,3 +27,4 @@ pub use spi::{
     FeatureKind, HostEffect, HostView, KeyScope, ModalFeatureComponent, NoticeKind,
     StageFeatureComponent,
 };
+pub use trace_inspector::{TraceInspectorFeature, TRACE_INSPECTOR_DESCRIPTOR};
