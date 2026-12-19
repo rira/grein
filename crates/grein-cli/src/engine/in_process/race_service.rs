@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use grein_core::blackboard::DecisionLandmark;
 use grein_core::model::{RaceId, ThreadId, ThreadKind};
@@ -9,9 +10,9 @@ use grein_core::port::dto::{
     ResolveRaceWinnerResult, StartRaceRequest,
 };
 use grein_workspace::port::{
-    AllocatedWorktree, ApplyPreflightStatus, WorkspaceIsolationPort,
+    AllocatedWorktree, ApplyPreflightStatus, WorktreeDeltaStats, WorkspaceIsolationPort,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};
 use super::agent_turn_service::AgentTurnService;
@@ -23,6 +24,7 @@ pub(super) struct RaceService {
     runtime: Arc<EngineRuntime>,
     thread_service: ThreadService,
     agent_turn_service: AgentTurnService,
+    race_locks: Arc<Mutex<HashMap<RaceId, Arc<AsyncMutex<()>>>>>,
 }
 
 impl RaceService {
@@ -35,7 +37,23 @@ impl RaceService {
             runtime,
             thread_service,
             agent_turn_service,
+            race_locks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    async fn lock_race(&self, race_id: &RaceId) -> Result<OwnedMutexGuard<()>, EngineError> {
+        let mutex = {
+            let mut guard = self
+                .race_locks
+                .lock()
+                .map_err(|_| EngineError::Storage("race lock registry poisoned".to_string()))?;
+            Arc::clone(
+                guard
+                    .entry(*race_id)
+                    .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+            )
+        };
+        Ok(mutex.lock_owned().await)
     }
 
     pub(super) async fn start_race(
@@ -168,7 +186,13 @@ impl RaceService {
             }
 
             if spec.model_override.is_some() || spec.effort_override.is_some() {
-                let mut state = self.runtime.lock()?;
+                let mut state = match self.runtime.lock() {
+                    Ok(state) => state,
+                    Err(err) => {
+                        self.rollback_partial_race(&created).await;
+                        return Err(err);
+                    }
+                };
                 let cfg = state
                     .pending_thread_config
                     .entry(racer_tid.0.to_string())
@@ -215,7 +239,13 @@ impl RaceService {
             });
         }
 
-        let meta = self.runtime.compute_thread_metadata_async().await?;
+        let meta = match self.runtime.compute_thread_metadata_async().await {
+            Ok(meta) => meta,
+            Err(err) => {
+                self.rollback_partial_race(&created).await;
+                return Err(err);
+            }
+        };
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
 
@@ -269,7 +299,7 @@ impl RaceService {
         race_id: &RaceId,
         winner_thread_id: &ThreadId,
     ) -> Result<RaceSnapshot, EngineError> {
-        let mut race = self
+        let race = self
             .runtime
             .race_coordinator
             .get_race(race_id)
@@ -304,21 +334,36 @@ impl RaceService {
             .map_err(|e| EngineError::InvalidParams(format!("preflight failed: {e}")))?;
 
         let preflight = map_preflight_status(report.status);
-        let racer = &mut race.racers[idx];
-        racer.files_changed = delta.files_changed;
-        racer.insertions = delta.insertions;
-        racer.deletions = delta.deletions;
-        racer.preflight = Some(preflight);
-
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
-        Ok(race)
+        let updated = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(race_id, |live| {
+                if live.status.is_terminal() {
+                    return false;
+                }
+                let Some(racer) = live
+                    .racers
+                    .iter_mut()
+                    .find(|r| r.thread_id == *winner_thread_id)
+                else {
+                    return false;
+                };
+                racer.files_changed = delta.files_changed;
+                racer.insertions = delta.insertions;
+                racer.deletions = delta.deletions;
+                racer.preflight = Some(preflight);
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {race_id}")))?;
+        Ok(updated)
     }
 
     pub(super) async fn resolve_race_winner(
         &self,
         req: ResolveRaceWinnerRequest,
     ) -> Result<ResolveRaceWinnerResult, EngineError> {
-        let mut race = self
+        let _race_guard = self.lock_race(&req.race_id).await?;
+        let race = self
             .runtime
             .race_coordinator
             .get_race(&req.race_id)
@@ -350,20 +395,21 @@ impl RaceService {
 
         match req.mode {
             RaceResolutionMode::Apply => {
-                self.resolve_apply(&mut race, winner_idx, &winner_wt, &req)
+                self.resolve_apply(&race, winner_idx, &winner_wt, &req)
                     .await
             }
             RaceResolutionMode::Adopt => {
-                self.resolve_adopt(&mut race, winner_idx, &winner_wt, &req)
+                self.resolve_adopt(&race, winner_idx, &winner_wt, &req)
                     .await
             }
-            RaceResolutionMode::Keep => self.resolve_keep(&mut race, winner_idx, &req).await,
-            RaceResolutionMode::Discard => self.resolve_discard(&mut race, &req).await,
+            RaceResolutionMode::Keep => self.resolve_keep(&race, winner_idx, &req).await,
+            RaceResolutionMode::Discard => self.resolve_discard(&race, &req).await,
         }
     }
 
     pub(super) async fn cancel_race(&self, race_id: &RaceId) -> Result<RaceSnapshot, EngineError> {
-        let mut race = self
+        let _race_guard = self.lock_race(race_id).await?;
+        let race = self
             .runtime
             .race_coordinator
             .get_race(race_id)
@@ -373,38 +419,66 @@ impl RaceService {
         }
 
         let now = now_epoch_ms_i64();
-        let active_ids: Vec<String> = race
-            .racers
-            .iter()
-            .filter(|r| r.status.is_active())
-            .map(|r| r.thread_id.0.to_string())
-            .collect();
+        let mut active_ids = Vec::new();
+        let cancelled = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(race_id, |live| {
+                if live.status.is_terminal() {
+                    return false;
+                }
+                for racer in &mut live.racers {
+                    if racer.status.is_active() {
+                        active_ids.push(racer.thread_id.0.to_string());
+                        racer.status = RacerStatus::Cancelled;
+                        racer.live_phase = Some(LiveThreadPhase::Idle);
+                        racer.ended_at_ms.get_or_insert(now);
+                        racer.elapsed_ms = racer
+                            .elapsed_ms
+                            .or_else(|| racer.started_at_ms.map(|s| now.saturating_sub(s) as u64));
+                    }
+                }
+                live.status = RaceStatus::Cancelled;
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {race_id}")))?;
 
         for tid_str in active_ids {
             let _ = self.agent_turn_service.cancel_turn(&tid_str).await;
         }
 
-        for racer in &mut race.racers {
-            if racer.status.is_active() {
-                racer.status = RacerStatus::Cancelled;
-                racer.live_phase = Some(LiveThreadPhase::Idle);
-                racer.ended_at_ms = Some(now);
-                racer.elapsed_ms = racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
-            }
-        }
-        race.status = RaceStatus::Cancelled;
-
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
-        Ok(race)
+        Ok(cancelled)
     }
 
     async fn resolve_apply(
         &self,
-        race: &mut RaceSnapshot,
+        race: &RaceSnapshot,
         winner_idx: usize,
         winner_wt: &str,
         req: &ResolveRaceWinnerRequest,
     ) -> Result<ResolveRaceWinnerResult, EngineError> {
+        let base_cwd = PathBuf::from(&race.base_cwd);
+        if !req.allow_dirty_target {
+            let inspector = Arc::clone(&self.runtime.git_inspector);
+            let target_for_check = base_cwd.clone();
+            let status = tokio::task::spawn_blocking(move || {
+                inspector.inspect_git_status(&target_for_check)
+            })
+            .await
+            .map_err(|e| EngineError::Transport(format!("git inspect task failed: {e}")))?;
+            if let Some(st) = status {
+                if st.dirty_count > 0 {
+                    return Err(EngineError::InvalidParams(format!(
+                        "target workspace {} has {} uncommitted change(s); refusing to apply onto dirty target",
+                        base_cwd.display(),
+                        st.dirty_count
+                    )));
+                }
+            }
+        }
+
+        self.cancel_active_racers(&race.id).await;
+
         let winner_wt_path = PathBuf::from(winner_wt);
         let delta = self
             .runtime
@@ -417,7 +491,7 @@ impl RaceService {
             .runtime
             .worktree_patch
             .apply_winner_3way(
-                Path::new(&race.base_cwd),
+                &base_cwd,
                 race.base_ref.as_deref(),
                 &winner_wt_path,
                 req.allow_dirty_target,
@@ -425,20 +499,9 @@ impl RaceService {
             .await
             .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
 
-        self.cancel_active_racers(race, None).await;
-
         let now = now_epoch_ms_i64();
         let winner_tid = race.racers[winner_idx].thread_id;
         let winner_label = racer_display_label(&race.racers[winner_idx]);
-
-        if let Some(stats) = delta {
-            race.racers[winner_idx].files_changed = stats.files_changed;
-            race.racers[winner_idx].insertions = stats.insertions;
-            race.racers[winner_idx].deletions = stats.deletions;
-        }
-        race.racers[winner_idx].status = RacerStatus::Applied;
-        race.racers[winner_idx].live_phase = Some(LiveThreadPhase::Idle);
-        race.racers[winner_idx].ended_at_ms.get_or_insert(now);
 
         let diff_stats = delta
             .filter(|s| s.insertions > 0 || s.deletions > 0)
@@ -460,18 +523,28 @@ impl RaceService {
         )
         .await?;
 
-        self.finalize_losers(race, winner_tid, req.prune_losers, now)
+        self.finalize_losers(race, Some(winner_tid), req.prune_losers)
             .await;
 
-        race.status = RaceStatus::Resolved;
-        race.winner_thread_id = Some(winner_tid);
-        race.resolution_mode = Some(RaceResolutionMode::Apply);
-        race.resolved_at_ms = Some(now);
-
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
+        let updated_race = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(&race.id, |live| {
+                apply_resolution_to_live_race(
+                    live,
+                    Some(winner_tid),
+                    Some(RacerStatus::Applied),
+                    RaceResolutionMode::Apply,
+                    req.prune_losers,
+                    delta,
+                    now,
+                );
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {}", race.id)))?;
 
         Ok(ResolveRaceWinnerResult {
-            race: race.clone(),
+            race: updated_race,
             files_changed: outcome.files_changed,
             conflicting_files: outcome.conflicting_files,
             summary: outcome.summary,
@@ -480,28 +553,29 @@ impl RaceService {
 
     async fn resolve_adopt(
         &self,
-        race: &mut RaceSnapshot,
+        race: &RaceSnapshot,
         winner_idx: usize,
         winner_wt: &str,
         req: &ResolveRaceWinnerRequest,
     ) -> Result<ResolveRaceWinnerResult, EngineError> {
+        self.cancel_active_racers(&race.id).await;
+
         let parent_id_str = race.parent_thread_id.0.to_string();
         self.thread_service
             .set_thread_cwd(&parent_id_str, winner_wt)
             .await?;
 
-        self.cancel_active_racers(race, None).await;
-
         let now = now_epoch_ms_i64();
         let winner_tid = race.racers[winner_idx].thread_id;
         let winner_label = racer_display_label(&race.racers[winner_idx]);
-        let files_changed = race.racers[winner_idx].files_changed;
-        let diff_stats = (race.racers[winner_idx].insertions > 0
-            || race.racers[winner_idx].deletions > 0)
-            .then_some((
-                race.racers[winner_idx].insertions,
-                race.racers[winner_idx].deletions,
-            ));
+        let latest_race = self.runtime.race_coordinator.get_race(&race.id);
+        let winner_snap = latest_race
+            .as_ref()
+            .and_then(|r| r.racers.iter().find(|r| r.thread_id == winner_tid))
+            .unwrap_or(&race.racers[winner_idx]);
+        let files_changed = winner_snap.files_changed;
+        let diff_stats = (winner_snap.insertions > 0 || winner_snap.deletions > 0)
+            .then_some((winner_snap.insertions, winner_snap.deletions));
 
         let summary = format!(
             "Adopted winner worktree {winner_wt} ({winner_label}, {files_changed} file(s) changed)"
@@ -516,22 +590,28 @@ impl RaceService {
         )
         .await?;
 
-        race.racers[winner_idx].status = RacerStatus::Adopted;
-        race.racers[winner_idx].live_phase = Some(LiveThreadPhase::Idle);
-        race.racers[winner_idx].ended_at_ms.get_or_insert(now);
-
-        self.finalize_losers(race, winner_tid, req.prune_losers, now)
+        self.finalize_losers(race, Some(winner_tid), req.prune_losers)
             .await;
 
-        race.status = RaceStatus::Resolved;
-        race.winner_thread_id = Some(winner_tid);
-        race.resolution_mode = Some(RaceResolutionMode::Adopt);
-        race.resolved_at_ms = Some(now);
-
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
+        let updated_race = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(&race.id, |live| {
+                apply_resolution_to_live_race(
+                    live,
+                    Some(winner_tid),
+                    Some(RacerStatus::Adopted),
+                    RaceResolutionMode::Adopt,
+                    req.prune_losers,
+                    None,
+                    now,
+                );
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {}", race.id)))?;
 
         Ok(ResolveRaceWinnerResult {
-            race: race.clone(),
+            race: updated_race,
             files_changed,
             conflicting_files: Vec::new(),
             summary,
@@ -540,32 +620,44 @@ impl RaceService {
 
     async fn resolve_keep(
         &self,
-        race: &mut RaceSnapshot,
+        race: &RaceSnapshot,
         winner_idx: usize,
         req: &ResolveRaceWinnerRequest,
     ) -> Result<ResolveRaceWinnerResult, EngineError> {
-        self.cancel_active_racers(race, None).await;
+        self.cancel_active_racers(&race.id).await;
         let now = now_epoch_ms_i64();
         let winner_tid = race.racers[winner_idx].thread_id;
-        let files_changed = race.racers[winner_idx].files_changed;
         let winner_label = racer_display_label(&race.racers[winner_idx]);
 
-        race.racers[winner_idx].status = RacerStatus::Kept;
-        race.racers[winner_idx].live_phase = Some(LiveThreadPhase::Idle);
-        race.racers[winner_idx].ended_at_ms.get_or_insert(now);
-
-        self.finalize_losers(race, winner_tid, req.prune_losers, now)
+        self.finalize_losers(race, Some(winner_tid), req.prune_losers)
             .await;
 
-        race.status = RaceStatus::Resolved;
-        race.winner_thread_id = Some(winner_tid);
-        race.resolution_mode = Some(RaceResolutionMode::Keep);
-        race.resolved_at_ms = Some(now);
+        let updated_race = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(&race.id, |live| {
+                apply_resolution_to_live_race(
+                    live,
+                    Some(winner_tid),
+                    Some(RacerStatus::Kept),
+                    RaceResolutionMode::Keep,
+                    req.prune_losers,
+                    None,
+                    now,
+                );
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {}", race.id)))?;
 
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
+        let files_changed = updated_race
+            .racers
+            .iter()
+            .find(|r| r.thread_id == winner_tid)
+            .map(|r| r.files_changed)
+            .unwrap_or(0);
 
         Ok(ResolveRaceWinnerResult {
-            race: race.clone(),
+            race: updated_race,
             files_changed,
             conflicting_files: Vec::new(),
             summary: format!("Kept race result from {winner_label} without modifying base workspace"),
@@ -574,34 +666,33 @@ impl RaceService {
 
     async fn resolve_discard(
         &self,
-        race: &mut RaceSnapshot,
+        race: &RaceSnapshot,
         req: &ResolveRaceWinnerRequest,
     ) -> Result<ResolveRaceWinnerResult, EngineError> {
-        self.cancel_active_racers(race, None).await;
+        self.cancel_active_racers(&race.id).await;
         let now = now_epoch_ms_i64();
 
-        if req.prune_losers {
-            let all_racers = race.racers.clone();
-            for racer in all_racers {
-                self.prune_racer(race, &racer).await;
-            }
-        }
+        self.finalize_losers(race, None, req.prune_losers).await;
 
-        for racer in &mut race.racers {
-            racer.status = RacerStatus::Discarded;
-            racer.live_phase = Some(LiveThreadPhase::Idle);
-            racer.ended_at_ms.get_or_insert(now);
-        }
-
-        race.status = RaceStatus::Resolved;
-        race.winner_thread_id = None;
-        race.resolution_mode = Some(RaceResolutionMode::Discard);
-        race.resolved_at_ms = Some(now);
-
-        self.runtime.race_coordinator.upsert_and_emit(race.clone());
+        let updated_race = self
+            .runtime
+            .race_coordinator
+            .mutate_and_emit(&race.id, |live| {
+                apply_resolution_to_live_race(
+                    live,
+                    None,
+                    None,
+                    RaceResolutionMode::Discard,
+                    req.prune_losers,
+                    None,
+                    now,
+                );
+                true
+            })
+            .ok_or_else(|| EngineError::NotFound(format!("race {}", race.id)))?;
 
         Ok(ResolveRaceWinnerResult {
-            race: race.clone(),
+            race: updated_race,
             files_changed: 0,
             conflicting_files: Vec::new(),
             summary: "Discarded race results".to_string(),
@@ -642,6 +733,9 @@ impl RaceService {
 
     async fn rollback_partial_race(&self, created: &[(ThreadId, Option<AllocatedWorktree>)]) {
         for (tid, alloc_opt) in created.iter().rev() {
+            if let Ok(mut state) = self.runtime.lock() {
+                state.pending_thread_config.remove(&tid.0.to_string());
+            }
             let _ = self.thread_service.delete_thread(&tid.0.to_string()).await;
             if let Some(alloc) = alloc_opt {
                 let isolator = Arc::clone(&self.runtime.worktree_patch_isolator);
@@ -655,42 +749,41 @@ impl RaceService {
         }
     }
 
-    async fn cancel_active_racers(&self, race: &RaceSnapshot, skip: Option<&ThreadId>) {
-        for racer in &race.racers {
-            if racer.status.is_active() && skip != Some(&racer.thread_id) {
-                let _ = self
-                    .agent_turn_service
-                    .cancel_turn(&racer.thread_id.0.to_string())
-                    .await;
-            }
+    async fn cancel_active_racers(&self, race_id: &RaceId) {
+        let active_ids: Vec<String> = self
+            .runtime
+            .race_coordinator
+            .get_race(race_id)
+            .map(|live| {
+                live.racers
+                    .iter()
+                    .filter(|r| r.status.is_active())
+                    .map(|r| r.thread_id.0.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tid_str in active_ids {
+            let _ = self.agent_turn_service.cancel_turn(&tid_str).await;
         }
     }
 
     async fn finalize_losers(
         &self,
-        race: &mut RaceSnapshot,
-        winner_tid: ThreadId,
+        race: &RaceSnapshot,
+        winner_tid: Option<ThreadId>,
         prune_losers: bool,
-        now: i64,
     ) {
-        if prune_losers {
-            let losers: Vec<RacerSnapshot> = race
-                .racers
-                .iter()
-                .filter(|r| r.thread_id != winner_tid)
-                .cloned()
-                .collect();
-            for loser in losers {
-                self.prune_racer(race, &loser).await;
-            }
-            for racer in &mut race.racers {
-                if racer.thread_id != winner_tid {
-                    racer.status = RacerStatus::Discarded;
-                    racer.live_phase = Some(LiveThreadPhase::Idle);
-                }
-            }
-        } else {
-            mark_non_winner_racers_kept(race, winner_tid, now);
+        if !prune_losers {
+            return;
+        }
+        let targets: Vec<RacerSnapshot> = race
+            .racers
+            .iter()
+            .filter(|r| winner_tid != Some(r.thread_id))
+            .cloned()
+            .collect();
+        for target in targets {
+            self.prune_racer(race, &target).await;
         }
     }
 
@@ -821,6 +914,50 @@ fn racer_display_label(racer: &RacerSnapshot) -> String {
         })
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| format!("slot #{}", racer.slot + 1))
+}
+
+fn apply_resolution_to_live_race(
+    live: &mut RaceSnapshot,
+    winner_tid: Option<ThreadId>,
+    winner_status: Option<RacerStatus>,
+    mode: RaceResolutionMode,
+    prune_losers: bool,
+    winner_delta: Option<WorktreeDeltaStats>,
+    now: i64,
+) {
+    if let (Some(wtid), Some(wstatus)) = (winner_tid, winner_status) {
+        if let Some(winner) = live.racers.iter_mut().find(|r| r.thread_id == wtid) {
+            if let Some(stats) = winner_delta {
+                winner.files_changed = stats.files_changed;
+                winner.insertions = stats.insertions;
+                winner.deletions = stats.deletions;
+            }
+            winner.status = wstatus;
+            winner.live_phase = Some(LiveThreadPhase::Idle);
+            winner.ended_at_ms.get_or_insert(now);
+        }
+        if prune_losers {
+            for racer in &mut live.racers {
+                if racer.thread_id != wtid {
+                    racer.status = RacerStatus::Discarded;
+                    racer.live_phase = Some(LiveThreadPhase::Idle);
+                    racer.ended_at_ms.get_or_insert(now);
+                }
+            }
+        } else {
+            mark_non_winner_racers_kept(live, wtid, now);
+        }
+    } else {
+        for racer in &mut live.racers {
+            racer.status = RacerStatus::Discarded;
+            racer.live_phase = Some(LiveThreadPhase::Idle);
+            racer.ended_at_ms.get_or_insert(now);
+        }
+    }
+    live.status = RaceStatus::Resolved;
+    live.winner_thread_id = winner_tid;
+    live.resolution_mode = Some(mode);
+    live.resolved_at_ms = Some(now);
 }
 
 fn mark_non_winner_racers_kept(race: &mut RaceSnapshot, winner_tid: ThreadId, now: i64) {
