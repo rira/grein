@@ -1,0 +1,76 @@
+use crate::engine_port::SideQuestionContextMode;
+use crate::features::{FeatureId, HostEffect, HostView, NoticeKind};
+
+use super::render_cache::StatusNoticeKind;
+use super::tower_rows::TowerScope;
+use super::types::{App, FocusedPane};
+
+impl App {
+    pub fn host_view(&self) -> HostView<'_> {
+        HostView {
+            active_thread_id: &self.thread_store.active_thread_id,
+            active_is_group: self.active_is_group(),
+            active_is_terminal: self.active_is_terminal(),
+            is_split: self.split.is_split(),
+            stage_focused: self.split.is_stage_focused(),
+            has_active_modal: self.has_active_modal(),
+            theme: &self.ui_prefs.theme_palette,
+            keymap: &self.ui_prefs.keymap,
+            half_page_lines: self.half_page_scroll_lines(),
+            full_page_lines: self.full_page_scroll_lines(),
+            last_frame_area: self.interaction.last_frame_area,
+        }
+    }
+
+    pub fn apply_host_effects(&mut self, effects: Vec<HostEffect>) {
+        for effect in effects {
+            match effect {
+                HostEffect::QueueAction(action) => {
+                    self.pending_actions.push_back(action);
+                }
+                HostEffect::SwitchThread(thread_id) => {
+                    self.switch_thread(thread_id);
+                }
+                HostEffect::ShowNotice {
+                    kind,
+                    message,
+                    detail,
+                } => {
+                    let status_kind = match kind {
+                        NoticeKind::Info => StatusNoticeKind::Info,
+                        NoticeKind::Success => StatusNoticeKind::Success,
+                        NoticeKind::Warning => StatusNoticeKind::Warning,
+                        NoticeKind::Error => StatusNoticeKind::Error,
+                    };
+                    let text = match detail {
+                        Some(extra) if !extra.trim().is_empty() => format!("{message}: {extra}"),
+                        _ => message,
+                    };
+                    self.set_typed_notice(status_kind, text, None);
+                }
+                HostEffect::OpenFeature(feature_id) => match feature_id {
+                    FeatureId::ControlTower => self.open_control_tower(TowerScope::Workspace),
+                    FeatureId::TraceInspector => {
+                        let thread_id = self.thread_store.active_thread_id.clone();
+                        self.open_trace_inspector(&thread_id);
+                    }
+                    FeatureId::ForkAndRace => self.open_race_scorecard(None),
+                    FeatureId::TimeTravelSnapshots => self.open_snapshots_timeline(None, None),
+                    FeatureId::SideQuestions => {
+                        self.open_side_question_modal(SideQuestionContextMode::Btw, None);
+                    }
+                },
+                HostEffect::CloseSelf => {}
+                HostEffect::ClearPaneSelection => {
+                    self.clear_pane_selection_dragging();
+                }
+                HostEffect::SyncFocusOut => {
+                    self.sync_focus_out();
+                }
+                HostEffect::ResetFocusToComposer => {
+                    self.set_focus(FocusedPane::Composer);
+                }
+            }
+        }
+    }
+}

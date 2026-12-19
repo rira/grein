@@ -195,7 +195,10 @@ impl FeatureHost {
         self.modals.get(&id).map(Box::as_ref)
     }
 
-    pub fn modal_mut(&mut self, id: FeatureId) -> Option<&mut dyn ModalFeatureComponent> {
+    pub fn modal_mut(
+        &mut self,
+        id: FeatureId,
+    ) -> Option<&mut (dyn ModalFeatureComponent + 'static)> {
         self.modals.get_mut(&id).map(Box::as_mut)
     }
 
@@ -203,7 +206,10 @@ impl FeatureHost {
         self.stages.get(&id).map(Box::as_ref)
     }
 
-    pub fn stage_mut(&mut self, id: FeatureId) -> Option<&mut dyn StageFeatureComponent> {
+    pub fn stage_mut(
+        &mut self,
+        id: FeatureId,
+    ) -> Option<&mut (dyn StageFeatureComponent + 'static)> {
         self.stages.get_mut(&id).map(Box::as_mut)
     }
 
@@ -214,7 +220,9 @@ impl FeatureHost {
         })
     }
 
-    pub fn active_modal_mut(&mut self) -> Option<(FeatureId, &mut dyn ModalFeatureComponent)> {
+    pub fn active_modal_mut(
+        &mut self,
+    ) -> Option<(FeatureId, &mut (dyn ModalFeatureComponent + 'static))> {
         let active_id = self
             .modal_order
             .iter()
@@ -232,7 +240,9 @@ impl FeatureHost {
         })
     }
 
-    pub fn active_stage_mut(&mut self) -> Option<(FeatureId, &mut dyn StageFeatureComponent)> {
+    pub fn active_stage_mut(
+        &mut self,
+    ) -> Option<(FeatureId, &mut (dyn StageFeatureComponent + 'static))> {
         let active_id = self
             .stage_order
             .iter()

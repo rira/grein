@@ -297,7 +297,7 @@ fn scoped_collision_verifier_distinguishes_scopes_and_normalizes_chords() {
     let same_view_dup = [
         (
             KeyScope::FeatureView(FeatureId::ForkAndRace),
-            "C-y",
+            "Control+Y",
             "race:first",
         ),
         (

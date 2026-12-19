@@ -9,6 +9,7 @@ mod composer_state;
 pub mod control_tower;
 mod dopamine;
 mod editing;
+mod feature_host;
 mod paste;
 mod history;
 mod help_modal;
