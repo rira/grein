@@ -226,3 +226,90 @@ pub(super) fn normalize_section_name(section: &str) -> Result<&str> {
     }
     Ok(trimmed)
 }
+
+pub const DISABLED_STAGE_VIEWS_KEY: &str = "disabled_stage_views";
+
+/// Stage view visibility preferences stored under the `ui` namespace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageViewPrefs {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_stage_views: Vec<String>,
+}
+
+impl StageViewPrefs {
+    pub fn from_entries(entries: &BTreeMap<String, String>) -> Self {
+        let Some(raw) = entries.get(DISABLED_STAGE_VIEWS_KEY) else {
+            return Self::default();
+        };
+        Self::from_raw(raw)
+    }
+
+    pub fn from_raw(raw: &str) -> Self {
+        let mut disabled = Vec::new();
+        for part in raw.split(',') {
+            let trimmed = part.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() && !disabled.contains(&trimmed) {
+                disabled.push(trimmed);
+            }
+        }
+        Self {
+            disabled_stage_views: disabled,
+        }
+    }
+
+    pub fn to_value(&self) -> String {
+        self.disabled_stage_views.join(",")
+    }
+
+    pub fn is_enabled(&self, view: &str) -> bool {
+        let normalized = view.trim().to_ascii_lowercase();
+        !self.disabled_stage_views.iter().any(|v| v == &normalized)
+    }
+
+    pub fn set_enabled(&mut self, view: &str, enabled: bool) {
+        let normalized = view.trim().to_ascii_lowercase();
+        if normalized.is_empty() {
+            return;
+        }
+        if enabled {
+            self.disabled_stage_views.retain(|v| v != &normalized);
+        } else if !self.disabled_stage_views.contains(&normalized) {
+            self.disabled_stage_views.push(normalized);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_view_prefs_roundtrips_and_toggles_cleanly() {
+        let mut entries = BTreeMap::new();
+        assert!(StageViewPrefs::from_entries(&entries)
+            .disabled_stage_views
+            .is_empty());
+
+        entries.insert(
+            DISABLED_STAGE_VIEWS_KEY.to_string(),
+            " Diff , traces , diff , ".to_string(),
+        );
+        let mut prefs = StageViewPrefs::from_entries(&entries);
+        assert_eq!(prefs.disabled_stage_views, vec!["diff", "traces"]);
+        assert!(!prefs.is_enabled("DIFF"));
+        assert!(!prefs.is_enabled("traces"));
+        assert!(prefs.is_enabled("files"));
+
+        prefs.set_enabled("diff", true);
+        prefs.set_enabled("files", false);
+        assert_eq!(prefs.to_value(), "traces,files");
+
+        let json = serde_json::to_string(&prefs).expect("serialize StageViewPrefs");
+        let decoded: StageViewPrefs =
+            serde_json::from_str(&json).expect("deserialize StageViewPrefs");
+        assert_eq!(decoded, prefs);
+
+        let empty_json = serde_json::to_string(&StageViewPrefs::default()).expect("serialize empty");
+        assert_eq!(empty_json, "{}");
+    }
+}

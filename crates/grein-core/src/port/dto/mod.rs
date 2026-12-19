@@ -24,6 +24,6 @@ pub use session::{
     EnqueueTurnResult, HydratedSession, HydratedThread, HydratedTurn, QueuedTurnSummary,
     RemovedQueuedTurn, ServerInfo, SessionSnapshot, ShellCommandResult, ThreadMeta,
     ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
-    UserPreferencesSnapshot, WorktreeEntry,
+    UserPreferencesSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 pub use span::*;

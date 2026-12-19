@@ -21,7 +21,7 @@ pub use model::ThreadKind;
 pub use port::dto::span::*;
 pub use port::dto::{
     ContextUsage, ImageAttachment, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, WorktreeDiffStat,
 };
 pub use port::outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
