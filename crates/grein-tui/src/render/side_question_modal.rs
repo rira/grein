@@ -212,11 +212,34 @@ pub(super) fn render_side_question_modal(
     state: &AppState,
     theme: &ThemePalette,
 ) -> Option<SideQuestionModalHitMap> {
+    render_side_question_modal_with_parts(
+        f,
+        area,
+        modal,
+        state.tick_count,
+        state.interaction.pane_selection.as_ref(),
+        state.has_copyable_side_question_selection(),
+        state.ui_prefs.keymap.preset,
+        theme,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_side_question_modal_with_parts(
+    f: &mut Frame,
+    area: Rect,
+    modal: &SideQuestionModal,
+    tick_count: u64,
+    pane_selection: Option<&crate::selection::PaneSelection>,
+    selection_active: bool,
+    keymap_preset: KeymapPreset,
+    theme: &ThemePalette,
+) -> Option<SideQuestionModalHitMap> {
     let popup_area = side_question_popup_area(area)?;
     f.render_widget(Clear, popup_area);
 
     let status_badge = if modal.streaming {
-        let spinner = SPINNER_FRAMES[(state.tick_count as usize) % SPINNER_FRAMES.len()];
+        let spinner = SPINNER_FRAMES[(tick_count as usize) % SPINNER_FRAMES.len()];
         format!("{spinner} streaming")
     } else if modal.exchanges.is_empty() {
         "ready".to_string()
@@ -237,7 +260,7 @@ pub(super) fn render_side_question_modal(
     let body_h = side_question_body_height(inner.height);
 
     let (body_lines, body_meta) =
-        build_side_question_body_lines(modal, inner.width as usize, state.tick_count, theme);
+        build_side_question_body_lines(modal, inner.width as usize, tick_count, theme);
     let max_scroll = body_lines.len().saturating_sub(body_h as usize) as u16;
     let scroll_y = if modal.auto_follow {
         max_scroll
@@ -251,7 +274,7 @@ pub(super) fn render_side_question_modal(
             .style(theme_text_style(theme))
             .scroll((scroll_y, 0));
         f.render_widget(para, body_area);
-        if let Some(ref sel) = state.interaction.pane_selection {
+        if let Some(sel) = pane_selection {
             if sel.pane == SelectionPane::SideQuestion {
                 apply_selection_highlight(
                     f.buffer_mut(),
@@ -322,12 +345,7 @@ pub(super) fn render_side_question_modal(
     if footer_rows > 0 {
         let footer_y = inner.y + body_h + input_rows;
         let footer_area = Rect::new(inner.x, footer_y, inner.width, 1);
-        let selection_active = state.has_copyable_side_question_selection();
-        let hint = side_question_footer_hint(
-            state.ui_prefs.keymap.preset,
-            selection_active,
-            inner.width as usize,
-        );
+        let hint = side_question_footer_hint(keymap_preset, selection_active, inner.width as usize);
         let footer = Paragraph::new(Line::from(Span::styled(
             hint,
             Style::default().fg(theme.muted),

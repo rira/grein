@@ -1,12 +1,15 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::engine_port::SideQuestionContextMode;
-use crate::render::side_question_modal::side_question_max_scroll;
+use crate::features::side_question::{
+    close_modal_effects, copy_selection_or_answer, handle_modal_key, scroll_modal,
+    submit_modal_prompt, validate_open_mode,
+};
+use crate::features::{FeatureId, HostEffect, NoticeKind};
 use crate::selection::SelectionPane;
 use crate::ui::SingleLineInput;
 
-use super::editing::is_paste_key;
-use super::types::{App, AppAction, OverlayModal};
+use super::types::{App, OverlayModal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideQuestionExchange {
@@ -138,11 +141,16 @@ impl App {
         mode: SideQuestionContextMode,
         initial_prompt: Option<&str>,
     ) {
-        if mode == SideQuestionContextMode::Btw
-            && (self.active_is_group() || self.active_is_terminal())
+        if let Some(msg) =
+            validate_open_mode(mode, self.active_is_group(), self.active_is_terminal())
         {
-            self.interaction.status_notice = Some(
-                "Use /:ask for a fresh side question on a terminal or group thread".to_string(),
+            self.apply_host_effects_for(
+                Some(FeatureId::SideQuestions),
+                vec![HostEffect::ShowNotice {
+                    kind: NoticeKind::Info,
+                    message: msg.to_string(),
+                    detail: None,
+                }],
             );
             return;
         }
@@ -165,37 +173,22 @@ impl App {
         if trimmed.is_empty() {
             return;
         }
-        let next_qid = self.next_side_question_id();
-        let Some(sq) = self.modals.side_question_mut() else {
-            return;
+        let needs_new_qid = self
+            .modals
+            .side_question()
+            .is_some_and(|sq| !sq.streaming && !sq.exchanges.is_empty());
+        let next_qid = if needs_new_qid {
+            self.next_side_question_id()
+        } else {
+            String::new()
         };
-        if sq.streaming {
-            return;
-        }
-        if !sq.exchanges.is_empty() {
-            sq.question_id = next_qid;
-        }
-        let question_id = sq.question_id.clone();
-        let thread_id = sq.thread_id.clone();
-        let context_mode = sq.context_mode;
-        let acp_session_id = sq.acp_session_id.clone();
-        sq.exchanges.push(SideQuestionExchange {
-            question: trimmed.clone(),
-            answer: String::new(),
-            thought: String::new(),
-            error: None,
-        });
-        sq.streaming = true;
-        sq.auto_follow = true;
-
-        self.pending_actions
-            .push_back(AppAction::SubmitSideQuestion {
-                thread_id,
-                question_id,
-                prompt: trimmed,
-                context_mode,
-                acp_session_id,
-            });
+        let effects = {
+            let Some(sq) = self.modals.side_question_mut() else {
+                return;
+            };
+            submit_modal_prompt(sq, &next_qid, trimmed)
+        };
+        self.apply_host_effects_for(Some(FeatureId::SideQuestions), effects);
     }
 
     pub fn close_side_question_modal(&mut self) {
@@ -212,48 +205,15 @@ impl App {
             return;
         }
         if let Some(OverlayModal::SideQuestion(sq)) = self.modals.active.take() {
-            let target_id = sq
-                .acp_session_id
-                .or_else(|| (sq.streaming || !sq.exchanges.is_empty()).then_some(sq.question_id));
-            if let Some(acp_session_id) = target_id {
-                self.pending_actions
-                    .push_back(AppAction::CloseSideQuestion {
-                        thread_id: sq.thread_id,
-                        acp_session_id,
-                    });
-            }
+            let effects = close_modal_effects(sq);
+            self.apply_host_effects_for(Some(FeatureId::SideQuestions), effects);
         }
     }
 
     pub(crate) fn scroll_side_question_modal(&mut self, delta: i32) {
-        let max_scroll = self
-            .interaction
-            .last_frame_area
-            .and_then(|area| {
-                self.modals
-                    .side_question()
-                    .map(|sq| side_question_max_scroll(area, sq, &self.ui_prefs.theme_palette))
-            });
-        let Some(sq) = self.modals.side_question_mut() else {
-            return;
-        };
-        let ceiling = max_scroll.unwrap_or(u16::MAX);
-        let base = if sq.auto_follow {
-            ceiling
-        } else {
-            sq.scroll_offset.min(ceiling)
-        };
-        if delta < 0 {
-            let step = delta.unsigned_abs().min(u16::MAX as u32) as u16;
-            sq.scroll_offset = base.saturating_sub(step);
-            sq.auto_follow = false;
-        } else if delta > 0 {
-            let step = (delta as u32).min(u16::MAX as u32) as u16;
-            let next = base.saturating_add(step).min(ceiling);
-            sq.scroll_offset = next;
-            if max_scroll.is_some_and(|m| next >= m) {
-                sq.auto_follow = true;
-            }
+        let (host, modals) = self.host_view_for_modals();
+        if let Some(sq) = modals.side_question_mut() {
+            scroll_modal(sq, delta, &host);
         }
     }
 
@@ -265,114 +225,58 @@ impl App {
     }
 
     pub fn copy_side_question_selection_or_answer(&mut self) -> bool {
-        if self.has_copyable_side_question_selection() {
-            self.copy_active_selection()
-        } else {
-            self.copy_side_question_answer()
+        let effect = copy_selection_or_answer(
+            self.modals.side_question(),
+            self.has_copyable_side_question_selection(),
+        );
+        match effect {
+            HostEffect::CopyActiveSelection => self.copy_active_selection(),
+            HostEffect::CopyText { .. } => {
+                self.apply_host_effects_for(Some(FeatureId::SideQuestions), vec![effect]);
+                true
+            }
+            other => {
+                self.apply_host_effects_for(Some(FeatureId::SideQuestions), vec![other]);
+                false
+            }
         }
-    }
-
-    pub(super) fn copy_side_question_answer(&mut self) -> bool {
-        let Some(answer) = self
-            .modals
-            .side_question()
-            .and_then(SideQuestionModal::latest_answer_text)
-            .map(str::to_string)
-        else {
-            self.interaction.status_notice = Some("No answer to copy yet".to_string());
-            return false;
-        };
-        self.finish_copy_to_clipboard("side-question answer", answer);
-        true
     }
 
     pub(super) fn handle_key_side_question_modal(
         &mut self,
         key: KeyEvent,
-        ctrl: bool,
-        alt: bool,
-        shift: bool,
+        _ctrl: bool,
+        _alt: bool,
+        _shift: bool,
     ) {
-        match (key.code, ctrl, alt, shift) {
-            (KeyCode::Esc, false, false, _) => {
-                if self
-                    .interaction
-                    .pane_selection
-                    .as_ref()
-                    .is_some_and(|s| s.pane == SelectionPane::SideQuestion)
-                {
-                    self.clear_pane_selection();
-                } else {
-                    self.close_side_question_modal();
-                }
-            }
-            (KeyCode::Char('c' | 'C'), true, false, false) => {
-                if self.has_copyable_side_question_selection() {
-                    self.copy_active_selection();
-                } else {
-                    self.close_side_question_modal();
-                }
-            }
-            (KeyCode::Char('c' | 'C'), true, false, true)
-            | (KeyCode::Char('y' | 'Y'), true, false, false)
-            | (KeyCode::Char('c' | 'C'), false, true, false) => {
-                self.copy_side_question_selection_or_answer();
-            }
-            (KeyCode::PageUp, false, false, _) | (KeyCode::Char('u' | 'U'), true, false, _) => {
-                self.scroll_side_question_modal(-8);
-            }
-            (KeyCode::PageDown, false, false, _) | (KeyCode::Char('d' | 'D'), true, false, _) => {
-                self.scroll_side_question_modal(8);
-            }
-            (KeyCode::Up, false, false, false) => {
-                self.scroll_side_question_modal(-1);
-            }
-            (KeyCode::Down, false, false, false) => {
-                self.scroll_side_question_modal(1);
-            }
-            (KeyCode::Home, false, false, _)
-                if self
-                    .modals
-                    .side_question()
-                    .is_some_and(|sq| sq.input.buffer.is_empty()) =>
-            {
-                if let Some(sq) = self.modals.side_question_mut() {
-                    sq.scroll_offset = 0;
-                    sq.auto_follow = false;
-                }
-            }
-            (KeyCode::End, false, false, _)
-                if self
-                    .modals
-                    .side_question()
-                    .is_some_and(|sq| sq.input.buffer.is_empty()) =>
-            {
-                if let Some(sq) = self.modals.side_question_mut() {
-                    sq.auto_follow = true;
-                }
-            }
-            (KeyCode::Enter, false, false, false) => {
-                let prompt_opt = self.modals.side_question_mut().and_then(|sq| {
-                    if sq.streaming || sq.input.buffer.trim().is_empty() {
-                        None
-                    } else {
-                        let text = sq.input.buffer.clone();
-                        sq.input.clear();
-                        Some(text)
-                    }
-                });
-                if let Some(prompt) = prompt_opt {
-                    self.submit_side_question_prompt(prompt);
-                }
-            }
-            _ if is_paste_key(key) => {
-                self.paste_from_clipboard();
-            }
-            _ => {
-                if let Some(sq) = self.modals.side_question_mut() {
-                    let _ = sq.input.apply_key(key, true);
-                }
-            }
-        }
+        let has_sq_pane_sel = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.pane == SelectionPane::SideQuestion);
+        let has_sq_copyable_sel = self.has_copyable_side_question_selection();
+        let needs_new_qid = key.code == KeyCode::Enter
+            && !key.modifiers.intersects(
+                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )
+            && self.modals.side_question().is_some_and(|sq| {
+                !sq.streaming && !sq.exchanges.is_empty() && !sq.input.buffer.trim().is_empty()
+            });
+        let next_qid = if needs_new_qid {
+            self.next_side_question_id()
+        } else {
+            String::new()
+        };
+        let outcome = {
+            let (mut host, modals) = self.host_view_for_modals();
+            // Only SideQuestion pane selections override Esc/Ctrl+C inside the modal.
+            host.has_pane_selection = has_sq_pane_sel;
+            host.has_copyable_selection = has_sq_copyable_sel;
+            let Some(sq) = modals.side_question_mut() else {
+                return;
+            };
+            handle_modal_key(sq, &next_qid, key, &host)
+        };
+        self.apply_host_effects_for(Some(FeatureId::SideQuestions), outcome.effects);
     }
 }
