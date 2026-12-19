@@ -888,22 +888,10 @@ pub(super) fn render_composer_pane(
             && text_area.width >= 12
             && text_area.height > 0
         {
-            let manage = state
-                .ui_prefs
-                .keymap
-                .display_for(crate::keymap::BindableAction::EnterManageMode);
-            let palette = state
-                .ui_prefs
-                .keymap
-                .display_for(crate::keymap::BindableAction::CommandPalette);
-            let placeholder = if text_area.width >= 58 {
-                format!(
-                    "Message agent... (@ file, /: cmd, ! shell, {manage} nav, {palette} palette)"
-                )
-            } else if text_area.width >= 32 {
-                "Message agent (@ file, /: cmd, !)".to_string()
+            let placeholder = if text_area.width >= 24 {
+                "Message agent... (/:)"
             } else {
-                "Message...".to_string()
+                "Message..."
             };
             let placeholder_line = Line::from(Span::styled(
                 placeholder,
