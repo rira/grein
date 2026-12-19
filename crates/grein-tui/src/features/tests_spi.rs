@@ -493,18 +493,24 @@ fn feature_host_close_all_collects_effects_from_active_components() {
 }
 
 #[test]
-fn builtin_pilot_features_register_with_zero_keybind_collisions() {
+fn builtin_features_register_with_zero_keybind_collisions() {
+    let pilot = FeatureHost::with_pilot_features();
+    assert_eq!(pilot.descriptors().len(), 2);
+
     let host = FeatureHost::with_builtin_features();
-    assert_eq!(host.descriptors().len(), 2);
-    assert!(host.descriptor(FeatureId::SideQuestions).is_some());
-    assert!(host.descriptor(FeatureId::TimeTravelSnapshots).is_some());
-    assert!(host.resolve_command("btw").is_some());
-    assert!(host.resolve_command("ask").is_some());
-    assert!(host.resolve_command("snapshots").is_some());
-    assert!(host.resolve_command("checkpoint").is_some());
+    assert_eq!(host.descriptors().len(), 5);
+    for id in FeatureId::ALL {
+        assert!(host.descriptor(id).is_some(), "missing descriptor for {id:?}");
+    }
+    for cmd in ["btw", "ask", "snapshots", "checkpoint", "race", "tower", "trace"] {
+        assert!(
+            host.resolve_command(cmd).is_some(),
+            "missing command resolution for '{cmd}'"
+        );
+    }
     assert!(
         host.verify_keybinds().is_ok(),
-        "built-in pilot descriptors must have zero scoped keybind collisions: {:?}",
+        "built-in feature descriptors must have zero scoped keybind collisions: {:?}",
         host.verify_keybinds()
     );
 }

@@ -216,7 +216,7 @@ pub enum TowerControlIntent {
     OpenTrace(String),
     OpenWorktreeDiff(String),
     TogglePin(String),
-    CancelTurn(TowerRow),
+    CancelTurn(Box<TowerRow>),
     FilterChanged,
     ScopeChanged,
     RequestGroupScope {
@@ -569,7 +569,7 @@ pub fn handle_tower_key_with_intent(
         (KeyCode::Char('x'), false, false, false) => {
             let intent = current_selected_row(state, snapshot)
                 .cloned()
-                .map(TowerControlIntent::CancelTurn)
+                .map(|row| TowerControlIntent::CancelTurn(Box::new(row)))
                 .unwrap_or(TowerControlIntent::None);
             TowerDispatchResult::sync_focus(intent)
         }

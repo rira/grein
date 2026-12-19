@@ -475,7 +475,7 @@ impl App {
                 self.sync_focus_out();
             }
             TowerControlIntent::CancelTurn(row) => {
-                self.cancel_tower_row_turn(row);
+                self.cancel_tower_row_turn(*row);
             }
             TowerControlIntent::FilterChanged | TowerControlIntent::ScopeChanged => {
                 self.sync_control_tower_selection();
