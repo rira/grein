@@ -78,7 +78,16 @@ impl FeatureHost {
     }
 
     pub fn with_builtin_features() -> Self {
-        Self::with_pilot_features()
+        let mut host = Self::with_pilot_features();
+        host.register_stage(Box::new(super::race::RaceFeature::new()))
+            .expect("RaceFeature registers cleanly");
+        host.register_stage(Box::new(super::control_tower::ControlTowerFeature::new()))
+            .expect("ControlTowerFeature registers cleanly");
+        host.register_stage(Box::new(
+            super::trace_inspector::TraceInspectorFeature::new(),
+        ))
+        .expect("TraceInspectorFeature registers cleanly");
+        host
     }
 
     pub fn register_descriptor(

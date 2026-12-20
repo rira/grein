@@ -51,7 +51,7 @@ mod thread_store;
 mod threads;
 pub mod tower_rows;
 pub mod trace_inspector;
-mod trace_rows;
+pub(crate) mod trace_rows;
 mod transcript_ops;
 mod types;
 mod ui_prefs;

@@ -155,7 +155,7 @@ fn group_trace_turns(spans: &[ExecutionSpan]) -> Vec<TraceTurnGroup<'_>> {
     groups
 }
 
-pub(super) fn newest_trace_id(spans: &[ExecutionSpan]) -> Option<String> {
+pub(crate) fn newest_trace_id(spans: &[ExecutionSpan]) -> Option<String> {
     group_trace_turns(spans).pop().map(|g| g.trace_id)
 }
 
@@ -274,7 +274,7 @@ pub fn build_trace_display_rows(
     rows
 }
 
-pub(super) fn format_row_copy_text(row: &TraceDisplayRow) -> String {
+pub(crate) fn format_row_copy_text(row: &TraceDisplayRow) -> String {
     match row {
         TraceDisplayRow::TurnHeader(t) => {
             let mut lines = vec![format!(

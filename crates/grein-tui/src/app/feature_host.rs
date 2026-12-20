@@ -1,3 +1,6 @@
+use crossterm::event::KeyEvent;
+use ratatui::layout::Position;
+
 use crate::engine_port::SideQuestionContextMode;
 use crate::features::{FeatureId, HostEffect, HostView, NoticeKind};
 
@@ -131,6 +134,69 @@ impl App {
                     self.set_focus(FocusedPane::Composer);
                 }
             }
+        }
+    }
+
+    pub fn active_visible_stage_feature(&self) -> Option<FeatureId> {
+        if self.is_control_tower_visible() {
+            Some(FeatureId::ControlTower)
+        } else if self.is_race_scorecard_visible() {
+            Some(FeatureId::ForkAndRace)
+        } else if self.is_snapshots_visible() {
+            Some(FeatureId::TimeTravelSnapshots)
+        } else if self.is_trace_inspector_visible() {
+            Some(FeatureId::TraceInspector)
+        } else {
+            None
+        }
+    }
+
+    pub fn active_focused_stage_feature(&self) -> Option<FeatureId> {
+        self.active_visible_stage_feature()
+            .filter(|_| !self.split.is_split() || self.split.is_stage_focused())
+    }
+
+    pub(super) fn dispatch_focused_stage_feature_key(
+        &mut self,
+        feature: FeatureId,
+        key: KeyEvent,
+    ) -> bool {
+        if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+            if Self::is_subagent_inspector_allowed_action(action) {
+                self.execute_bindable_action(action);
+                self.sync_focus_out();
+                return true;
+            }
+        }
+        match feature {
+            FeatureId::ControlTower => self.handle_key_control_tower(key),
+            FeatureId::ForkAndRace => self.handle_key_race_scorecard(key),
+            FeatureId::TimeTravelSnapshots => self.handle_key_snapshots_timeline(key),
+            FeatureId::TraceInspector => self.handle_key_trace_inspector(key),
+            FeatureId::SideQuestions => false,
+        }
+    }
+
+    pub(super) fn scroll_stage_feature(&mut self, feature: FeatureId, lines: usize, up: bool) {
+        match (feature, up) {
+            (FeatureId::ControlTower, true) => self.scroll_control_tower_up(lines),
+            (FeatureId::ControlTower, false) => self.scroll_control_tower_down(lines),
+            (FeatureId::ForkAndRace, true) => self.scroll_race_scorecard_up(lines),
+            (FeatureId::ForkAndRace, false) => self.scroll_race_scorecard_down(lines),
+            (FeatureId::TimeTravelSnapshots, true) => self.scroll_snapshots_timeline_up(lines),
+            (FeatureId::TimeTravelSnapshots, false) => self.scroll_snapshots_timeline_down(lines),
+            (FeatureId::TraceInspector, true) => self.scroll_trace_inspector_up(lines),
+            (FeatureId::TraceInspector, false) => self.scroll_trace_inspector_down(lines),
+            (FeatureId::SideQuestions, _) => {}
+        }
+    }
+
+    pub(super) fn handle_interactive_stage_press(&mut self, pos: Position) -> Option<bool> {
+        match self.active_visible_stage_feature() {
+            Some(FeatureId::ControlTower) => Some(self.handle_control_tower_press(pos)),
+            Some(FeatureId::ForkAndRace) => Some(self.handle_race_scorecard_press(pos)),
+            Some(FeatureId::TimeTravelSnapshots) => Some(self.handle_snapshots_timeline_press(pos)),
+            Some(FeatureId::TraceInspector | FeatureId::SideQuestions) | None => None,
         }
     }
 }

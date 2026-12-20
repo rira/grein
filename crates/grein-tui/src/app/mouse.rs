@@ -318,14 +318,8 @@ impl App {
     }
 
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
-        if self.is_control_tower_visible() {
-            return self.handle_control_tower_press(pos);
-        }
-        if self.is_race_scorecard_visible() {
-            return self.handle_race_scorecard_press(pos);
-        }
-        if self.is_snapshots_visible() {
-            return self.handle_snapshots_timeline_press(pos);
+        if let Some(handled) = self.handle_interactive_stage_press(pos) {
+            return handled;
         }
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if !matches!(
@@ -545,28 +539,13 @@ impl App {
             return self.handle_tree_scroll(is_up);
         }
 
-        if self.is_control_tower_visible() {
-            if is_up {
-                self.scroll_control_tower_up(3);
-            } else {
-                self.scroll_control_tower_down(3);
-            }
-            return true;
-        }
-        if self.is_race_scorecard_visible() {
-            if is_up {
-                self.scroll_race_scorecard_up(3);
-            } else {
-                self.scroll_race_scorecard_down(3);
-            }
-            return true;
-        }
-        if self.is_snapshots_visible() {
-            if is_up {
-                self.scroll_snapshots_timeline_up(3);
-            } else {
-                self.scroll_snapshots_timeline_down(3);
-            }
+        if let Some(
+            feature @ (crate::features::FeatureId::ControlTower
+            | crate::features::FeatureId::ForkAndRace
+            | crate::features::FeatureId::TimeTravelSnapshots),
+        ) = self.active_visible_stage_feature()
+        {
+            self.scroll_stage_feature(feature, 3, is_up);
             return true;
         }
 
