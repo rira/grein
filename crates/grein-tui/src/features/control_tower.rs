@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -21,6 +22,19 @@ use super::spi::{
 pub const TOWER_APPROVAL_GRACE: Duration = Duration::from_millis(300);
 pub const TOWER_DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
 
+const fn tower_kb(
+    action_id: &'static str,
+    default_chords: &'static [&'static str],
+    description: &'static str,
+) -> FeatureKeybindSpec {
+    FeatureKeybindSpec {
+        action_id,
+        scope: KeyScope::FeatureView(FeatureId::ControlTower),
+        default_chords,
+        description,
+    }
+}
+
 pub static CONTROL_TOWER_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
     id: FeatureId::ControlTower,
     slug: "tower",
@@ -33,126 +47,26 @@ pub static CONTROL_TOWER_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
         description: "Toggle fleet Control Tower dashboard",
     }],
     keybinds: &[
-        FeatureKeybindSpec {
-            action_id: "move_up",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["k", "up"],
-            description: "Select previous thread row",
-        },
-        FeatureKeybindSpec {
-            action_id: "move_down",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["j", "down"],
-            description: "Select next thread row",
-        },
-        FeatureKeybindSpec {
-            action_id: "jump_top",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["home"],
-            description: "Jump to first row",
-        },
-        FeatureKeybindSpec {
-            action_id: "jump_bottom",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["end"],
-            description: "Jump to last row",
-        },
-        FeatureKeybindSpec {
-            action_id: "scroll_half_up",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["pageup", "ctrl+u"],
-            description: "Scroll half-page up",
-        },
-        FeatureKeybindSpec {
-            action_id: "scroll_half_down",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["pagedown", "ctrl+d"],
-            description: "Scroll half-page down",
-        },
-        FeatureKeybindSpec {
-            action_id: "scroll_page_up",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["ctrl+b"],
-            description: "Scroll full page up",
-        },
-        FeatureKeybindSpec {
-            action_id: "scroll_page_down",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["ctrl+f"],
-            description: "Scroll full page down",
-        },
-        FeatureKeybindSpec {
-            action_id: "jump_thread",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["enter"],
-            description: "Jump to selected thread",
-        },
-        FeatureKeybindSpec {
-            action_id: "approve_once",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["y"],
-            description: "Allow pending permission once",
-        },
-        FeatureKeybindSpec {
-            action_id: "approve_session",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["a", "s"],
-            description: "Allow pending permission for session",
-        },
-        FeatureKeybindSpec {
-            action_id: "deny_permission",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["n"],
-            description: "Deny pending permission",
-        },
-        FeatureKeybindSpec {
-            action_id: "open_trace",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["t"],
-            description: "Open execution trace for selected thread",
-        },
-        FeatureKeybindSpec {
-            action_id: "open_diff",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["d"],
-            description: "Open worktree diff for selected thread",
-        },
-        FeatureKeybindSpec {
-            action_id: "toggle_pin",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["p"],
-            description: "Pin or unpin selected thread in split view",
-        },
-        FeatureKeybindSpec {
-            action_id: "cancel_turn",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["x"],
-            description: "Cancel active or queued turn on selected thread",
-        },
-        FeatureKeybindSpec {
-            action_id: "cycle_filter",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["f"],
-            description: "Cycle Control Tower filter",
-        },
-        FeatureKeybindSpec {
-            action_id: "toggle_scope",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["g"],
-            description: "Toggle workspace or group scope",
-        },
-        FeatureKeybindSpec {
-            action_id: "refresh_stats",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["r"],
-            description: "Refresh worktree diff stats",
-        },
-        FeatureKeybindSpec {
-            action_id: "close",
-            scope: KeyScope::FeatureView(FeatureId::ControlTower),
-            default_chords: &["q", "c", "esc"],
-            description: "Disarm approval, clear selection, or close Control Tower",
-        },
+        tower_kb("move_up", &["k", "up"], "Select previous thread row"),
+        tower_kb("move_down", &["j", "down"], "Select next thread row"),
+        tower_kb("jump_top", &["home"], "Jump to first row"),
+        tower_kb("jump_bottom", &["end"], "Jump to last row"),
+        tower_kb("scroll_half_up", &["pageup", "ctrl+u"], "Scroll half-page up"),
+        tower_kb("scroll_half_down", &["pagedown", "ctrl+d"], "Scroll half-page down"),
+        tower_kb("scroll_page_up", &["ctrl+b"], "Scroll full page up"),
+        tower_kb("scroll_page_down", &["ctrl+f"], "Scroll full page down"),
+        tower_kb("jump_thread", &["enter"], "Jump to selected thread"),
+        tower_kb("approve_once", &["y"], "Allow pending permission once"),
+        tower_kb("approve_session", &["a", "s"], "Allow pending permission for session"),
+        tower_kb("deny_permission", &["n"], "Deny pending permission"),
+        tower_kb("open_trace", &["t"], "Open execution trace for selected thread"),
+        tower_kb("open_diff", &["d"], "Open worktree diff for selected thread"),
+        tower_kb("toggle_pin", &["p"], "Pin or unpin selected thread in split view"),
+        tower_kb("cancel_turn", &["x"], "Cancel active or queued turn on selected thread"),
+        tower_kb("cycle_filter", &["f"], "Cycle Control Tower filter"),
+        tower_kb("toggle_scope", &["g"], "Toggle workspace or group scope"),
+        tower_kb("refresh_stats", &["r"], "Refresh worktree diff stats"),
+        tower_kb("close", &["q", "c", "esc"], "Disarm approval, clear selection, or close Control Tower"),
     ],
 };
 
@@ -659,6 +573,7 @@ pub struct ControlTowerFeature {
     group_label: Option<String>,
     group_scope_id: Option<String>,
     slot_badge: Option<String>,
+    thread_cwds: HashMap<String, String>,
 }
 
 impl ControlTowerFeature {
@@ -691,6 +606,10 @@ impl ControlTowerFeature {
 
     pub fn set_slot_badge(&mut self, badge: Option<String>) {
         self.slot_badge = badge;
+    }
+
+    pub fn set_thread_cwd(&mut self, thread_id: impl Into<String>, cwd: impl Into<String>) {
+        self.thread_cwds.insert(thread_id.into(), cwd.into());
     }
 
     pub fn snapshot(&self) -> TowerSnapshot {
@@ -760,9 +679,17 @@ impl ControlTowerFeature {
         let mut effects = dispatch.outcome.effects;
         match dispatch.intent {
             TowerControlIntent::None => {}
-            TowerControlIntent::JumpToThread(thread_id)
-            | TowerControlIntent::OpenWorktreeDiff(thread_id) => {
+            TowerControlIntent::JumpToThread(thread_id) => {
                 effects.push(HostEffect::SwitchThread(thread_id));
+            }
+            TowerControlIntent::OpenWorktreeDiff(thread_id) => {
+                effects.push(HostEffect::SwitchThread(thread_id.clone()));
+                effects.push(HostEffect::CloseSelf);
+                if let Some(cwd) = self.thread_cwds.get(&thread_id) {
+                    effects.push(HostEffect::QueueAction(AppAction::FetchWorktreeDiff {
+                        path: cwd.clone(),
+                    }));
+                }
             }
             TowerControlIntent::OpenTrace(thread_id) => {
                 let is_terminal = self
@@ -778,6 +705,8 @@ impl ControlTowerFeature {
                         detail: None,
                     });
                 } else {
+                    effects.push(HostEffect::SwitchThread(thread_id));
+                    effects.push(HostEffect::CloseSelf);
                     effects.push(HostEffect::OpenFeature(FeatureId::TraceInspector));
                 }
             }

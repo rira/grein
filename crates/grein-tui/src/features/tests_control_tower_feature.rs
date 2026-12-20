@@ -224,6 +224,53 @@ fn filter_cycling_navigation_scroll_and_jump() {
             thread_id: "t-active".to_string()
         }
     )));
+
+    feature.set_thread_cwd("t-attn", "/tmp/wt-attn");
+    let open_trace = feature.on_key(key(KeyCode::Char('t')), &view);
+    assert!(open_trace
+        .effects
+        .contains(&HostEffect::SwitchThread("t-attn".to_string())));
+    assert!(open_trace.effects.contains(&HostEffect::CloseSelf));
+    assert!(open_trace
+        .effects
+        .contains(&HostEffect::OpenFeature(FeatureId::TraceInspector)));
+    assert!(!feature.is_active());
+
+    let mut r_term = make_row("t-term", "Shell", TowerPhaseTone::Idle, 5, "idle");
+    r_term.is_terminal = true;
+    feature.set_snapshot(make_snapshot(vec![r_term]));
+    feature.open(TowerScope::Workspace);
+    let term_trace = feature.on_key(key(KeyCode::Char('t')), &view);
+    assert!(term_trace.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::ShowNotice { message, .. }
+            if message.contains("Execution trace is only available for agent threads")
+    )));
+    assert!(feature.is_active());
+
+    let open_diff = feature.on_key(key(KeyCode::Char('d')), &view);
+    assert!(open_diff
+        .effects
+        .contains(&HostEffect::SwitchThread("t-term".to_string())));
+    assert!(open_diff.effects.contains(&HostEffect::CloseSelf));
+    assert!(!feature.is_active());
+
+    let mut r_diff = make_row("t-diff", "Diff", TowerPhaseTone::Idle, 4, "idle");
+    r_diff.branch = Some("feat/x".to_string());
+    feature.set_snapshot(make_snapshot(vec![r_diff]));
+    feature.set_thread_cwd("t-diff", "/tmp/wt-diff");
+    feature.open(TowerScope::Workspace);
+    let diff_with_cwd = feature.on_key(key(KeyCode::Char('d')), &view);
+    assert!(diff_with_cwd
+        .effects
+        .contains(&HostEffect::SwitchThread("t-diff".to_string())));
+    assert!(diff_with_cwd.effects.contains(&HostEffect::CloseSelf));
+    assert!(diff_with_cwd.effects.contains(&HostEffect::QueueAction(
+        AppAction::FetchWorktreeDiff {
+            path: "/tmp/wt-diff".to_string()
+        }
+    )));
+    assert!(!feature.is_active());
 }
 
 #[test]
