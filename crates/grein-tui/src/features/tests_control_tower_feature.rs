@@ -225,11 +225,11 @@ fn filter_cycling_navigation_scroll_and_jump() {
         }
     )));
 
-    feature.set_thread_cwd("t-attn", "/tmp/wt-attn");
+    feature.set_thread_cwd("t-active", "/tmp/wt-active");
     let open_trace = feature.on_key(key(KeyCode::Char('t')), &view);
     assert!(open_trace
         .effects
-        .contains(&HostEffect::SwitchThread("t-attn".to_string())));
+        .contains(&HostEffect::SwitchThread("t-active".to_string())));
     assert!(open_trace.effects.contains(&HostEffect::CloseSelf));
     assert!(open_trace
         .effects
