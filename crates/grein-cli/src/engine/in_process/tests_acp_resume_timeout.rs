@@ -521,13 +521,12 @@ async fn activate_session_config_setter_timeout_force_invalidates_driver() {
     assert!(matches!(err, EngineError::Transport(_)), "got {err:?}");
     assert!(driver1.shutdown_called.load(Ordering::SeqCst));
     assert!(!driver1.is_running());
-    assert!(engine
+    assert!(!engine
         .runtime
         .lock()
         .unwrap()
         .active_acp_sessions
-        .get(&main.thread_id)
-        .is_none());
+        .contains_key(&main.thread_id));
 
     engine.shutdown().await;
 }

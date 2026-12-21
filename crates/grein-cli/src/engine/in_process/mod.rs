@@ -149,7 +149,7 @@ pub struct EngineDependencies {
     pub shadow_base_dir: Option<PathBuf>,
     pub snapshots_base_dir: Option<PathBuf>,
     pub command_discovery: Option<Arc<dyn AgentCommandDiscoveryPort>>,
-    pub(crate) session_rpc_timeout: Option<Duration>,
+    pub session_rpc_timeout: Option<Duration>,
 }
 
 impl EngineDependencies {
