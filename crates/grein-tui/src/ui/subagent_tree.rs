@@ -80,7 +80,7 @@ fn build_parent_subagent_nodes(
     }
 
     let hidden_count_when_collapsed = completed_count.saturating_sub(default_visible_ids.len());
-    let is_older_overflow = is_attention_focused && ATTENTION_COMPLETED_INLINE_LIMIT > 0;
+    let is_older_overflow = false;
 
     let mut out = Vec::with_capacity(running_count + completed_count + 1);
     for (_, sa) in running {
