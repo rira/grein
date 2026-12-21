@@ -94,7 +94,7 @@ pub(crate) fn synthesize_transcript_snapshot(
         model: snapshot.model.clone(),
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
-        completed_at_ms: None,
+        completed_at_ms: snapshot.completed_at_ms,
         activity: snapshot.activity.clone(),
         has_rich_log: false, seq: 0,
         entries: vec![SubagentTranscriptEntry {
@@ -147,7 +147,7 @@ pub(super) fn read_subagent_transcript_blocking(
         model: snapshot.model.clone(),
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
-        completed_at_ms: None,
+        completed_at_ms: snapshot.completed_at_ms,
         activity: snapshot.activity.clone(),
         has_rich_log: true, seq: 0,
         entries,

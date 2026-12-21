@@ -526,7 +526,7 @@ pub(super) fn parse_parent_transcript_lines(
                 let child_is_stale = fs::metadata(&child_dir)
                     .and_then(|m| m.modified())
                     .map(|mt| mt < stale_child_cutoff)
-                    .unwrap_or(false);
+                    .unwrap_or(true);
                 discoveries.push((discovered, child_is_stale));
             }
             senders.extend(extract_message_senders(content));
