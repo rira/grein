@@ -33,6 +33,20 @@ pub(crate) fn format_elapsed_ms(started_at_ms: u64, now_ms: u64) -> String {
     }
 }
 
+pub(crate) fn format_subagent_elapsed(
+    started_at_ms: u64,
+    completed_at_ms: Option<u64>,
+    status: SubagentStatus,
+    now_ms: u64,
+) -> Option<String> {
+    match status {
+        SubagentStatus::Running => Some(format_elapsed_ms(started_at_ms, now_ms)),
+        SubagentStatus::Completed | SubagentStatus::Failed => {
+            completed_at_ms.map(|end_ms| format_elapsed_ms(started_at_ms, end_ms))
+        }
+    }
+}
+
 pub trait TextDisplayMetrics: Send + Sync {
     fn display_width(&self, text: &str) -> usize;
     fn truncate_to_width<'a>(&self, text: &'a str, max_width: usize) -> (&'a str, usize);
@@ -175,16 +189,23 @@ pub(super) fn render_subagent_strip(
     subagents: &[SubagentSnapshot],
     theme: &ThemePalette,
 ) {
+    let running: Vec<&SubagentSnapshot> = subagents
+        .iter()
+        .filter(|s| s.status == SubagentStatus::Running)
+        .collect();
+    if running.is_empty() {
+        return;
+    }
     let now_ms = now_epoch_ms();
     let inner_rows = area.height.saturating_sub(2) as usize;
-    let show_overflow = subagents.len() > inner_rows || subagents.len() > 5;
+    let show_overflow = running.len() > inner_rows || running.len() > 5;
     let visible_cap = if show_overflow {
         inner_rows.saturating_sub(1).min(5)
     } else {
-        subagents.len().min(5)
+        running.len().min(5)
     };
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for sa in subagents.iter().take(visible_cap) {
+    for sa in running.iter().copied().take(visible_cap) {
         let (glyph, color, default_act) = match sa.status {
             SubagentStatus::Running => ("●", theme.accent, "working"),
             SubagentStatus::Completed => ("✓", theme.success, "done"),
@@ -222,8 +243,8 @@ pub(super) fn render_subagent_strip(
         lines.push(Line::from(spans));
     }
 
-    if show_overflow && subagents.len() > visible_cap {
-        let overflow = subagents.len() - visible_cap;
+    if show_overflow && running.len() > visible_cap {
+        let overflow = running.len() - visible_cap;
         lines.push(Line::from(Span::styled(
             format!("+{overflow} more"),
             Style::default().fg(theme.muted),

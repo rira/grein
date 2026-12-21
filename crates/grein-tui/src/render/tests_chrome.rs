@@ -2,7 +2,9 @@ use super::chrome::*;
 use super::*;
 use crate::app::{OverlayModal, SidebarView};
 use crate::search::SearchDirection;
+use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
+use ratatui::Terminal;
 
 #[test]
 fn test_format_elapsed_ms_and_truncation_and_git_branch() {
@@ -474,4 +476,75 @@ fn help_modal_copy_entry_notes_focused_ctrl_c_and_any_pane_ctrl_shift_c() {
             copy_entry.description
         );
     }
+}
+
+#[test]
+fn format_subagent_elapsed_freezes_on_terminal_and_strip_renders_running_only() {
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus};
+    use crate::theme::ThemePalette;
+
+    assert_eq!(
+        format_subagent_elapsed(1_000, Some(9_000), SubagentStatus::Running, 20_000),
+        Some("19s".to_string())
+    );
+    assert_eq!(
+        format_subagent_elapsed(1_000, Some(9_000), SubagentStatus::Completed, 999_000),
+        Some("8s".to_string())
+    );
+    assert_eq!(
+        format_subagent_elapsed(1_000, Some(15_000), SubagentStatus::Failed, 999_000),
+        Some("14s".to_string())
+    );
+    assert_eq!(
+        format_subagent_elapsed(1_000, None, SubagentStatus::Completed, 999_000),
+        None
+    );
+
+    let subagents = vec![
+        SubagentSnapshot {
+            id: "sa-done".to_string(),
+            role: "FinishedWorker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("done".to_string()),
+            status: SubagentStatus::Completed,
+            started_at_ms: 100,
+            completed_at_ms: Some(500),
+        },
+        SubagentSnapshot {
+            id: "sa-fail".to_string(),
+            role: "FailedWorker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("err".to_string()),
+            status: SubagentStatus::Failed,
+            started_at_ms: 100,
+            completed_at_ms: Some(500),
+        },
+        SubagentSnapshot {
+            id: "sa-run".to_string(),
+            role: "ActiveWorker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("scanning".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 100,
+            completed_at_ms: None,
+        },
+    ];
+    let theme = ThemePalette::default();
+    let mut term = Terminal::new(TestBackend::new(80, 5)).unwrap();
+    term.draw(|f| super::chrome::render_subagent_strip(f, Rect::new(0, 0, 80, 5), &subagents, &theme))
+        .unwrap();
+    let buf = term.backend().buffer();
+    let mut rendered = String::new();
+    for y in 0..5 {
+        for x in 0..80 {
+            rendered.push_str(buf[(x, y)].symbol());
+        }
+        rendered.push('\n');
+    }
+    assert!(rendered.contains("ActiveWorker"), "{rendered}");
+    assert!(!rendered.contains("FinishedWorker"), "{rendered}");
+    assert!(!rendered.contains("FailedWorker"), "{rendered}");
 }

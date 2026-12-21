@@ -51,6 +51,7 @@ pub(super) fn apply_user_turn_started(
     }
     let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
     app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
+    app.prune_terminal_subagents_local(&thread_id);
 
     let display_prompt = format_user_display_prompt(&content, attachment_count);
     if matched_local {

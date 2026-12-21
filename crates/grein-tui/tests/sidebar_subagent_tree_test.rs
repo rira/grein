@@ -159,7 +159,7 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
         );
     }
 
-    // Attention-focused r1: 1 running + 8 most recent completed (c10..c3) + SubagentGroup(+2 older)
+    // Option 2A: Attention-focused r1 keeps 1 running inline and collapses all 10 completed under `10 completed`
     let r1_inline: Vec<String> = app
         .thread_store
         .tree
@@ -174,18 +174,13 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
             _ => None,
         })
         .collect();
-    assert_eq!(r1_inline.len(), 9, "1 running + 8 recent completed: {r1_inline:?}");
-    assert_eq!(r1_inline[0], "r1-run");
-    assert!(r1_inline.contains(&"r1-c10".to_string()));
-    assert!(r1_inline.contains(&"r1-c3".to_string()));
-    assert!(!r1_inline.contains(&"r1-c1".to_string()));
-    assert!(!r1_inline.contains(&"r1-c2".to_string()));
+    assert_eq!(r1_inline, vec!["r1-run".to_string()]);
     assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
         n,
         TreeNode::SubagentGroup {
             parent_thread_id,
-            hidden_count: 2,
-            is_older_overflow: true,
+            hidden_count: 10,
+            is_older_overflow: false,
             running_count: 1,
             completed_count: 10,
         } if parent_thread_id == "r1"
@@ -218,7 +213,7 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
         } if parent_thread_id == "r2"
     )));
 
-    // Inspecting an older subagent outside top 8 (r1-c1) keeps it inline even when collapsed!
+    // Inspecting a collapsed completed subagent (r1-c1) keeps it inline even while group stays collapsed!
     app.inspect_subagent("r1", "r1-c1");
     let r1_with_inspected: Vec<String> = app
         .thread_store
@@ -234,18 +229,18 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
             _ => None,
         })
         .collect();
-    assert!(r1_with_inspected.contains(&"r1-c1".to_string()));
+    assert_eq!(r1_with_inspected, vec!["r1-run".to_string(), "r1-c1".to_string()]);
     assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
         n,
         TreeNode::SubagentGroup {
             parent_thread_id,
-            hidden_count: 1,
-            is_older_overflow: true,
+            hidden_count: 9,
+            is_older_overflow: false,
             ..
         } if parent_thread_id == "r1"
     )));
 
-    // Pinning r2 promotes r2 to attention-focused (shows r2-c1..r2-c3 inline, no SubagentGroup).
+    // Pinning r2 keeps r2's completed subagents collapsed under SubagentGroup(3 completed).
     app.clear_inspected_subagent();
     app.execute_sidebar_command(":pin r2 1");
     let r2_pinned_inline: Vec<String> = app
@@ -262,13 +257,18 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
             _ => None,
         })
         .collect();
-    assert_eq!(r2_pinned_inline.len(), 4);
-    assert!(!app.thread_store.tree.nodes.iter().any(|n| matches!(
+    assert_eq!(r2_pinned_inline, vec!["r2-run".to_string()]);
+    assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
         n,
-        TreeNode::SubagentGroup { parent_thread_id, .. } if parent_thread_id == "r2"
+        TreeNode::SubagentGroup {
+            parent_thread_id,
+            hidden_count: 3,
+            is_older_overflow: false,
+            ..
+        } if parent_thread_id == "r2"
     )));
 
-    // Focus r1 on Stage while r2 stays pinned in #1 -> BOTH r1 and r2 are attention-focused!
+    // Focus r1 on Stage while r2 stays pinned in #1 -> BOTH r1 and r2 keep finished subagents collapsed!
     assert!(app.request_activate_thread("r1", true));
 
     // Box-drawing prefixes remain continuous when r1 has both virtual subagents and real child c1,
@@ -281,8 +281,8 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
         "virtual subagents must not consume 1..9 shortcuts:\n{screen}"
     );
     assert!(screen.contains("├─ ◈ ● LiveRunner"), "{screen}");
-    assert!(screen.contains("├─ ◈ ✗ Done 10"), "{screen}");
-    assert!(screen.contains("├─ ▸ ◈ +2 older"), "{screen}");
+    assert!(!screen.contains("◈ ✗ Done 10"), "{screen}");
+    assert!(screen.contains("├─ ▸ ◈ 10 completed"), "{screen}");
     assert!(screen.contains("└─ Child One"), "{screen}");
     assert!(!screen.contains('\u{2716}'), "must never use emoji cross ✖");
     assert!(!screen.contains('\u{2699}'), "must never use emoji gear ⚙");
@@ -471,7 +471,20 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
     app.thread_store.tree.select_index(sa_idx);
     app.pending_actions.clear();
 
-    for ch in ['d', 'r', 'f', 'a', 's', 'p'] {
+    app.interaction.status_notice = None;
+    handle_key_event(&mut app, key(KeyCode::Char('d'))).unwrap();
+    assert!(
+        app.interaction
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("Running subagents cannot be dismissed")),
+        "key 'd' on Running subagent must explain refusal: {:?}",
+        app.interaction.status_notice
+    );
+    assert!(app.pending_actions.is_empty(), "key 'd' on Running subagent must not emit action");
+    assert!(app.modals.thread_delete().is_none());
+
+    for ch in ['r', 'f', 'a', 's', 'p'] {
         app.interaction.status_notice = None;
         handle_key_event(&mut app, key(KeyCode::Char(ch))).unwrap();
         assert!(
@@ -521,4 +534,96 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
         n,
         TreeNode::Subagent { parent_thread_id, .. } if parent_thread_id == "r1"
     )));
+}
+
+#[test]
+fn pressing_d_dismisses_terminal_subagent_and_group_while_leaving_running_intact() {
+    use grein_tui::app::AppAction;
+
+    let mut app = build_two_root_app();
+    for sa in [
+        make_subagent("sa-run", "LiveWorker", SubagentStatus::Running, 10),
+        make_subagent("sa-done", "DoneWorker", SubagentStatus::Completed, 20),
+        make_subagent("sa-fail", "FailWorker", SubagentStatus::Failed, 30),
+    ] {
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::SubagentUpdated {
+                thread_id: "r1".to_string(),
+                subagent: sa,
+            },
+        );
+    }
+
+    app.set_focus(FocusedPane::Tree);
+    let group_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::SubagentGroup { parent_thread_id, .. } if parent_thread_id == "r1"))
+        .expect("collapsed group");
+    app.thread_store.tree.select_index(group_idx);
+    // Expand group so individual terminal subagents appear, inspect sa-done, then press 'd' on sa-done
+    handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
+    app.inspect_subagent("r1", "sa-done");
+    app.pending_actions.clear();
+
+    let done_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"))
+        .expect("sa-done row");
+    app.thread_store.tree.select_index(done_idx);
+    handle_key_event(&mut app, key(KeyCode::Char('d'))).unwrap();
+
+    assert_eq!(app.interaction.inspected_subagent, None);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::DismissSubagent {
+            thread_id: "r1".to_string(),
+            subagent_id: "sa-done".to_string(),
+        })
+    );
+    let remaining_ids: Vec<&str> = app
+        .thread_store
+        .thread_subagents
+        .get("r1")
+        .unwrap()
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(remaining_ids, vec!["sa-run", "sa-fail"]);
+
+    // Collapse group and press 'd' on SubagentGroup -> prunes sa-fail locally & keeps sa-run
+    app.interaction.expanded_subagent_groups.remove("r1");
+    rebuild_tree_nodes(&mut app);
+    let group_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::SubagentGroup { parent_thread_id, .. } if parent_thread_id == "r1"))
+        .expect("collapsed group for sa-fail");
+    app.thread_store.tree.select_index(group_idx);
+    app.pending_actions.clear();
+    handle_key_event(&mut app, key(KeyCode::Char('d'))).unwrap();
+
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::DismissTerminalSubagents {
+            thread_id: "r1".to_string(),
+        })
+    );
+    let final_ids: Vec<&str> = app
+        .thread_store
+        .thread_subagents
+        .get("r1")
+        .unwrap()
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(final_ids, vec!["sa-run"]);
 }

@@ -256,28 +256,19 @@ pub fn format_agent_footer_line(
                 .iter()
                 .filter(|s| s.status == SubagentStatus::Running)
                 .count();
-            let failed = subagents
-                .iter()
-                .filter(|s| s.status == SubagentStatus::Failed)
-                .count();
-            let (text, color) = if running > 0 {
-                let label = if running == total {
+            if running > 0 {
+                let text = if running == total {
                     format!("{spin} {running} sub")
                 } else {
                     format!("{spin} {running}/{total} sub")
                 };
-                (label, theme.accent)
-            } else if failed > 0 {
-                (format!("✗ {failed} sub"), theme.error)
-            } else {
-                (format!("✓ {total} sub"), theme.success)
-            };
-            segments.push(TelemetrySegment {
-                text,
-                style: Style::default().fg(color),
-                tier: DropTier::Critical,
-                compact_fallback: Some(format!("{total}s")),
-            });
+                segments.push(TelemetrySegment {
+                    text,
+                    style: Style::default().fg(theme.accent),
+                    tier: DropTier::Critical,
+                    compact_fallback: Some(format!("{running}s")),
+                });
+            }
         }
     }
 

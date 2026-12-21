@@ -1649,7 +1649,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     let busy_layout = rendered_layout(
         &terminal_busy,
         Rect::new(0, 0, 120, 32),
-        subagent_strip_height(7),
+        subagent_strip_height(5),
     );
     let strip_area = busy_layout
         .subagent_strip_area
@@ -1669,7 +1669,9 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     assert!(strip_text.contains("Subagents"));
     assert!(strip_text.contains("Agent(research: Worker 1)"));
     assert!(strip_text.contains("gemini-2.5-pro"));
-    assert!(strip_text.contains("+2 more"));
+    assert!(!strip_text.contains("Worker 6"));
+    assert!(!strip_text.contains("Worker 7"));
+    assert!(!strip_text.contains("+2 more"));
     assert!(busy_status.contains("MANAGE · GREIN"));
     assert!(busy_status.contains("5 active subagents"), "{busy_status}");
     assert!(busy_composer.contains("tool: read_file"));
