@@ -155,7 +155,7 @@ impl AgentSessionService {
             }
             Err(err) => {
                 let msg = format_driver_failure("ACP list_sessions failed", &err, driver.as_ref());
-                provider
+                let invalidated = provider
                     .invalidate_driver_if_dead(
                         &driver_scope_key,
                         &driver,
@@ -163,6 +163,10 @@ impl AgentSessionService {
                         &self.runtime.state,
                     )
                     .await;
+                for tid in invalidated {
+                    self.runtime.reconcile_parent_idle(&tid, true);
+                    self.runtime.prune_terminal_subagents(&tid);
+                }
                 Err(if msg.contains("-32602") {
                     EngineError::InvalidParams(msg)
                 } else {
@@ -513,7 +517,7 @@ impl AgentSessionService {
                 Err(err) => {
                     let msg =
                         format_driver_failure("ACP load_session failed", &err, driver.as_ref());
-                    provider
+                    let invalidated = provider
                         .invalidate_driver_if_dead(
                             &driver_scope_key,
                             &driver,
@@ -521,6 +525,10 @@ impl AgentSessionService {
                             &self.runtime.state,
                         )
                         .await;
+                    for tid in invalidated {
+                        self.runtime.reconcile_parent_idle(&tid, true);
+                        self.runtime.prune_terminal_subagents(&tid);
+                    }
                     return Err(if matches!(err, AgentDriverError::Unsupported(_))
                         || is_unsupported_method_error(&err)
                     {
@@ -585,7 +593,7 @@ impl AgentSessionService {
             Ok(info) => info,
             Err(err) => {
                 let msg = format_driver_failure("ACP resume_session failed", &err, driver.as_ref());
-                provider
+                let invalidated = provider
                     .invalidate_driver_if_dead(
                         &driver_scope_key,
                         &driver,
@@ -593,6 +601,10 @@ impl AgentSessionService {
                         &self.runtime.state,
                     )
                     .await;
+                for tid in invalidated {
+                    self.runtime.reconcile_parent_idle(&tid, true);
+                    self.runtime.prune_terminal_subagents(&tid);
+                }
                 return Err(if matches!(err, AgentDriverError::Unsupported(_))
                     || is_unsupported_method_error(&err)
                 {

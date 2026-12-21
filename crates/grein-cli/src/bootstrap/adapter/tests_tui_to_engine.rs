@@ -141,6 +141,18 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
                 truncated: false,
             }))
         }
+        async fn dismiss_subagent(&self, _: &str, subagent_id: &str) -> Result<bool, EngineError> {
+            if self.unsupported {
+                return Err(EngineError::Protocol("method not found: session.dismiss_subagent (-32601)".into()));
+            }
+            Ok(subagent_id == "sa-1")
+        }
+        async fn dismiss_terminal_subagents(&self, _: &str) -> Result<usize, EngineError> {
+            if self.unsupported {
+                return Err(EngineError::Protocol("method not found: session.dismiss_terminal_subagents (-32601)".into()));
+            }
+            Ok(2)
+        }
     }
     #[async_trait::async_trait]
     impl ShellUseCasePort for SubagentStubEngine {
@@ -162,10 +174,15 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
     let outdated = EngineClientPort::new(SubagentStubEngine { unsupported: true });
     assert!(outdated.list_subagents().await.expect("unsupported -> empty").is_empty());
     assert_eq!(outdated.subagent_transcript("t-1", "sa-1").await.expect("unsupported -> None"), None);
+    assert!(!outdated.dismiss_subagent("t-1", "sa-1").await.expect("unsupported -> false"));
+    assert_eq!(outdated.dismiss_terminal_subagents("t-1").await.expect("unsupported -> 0"), 0);
 
     let live = EngineClientPort::new(SubagentStubEngine { unsupported: false });
     let list = live.list_subagents().await.expect("list_subagents");
     assert_eq!(list.get("t-1").map(Vec::len), Some(1));
     let tx = live.subagent_transcript("t-1", "sa-1").await.expect("subagent_transcript").expect("some");
     assert_eq!(tx.subagent_id, "sa-1");
+    assert!(live.dismiss_subagent("t-1", "sa-1").await.expect("dismiss_subagent"));
+    assert!(!live.dismiss_subagent("t-1", "sa-running").await.expect("dismiss_subagent false"));
+    assert_eq!(live.dismiss_terminal_subagents("t-1").await.expect("dismiss_terminal_subagents"), 2);
 }

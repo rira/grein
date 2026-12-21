@@ -641,7 +641,7 @@ impl AgentTurnService {
                     )
                     .await;
             }
-            provider
+            let invalidated = provider
                 .invalidate_driver_if_dead(
                     &driver_scope_key,
                     &driver,
@@ -649,6 +649,10 @@ impl AgentTurnService {
                     &self.runtime.state,
                 )
                 .await;
+            for tid in invalidated {
+                self.runtime.reconcile_parent_idle(&tid, true);
+                self.runtime.prune_terminal_subagents(&tid);
+            }
             let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
             let already_emitted = if session_handle
                 .cmd_tx
@@ -675,7 +679,7 @@ impl AgentTurnService {
                 }),
                 Ok(Err(err)) => Err(err),
                 Err(_) => {
-                    provider
+                    let invalidated = provider
                         .invalidate_driver_if_dead(
                             &driver_scope_key,
                             &driver,
@@ -683,6 +687,10 @@ impl AgentTurnService {
                             &self.runtime.state,
                         )
                         .await;
+                    for tid in invalidated {
+                        self.runtime.reconcile_parent_idle(&tid, true);
+                        self.runtime.prune_terminal_subagents(&tid);
+                    }
                     let msg = "ACP stream closed before PromptCompleted".to_string();
                     self.runtime.mark_thread_error(tid, thread_id, &msg);
                     Err(EngineError::Transport(msg))

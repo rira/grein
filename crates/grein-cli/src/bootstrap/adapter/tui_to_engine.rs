@@ -406,6 +406,22 @@ where
         }
     }
 
+    async fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> io::Result<bool> {
+        match self.engine.dismiss_subagent(thread_id, subagent_id).await {
+            Ok(dismissed) => Ok(dismissed),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(false),
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
+    async fn dismiss_terminal_subagents(&self, thread_id: &str) -> io::Result<usize> {
+        match self.engine.dismiss_terminal_subagents(thread_id).await {
+            Ok(count) => Ok(count),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(0),
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
     async fn list_execution_spans(&self, thread_id: &str) -> io::Result<Vec<grein_core::ExecutionSpan>> {
         self.fetch_execution_spans(thread_id).await
     }

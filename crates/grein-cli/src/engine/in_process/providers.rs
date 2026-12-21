@@ -254,19 +254,25 @@ impl AcpProviderRuntime {
         scope_key: &str,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
+    ) -> Vec<String> {
         let mut guard = self.acp_drivers.lock().await;
         if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
             guard.remove(scope_key);
         }
         drop(guard);
+        let mut removed_threads = Vec::new();
         if let Ok(mut locked) = state.lock() {
-            locked.active_acp_sessions.retain(|_, s| {
-                !(s.provider_id == self.id
+            locked.active_acp_sessions.retain(|tid, s| {
+                let remove = s.provider_id == self.id
                     && s.driver_scope_key == scope_key
-                    && s.driver_gen == generation)
+                    && s.driver_gen == generation;
+                if remove {
+                    removed_threads.push(tid.clone());
+                }
+                !remove
             });
         }
+        removed_threads
     }
 
     pub(super) async fn invalidate_driver_if_dead(
@@ -275,12 +281,12 @@ impl AcpProviderRuntime {
         driver: &Arc<dyn AgentDriver>,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
+    ) -> Vec<String> {
         if driver.is_running() {
-            return;
+            return Vec::new();
         }
         self.invalidate_driver_and_sessions(scope_key, generation, state)
-            .await;
+            .await
     }
 
     pub(super) async fn force_invalidate_driver(
@@ -289,10 +295,12 @@ impl AcpProviderRuntime {
         driver: &Arc<dyn AgentDriver>,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
-        self.invalidate_driver_and_sessions(scope_key, generation, state)
+    ) -> Vec<String> {
+        let removed = self
+            .invalidate_driver_and_sessions(scope_key, generation, state)
             .await;
         let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
+        removed
     }
 
     pub(super) async fn close_session_if_running(

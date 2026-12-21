@@ -398,12 +398,18 @@ async fn guard_4_cancelled_layer1_subagent_not_resurrected_on_followup_turn() {
         engine
             .runtime
             .layer1_subagent_status(&main.thread_id, "sa-claude-1"),
-        Some(SubagentStatus::Failed)
+        None,
+        "StartSolicited must prune cancelled terminal subagent"
     );
     let mut turn2_events = Vec::new();
     while let Ok(ev) = rx.try_recv() {
         turn2_events.push(ev);
     }
+    assert!(turn2_events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &main.thread_id && subagent_id == "sa-claude-1"
+    )));
     assert!(
         !turn2_events.iter().any(|e| matches!(
             e,
@@ -417,4 +423,257 @@ async fn guard_4_cancelled_layer1_subagent_not_resurrected_on_followup_turn() {
     drop(cmd_tx);
     h.await.unwrap();
     let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn start_solicited_prunes_terminal_subagents_and_preserves_running() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let brain = temp.path().join("brain");
+    let watcher = SubagentWatcher::unattached(brain);
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
+    let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
+    let main = engine.ensure_main_thread().await.expect("main");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let mut rx = engine.subscribe_tui_events();
+
+    watcher.register_subagent(&main.thread_id, running_snap("sa-obs-done", "ObsDone"));
+    watcher.mark_terminal(
+        &main.thread_id,
+        "sa-obs-done",
+        SubagentStatus::Completed,
+        Some("done".into()),
+    );
+    watcher.register_subagent(&main.thread_id, running_snap("sa-obs-run", "ObsRun"));
+    engine.runtime.record_layer1_subagent(
+        &main.thread_id,
+        SubagentSnapshot {
+            id: "sa-l1-fail".into(),
+            role: "L1Fail".into(),
+            agent_type: "research".into(),
+            model: None,
+            activity: Some("failed".into()),
+            status: SubagentStatus::Failed,
+            started_at_ms: 1000,
+            completed_at_ms: Some(1100),
+        },
+    );
+    engine
+        .runtime
+        .record_layer1_subagent(&main.thread_id, running_snap("sa-l1-run", "L1Run"));
+
+    let driver = dummy_driver().await;
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, h) = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        main.thread_id.clone(),
+        "s-prune".to_string(),
+        tid,
+        leaf,
+        ev_rx,
+        Arc::clone(&driver),
+    );
+    let (done_tx, done_rx) = oneshot::channel();
+    let (ack_tx, ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx,
+        })
+        .unwrap();
+    ack_rx.await.unwrap();
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &main.thread_id && subagent_id == "sa-obs-done"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &main.thread_id && subagent_id == "sa-l1-fail"
+    )));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { subagent_id, .. }
+            if subagent_id == "sa-obs-run" || subagent_id == "sa-l1-run"
+    )));
+
+    let listed = engine.list_subagents().await.expect("list_subagents");
+    let remaining_ids: Vec<&str> = listed
+        .get(&main.thread_id)
+        .map(|v| v.iter().map(|s| s.id.as_str()).collect())
+        .unwrap_or_default();
+    assert!(remaining_ids.contains(&"sa-obs-run"));
+    assert!(remaining_ids.contains(&"sa-l1-run"));
+    assert!(!remaining_ids.contains(&"sa-obs-done"));
+    assert!(!remaining_ids.contains(&"sa-l1-fail"));
+
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-prune".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    done_rx.await.unwrap().expect("turn done");
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn sweep_idle_and_expired_subagents_evicts_expired_ttl_and_reconciles_idle_parent() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let brain = temp.path().join("brain");
+    let watcher = SubagentWatcher::unattached(brain);
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    engine.set_subagent_stale_quiet_threshold(Duration::from_millis(10));
+    engine.set_subagent_terminal_ttls(Duration::from_millis(20), Duration::from_millis(20));
+
+    let t1 = engine.ensure_main_thread().await.expect("t1");
+    let t2 = engine.create_root_thread(Some("Busy")).await.expect("t2");
+    let mut rx = engine.subscribe_tui_events();
+
+    watcher.register_subagent(&t1.thread_id, running_snap("sa-exp-done", "ExpDone"));
+    watcher.mark_terminal(
+        &t1.thread_id,
+        "sa-exp-done",
+        SubagentStatus::Completed,
+        Some("done".into()),
+    );
+    engine.runtime.record_layer1_subagent(
+        &t1.thread_id,
+        SubagentSnapshot {
+            id: "sa-exp-stale".into(),
+            role: "ExpStale".into(),
+            agent_type: "research".into(),
+            model: None,
+            activity: Some("stale · parent idle".into()),
+            status: SubagentStatus::Failed,
+            started_at_ms: 1000,
+            completed_at_ms: Some(1000),
+        },
+    );
+    engine
+        .runtime
+        .record_layer1_subagent(&t1.thread_id, running_snap("sa-idle-run", "IdleRun"));
+    engine
+        .runtime
+        .record_layer1_subagent(&t2.thread_id, running_snap("sa-busy-run", "BusyRun"));
+
+    tokio::time::sleep(Duration::from_millis(45)).await;
+    let busy = std::collections::HashSet::from([t2.thread_id.clone()]);
+    engine.runtime.sweep_idle_and_expired_subagents(&busy);
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &t1.thread_id && subagent_id == "sa-exp-done"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &t1.thread_id && subagent_id == "sa-exp-stale"
+    )));
+    assert_eq!(
+        engine.runtime.layer1_subagent_status(&t1.thread_id, "sa-idle-run"),
+        Some(SubagentStatus::Failed)
+    );
+    assert_eq!(
+        engine.runtime.layer1_subagent_status(&t2.thread_id, "sa-busy-run"),
+        Some(SubagentStatus::Running)
+    );
+}
+
+#[tokio::test]
+async fn in_process_dismiss_subagent_and_dismiss_terminal_subagents() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let brain = temp.path().join("brain");
+    let watcher = SubagentWatcher::unattached(brain);
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+
+    watcher.register_subagent(&main.thread_id, running_snap("sa-run", "Run"));
+    watcher.register_subagent(&main.thread_id, running_snap("sa-done", "Done"));
+    watcher.mark_terminal(
+        &main.thread_id,
+        "sa-done",
+        SubagentStatus::Completed,
+        Some("done".into()),
+    );
+    engine.runtime.record_layer1_subagent(
+        &main.thread_id,
+        SubagentSnapshot {
+            id: "sa-fail".into(),
+            role: "Fail".into(),
+            agent_type: "research".into(),
+            model: None,
+            activity: Some("failed".into()),
+            status: SubagentStatus::Failed,
+            started_at_ms: 1000,
+            completed_at_ms: Some(1100),
+        },
+    );
+
+    assert!(!engine
+        .dismiss_subagent(&main.thread_id, "sa-run")
+        .await
+        .expect("dismiss running"));
+    assert!(engine
+        .dismiss_subagent(&main.thread_id, "sa-done")
+        .await
+        .expect("dismiss completed"));
+    assert_eq!(
+        engine
+            .dismiss_terminal_subagents(&main.thread_id)
+            .await
+            .expect("dismiss terminal"),
+        1
+    );
+
+    let listed = engine.list_subagents().await.expect("list");
+    let ids: Vec<&str> = listed
+        .get(&main.thread_id)
+        .map(|v| v.iter().map(|s| s.id.as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(ids, vec!["sa-run"]);
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &main.thread_id && subagent_id == "sa-done"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+            if thread_id == &main.thread_id && subagent_id == "sa-fail"
+    )));
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "sa-run"
+    )));
 }

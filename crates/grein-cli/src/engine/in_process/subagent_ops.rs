@@ -1,16 +1,34 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use grein_core::model::ThreadStatus;
 use grein_core::port::dto::{
     EngineStreamEvent, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
     SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
 };
+use tokio::sync::Notify;
+use tokio::task::AbortHandle;
 
 use super::EngineRuntime;
 use crate::subagent_watch::{
     retention::Layer1TranscriptUpdate, SubagentObserverPort, MAX_SUBAGENTS_PER_THREAD,
 };
+
+const SUBAGENT_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
+pub(super) struct SweepTaskGuard {
+    shutdown: Arc<Notify>,
+    abort: AbortHandle,
+}
+
+impl Drop for SweepTaskGuard {
+    fn drop(&mut self) {
+        self.shutdown.notify_waiters();
+        self.abort.abort();
+    }
+}
 
 impl EngineRuntime {
     fn all_observers(&self) -> Vec<Arc<dyn SubagentObserverPort>> {
@@ -176,6 +194,184 @@ impl EngineRuntime {
         }
     }
 
+    pub(super) fn set_subagent_terminal_ttls_all(&self, done_ttl: Duration, stale_ttl: Duration) {
+        *self
+            .subagent_ttls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = (done_ttl, stale_ttl);
+        for observer in self.all_observers() {
+            observer.set_terminal_ttls(done_ttl, stale_ttl);
+        }
+    }
+
+    fn is_subagent_running_in_any(
+        &self,
+        observers: &[Arc<dyn SubagentObserverPort>],
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> bool {
+        observers
+            .iter()
+            .any(|o| o.subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running))
+            || self.layer1_subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running)
+    }
+
+    fn sync_observer_terminals_for_thread(
+        &self,
+        observers: &[Arc<dyn SubagentObserverPort>],
+        thread_id: &str,
+    ) {
+        let mut terminal_snaps = Vec::new();
+        for observer in observers {
+            for snap in observer.list_subagents(thread_id) {
+                if snap.status != SubagentStatus::Running {
+                    terminal_snaps.push(snap);
+                }
+            }
+        }
+        if terminal_snaps.is_empty() {
+            return;
+        }
+        let mut store = self
+            .layer1_subagents
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for snap in &terminal_snaps {
+            store.sync_terminal_from_observer(thread_id, snap);
+        }
+    }
+
+    fn sync_all_observer_terminals(&self, observers: &[Arc<dyn SubagentObserverPort>]) {
+        let mut terminal_snaps: Vec<(String, SubagentSnapshot)> = Vec::new();
+        for observer in observers {
+            for (tid, snaps) in observer.list_all_subagents() {
+                for snap in snaps {
+                    if snap.status != SubagentStatus::Running {
+                        terminal_snaps.push((tid.clone(), snap));
+                    }
+                }
+            }
+        }
+        if terminal_snaps.is_empty() {
+            return;
+        }
+        let mut store = self
+            .layer1_subagents
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for (tid, snap) in &terminal_snaps {
+            store.sync_terminal_from_observer(tid, snap);
+        }
+    }
+
+    pub(super) fn prune_terminal_subagents(&self, thread_id: &str) -> usize {
+        let observers = self.all_observers();
+        self.sync_observer_terminals_for_thread(&observers, thread_id);
+        let mut seen = HashSet::new();
+        let mut removed = Vec::new();
+        for observer in &observers {
+            for id in observer.prune_terminal_subagents(thread_id) {
+                if seen.insert(id.clone()) {
+                    removed.push(id);
+                }
+            }
+        }
+        let layer1_removed = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.prune_terminal_subagents(thread_id)
+        };
+        for id in layer1_removed {
+            if seen.insert(id.clone()) {
+                removed.push(id);
+            }
+        }
+        removed.retain(|id| !self.is_subagent_running_in_any(&observers, thread_id, id));
+        let count = removed.len();
+        for subagent_id in removed {
+            self.emit_tui(EngineStreamEvent::SubagentRemoved {
+                thread_id: thread_id.to_string(),
+                subagent_id,
+            });
+        }
+        count
+    }
+
+    pub(super) fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let observers = self.all_observers();
+        self.sync_observer_terminals_for_thread(&observers, thread_id);
+        if self.is_subagent_running_in_any(&observers, thread_id, subagent_id) {
+            return false;
+        }
+        let mut any_removed = false;
+        for observer in &observers {
+            if observer.dismiss_subagent(thread_id, subagent_id) {
+                any_removed = true;
+            }
+        }
+        let layer1_removed = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.dismiss_subagent(thread_id, subagent_id)
+        };
+        if any_removed || layer1_removed {
+            self.emit_tui(EngineStreamEvent::SubagentRemoved {
+                thread_id: thread_id.to_string(),
+                subagent_id: subagent_id.to_string(),
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn dismiss_terminal_subagents(&self, thread_id: &str) -> usize {
+        self.prune_terminal_subagents(thread_id)
+    }
+
+    pub(super) fn evict_expired_terminal_subagents(&self) -> usize {
+        let (done_ttl, stale_ttl) = *self
+            .subagent_ttls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let observers = self.all_observers();
+        self.sync_all_observer_terminals(&observers);
+        let mut seen = HashSet::new();
+        let mut evicted = Vec::new();
+        for observer in &observers {
+            for (tid, id) in observer.evict_expired_terminal_subagents(done_ttl, stale_ttl) {
+                if seen.insert((tid.clone(), id.clone())) {
+                    evicted.push((tid, id));
+                }
+            }
+        }
+        let layer1_evicted = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            store.evict_expired_terminal_subagents(done_ttl, stale_ttl)
+        };
+        for (tid, id) in layer1_evicted {
+            if seen.insert((tid.clone(), id.clone())) {
+                evicted.push((tid, id));
+            }
+        }
+        evicted.retain(|(tid, id)| !self.is_subagent_running_in_any(&observers, tid, id));
+        let count = evicted.len();
+        for (thread_id, subagent_id) in evicted {
+            self.emit_tui(EngineStreamEvent::SubagentRemoved {
+                thread_id,
+                subagent_id,
+            });
+        }
+        count
+    }
+
     pub(super) fn reconcile_parent_idle(&self, thread_id: &str, force_cancel: bool) {
         let observers = self.all_observers();
         let mut observer_managed = HashSet::new();
@@ -193,6 +389,7 @@ impl EngineRuntime {
                 }
             }
         }
+        self.sync_observer_terminals_for_thread(&observers, thread_id);
         let quiet_threshold = *self
             .subagent_stale_quiet_threshold
             .lock()
@@ -220,6 +417,106 @@ impl EngineRuntime {
         }
     }
 
+    pub(super) fn collect_busy_thread_ids(&self) -> HashSet<String> {
+        let mut busy = HashSet::new();
+        for tid in self.in_flight_turns.active_thread_ids() {
+            busy.insert(tid);
+        }
+        for tid in self.thread_locks.busy_thread_ids() {
+            busy.insert(tid);
+        }
+        for tid in self.turn_queues.busy_thread_ids() {
+            busy.insert(tid);
+        }
+        if let Ok(state) = self.lock() {
+            for rec in state.pending_permissions.values() {
+                busy.insert(rec.thread_id.clone());
+            }
+        }
+        if let Ok(threads) = self.storage.list_threads() {
+            for t in threads {
+                if matches!(
+                    t.status,
+                    ThreadStatus::Streaming
+                        | ThreadStatus::Executing
+                        | ThreadStatus::PermissionRequired
+                        | ThreadStatus::AwaitingInput
+                ) {
+                    busy.insert(t.id.0.to_string());
+                }
+            }
+        }
+        busy
+    }
+
+    pub(super) fn sweep_idle_and_expired_subagents(&self, busy_threads: &HashSet<String>) {
+        let observers = self.all_observers();
+        let mut running_threads = HashSet::new();
+        for observer in &observers {
+            for (tid, snaps) in observer.list_all_subagents() {
+                if snaps.iter().any(|s| s.status == SubagentStatus::Running) {
+                    running_threads.insert(tid);
+                }
+            }
+        }
+        {
+            let store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for (tid, snaps) in store.list_all() {
+                if snaps.iter().any(|s| s.status == SubagentStatus::Running) {
+                    running_threads.insert(tid);
+                }
+            }
+        }
+        for thread_id in running_threads {
+            if !busy_threads.contains(&thread_id) {
+                self.reconcile_parent_idle(&thread_id, false);
+            }
+        }
+        self.evict_expired_terminal_subagents();
+    }
+
+    pub(super) fn start_subagent_sweep(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let weak_rt = Arc::downgrade(self);
+        let shutdown = Arc::new(Notify::new());
+        let shutdown_rx = Arc::clone(&shutdown);
+        let join = handle.spawn(async move {
+            let mut interval = tokio::time::interval(SUBAGENT_SWEEP_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.notified() => break,
+                    _ = interval.tick() => {
+                        let Some(rt) = weak_rt.upgrade() else {
+                            break;
+                        };
+                        let busy_threads = rt.collect_busy_thread_ids();
+                        rt.sweep_idle_and_expired_subagents(&busy_threads);
+                    }
+                }
+            }
+        });
+        if let Ok(mut guard) = self.subagent_sweep_guard.lock() {
+            *guard = Some(SweepTaskGuard {
+                shutdown,
+                abort: join.abort_handle(),
+            });
+        }
+    }
+
+    pub(super) fn stop_subagent_sweep(&self) {
+        if let Ok(mut guard) = self.subagent_sweep_guard.lock() {
+            guard.take();
+        }
+    }
+
     pub(super) fn layer1_subagent_status(
         &self,
         thread_id: &str,
@@ -232,14 +529,20 @@ impl EngineRuntime {
     }
 
     pub(super) fn list_all_subagents(&self) -> HashMap<String, Vec<SubagentSnapshot>> {
+        self.evict_expired_terminal_subagents();
+        let observers = self.all_observers();
         let mut merged: HashMap<String, Vec<SubagentSnapshot>> = HashMap::new();
         let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut terminal_to_sync: Vec<(String, SubagentSnapshot)> = Vec::new();
 
-        for observer in self.all_observers() {
+        for observer in &observers {
             for (tid, snaps) in observer.list_all_subagents() {
                 let tid_seen = seen.entry(tid.clone()).or_default();
-                let list = merged.entry(tid).or_default();
+                let list = merged.entry(tid.clone()).or_default();
                 for snap in snaps {
+                    if snap.status != SubagentStatus::Running {
+                        terminal_to_sync.push((tid.clone(), snap.clone()));
+                    }
                     if tid_seen.insert(snap.id.clone()) {
                         list.push(snap);
                     }
@@ -247,11 +550,16 @@ impl EngineRuntime {
             }
         }
 
-        let layer1 = self
-            .layer1_subagents
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .list_all();
+        let layer1 = {
+            let mut store = self
+                .layer1_subagents
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for (tid, snap) in &terminal_to_sync {
+                store.sync_terminal_from_observer(tid, snap);
+            }
+            store.list_all()
+        };
         for (tid, snaps) in layer1 {
             let tid_seen = seen.entry(tid.clone()).or_default();
             let list = merged.entry(tid).or_default();
@@ -265,8 +573,9 @@ impl EngineRuntime {
         for list in merged.values_mut() {
             list.sort_by_key(|s| {
                 (
-                    u8::from(s.status != SubagentStatus::Running),
-                    std::cmp::Reverse(s.started_at_ms),
+                    s.status != SubagentStatus::Running,
+                    Reverse(s.completed_at_ms.unwrap_or(s.started_at_ms)),
+                    Reverse(s.started_at_ms),
                 )
             });
             list.truncate(MAX_SUBAGENTS_PER_THREAD);

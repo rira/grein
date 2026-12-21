@@ -123,9 +123,13 @@ impl EngineRuntime {
                     timeout_ms = self.session_rpc_timeout.as_millis() as u64,
                     "ACP session RPC timed out; force-invalidating wedged driver"
                 );
-                provider
+                let invalidated = provider
                     .force_invalidate_driver(driver_scope_key, driver, driver_gen, &self.state)
                     .await;
+                for tid in invalidated {
+                    self.reconcile_parent_idle(&tid, true);
+                    self.prune_terminal_subagents(&tid);
+                }
                 Err(EngineError::Transport(format!(
                     "ACP {op_name} timed out after {}ms",
                     self.session_rpc_timeout.as_millis()
@@ -686,7 +690,7 @@ impl EngineRuntime {
                                 &err,
                                 driver.as_ref(),
                             );
-                            provider
+                            let invalidated = provider
                                 .invalidate_driver_if_dead(
                                     driver_scope_key,
                                     &driver,
@@ -694,6 +698,10 @@ impl EngineRuntime {
                                     &self.state,
                                 )
                                 .await;
+                            for tid in invalidated {
+                                self.reconcile_parent_idle(&tid, true);
+                                self.prune_terminal_subagents(&tid);
+                            }
                             return Err(EngineError::Transport(msg));
                         }
                         tracing::debug!(
@@ -711,7 +719,7 @@ impl EngineRuntime {
                             timeout_ms = self.session_rpc_timeout.as_millis() as u64,
                             "ACP resume_session timed out; force-invalidating wedged driver and falling back to new_session"
                         );
-                        provider
+                        let invalidated = provider
                             .force_invalidate_driver(
                                 driver_scope_key,
                                 &driver,
@@ -719,6 +727,10 @@ impl EngineRuntime {
                                 &self.state,
                             )
                             .await;
+                        for tid in invalidated {
+                            self.reconcile_parent_idle(&tid, true);
+                            self.prune_terminal_subagents(&tid);
+                        }
                         let (fresh_driver, fresh_gen, fresh_caps) = provider
                             .ensure_driver_with_caps(
                                 driver_scope_key,
@@ -761,7 +773,7 @@ impl EngineRuntime {
                     Err(err) => {
                         let msg =
                             format_driver_failure("ACP new_session failed", &err, driver.as_ref());
-                        provider
+                        let invalidated = provider
                             .invalidate_driver_if_dead(
                                 driver_scope_key,
                                 &driver,
@@ -769,6 +781,10 @@ impl EngineRuntime {
                                 &self.state,
                             )
                             .await;
+                        for tid in invalidated {
+                            self.reconcile_parent_idle(&tid, true);
+                            self.prune_terminal_subagents(&tid);
+                        }
                         return Err(EngineError::Transport(msg));
                     }
                 }
