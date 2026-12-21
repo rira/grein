@@ -519,6 +519,10 @@ impl SessionRepository for SqliteStorage {
         SqliteStorage::get_thread_state(self, *thread_id)
     }
 
+    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
+        SqliteStorage::reset_inflight_thread_statuses(self)
+    }
+
     fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()> {
         SqliteStorage::insert_blackboard_entry(self, entry)
     }
@@ -597,6 +601,10 @@ impl SessionRepository for SqliteStorage {
 
     fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
         SqliteStorage::delete_race(self, race_id)
+    }
+
+    fn reconcile_running_races(&self, now_ms: i64) -> Result<usize> {
+        SqliteStorage::reconcile_running_races(self, now_ms)
     }
 
     fn insert_snapshot(&self, snapshot: &WorkspaceSnapshot) -> Result<()> {

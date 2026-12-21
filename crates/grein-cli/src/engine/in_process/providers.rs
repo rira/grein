@@ -9,6 +9,7 @@ use grein_core::port::dto::AgentProviderInfo;
 use tokio::sync::Mutex as AsyncMutex;
 
 const ACP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const ACP_SESSION_RPC_TIMEOUT: Duration = Duration::from_secs(20);
 const DRIVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
 
 use super::super::ports::ProviderQuotaPort;
@@ -248,6 +249,26 @@ impl AcpProviderRuntime {
         Ok((driver, generation, caps))
     }
 
+    async fn invalidate_driver_and_sessions(
+        &self,
+        scope_key: &str,
+        generation: u64,
+        state: &Mutex<EngineState>,
+    ) {
+        let mut guard = self.acp_drivers.lock().await;
+        if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
+            guard.remove(scope_key);
+        }
+        drop(guard);
+        if let Ok(mut locked) = state.lock() {
+            locked.active_acp_sessions.retain(|_, s| {
+                !(s.provider_id == self.id
+                    && s.driver_scope_key == scope_key
+                    && s.driver_gen == generation)
+            });
+        }
+    }
+
     pub(super) async fn invalidate_driver_if_dead(
         &self,
         scope_key: &str,
@@ -258,17 +279,20 @@ impl AcpProviderRuntime {
         if driver.is_running() {
             return;
         }
-        let mut guard = self.acp_drivers.lock().await;
-        if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
-            guard.remove(scope_key);
-        }
-        if let Ok(mut locked) = state.lock() {
-            locked.active_acp_sessions.retain(|_, s| {
-                !(s.provider_id == self.id
-                    && s.driver_scope_key == scope_key
-                    && s.driver_gen == generation)
-            });
-        }
+        self.invalidate_driver_and_sessions(scope_key, generation, state)
+            .await;
+    }
+
+    pub(super) async fn force_invalidate_driver(
+        &self,
+        scope_key: &str,
+        driver: &Arc<dyn AgentDriver>,
+        generation: u64,
+        state: &Mutex<EngineState>,
+    ) {
+        self.invalidate_driver_and_sessions(scope_key, generation, state)
+            .await;
+        let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
     }
 
     pub(super) async fn close_session_if_running(

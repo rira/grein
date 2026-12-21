@@ -22,8 +22,8 @@ use tokio::sync::{mpsc, OwnedMutexGuard};
 
 use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, PolicyResolverPort};
 use super::types::{
-    parse_typed_id, storage_err, AcpBackendConfig, EngineError, RegisteredAgentProvider,
-    UNSOLICITED_QUIET_TIMEOUT,
+    now_epoch_ms, parse_typed_id, storage_err, AcpBackendConfig, EngineError,
+    RegisteredAgentProvider, UNSOLICITED_QUIET_TIMEOUT,
 };
 use crate::skills_discovery::AgentCommandDiscoveryPort;
 use crate::subagent_watch::{
@@ -60,6 +60,10 @@ mod snapshot_service;
 mod span_collector;
 mod subagent_ops;
 mod task_tracker;
+#[cfg(test)]
+mod tests_acp_resume_timeout;
+#[cfg(test)]
+mod tests_crash_recovery;
 #[cfg(test)]
 mod tests_hang_hardening;
 #[cfg(test)]
@@ -145,6 +149,7 @@ pub struct EngineDependencies {
     pub shadow_base_dir: Option<PathBuf>,
     pub snapshots_base_dir: Option<PathBuf>,
     pub command_discovery: Option<Arc<dyn AgentCommandDiscoveryPort>>,
+    pub session_rpc_timeout: Option<Duration>,
 }
 
 impl EngineDependencies {
@@ -177,6 +182,7 @@ impl EngineDependencies {
             shadow_base_dir: None,
             snapshots_base_dir: None,
             command_discovery: None,
+            session_rpc_timeout: None,
         }
     }
 
@@ -205,6 +211,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
     pub(super) allow_legacy_migration: AtomicBool,
+    pub(super) session_rpc_timeout: Duration,
     pub(in crate::engine::in_process) driver_registry: DriverRegistry,
     pub(in crate::engine::in_process) prefs: Option<Arc<dyn PreferenceRepository>>,
     pub(in crate::engine::in_process) policy_resolver: Arc<dyn PolicyResolverPort>,
@@ -431,6 +438,19 @@ impl Drop for InProcessEngine {
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
         }
+        if let Err(err) = self.runtime.storage.reset_inflight_thread_statuses() {
+            tracing::warn!(
+                error = %err,
+                "failed to reset in-flight thread statuses during shutdown"
+            );
+        }
+        let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+        if let Err(err) = self.runtime.storage.reconcile_running_races(now_ms) {
+            tracing::warn!(
+                error = %err,
+                "failed to reconcile running races during shutdown"
+            );
+        }
         if let Ok(mut handle) = self.runtime.pty_notifier_handle.lock() {
             if let Some(h) = handle.take() {
                 h.abort();
@@ -464,6 +484,23 @@ impl InProcessEngine {
         deps.storage
             .migrate_legacy_root_threads_to_profile_roots(&default_profile)
             .map_err(storage_err)?;
+
+        let reset_threads = deps
+            .storage
+            .reset_inflight_thread_statuses()
+            .map_err(storage_err)?;
+        let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+        let reconciled_races = deps
+            .storage
+            .reconcile_running_races(now_ms)
+            .map_err(storage_err)?;
+        if reset_threads > 0 || reconciled_races > 0 {
+            tracing::warn!(
+                reset_threads,
+                reconciled_races,
+                "reconciled stale in-flight thread or race state from previous process"
+            );
+        }
 
         let nodes = deps.storage.list_nodes().map_err(storage_err)?;
         let threads = deps.storage.list_threads().map_err(storage_err)?;
@@ -560,6 +597,9 @@ impl InProcessEngine {
             started_at,
             state_dir: Mutex::new(default_state_dir),
             allow_legacy_migration: AtomicBool::new(false),
+            session_rpc_timeout: deps
+                .session_rpc_timeout
+                .unwrap_or(providers::ACP_SESSION_RPC_TIMEOUT),
             driver_registry,
             prefs: deps.prefs,
             policy_resolver: deps.policy_resolver,
@@ -741,6 +781,19 @@ impl InProcessEngine {
         self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
+        }
+        if let Err(err) = self.runtime.storage.reset_inflight_thread_statuses() {
+            tracing::warn!(
+                error = %err,
+                "failed to reset in-flight thread statuses during shutdown"
+            );
+        }
+        let now_ms = i64::try_from(now_epoch_ms()).unwrap_or(i64::MAX);
+        if let Err(err) = self.runtime.storage.reconcile_running_races(now_ms) {
+            tracing::warn!(
+                error = %err,
+                "failed to reconcile running races during shutdown"
+            );
         }
         if let Ok(mut handle) = self.runtime.pty_notifier_handle.lock() {
             if let Some(h) = handle.take() {

@@ -5,9 +5,9 @@ use super::super::types::{
     is_effort_key, is_effort_option, is_mode_option, is_model_option, parse_typed_id, storage_err,
     EngineError,
 };
-use super::acp_session::AppliedConfigUpdate;
+use super::acp_session::{AppliedConfigUpdate, ConfigApplyError};
 use super::agent_turn_service::AgentTurnService;
-use super::{ConfigTarget, EngineRuntime};
+use super::ConfigTarget;
 
 impl AgentTurnService {
     pub(super) async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {
@@ -275,7 +275,9 @@ impl AgentTurnService {
                 .map(|s| {
                     let opt = s.config_options.iter().find(|o| o.id == config_id);
                     (
-                        provider.id.clone(),
+                        std::sync::Arc::clone(&provider),
+                        driver_scope_key.clone(),
+                        current_gen,
                         driver,
                         s.session_id.clone(),
                         opt.is_some_and(is_model_option),
@@ -288,7 +290,9 @@ impl AgentTurnService {
         };
 
         let (
-            resolved_provider_id,
+            resolved_provider,
+            resolved_scope_key,
+            resolved_driver_gen,
             driver,
             session_id,
             is_model_hint,
@@ -329,7 +333,9 @@ impl AgentTurnService {
                     .get(thread_id)
                     .and_then(|s| s.config_options.iter().find(|o| o.id == config_id));
                 (
-                    fresh_provider.id.clone(),
+                    fresh_provider,
+                    fresh_scope_key,
+                    handle.driver_gen,
                     driver,
                     handle.session_id,
                     opt.is_some_and(is_model_option),
@@ -346,8 +352,18 @@ impl AgentTurnService {
             is_mode_hint,
             is_effort_hint,
         };
-        let updated_opts =
-            EngineRuntime::apply_config_to_driver(driver.as_ref(), &session_id, &target).await?;
+        let updated_opts = self
+            .runtime
+            .apply_config_to_driver(
+                &resolved_provider,
+                &resolved_scope_key,
+                &driver,
+                resolved_driver_gen,
+                &session_id,
+                &target,
+            )
+            .await
+            .map_err(ConfigApplyError::into_engine_error)?;
 
         let AppliedConfigUpdate {
             snapshot,
@@ -371,7 +387,7 @@ impl AgentTurnService {
             if set_default {
                 state
                     .default_config
-                    .entry(resolved_provider_id)
+                    .entry(resolved_provider.id.clone())
                     .or_default()
                     .insert(config_id.to_string(), value.to_string());
             }

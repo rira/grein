@@ -103,6 +103,9 @@ pub trait ThreadRepository: Send + Sync {
     ) -> Result<()>;
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
+    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
+        Ok(0)
+    }
 }
 
 /// Narrow outbound persistence port for blackboard scratchpad entries.
@@ -147,6 +150,9 @@ pub trait RaceRepository: Send + Sync {
     fn list_races(&self) -> Result<Vec<RaceSnapshot>>;
     fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>>;
     fn delete_race(&self, race_id: &RaceId) -> Result<bool>;
+    fn reconcile_running_races(&self, _now_ms: i64) -> Result<usize> {
+        Ok(0)
+    }
 }
 
 /// Narrow outbound persistence port for workspace snapshots.
@@ -251,6 +257,9 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     }
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
+    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
+        Ok(0)
+    }
 
     fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()>;
     fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>>;
@@ -319,6 +328,10 @@ pub trait SessionRepository: DagStorage + Send + Sync {
 
     fn delete_race(&self, _race_id: &RaceId) -> Result<bool> {
         Ok(false)
+    }
+
+    fn reconcile_running_races(&self, _now_ms: i64) -> Result<usize> {
+        Ok(0)
     }
 
     fn insert_snapshot(&self, _snapshot: &WorkspaceSnapshot) -> Result<()> {
@@ -566,6 +579,10 @@ impl<T: SessionRepository + ?Sized> ThreadRepository for T {
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus> {
         SessionRepository::get_thread_state(self, thread_id)
     }
+
+    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
+        SessionRepository::reset_inflight_thread_statuses(self)
+    }
 }
 
 impl<T: SessionRepository + ?Sized> BlackboardRepository for T {
@@ -653,6 +670,10 @@ impl<T: SessionRepository + ?Sized> RaceRepository for T {
 
     fn delete_race(&self, race_id: &RaceId) -> Result<bool> {
         SessionRepository::delete_race(self, race_id)
+    }
+
+    fn reconcile_running_races(&self, now_ms: i64) -> Result<usize> {
+        SessionRepository::reconcile_running_races(self, now_ms)
     }
 }
 

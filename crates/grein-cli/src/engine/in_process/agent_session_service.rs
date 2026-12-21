@@ -497,10 +497,18 @@ impl AgentSessionService {
 
         if caps.load_session || caps.session_capabilities.load {
             let requested_rx = driver.subscribe_session(session_id);
-            let info = match driver
-                .load_session(session_id, &session_cwd, &filtered_mcp)
-                .await
-            {
+            let load_res = self
+                .runtime
+                .run_session_rpc_timeout(
+                    "load_session",
+                    &provider,
+                    &driver_scope_key,
+                    &driver,
+                    driver_gen,
+                    driver.load_session(session_id, &session_cwd, &filtered_mcp),
+                )
+                .await?;
+            let info = match load_res {
                 Ok(info) => info,
                 Err(err) => {
                     let msg =
@@ -562,10 +570,18 @@ impl AgentSessionService {
             return Ok((info.session_id, outcome.session_title));
         }
 
-        let info = match driver
-            .resume_session(session_id, &session_cwd, &filtered_mcp)
-            .await
-        {
+        let resume_res = self
+            .runtime
+            .run_session_rpc_timeout(
+                "resume_session",
+                &provider,
+                &driver_scope_key,
+                &driver,
+                driver_gen,
+                driver.resume_session(session_id, &session_cwd, &filtered_mcp),
+            )
+            .await?;
+        let info = match resume_res {
             Ok(info) => info,
             Err(err) => {
                 let msg = format_driver_failure("ACP resume_session failed", &err, driver.as_ref());

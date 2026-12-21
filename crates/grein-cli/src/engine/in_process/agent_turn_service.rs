@@ -388,7 +388,7 @@ impl AgentTurnService {
                 })
         };
 
-        let (session_handle, mut outgoing_prompt) = match existing_handle {
+        let (driver, session_handle, mut outgoing_prompt) = match existing_handle {
             Some(handle) => {
                 let is_slash_cmd = prompt.trim_start().starts_with('/');
                 let prompt_text = {
@@ -422,7 +422,7 @@ impl AgentTurnService {
                         )
                     }
                 };
-                (handle, prompt_text)
+                (driver, handle, prompt_text)
             }
             None => {
                 tokio::select! {
@@ -441,7 +441,7 @@ impl AgentTurnService {
                         Some(user_node_id),
                         true,
                     ) => match res {
-                        Ok((_, handle)) => (handle, prompt.to_string()),
+                        Ok((fresh_driver, handle)) => (fresh_driver, handle, prompt.to_string()),
                         Err(err) => {
                             self.runtime
                                 .mark_thread_error(tid, thread_id, &err.to_string());
@@ -891,6 +891,36 @@ impl AgentTurnService {
         for rec in drained_perms {
             let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
         }
+        if session_info.is_none() && in_flight.is_none() && listener_cmd_tx.is_none() {
+            if let Some(tid) = parse_typed_id::<ThreadId>(thread_id) {
+                if let Some(thread) = self
+                    .runtime
+                    .storage
+                    .get_thread(&tid)
+                    .map_err(storage_err)?
+                {
+                    if !matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
+                        let canonical_id = tid.0.to_string();
+                        self.runtime
+                            .storage
+                            .update_thread_status(&tid, ThreadStatus::Idle)
+                            .map_err(storage_err)?;
+                        self.runtime
+                            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                                thread_id: canonical_id.clone(),
+                                status: "idle".to_string(),
+                            });
+                        self.runtime.emit_tui(EngineStreamEvent::TurnCancelled {
+                            thread_id: canonical_id,
+                            stop_reason: Some("cancelled".to_string()),
+                            billed_tokens: None,
+                        });
+                    }
+                }
+            }
+            self.runtime.reconcile_parent_idle(thread_id, true);
+            return Ok(());
+        }
         self.runtime.reconcile_parent_idle(thread_id, true);
         let grace = self.runtime.in_flight_turns.grace_timeout();
         let mut cancel_err: Option<EngineError> = None;
@@ -936,50 +966,5 @@ impl AgentTurnService {
             self.runtime.emit_tui(ev);
         }
         self.cancel_acp_session_only(&canonical_id).await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::engine::{AgentTurnPort, EngineError, InProcessEngine, PermissionDecisionPayload, TerminalPtyUseCasePort, ThreadUseCasePort};
-
-    #[tokio::test]
-    async fn resolve_permission_unknown_request_id_returns_not_found() {
-        let engine = InProcessEngine::in_memory().expect("in_memory");
-        let err = engine
-            .resolve_permission(PermissionDecisionPayload::simple("unknown-req-123", true))
-            .await
-            .expect_err("unknown permission request_id must error");
-        assert!(matches!(err, EngineError::NotFound(_)));
-    }
-
-    #[tokio::test]
-    async fn in_process_engine_shutdown_aborts_pty_notifier_and_clears_active_pty_sessions() {
-        let engine = InProcessEngine::in_memory().expect("in_memory");
-        let main = engine.ensure_main_thread().await.expect("main");
-        let _term = engine
-            .create_terminal(Some(&main.thread_id), Some("term"), None, 24, 80)
-            .await
-            .expect("create_terminal");
-
-        assert!(
-            !engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
-            "expected active PTY session before shutdown"
-        );
-        assert!(
-            engine.runtime.pty_notifier_handle.lock().unwrap().is_some(),
-            "expected pty_notifier_handle before shutdown"
-        );
-
-        engine.shutdown().await;
-
-        assert!(
-            engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
-            "shutdown must close active PTY sessions"
-        );
-        assert!(
-            engine.runtime.pty_notifier_handle.lock().unwrap().is_none(),
-            "shutdown must take and abort pty_notifier_handle"
-        );
     }
 }

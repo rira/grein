@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use grein_acp::{filter_supported_mcp_servers, AcpSessionInfo, AgentDriver, DriverEvent};
+use grein_acp::{
+    filter_supported_mcp_servers, AcpSessionInfo, AgentDriver, AgentDriverError, DriverEvent,
+};
 use grein_core::model::{NodeId, ThreadId};
 use grein_core::port::dto::{
     AgentConfigOption, AgentOptionsSnapshot, AgentSlashCommand, ContextUsage, EngineStreamEvent,
@@ -28,6 +30,19 @@ pub(super) struct AppliedConfigUpdate {
     pub(super) model: Option<String>,
     pub(super) mode: Option<String>,
     pub(super) effort: Option<String>,
+}
+
+pub(super) enum ConfigApplyError {
+    Timeout(EngineError),
+    Other(EngineError),
+}
+
+impl ConfigApplyError {
+    pub(super) fn into_engine_error(self) -> EngineError {
+        match self {
+            Self::Timeout(err) | Self::Other(err) => err,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -88,15 +103,58 @@ impl Drop for PartialSessionGuard {
 }
 
 impl EngineRuntime {
+    pub(super) async fn run_session_rpc_timeout<T, F>(
+        &self,
+        op_name: &str,
+        provider: &AcpProviderRuntime,
+        driver_scope_key: &str,
+        driver: &Arc<dyn AgentDriver>,
+        driver_gen: u64,
+        fut: F,
+    ) -> Result<Result<T, AgentDriverError>, EngineError>
+    where
+        F: std::future::Future<Output = Result<T, AgentDriverError>>,
+    {
+        match tokio::time::timeout(self.session_rpc_timeout, fut).await {
+            Ok(res) => Ok(res),
+            Err(_elapsed) => {
+                tracing::warn!(
+                    op = op_name,
+                    timeout_ms = self.session_rpc_timeout.as_millis() as u64,
+                    "ACP session RPC timed out; force-invalidating wedged driver"
+                );
+                provider
+                    .force_invalidate_driver(driver_scope_key, driver, driver_gen, &self.state)
+                    .await;
+                Err(EngineError::Transport(format!(
+                    "ACP {op_name} timed out after {}ms",
+                    self.session_rpc_timeout.as_millis()
+                )))
+            }
+        }
+    }
+
     pub(super) async fn apply_config_to_driver(
-        driver: &dyn AgentDriver,
+        &self,
+        provider: &AcpProviderRuntime,
+        driver_scope_key: &str,
+        driver: &Arc<dyn AgentDriver>,
+        driver_gen: u64,
         session_id: &str,
         target: &ConfigTarget<'_>,
-    ) -> Result<Option<Vec<AgentConfigOption>>, EngineError> {
-        match driver
-            .set_config_option(session_id, target.config_id, target.value)
+    ) -> Result<Option<Vec<AgentConfigOption>>, ConfigApplyError> {
+        let set_res = self
+            .run_session_rpc_timeout(
+                "set_config_option",
+                provider,
+                driver_scope_key,
+                driver,
+                driver_gen,
+                driver.set_config_option(session_id, target.config_id, target.value),
+            )
             .await
-        {
+            .map_err(ConfigApplyError::Timeout)?;
+        match set_res {
             Ok(opts) => {
                 if opts.is_empty() {
                     Ok(None)
@@ -106,25 +164,39 @@ impl EngineRuntime {
             }
             Err(err) if is_unsupported_method_error(&err) => {
                 if target.config_id == "model" || target.is_model_hint {
-                    driver
-                        .set_session_model(session_id, target.value)
-                        .await
-                        .map_err(driver_err_to_engine)?;
+                    self.run_session_rpc_timeout(
+                        "set_session_model",
+                        provider,
+                        driver_scope_key,
+                        driver,
+                        driver_gen,
+                        driver.set_session_model(session_id, target.value),
+                    )
+                    .await
+                    .map_err(ConfigApplyError::Timeout)?
+                    .map_err(|e| ConfigApplyError::Other(driver_err_to_engine(e)))?;
                     Ok(None)
                 } else if target.config_id == "mode" || target.is_mode_hint {
-                    driver
-                        .set_session_mode(session_id, target.value)
-                        .await
-                        .map_err(driver_err_to_engine)?;
+                    self.run_session_rpc_timeout(
+                        "set_session_mode",
+                        provider,
+                        driver_scope_key,
+                        driver,
+                        driver_gen,
+                        driver.set_session_mode(session_id, target.value),
+                    )
+                    .await
+                    .map_err(ConfigApplyError::Timeout)?
+                    .map_err(|e| ConfigApplyError::Other(driver_err_to_engine(e)))?;
                     Ok(None)
                 } else {
-                    Err(EngineError::Protocol(format!(
+                    Err(ConfigApplyError::Other(EngineError::Protocol(format!(
                         "ACP config option `{}` not supported: {err}",
                         target.config_id
-                    )))
+                    ))))
                 }
             }
-            Err(err) => Err(driver_err_to_engine(err)),
+            Err(err) => Err(ConfigApplyError::Other(driver_err_to_engine(err))),
         }
     }
 
@@ -411,15 +483,27 @@ impl EngineRuntime {
                 is_mode_hint,
                 is_effort_hint,
             };
-            if let Ok(updated_opts) =
-                Self::apply_config_to_driver(driver.as_ref(), &info.session_id, &target).await
-            {
-                let _ = self.apply_config_update_to_state(
-                    thread_id,
+            match self
+                .apply_config_to_driver(
+                    provider,
+                    driver_scope_key,
+                    &driver,
+                    driver_gen,
                     &info.session_id,
                     &target,
-                    updated_opts,
-                );
+                )
+                .await
+            {
+                Ok(updated_opts) => {
+                    let _ = self.apply_config_update_to_state(
+                        thread_id,
+                        &info.session_id,
+                        &target,
+                        updated_opts,
+                    );
+                }
+                Err(ConfigApplyError::Timeout(err)) => return Err(err),
+                Err(ConfigApplyError::Other(_)) => {}
             }
         }
 
@@ -513,7 +597,7 @@ impl EngineRuntime {
         exclude_node_id: Option<NodeId>,
         emit_initial_meta: bool,
     ) -> Result<(Arc<dyn AgentDriver>, ActiveSessionHandle), EngineError> {
-        let (driver, driver_gen, caps) = provider
+        let (mut driver, mut driver_gen, mut caps) = provider
             .ensure_driver_with_caps(
                 driver_scope_key,
                 &prepared.spawn_config,
@@ -573,7 +657,7 @@ impl EngineRuntime {
                 .unwrap_or_else(|| cfg.cwd.clone())
         });
 
-        let filtered_mcp =
+        let mut filtered_mcp =
             filter_supported_mcp_servers(&prepared.mcp_servers, caps.mcp_capabilities.as_ref());
         let previous_acp_sid = thread_opt
             .as_ref()
@@ -583,12 +667,19 @@ impl EngineRuntime {
 
         let resumed_info = if caps.session_capabilities.resume {
             if let Some(prev_sid) = previous_acp_sid {
-                match driver
-                    .resume_session(prev_sid, &session_cwd, &filtered_mcp)
-                    .await
+                match tokio::time::timeout(
+                    self.session_rpc_timeout,
+                    driver.resume_session(prev_sid, &session_cwd, &filtered_mcp),
+                )
+                .await
                 {
-                    Ok(info) => Some(info),
-                    Err(err) => {
+                    Ok(Ok(info)) => {
+                        if !info.session_id.is_empty() && info.session_id != prev_sid {
+                            let _ = driver.alias_session(prev_sid, &info.session_id).await;
+                        }
+                        Some(info)
+                    }
+                    Ok(Err(err)) => {
                         if !driver.is_running() {
                             let msg = format_driver_failure(
                                 "ACP resume_session failed",
@@ -613,6 +704,37 @@ impl EngineRuntime {
                         );
                         None
                     }
+                    Err(_elapsed) => {
+                        tracing::warn!(
+                            thread_id,
+                            session_id = prev_sid,
+                            timeout_ms = self.session_rpc_timeout.as_millis() as u64,
+                            "ACP resume_session timed out; force-invalidating wedged driver and falling back to new_session"
+                        );
+                        provider
+                            .force_invalidate_driver(
+                                driver_scope_key,
+                                &driver,
+                                driver_gen,
+                                &self.state,
+                            )
+                            .await;
+                        let (fresh_driver, fresh_gen, fresh_caps) = provider
+                            .ensure_driver_with_caps(
+                                driver_scope_key,
+                                &prepared.spawn_config,
+                                self.driver_registry.next_generation_seq(),
+                            )
+                            .await?;
+                        driver = fresh_driver;
+                        driver_gen = fresh_gen;
+                        caps = fresh_caps;
+                        filtered_mcp = filter_supported_mcp_servers(
+                            &prepared.mcp_servers,
+                            caps.mcp_capabilities.as_ref(),
+                        );
+                        None
+                    }
                 }
             } else {
                 None
@@ -623,24 +745,34 @@ impl EngineRuntime {
 
         let info = match resumed_info {
             Some(info) => info,
-            None => match driver
-                .new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp)
-                .await
-            {
-                Ok(info) => info,
-                Err(err) => {
-                    let msg = format_driver_failure("ACP new_session failed", &err, driver.as_ref());
-                    provider
-                        .invalidate_driver_if_dead(
-                            driver_scope_key,
-                            &driver,
-                            driver_gen,
-                            &self.state,
-                        )
-                        .await;
-                    return Err(EngineError::Transport(msg));
+            None => {
+                let new_res = self
+                    .run_session_rpc_timeout(
+                        "new_session",
+                        provider,
+                        driver_scope_key,
+                        &driver,
+                        driver_gen,
+                        driver.new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp),
+                    )
+                    .await?;
+                match new_res {
+                    Ok(info) => info,
+                    Err(err) => {
+                        let msg =
+                            format_driver_failure("ACP new_session failed", &err, driver.as_ref());
+                        provider
+                            .invalidate_driver_if_dead(
+                                driver_scope_key,
+                                &driver,
+                                driver_gen,
+                                &self.state,
+                            )
+                            .await;
+                        return Err(EngineError::Transport(msg));
+                    }
                 }
-            },
+            }
         };
 
         self.storage
