@@ -563,9 +563,11 @@ async fn dead_driver_eviction_and_invalidation_prune_permissions_and_reconcile_s
     let temp = tempfile::tempdir().expect("tempdir");
     let driver1 = Arc::new(StubResumeDriver::new("sess-dead-1"));
     let driver2 = Arc::new(StubResumeDriver::new("sess-live-2"));
+    let driver3 = Arc::new(StubResumeDriver::new("sess-live-3"));
     let factory = Arc::new(SequenceDriverFactory::new(vec![
         Arc::clone(&driver1),
         Arc::clone(&driver2),
+        Arc::clone(&driver3),
     ]));
     let engine = build_engine_with_timeout(temp.path(), factory, Duration::from_millis(150));
     let main = engine.ensure_main_thread().await.expect("main");
