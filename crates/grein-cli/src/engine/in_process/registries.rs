@@ -201,7 +201,8 @@ impl ThreadLockRegistry {
         };
         guard
             .iter()
-            .filter_map(|(tid, mutex)| mutex.try_lock().is_err().then(|| tid.clone()))
+            .filter(|&(_, mutex)| mutex.try_lock().is_err())
+            .map(|(tid, _)| tid.clone())
             .collect()
     }
 

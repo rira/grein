@@ -419,16 +419,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             let completed_at_ms = (snapshot.status != SubagentStatus::Running)
                 .then(|| snapshot.completed_at_ms.unwrap_or_else(now_epoch_ms));
             snapshot.completed_at_ms = completed_at_ms;
-            if let Some(prev) = guard.entries.remove(&key) {
-                if let Some(ref aid) = prev.linked_agent_id {
-                    guard
-                        .agent_to_subagent
-                        .retain(|(_, id), v| !(id == aid && v == &key));
-                }
-                if let Some(ref path) = prev.linked_path {
-                    guard.file_cursors.remove(path);
-                }
-            }
+            remove_claude_entry_locked(&mut guard, &key);
             guard.entries.insert(
                 key,
                 ClaudeSubagentEntry {

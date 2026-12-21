@@ -674,11 +674,12 @@ async fn dead_driver_eviction_and_invalidation_prune_permissions_and_reconcile_s
         )
         .await;
     assert_eq!(evicted, vec![main.thread_id.clone()]);
-    let state = engine.runtime.lock().unwrap();
-    assert!(!state.active_acp_sessions.contains_key(&main.thread_id));
-    assert!(!state.pending_permissions.contains_key("perm-inv"));
-    assert!(state.pending_permissions.contains_key("perm-other"));
-    drop(state);
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(!state.active_acp_sessions.contains_key(&main.thread_id));
+        assert!(!state.pending_permissions.contains_key("perm-inv"));
+        assert!(state.pending_permissions.contains_key("perm-other"));
+    }
 
     engine.shutdown().await;
 }

@@ -168,20 +168,6 @@ impl Layer1SubagentStore {
             .map(|e| e.snapshot.status)
     }
 
-    pub(crate) fn reconcile_parent_idle(
-        &mut self,
-        thread_id: &str,
-        force_cancel: bool,
-        quiet_threshold: Duration,
-    ) -> Vec<SubagentSnapshot> {
-        self.reconcile_parent_idle_excluding(
-            thread_id,
-            force_cancel,
-            quiet_threshold,
-            &HashSet::new(),
-        )
-    }
-
     pub fn reconcile_parent_idle_excluding(
         &mut self,
         thread_id: &str,

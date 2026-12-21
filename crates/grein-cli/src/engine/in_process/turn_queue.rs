@@ -594,12 +594,12 @@ impl TurnQueueRegistry {
             return Vec::new();
         };
         map.iter()
-            .filter_map(|(tid, entry)| {
-                (entry.worker_running
+            .filter(|&(_, entry)| {
+                entry.worker_running
                     || entry.active_user_node_id.is_some()
-                    || entry.direct_active_count > 0)
-                    .then(|| tid.clone())
+                    || entry.direct_active_count > 0
             })
+            .map(|(tid, _)| tid.clone())
             .collect()
     }
 }
