@@ -1,5 +1,7 @@
 use super::*;
 use crate::app::AppAction;
+use crate::runner::engine_events;
+use crate::TuiEnginePort;
 
 #[test]
 fn engine_events_handle_daemon_disconnected_and_reconnected() {
@@ -859,4 +861,110 @@ async fn drain_pending_actions_sa1_sa2_sa1_assigns_nonzero_dispatch_ids() {
         }
     }
     assert_eq!(ids.len(), 2);
+}
+
+#[test]
+fn apply_user_turn_started_prunes_terminal_subagents_while_preserving_running() {
+    use crate::app::{ThreadItem, ThreadStore};
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus};
+
+    let sa = |id: &str, status: SubagentStatus| SubagentSnapshot {
+        id: id.to_string(),
+        role: id.to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        activity: None,
+        status,
+        started_at_ms: 10,
+        completed_at_ms: (status != SubagentStatus::Running).then_some(20),
+    };
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "a1".to_string(),
+            threads: vec![ThreadItem {
+                id: "a1".to_string(),
+                title: "Agent 1".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![sa("sa-run", SubagentStatus::Running), sa("sa-done", SubagentStatus::Completed)],
+    );
+    app.inspect_subagent("a1", "sa-done");
+
+    engine_events::apply_user_turn_started(
+        &mut app, "a1".to_string(), None, "u1".to_string(), "next".to_string(), 0, true,
+    );
+    assert_eq!(app.interaction.inspected_subagent, None);
+    let ids = |a: &App| -> Vec<String> {
+        a.thread_store.thread_subagents.get("a1").into_iter().flatten().map(|s| s.id.clone()).collect()
+    };
+    assert_eq!(ids(&app), vec!["sa-run"]);
+
+    app.thread_store.thread_subagents.get_mut("a1").unwrap().push(sa("sa-fail", SubagentStatus::Failed));
+    engine_events::apply_user_turn_started(
+        &mut app, "a1".to_string(), None, "u1".to_string(), "next".to_string(), 0, false,
+    );
+    assert_eq!(ids(&app), vec!["sa-run"]);
+}
+
+#[tokio::test]
+async fn dispatch_dismiss_subagent_actions_invoke_engine_port() {
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    struct StubDismissEngine(Arc<Mutex<Vec<(String, String)>>>, Arc<Mutex<Vec<String>>>);
+    #[async_trait::async_trait]
+    impl TuiEnginePort for StubDismissEngine {
+        async fn hydrate_session(&self) -> std::io::Result<crate::engine_port::HydratedSession> { unimplemented!() }
+        async fn send_turn(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+        async fn fork_thread(&self, _: &str, _: &str) -> std::io::Result<String> { unimplemented!() }
+        async fn merge_thread(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+        async fn resolve_permission(&self, _: &str, _: bool) -> std::io::Result<()> { unimplemented!() }
+        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> std::io::Result<bool> {
+            self.0.lock().unwrap().push((thread_id.to_string(), subagent_id.to_string()));
+            Ok(true)
+        }
+        async fn dismiss_terminal_subagents(&self, thread_id: &str) -> std::io::Result<usize> {
+            self.1.lock().unwrap().push(thread_id.to_string());
+            Ok(1)
+        }
+    }
+
+    let one = Arc::new(Mutex::new(Vec::new()));
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubDismissEngine(Arc::clone(&one), Arc::clone(&all)));
+    let mut app = App::default();
+    app.pending_actions.push_back(AppAction::DismissSubagent {
+        thread_id: "t1".to_string(),
+        subagent_id: "sa-1".to_string(),
+    });
+    app.pending_actions.push_back(AppAction::DismissTerminalSubagents {
+        thread_id: "t2".to_string(),
+    });
+    let (local_ev_tx, _) = mpsc::unbounded_channel();
+    let (err_tx, _) = mpsc::unbounded_channel();
+    let (pty_write_tx, _) = mpsc::unbounded_channel();
+    let ports = crate::runner::dispatch_loop::RunnerDispatchPorts {
+        engine,
+        preferences: Arc::clone(&app.services.preferences),
+        local_ev_tx,
+        err_tx,
+        pty_write_tx,
+        mouse_capture: None,
+    };
+    let mut state = crate::runner::dispatch_loop::RunnerDispatchState::default();
+    crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(one.lock().unwrap().as_slice(), &[("t1".to_string(), "sa-1".to_string())]);
+    assert_eq!(all.lock().unwrap().as_slice(), &["t2".to_string()]);
 }

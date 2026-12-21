@@ -11,7 +11,7 @@ use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
     AppState, FocusedPane, RaceHitRow, SidebarView, SnapshotHitRow, TranscriptRenderCache,
 };
-use crate::engine_port::SubagentStatus;
+use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
@@ -441,12 +441,17 @@ pub(super) fn render_split_workspace(
                     && !state.active_is_terminal()
                     && !state.active_is_group()));
 
-        let slot_subagents = state
+        let slot_subagents: Vec<SubagentSnapshot> = state
             .thread_store
             .thread_subagents
             .get(tid)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+            .map(|list| {
+                list.iter()
+                    .filter(|s| s.status == SubagentStatus::Running)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         let desired_strip_h = if state.ui_prefs.chrome_visibility.show_subagents {
             subagent_strip_height(slot_subagents.len())
         } else {
@@ -615,7 +620,7 @@ pub(super) fn render_split_workspace(
         };
 
         if let Some(sa_area) = subagent_area {
-            render_subagent_strip(f, sa_area, slot_subagents, theme);
+            render_subagent_strip(f, sa_area, &slot_subagents, theme);
         }
 
         let is_primary_target = pane_focused

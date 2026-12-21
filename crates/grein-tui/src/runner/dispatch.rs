@@ -716,6 +716,19 @@ pub(super) fn dispatch_action(
                 local_ev_tx,
             );
         }
+        AppAction::DismissSubagent {
+            thread_id,
+            subagent_id,
+        } => {
+            tokio::spawn(async move {
+                let _ = engine.dismiss_subagent(&thread_id, &subagent_id).await;
+            });
+        }
+        AppAction::DismissTerminalSubagents { thread_id } => {
+            tokio::spawn(async move {
+                let _ = engine.dismiss_terminal_subagents(&thread_id).await;
+            });
+        }
         AppAction::FetchExecutionTrace { thread_id } => {
             tokio::spawn(async move {
                 match engine.list_execution_spans(&thread_id).await {

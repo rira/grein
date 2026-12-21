@@ -434,6 +434,13 @@ pub enum AppAction {
         thread_id: String,
         subagent_id: String,
     },
+    DismissSubagent {
+        thread_id: String,
+        subagent_id: String,
+    },
+    DismissTerminalSubagents {
+        thread_id: String,
+    },
     FetchExecutionTrace {
         thread_id: String,
     },
