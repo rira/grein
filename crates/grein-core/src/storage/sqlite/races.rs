@@ -449,4 +449,27 @@ impl SqliteStorage {
         )?;
         Ok(affected > 0)
     }
+
+    pub fn reconcile_running_races(&self, now_ms: i64) -> Result<usize> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE race_racers
+             SET status = 'cancelled',
+                 live_phase_json = NULL,
+                 ended_at_ms = COALESCE(ended_at_ms, ?1),
+                 error = COALESCE(error, 'Interrupted by process restart')
+             WHERE status IN ('pending', 'running', 'waiting_permission')",
+            params![now_ms],
+        )?;
+        let reconciled = tx.execute(
+            "UPDATE race_sessions
+             SET status = 'cancelled',
+                 resolved_at_ms = COALESCE(resolved_at_ms, ?1)
+             WHERE status = 'running'",
+            params![now_ms],
+        )?;
+        tx.commit()?;
+        Ok(reconciled)
+    }
 }

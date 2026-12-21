@@ -413,4 +413,13 @@ impl SqliteStorage {
             .map(|t| t.status)
             .ok_or_else(|| CoreError::ThreadNotFound(t_ref.to_string()))
     }
+
+    pub fn reset_inflight_thread_statuses(&self) -> Result<usize> {
+        let conn = self.lock()?;
+        let affected = conn.execute(
+            "UPDATE threads SET status = 'idle' WHERE status NOT IN ('idle', 'error')",
+            [],
+        )?;
+        Ok(affected)
+    }
 }
