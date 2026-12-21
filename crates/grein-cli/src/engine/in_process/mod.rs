@@ -61,6 +61,8 @@ mod span_collector;
 mod subagent_ops;
 mod task_tracker;
 #[cfg(test)]
+mod tests_acp_resume_timeout;
+#[cfg(test)]
 mod tests_crash_recovery;
 #[cfg(test)]
 mod tests_hang_hardening;
@@ -147,6 +149,7 @@ pub struct EngineDependencies {
     pub shadow_base_dir: Option<PathBuf>,
     pub snapshots_base_dir: Option<PathBuf>,
     pub command_discovery: Option<Arc<dyn AgentCommandDiscoveryPort>>,
+    pub(crate) session_rpc_timeout: Option<Duration>,
 }
 
 impl EngineDependencies {
@@ -179,6 +182,7 @@ impl EngineDependencies {
             shadow_base_dir: None,
             snapshots_base_dir: None,
             command_discovery: None,
+            session_rpc_timeout: None,
         }
     }
 
@@ -207,6 +211,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
     pub(super) allow_legacy_migration: AtomicBool,
+    pub(super) session_rpc_timeout: Duration,
     pub(in crate::engine::in_process) driver_registry: DriverRegistry,
     pub(in crate::engine::in_process) prefs: Option<Arc<dyn PreferenceRepository>>,
     pub(in crate::engine::in_process) policy_resolver: Arc<dyn PolicyResolverPort>,
@@ -592,6 +597,9 @@ impl InProcessEngine {
             started_at,
             state_dir: Mutex::new(default_state_dir),
             allow_legacy_migration: AtomicBool::new(false),
+            session_rpc_timeout: deps
+                .session_rpc_timeout
+                .unwrap_or(providers::ACP_SESSION_RPC_TIMEOUT),
             driver_registry,
             prefs: deps.prefs,
             policy_resolver: deps.policy_resolver,
