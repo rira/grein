@@ -570,6 +570,7 @@ mod tests {
             activity: Some("analyzing".to_string()),
             status,
             started_at_ms: 0,
+            completed_at_ms: None,
         }
     }
 
@@ -590,6 +591,7 @@ mod tests {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
             activity: Some("tailing".to_string()),
             has_rich_log: true, seq: 0,
             entries,

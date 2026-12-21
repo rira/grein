@@ -360,6 +360,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
                 activity: Some("reading".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

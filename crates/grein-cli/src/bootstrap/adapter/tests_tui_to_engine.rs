@@ -113,6 +113,7 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
                     activity: Some("done".into()),
                     status: SubagentStatus::Completed,
                     started_at_ms: 100,
+                    completed_at_ms: None,
                 }],
             )]))
         }
@@ -128,6 +129,7 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
                 model: None,
                 status: SubagentStatus::Completed,
                 started_at_ms: 100,
+                completed_at_ms: None,
                 activity: Some("done".into()),
                 has_rich_log: false, seq: 0,
                 entries: vec![SubagentTranscriptEntry {

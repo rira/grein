@@ -435,6 +435,7 @@ fn guard3_resume_and_provider_switch_clear_thread_subagents_and_inspection() {
         activity: Some("working".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 100,
+        completed_at_ms: None,
     };
     app.thread_store
         .thread_subagents
@@ -554,6 +555,7 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
                 model: Some("sonnet".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 100,
+                completed_at_ms: None,
                 activity: Some("reading".to_string()),
                 has_rich_log: true, seq: 0,
                 entries: vec![SubagentTranscriptEntry {
@@ -591,6 +593,7 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
             activity: Some("reading".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
         }],
     );
 
@@ -798,6 +801,7 @@ async fn drain_pending_actions_sa1_sa2_sa1_assigns_nonzero_dispatch_ids() {
                 model: None,
                 status: crate::engine_port::SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: None,
                 has_rich_log: true, seq: 0,
                 entries: Vec::new(),

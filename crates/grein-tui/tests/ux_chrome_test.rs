@@ -679,6 +679,7 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
                     activity: Some(format!("task {i}")),
                     status,
                     started_at_ms: 0,
+                    completed_at_ms: None,
                 },
             },
         );

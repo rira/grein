@@ -352,6 +352,7 @@ fn split_badges_bottom_scroll_anchor_and_split_subagent_strip() {
                 activity: Some("scanning".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

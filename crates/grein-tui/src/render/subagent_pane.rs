@@ -604,6 +604,7 @@ mod tests {
                 activity: Some("reading".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             }],
         );
         app.inspect_subagent("a1", "sa-1");
@@ -618,6 +619,7 @@ mod tests {
                 model: Some("sonnet".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: Some("reading".to_string()),
                 has_rich_log: true, seq: 0,
                 truncated: true,
@@ -660,6 +662,7 @@ mod tests {
                 model: None,
                 status: SubagentStatus::Failed,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: Some("build failed".to_string()),
                 has_rich_log: false, seq: 0,
                 truncated: false,
@@ -694,6 +697,7 @@ mod tests {
                 model: Some("sonnet".to_string()),
                 status: SubagentStatus::Completed,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: None,
                 has_rich_log: true,
                 seq: 1,

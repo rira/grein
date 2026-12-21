@@ -254,6 +254,7 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             })
             .collect(),
     );

@@ -62,6 +62,7 @@ fn make_subagent(
         activity: Some(format!("step {id}")),
         status,
         started_at_ms,
+        completed_at_ms: None,
     }
 }
 
@@ -309,6 +310,7 @@ impl TuiEnginePort for MockInspectorEngine {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
             activity: Some("reading".to_string()),
             has_rich_log: true, seq: 0,
             entries: vec![SubagentTranscriptEntry {
@@ -807,6 +809,7 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
         model: Some("gemini-3-pro".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 100,
+        completed_at_ms: None,
         activity: Some("streaming output".to_string()),
         has_rich_log: true,
         seq: 0,

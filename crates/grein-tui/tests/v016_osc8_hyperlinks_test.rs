@@ -480,6 +480,7 @@ fn subagent_inspector_populates_link_ranges_and_emits_osc8_hyperlinks() {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Completed,
             started_at_ms: 0,
+            completed_at_ms: None,
             activity: None,
             has_rich_log: true,
             seq: 1,

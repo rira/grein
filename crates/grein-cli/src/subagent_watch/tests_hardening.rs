@@ -24,6 +24,7 @@ fn make_snap(id: &str, role: &str, agent_type: &str) -> SubagentSnapshot {
         activity: Some("running".into()),
         status: SubagentStatus::Running,
         started_at_ms: 1000,
+        completed_at_ms: None,
     }
 }
 

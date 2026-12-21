@@ -376,6 +376,7 @@ impl Layer1SubagentStore {
                         model: e.snapshot.model.clone(),
                         status: e.snapshot.status,
                         started_at_ms: e.snapshot.started_at_ms,
+                        completed_at_ms: None,
                         activity: e.snapshot.activity.clone(),
                         has_rich_log: true,
                         seq: e.transcript_seq,

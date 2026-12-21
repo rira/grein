@@ -491,6 +491,14 @@ pub trait TuiEnginePort: Send + Sync {
         Ok(None)
     }
 
+    async fn dismiss_subagent(&self, _thread_id: &str, _subagent_id: &str) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    async fn dismiss_terminal_subagents(&self, _thread_id: &str) -> io::Result<usize> {
+        Ok(0)
+    }
+
     async fn list_execution_spans(&self, _thread_id: &str) -> io::Result<Vec<ExecutionSpan>> {
         Ok(Vec::new())
     }

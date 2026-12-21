@@ -151,6 +151,7 @@ impl ListenerToolTracker {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: now_epoch_ms(),
+                completed_at_ms: None,
             };
             self.last_active_seq.insert(
                 ev.tool_call_id.clone(),

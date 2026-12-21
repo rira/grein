@@ -35,6 +35,7 @@ fn make_subagent(
         activity: activity.map(str::to_string),
         status,
         started_at_ms,
+        completed_at_ms: None,
     }
 }
 

@@ -521,6 +521,7 @@ async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
             activity: Some("reading".to_string()),
             status: SubagentStatus::Completed,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -538,6 +539,7 @@ async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 2000,
+            completed_at_ms: None,
         },
     );
 

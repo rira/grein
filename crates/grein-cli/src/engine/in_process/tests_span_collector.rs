@@ -177,6 +177,7 @@ fn subagent_dedup_transcript_replace_and_cancel_autoclose() {
             activity: Some("searching".into()),
             status: SubagentStatus::Running,
             started_at_ms: 10,
+            completed_at_ms: None,
         },
     });
     let entry = SubagentTranscriptEntry {

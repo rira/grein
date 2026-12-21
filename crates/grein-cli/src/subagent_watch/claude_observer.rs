@@ -917,6 +917,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             model: entry.snapshot.model.clone(),
             status: entry.snapshot.status,
             started_at_ms: entry.snapshot.started_at_ms,
+            completed_at_ms: None,
             activity: entry.snapshot.activity.clone(),
             has_rich_log: true,
             seq: entry.transcript_seq,

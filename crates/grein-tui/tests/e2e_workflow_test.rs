@@ -1632,6 +1632,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
                 activity: Some(format!("step {i}")),
                 status,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         });
     }
@@ -1715,6 +1716,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

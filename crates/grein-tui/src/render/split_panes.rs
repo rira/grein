@@ -700,6 +700,7 @@ mod tests {
             activity: None,
             status: SubagentStatus::Running,
             started_at_ms: 0,
+            completed_at_ms: None,
         }
     }
 

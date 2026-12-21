@@ -42,6 +42,7 @@ fn snap(id: &str, role: &str) -> SubagentSnapshot {
         activity: Some("running".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 1_700_000_000_000,
+        completed_at_ms: None,
     }
 }
 

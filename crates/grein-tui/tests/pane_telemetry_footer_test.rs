@@ -175,6 +175,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

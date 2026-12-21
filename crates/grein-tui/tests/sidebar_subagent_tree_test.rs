@@ -39,6 +39,7 @@ fn make_subagent(
         activity: Some(format!("task {id}")),
         status,
         started_at_ms,
+        completed_at_ms: None,
     }
 }
 

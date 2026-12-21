@@ -218,6 +218,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );
@@ -726,6 +727,7 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
                     activity: None,
                     status,
                     started_at_ms: 0,
+                    completed_at_ms: None,
                 },
             },
         );
@@ -758,6 +760,7 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );
@@ -780,6 +783,7 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
                     activity: None,
                     status: SubagentStatus::Completed,
                     started_at_ms: 0,
+                    completed_at_ms: None,
                 },
             },
         );
@@ -816,6 +820,7 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

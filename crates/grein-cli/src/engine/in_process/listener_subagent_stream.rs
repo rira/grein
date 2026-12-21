@@ -237,6 +237,7 @@ mod tests {
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 100,
+                completed_at_ms: None,
             },
         );
         let u0 = store

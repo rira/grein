@@ -53,6 +53,7 @@ fn missing_brain_root_no_ops_gracefully() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
     watcher.poll_once();
@@ -146,6 +147,7 @@ async fn extracts_model_live_activity_and_parent_sender_completion() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
 
@@ -242,6 +244,7 @@ async fn detects_child_terminal_completion_and_stops_polling_when_empty() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -299,6 +302,7 @@ fn noop_subagent_observer_implements_port_safely() {
             activity: None,
             status: SubagentStatus::Running,
             started_at_ms: 1,
+            completed_at_ms: None,
         },
     );
     observer.ingest_tool_output("t-1", "s-1", "output");
@@ -334,6 +338,7 @@ fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 1000 + i,
+                completed_at_ms: None,
             },
         );
         watcher.mark_terminal("t-retain", &id, SubagentStatus::Completed, None);
@@ -350,6 +355,7 @@ fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
                 activity: Some("working".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 500 + i,
+                completed_at_ms: None,
             },
         );
     }
@@ -401,6 +407,7 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 1000,
+                completed_at_ms: None,
             },
         );
         watcher.ingest_tool_output(
@@ -419,6 +426,7 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1001,
+            completed_at_ms: None,
         },
     );
 
@@ -467,6 +475,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: Some("searching".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1234,
+            completed_at_ms: None,
         },
     );
     let fallback = watcher
@@ -520,6 +529,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: None,
             status: SubagentStatus::Completed,
             started_at_ms: 2000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -569,6 +579,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: None,
             status: SubagentStatus::Failed,
             started_at_ms: 3000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(

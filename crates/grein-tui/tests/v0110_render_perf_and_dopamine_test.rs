@@ -359,6 +359,7 @@ fn has_active_animation_gates_idle_vs_busy_states() {
             activity: None,
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
         }],
     );
     assert!(app.has_active_animation());

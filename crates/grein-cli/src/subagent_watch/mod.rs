@@ -109,6 +109,28 @@ pub trait SubagentObserverPort: Send + Sync {
         false
     }
 
+    fn prune_terminal_subagents(&self, _thread_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn evict_expired_terminal_subagents(
+        &self,
+        _done_ttl: Duration,
+        _stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn dismiss_subagent(&self, _thread_id: &str, _subagent_id: &str) -> bool {
+        false
+    }
+
+    fn dismiss_terminal_subagents(&self, _thread_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn set_terminal_ttls(&self, _done_ttl: Duration, _stale_ttl: Duration) {}
+
     fn shutdown(&self);
 }
 

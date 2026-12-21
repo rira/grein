@@ -371,6 +371,7 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
             activity: Some("reading logs".to_string()),
             status: SubagentStatus::Completed,
             started_at_ms: 4_000,
+            completed_at_ms: None,
         },
     );
     observer.ingest_tool_output(
@@ -506,6 +507,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
                 activity: Some("done".to_string()),
                 status: SubagentStatus::Completed,
                 started_at_ms: i * 10,
+                completed_at_ms: None,
             },
         );
     }
@@ -520,6 +522,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 10 + i,
+                completed_at_ms: None,
             },
         );
     }
@@ -533,6 +536,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 500,
+            completed_at_ms: None,
         },
     );
 
