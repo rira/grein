@@ -913,58 +913,80 @@ fn apply_user_turn_started_prunes_terminal_subagents_while_preserving_running() 
     assert_eq!(ids(&app), vec!["sa-run"]);
 }
 
-#[tokio::test]
-async fn dispatch_dismiss_subagent_actions_invoke_engine_port() {
-    use std::sync::{Arc, Mutex};
-    use tokio::sync::mpsc;
-
-    struct StubDismissEngine(Arc<Mutex<Vec<(String, String)>>>, Arc<Mutex<Vec<String>>>);
-    #[async_trait::async_trait]
-    impl TuiEnginePort for StubDismissEngine {
-        async fn hydrate_session(&self) -> std::io::Result<crate::engine_port::HydratedSession> { unimplemented!() }
-        async fn send_turn(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
-        async fn fork_thread(&self, _: &str, _: &str) -> std::io::Result<String> { unimplemented!() }
-        async fn merge_thread(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
-        async fn resolve_permission(&self, _: &str, _: bool) -> std::io::Result<()> { unimplemented!() }
-        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
-            let (_tx, rx) = mpsc::unbounded_channel();
-            Ok(rx)
-        }
-        async fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> std::io::Result<bool> {
-            self.0.lock().unwrap().push((thread_id.to_string(), subagent_id.to_string()));
-            Ok(true)
-        }
-        async fn dismiss_terminal_subagents(&self, thread_id: &str) -> std::io::Result<usize> {
-            self.1.lock().unwrap().push(thread_id.to_string());
-            Ok(1)
-        }
+struct StubDismissEngine {
+    one: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    all: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    fail: bool,
+    listed: std::collections::HashMap<String, Vec<crate::engine_port::SubagentSnapshot>>,
+}
+#[async_trait::async_trait]
+impl TuiEnginePort for StubDismissEngine {
+    async fn hydrate_session(&self) -> std::io::Result<crate::engine_port::HydratedSession> { unimplemented!() }
+    async fn send_turn(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+    async fn fork_thread(&self, _: &str, _: &str) -> std::io::Result<String> { unimplemented!() }
+    async fn merge_thread(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+    async fn resolve_permission(&self, _: &str, _: bool) -> std::io::Result<()> { unimplemented!() }
+    async fn subscribe_events(&self) -> std::io::Result<tokio::sync::mpsc::UnboundedReceiver<TuiEngineEvent>> { Ok(tokio::sync::mpsc::unbounded_channel().1) }
+    async fn list_subagents(&self) -> std::io::Result<std::collections::HashMap<String, Vec<crate::engine_port::SubagentSnapshot>>> { Ok(self.listed.clone()) }
+    async fn dismiss_subagent(&self, t: &str, s: &str) -> std::io::Result<bool> {
+        self.one.lock().unwrap().push((t.into(), s.into()));
+        if self.fail { Err(std::io::Error::other("dismiss rejected")) } else { Ok(true) }
     }
+    async fn dismiss_terminal_subagents(&self, t: &str) -> std::io::Result<usize> {
+        self.all.lock().unwrap().push(t.into());
+        if self.fail { Err(std::io::Error::other("dismiss all rejected")) } else { Ok(1) }
+    }
+}
 
-    let one = Arc::new(Mutex::new(Vec::new()));
-    let all = Arc::new(Mutex::new(Vec::new()));
-    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubDismissEngine(Arc::clone(&one), Arc::clone(&all)));
+async fn run_dismiss_actions(fail: bool, listed: std::collections::HashMap<String, Vec<crate::engine_port::SubagentSnapshot>>, actions: Vec<AppAction>) -> (Vec<(String, String)>, Vec<String>, tokio::sync::mpsc::UnboundedReceiver<crate::runner::dispatch::RunnerLocalEvent>) {
+    use std::sync::{Arc, Mutex};
+    let (one, all) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubDismissEngine { one: Arc::clone(&one), all: Arc::clone(&all), fail, listed });
     let mut app = App::default();
-    app.pending_actions.push_back(AppAction::DismissSubagent {
-        thread_id: "t1".to_string(),
-        subagent_id: "sa-1".to_string(),
-    });
-    app.pending_actions.push_back(AppAction::DismissTerminalSubagents {
-        thread_id: "t2".to_string(),
-    });
-    let (local_ev_tx, _) = mpsc::unbounded_channel();
-    let (err_tx, _) = mpsc::unbounded_channel();
-    let (pty_write_tx, _) = mpsc::unbounded_channel();
-    let ports = crate::runner::dispatch_loop::RunnerDispatchPorts {
-        engine,
-        preferences: Arc::clone(&app.services.preferences),
-        local_ev_tx,
-        err_tx,
-        pty_write_tx,
-        mouse_capture: None,
-    };
+    app.pending_actions.extend(actions);
+    let ((local_ev_tx, local_ev_rx), (err_tx, _), (pty_write_tx, _)) = (tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::unbounded_channel());
+    let ports = crate::runner::dispatch_loop::RunnerDispatchPorts { engine, preferences: Arc::clone(&app.services.preferences), local_ev_tx, err_tx, pty_write_tx, mouse_capture: None };
     let mut state = crate::runner::dispatch_loop::RunnerDispatchState::default();
     crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    assert_eq!(one.lock().unwrap().as_slice(), &[("t1".to_string(), "sa-1".to_string())]);
-    assert_eq!(all.lock().unwrap().as_slice(), &["t2".to_string()]);
+    let one_res = one.lock().unwrap().clone();
+    let all_res = all.lock().unwrap().clone();
+    (one_res, all_res, local_ev_rx)
+}
+
+#[tokio::test]
+async fn dispatch_dismiss_subagent_actions_invoke_engine_port() {
+    let (one, all, _) = run_dismiss_actions(false, Default::default(), vec![
+        AppAction::DismissSubagent { thread_id: "t1".into(), subagent_id: "sa-1".into() },
+        AppAction::DismissTerminalSubagents { thread_id: "t2".into() },
+    ]).await;
+    assert_eq!(one.as_slice(), &[("t1".to_string(), "sa-1".to_string())]);
+    assert_eq!(all.as_slice(), &["t2".to_string()]);
+}
+
+#[tokio::test]
+async fn dismiss_subagent_error_emits_notice_and_resyncs_subagents() {
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus};
+    use crate::runner::dispatch::RunnerLocalEvent;
+    let mut listed = std::collections::HashMap::new();
+    listed.insert("t1".to_string(), vec![SubagentSnapshot { id: "sa-1".into(), role: "R".into(), agent_type: "research".into(), model: None, activity: None, status: SubagentStatus::Completed, started_at_ms: 1, completed_at_ms: Some(2) }]);
+    let (_, _, mut rx) = run_dismiss_actions(true, listed, vec![AppAction::DismissSubagent { thread_id: "t1".into(), subagent_id: "sa-1".into() }]).await;
+    let ev1 = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv()).await.unwrap().unwrap();
+    let ev2 = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(ev1, RunnerLocalEvent::StatusNotice(ref m) if m.contains("Could not dismiss subagent")));
+    assert!(matches!(ev2, RunnerLocalEvent::SubagentsListed { ref subagents } if subagents.contains_key("t1")));
+}
+
+#[test]
+fn subagent_removed_clears_watermark_and_expanded_groups_when_only_running_remains() {
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus};
+    let sa = |id: &str, status: SubagentStatus| SubagentSnapshot { id: id.into(), role: id.into(), agent_type: "research".into(), model: None, activity: None, status, started_at_ms: 10, completed_at_ms: None };
+    let mut app = App::default();
+    app.thread_store.thread_subagents.insert("a1".into(), vec![sa("sa-run", SubagentStatus::Running), sa("sa-done", SubagentStatus::Completed)]);
+    app.interaction.expanded_subagent_groups.insert("a1".into());
+    app.interaction.subagent_fetch_watermark = Some((("a1".into(), "sa-done".into()), 1, 1));
+    apply_engine_event(&mut app, TuiEngineEvent::SubagentRemoved { thread_id: "a1".into(), subagent_id: "sa-done".into() });
+    assert_eq!(app.interaction.subagent_fetch_watermark, None);
+    assert!(!app.interaction.expanded_subagent_groups.contains("a1"));
+    assert_eq!(app.thread_store.thread_subagents.get("a1").map(Vec::len), Some(1));
 }

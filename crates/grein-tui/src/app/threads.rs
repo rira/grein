@@ -453,8 +453,15 @@ impl App {
     }
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
+        self.switch_thread_inner(thread_id.into(), true);
+    }
+
+    pub(crate) fn switch_thread_preserving_tree_selection(&mut self, thread_id: impl Into<String>) {
+        self.switch_thread_inner(thread_id.into(), false);
+    }
+
+    fn switch_thread_inner(&mut self, target_thread: String, select_in_tree: bool) {
         let prev_thread_id = self.thread_store.active_thread_id.clone();
-        let target_thread = thread_id.into();
         let prev_is_agent = !self.is_terminal_thread(&self.thread_store.active_thread_id)
             && !self.is_group_thread(&self.thread_store.active_thread_id);
         let prev_cwd = if prev_is_agent {
@@ -515,7 +522,9 @@ impl App {
         self.refresh_autocomplete_context_for_active(prev_cwd);
         self.unfold_ancestors_for(&active_id);
         self.sync_anchors();
-        self.select_active_thread_in_tree();
+        if select_in_tree {
+            self.select_active_thread_in_tree();
+        }
         self.sync_focus_for_active_thread();
         self.composer.composer_completion_dismissed = false;
         self.composer.slash_popup_dismissed = false;
@@ -618,7 +627,7 @@ impl App {
         }
     }
 
-    fn remove_subagent_inspector_metadata(&mut self, thread_id: &str, subagent_id: &str) {
+    pub(crate) fn remove_subagent_inspector_metadata(&mut self, thread_id: &str, subagent_id: &str) {
         let key = (thread_id.to_string(), subagent_id.to_string());
         self.interaction.subagent_transcript_seqs.remove(&key);
         self.interaction.subagent_transcript_generations.remove(&key);
@@ -646,8 +655,13 @@ impl App {
             return false;
         }
         list.retain(|s| s.id != subagent_id);
+        let has_terminal = list
+            .iter()
+            .any(|s| s.status != crate::engine_port::SubagentStatus::Running);
         if list.is_empty() {
             self.thread_store.thread_subagents.remove(thread_id);
+        }
+        if !has_terminal {
             self.interaction.expanded_subagent_groups.remove(thread_id);
         }
         self.remove_subagent_inspector_metadata(thread_id, subagent_id);
