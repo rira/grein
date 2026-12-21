@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.5] - 2026-12-21
+
+### Fixed
+- **Claude & Agent Subagent Lifecycle Accuracy (`grein-cli`, `grein-core`):** Added terminal-state detection (`stop_reason` / `result` and quiet final-text fallback) to `ClaudeSubagentObserver`, enforced transcript freshness checks in `is_confirmed_running`, retired dismissed/pruned/re-registered Claude JSONL paths to prevent re-linking stale transcripts, treated missing child transcript directories as stale, and stamped `completed_at_ms` across `SubagentSnapshot` and `SubagentTranscriptSnapshot`.
+- **Automatic Turn-Boundary & Idle/TTL Subagent Pruning (`grein-cli`):** Pruned terminal subagents when a new turn starts (`StartSolicited`) while keeping active `Running` subagents intact, added a 15-second background sweep reconciling orphaned idle-parent subagents and expiring terminal entries (`60s` stale / `5m` done), prevented cross-store status desync between observers and Layer-1 state, cleaned dead-driver permissions/sessions consistently, and exposed `session.dismiss_subagent` / `session.dismiss_terminal_subagents` RPCs.
+- **Clean Sidebar, Subagent Strip & Frozen Timers (`grein-tui`):** Restricted the chat-pane subagent strip and split-pane footer badge to active `Running` subagents, collapsed finished subagents under `▸ ◈ N completed` in the sidebar tree (keeping inspected entries inline), froze elapsed durations at `completed_at_ms` instead of ticking indefinitely, pruned terminal subagents locally on turn start, and enabled dismissing terminal subagents or completed groups with `d`.
+
 ## [0.20.4] - 2026-12-21
 
 ### Fixed
