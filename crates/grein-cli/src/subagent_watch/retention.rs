@@ -10,8 +10,37 @@ use grein_core::port::dto::{
 use super::transcript::{cap_entry_detail_chars, synthesize_transcript_snapshot};
 
 pub const MAX_SUBAGENTS_PER_THREAD: usize = 50;
+pub const DEFAULT_DONE_RETENTION_TTL: Duration = Duration::from_secs(300);
+pub const DEFAULT_STALE_RETENTION_TTL: Duration = Duration::from_secs(60);
 pub(crate) const MAX_LAYER1_TRANSCRIPT_ENTRIES: usize = 500;
 pub(crate) const MAX_LAYER1_ENTRY_CHARS: usize = 4_000;
+
+pub fn is_stale_failed_snapshot(snapshot: &SubagentSnapshot) -> bool {
+    snapshot.status == SubagentStatus::Failed
+        && snapshot
+            .activity
+            .as_deref()
+            .is_some_and(|a| a.starts_with("stale"))
+}
+
+pub fn is_terminal_expired(
+    snapshot: &SubagentSnapshot,
+    completed_at_ms: Option<u64>,
+    now_ms: u64,
+    done_ttl: Duration,
+    stale_ttl: Duration,
+) -> bool {
+    if snapshot.status == SubagentStatus::Running {
+        return false;
+    }
+    let ttl = if is_stale_failed_snapshot(snapshot) {
+        stale_ttl
+    } else {
+        done_ttl
+    };
+    let reference_ms = completed_at_ms.unwrap_or(snapshot.started_at_ms);
+    u128::from(now_ms.saturating_sub(reference_ms)) >= ttl.as_millis()
+}
 
 pub(crate) fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -71,7 +100,8 @@ impl Layer1SubagentStore {
         self.next_seq += 1;
         let seq = self.next_seq;
         let now = SystemTime::now();
-        let completed_at = (snapshot.status != SubagentStatus::Running).then(now_epoch_ms);
+        let completed_at = (snapshot.status != SubagentStatus::Running)
+            .then(|| snapshot.completed_at_ms.unwrap_or_else(now_epoch_ms));
         let list = self.by_thread.entry(thread_id.to_string()).or_default();
 
         if let Some(existing) = list.iter_mut().find(|e| e.snapshot.id == snapshot.id) {
@@ -85,7 +115,10 @@ impl Layer1SubagentStore {
             } else if !is_terminal {
                 existing.completed_at_ms = None;
             }
+            existing.snapshot.completed_at_ms = existing.completed_at_ms;
         } else {
+            let mut snapshot = snapshot;
+            snapshot.completed_at_ms = completed_at;
             list.push(RetainedEntry {
                 snapshot,
                 completed_at_ms: completed_at,
@@ -166,6 +199,7 @@ impl Layer1SubagentStore {
                 entry.snapshot.status = SubagentStatus::Failed;
                 entry.snapshot.activity = Some(activity.clone());
                 entry.completed_at_ms = Some(now_epoch_ms());
+                entry.snapshot.completed_at_ms = entry.completed_at_ms;
                 entry.order_seq = self.next_seq;
                 updated.push(entry.snapshot.clone());
             }
@@ -367,6 +401,7 @@ impl Layer1SubagentStore {
             .iter()
             .find(|e| e.snapshot.id == subagent_id)
             .map(|e| {
+                let completed_at_ms = e.completed_at_ms.or(e.snapshot.completed_at_ms);
                 if e.has_rich_log {
                     SubagentTranscriptSnapshot {
                         thread_id: thread_id.to_string(),
@@ -376,7 +411,7 @@ impl Layer1SubagentStore {
                         model: e.snapshot.model.clone(),
                         status: e.snapshot.status,
                         started_at_ms: e.snapshot.started_at_ms,
-                        completed_at_ms: None,
+                        completed_at_ms,
                         activity: e.snapshot.activity.clone(),
                         has_rich_log: true,
                         seq: e.transcript_seq,
@@ -385,9 +420,113 @@ impl Layer1SubagentStore {
                     }
                 } else {
                     let mut snap = synthesize_transcript_snapshot(thread_id, &e.snapshot);
+                    snap.completed_at_ms = completed_at_ms;
                     snap.seq = e.transcript_seq;
                     snap
                 }
             })
+    }
+
+    pub fn prune_terminal_subagents(&mut self, thread_id: &str) -> Vec<String> {
+        let Some(list) = self.by_thread.get_mut(thread_id) else {
+            return Vec::new();
+        };
+        let mut removed = Vec::new();
+        let mut kept = Vec::with_capacity(list.len());
+        for entry in list.drain(..) {
+            if entry.snapshot.status == SubagentStatus::Running {
+                kept.push(entry);
+            } else {
+                removed.push(entry.snapshot.id);
+            }
+        }
+        *list = kept;
+        if list.is_empty() {
+            self.by_thread.remove(thread_id);
+        }
+        removed
+    }
+
+    pub fn evict_expired_terminal_subagents(
+        &mut self,
+        done_ttl: Duration,
+        stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        let now_ms = now_epoch_ms();
+        let mut removed = Vec::new();
+        for (thread_id, list) in &mut self.by_thread {
+            let mut kept = Vec::with_capacity(list.len());
+            for entry in list.drain(..) {
+                if is_terminal_expired(
+                    &entry.snapshot,
+                    entry.completed_at_ms,
+                    now_ms,
+                    done_ttl,
+                    stale_ttl,
+                ) {
+                    removed.push((thread_id.clone(), entry.snapshot.id));
+                } else {
+                    kept.push(entry);
+                }
+            }
+            *list = kept;
+        }
+        self.by_thread.retain(|_, list| !list.is_empty());
+        removed
+    }
+
+    pub fn dismiss_subagent(&mut self, thread_id: &str, subagent_id: &str) -> bool {
+        let Some(list) = self.by_thread.get_mut(thread_id) else {
+            return false;
+        };
+        let Some(pos) = list.iter().position(|e| e.snapshot.id == subagent_id) else {
+            return false;
+        };
+        if list[pos].snapshot.status == SubagentStatus::Running {
+            return false;
+        }
+        list.remove(pos);
+        if list.is_empty() {
+            self.by_thread.remove(thread_id);
+        }
+        true
+    }
+
+    pub fn dismiss_terminal_subagents(&mut self, thread_id: &str) -> Vec<String> {
+        self.prune_terminal_subagents(thread_id)
+    }
+
+    pub fn sync_terminal_from_observer(
+        &mut self,
+        thread_id: &str,
+        snapshot: &SubagentSnapshot,
+    ) {
+        if snapshot.status == SubagentStatus::Running {
+            return;
+        }
+        let Some(list) = self.by_thread.get_mut(thread_id) else {
+            return;
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.snapshot.id == snapshot.id) else {
+            return;
+        };
+        let completed_at = snapshot
+            .completed_at_ms
+            .or(entry.completed_at_ms)
+            .unwrap_or_else(now_epoch_ms);
+        entry.snapshot.status = snapshot.status;
+        entry.snapshot.activity = snapshot.activity.clone();
+        entry.completed_at_ms = Some(completed_at);
+        entry.snapshot.completed_at_ms = Some(completed_at);
+        self.next_seq += 1;
+        entry.order_seq = self.next_seq;
+        list.sort_by_key(|e| {
+            retention_sort_key(
+                e.snapshot.status,
+                e.snapshot.started_at_ms,
+                e.completed_at_ms,
+                e.order_seq,
+            )
+        });
     }
 }
