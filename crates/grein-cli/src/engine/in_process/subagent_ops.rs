@@ -399,7 +399,12 @@ impl EngineRuntime {
                 .layer1_subagents
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            store.reconcile_parent_idle(thread_id, force_cancel, quiet_threshold)
+            store.reconcile_parent_idle_excluding(
+                thread_id,
+                force_cancel,
+                quiet_threshold,
+                &observer_managed,
+            )
         };
         for snap in layer1_updates {
             if observer_managed.contains(&snap.id) {

@@ -3,9 +3,55 @@ use grein_core::port::dto::{
 };
 use serde_json::Value;
 
-use super::super::super::types::now_epoch_ms;
+use super::super::super::types::{now_epoch_ms, truncate_chars_with_ellipsis};
 use super::ListenerToolContext;
 use crate::subagent_watch::transcript::format_tool_args_detail;
+
+pub(super) fn normalize_non_empty(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(super) fn resolve_tool_name(name: &str, claude_tool_name: Option<&str>, title: &str) -> String {
+    if !name.is_empty() {
+        name.to_string()
+    } else if let Some(cn) = normalize_non_empty(claude_tool_name) {
+        cn
+    } else if !title.is_empty() {
+        title.to_string()
+    } else {
+        "tool".to_string()
+    }
+}
+
+pub(super) fn format_child_activity(
+    child_name: &str,
+    summary: Option<&str>,
+    is_failed: bool,
+) -> String {
+    let raw = match summary {
+        Some(s) if s != child_name => format!("{child_name}: {s}"),
+        _ if is_failed => format!("{child_name}: failed"),
+        _ => child_name.to_string(),
+    };
+    truncate_chars_with_ellipsis(&raw, 80)
+}
+
+pub(super) fn is_failed_or_cancelled_tool_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "failed" | "error" | "cancelled" | "canceled" | "aborted"
+    )
+}
+
+pub(super) fn failure_reason(output: &str) -> String {
+    if output.trim().is_empty() {
+        "failed".to_string()
+    } else {
+        output.trim().chars().take(60).collect()
+    }
+}
 
 pub(super) fn extract_initial_prompt(args: &Value, title: &str) -> Option<String> {
     const PROMPT_KEYS: &[&str] = &[
