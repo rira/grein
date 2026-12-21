@@ -438,6 +438,18 @@ impl AgentTurnPort for InProcessEngine {
             .await)
     }
 
+    async fn dismiss_subagent(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<bool, EngineError> {
+        Ok(self.runtime.dismiss_subagent(thread_id, subagent_id))
+    }
+
+    async fn dismiss_terminal_subagents(&self, thread_id: &str) -> Result<usize, EngineError> {
+        Ok(self.runtime.dismiss_terminal_subagents(thread_id))
+    }
+
     async fn list_execution_spans(
         &self,
         thread_id: &str,

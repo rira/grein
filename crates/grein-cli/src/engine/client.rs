@@ -405,6 +405,16 @@ impl AgentTurnPort for EngineClient {
     ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
         self.inner.subagent_transcript(thread_id, subagent_id).await
     }
+    async fn dismiss_subagent(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<bool, EngineError> {
+        self.inner.dismiss_subagent(thread_id, subagent_id).await
+    }
+    async fn dismiss_terminal_subagents(&self, thread_id: &str) -> Result<usize, EngineError> {
+        self.inner.dismiss_terminal_subagents(thread_id).await
+    }
     async fn list_execution_spans(
         &self,
         thread_id: &str,

@@ -145,7 +145,12 @@ impl ListenerContext {
                 self.awaiting_permission = false;
                 self.user_chunk_buf.clear();
                 self.unsolicited_tracker.reset();
-                self.tool_tracker.on_start_solicited();
+                self.tool_tracker.on_start_solicited(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                );
+                self.runtime.prune_terminal_subagents(&self.thread_id);
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
                     accumulated_text: String::new(),
@@ -232,6 +237,7 @@ impl ListenerContext {
                 );
             }
         }
+        self.runtime.reconcile_parent_idle(&self.thread_id, true);
         self.runtime.span_collector.on_stream_closed(&self.thread_id);
     }
 
@@ -834,6 +840,7 @@ impl ListenerContext {
                     &message,
                     false,
                 );
+                self.runtime.reconcile_parent_idle(&self.thread_id, true);
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
                 if let TurnPhase::Solicited {
                     done_tx: Some(tx), ..

@@ -71,8 +71,33 @@ impl ListenerToolTracker {
         }
     }
 
-    pub(super) fn on_start_solicited(&mut self) {
+    pub(super) fn on_start_solicited(
+        &mut self,
+        runtime: &EngineRuntime,
+        observer: &dyn SubagentObserverPort,
+        thread_id: &str,
+    ) {
         self.task_tracker.clear_if_no_active();
+        let stale_ids: Vec<String> = self
+            .active_subagents
+            .keys()
+            .filter(|id| !Self::is_running_anywhere(runtime, observer, thread_id, id))
+            .cloned()
+            .collect();
+        for id in stale_ids {
+            self.active_subagents.remove(&id);
+            self.last_active_seq.remove(&id);
+        }
+    }
+
+    fn is_running_anywhere(
+        runtime: &EngineRuntime,
+        observer: &dyn SubagentObserverPort,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> bool {
+        runtime.layer1_subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running)
+            || observer.subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running)
     }
 
     pub(super) fn handle_tool_call(&mut self, ctx: &ListenerToolContext<'_>, ev: ToolCallInput) {
@@ -344,6 +369,7 @@ impl ListenerToolTracker {
             return;
         }
         sa.snapshot.status = SubagentStatus::Completed;
+        sa.snapshot.completed_at_ms = Some(now_epoch_ms());
         sa.snapshot.activity = Some("done".to_string());
         runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
         runtime.append_layer1_transcript_entry(
@@ -404,6 +430,7 @@ impl ListenerToolTracker {
                     }
                     None => {
                         sa.snapshot.status = SubagentStatus::Failed;
+                        sa.snapshot.completed_at_ms = Some(now_epoch_ms());
                         sa.snapshot.activity = Some(err_activity.clone());
                         runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
                         runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
@@ -415,6 +442,7 @@ impl ListenerToolTracker {
                 },
                 SubagentOrigin::ClaudeAgent => {
                     sa.snapshot.status = SubagentStatus::Failed;
+                    sa.snapshot.completed_at_ms = Some(now_epoch_ms());
                     sa.snapshot.activity = Some(err_activity.clone());
                     runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
                     runtime.append_layer1_transcript_entry(
@@ -674,7 +702,12 @@ impl ListenerToolTracker {
             Some(SubagentOrigin::ClaudeAgent) => {
                 let mut should_remove = is_failed;
                 if self.active_subagents.contains_key(&ev.tool_call_id)
-            && self.is_terminal_elsewhere(ctx, &ev.tool_call_id)
+            && !Self::is_running_anywhere(
+                ctx.runtime,
+                ctx.observer,
+                ctx.thread_id,
+                &ev.tool_call_id,
+            )
         {
             self.active_subagents.remove(&ev.tool_call_id);
             self.last_active_seq.remove(&ev.tool_call_id);
@@ -728,6 +761,7 @@ impl ListenerToolTracker {
                             (SubagentStatus::Completed, "done".to_string())
                         };
                         finished.snapshot.status = term_status;
+                        finished.snapshot.completed_at_ms = Some(now_epoch_ms());
                         finished.snapshot.activity = Some(term_act.clone());
                         ctx.runtime
                             .record_layer1_subagent(ctx.thread_id, finished.snapshot.clone());
@@ -774,6 +808,7 @@ impl ListenerToolTracker {
                             .is_none()
                         {
                             sa.snapshot.status = SubagentStatus::Failed;
+                            sa.snapshot.completed_at_ms = Some(now_epoch_ms());
                             sa.snapshot.activity = Some(act);
                             ctx.runtime
                                 .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
@@ -840,7 +875,12 @@ impl ListenerToolTracker {
         };
 
         if self.active_subagents.contains_key(&ev.tool_call_id)
-            && self.is_terminal_elsewhere(ctx, &ev.tool_call_id)
+            && !Self::is_running_anywhere(
+                ctx.runtime,
+                ctx.observer,
+                ctx.thread_id,
+                &ev.tool_call_id,
+            )
         {
             self.active_subagents.remove(&ev.tool_call_id);
             self.last_active_seq.remove(&ev.tool_call_id);
