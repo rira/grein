@@ -128,7 +128,6 @@ impl EngineRuntime {
                     .await;
                 for tid in invalidated {
                     self.reconcile_parent_idle(&tid, true);
-                    self.prune_terminal_subagents(&tid);
                 }
                 Err(EngineError::Transport(format!(
                     "ACP {op_name} timed out after {}ms",
@@ -700,7 +699,6 @@ impl EngineRuntime {
                                 .await;
                             for tid in invalidated {
                                 self.reconcile_parent_idle(&tid, true);
-                                self.prune_terminal_subagents(&tid);
                             }
                             return Err(EngineError::Transport(msg));
                         }
@@ -729,7 +727,6 @@ impl EngineRuntime {
                             .await;
                         for tid in invalidated {
                             self.reconcile_parent_idle(&tid, true);
-                            self.prune_terminal_subagents(&tid);
                         }
                         let (fresh_driver, fresh_gen, fresh_caps) = provider
                             .ensure_driver_with_caps(
@@ -783,7 +780,6 @@ impl EngineRuntime {
                             .await;
                         for tid in invalidated {
                             self.reconcile_parent_idle(&tid, true);
-                            self.prune_terminal_subagents(&tid);
                         }
                         return Err(EngineError::Transport(msg));
                     }

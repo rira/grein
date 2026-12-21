@@ -688,7 +688,7 @@ fn layer1_store_prune_evict_dismiss_and_sync_terminal_lifecycle() {
     assert!(store.list_all().is_empty());
 
     store.upsert("t-2", done_snap);
-    assert_eq!(store.dismiss_terminal_subagents("t-2"), vec!["sa-done".to_string()]);
+    assert_eq!(store.prune_terminal_subagents("t-2"), vec!["sa-done".to_string()]);
 }
 
 #[test]

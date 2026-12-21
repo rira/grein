@@ -360,7 +360,14 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     let main = engine.ensure_main_thread().await.expect("main");
 
-    // 1. Register rich agy subagent linked to >256 KiB / >200-entry child transcript
+    // 1. Create a non-agy Claude Agent subagent through a real ACP turn
+    engine
+        .send_turn_for_thread(&main.thread_id, "NON_AGY_CLAUDE_SUBAGENT")
+        .await
+        .expect("non-agy turn");
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    // 2. Register rich agy subagent linked to >256 KiB / >200-entry child transcript
     observer.register_subagent(
         &main.thread_id,
         SubagentSnapshot {
@@ -379,13 +386,6 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
         "sa-agy-big",
         "Created the following subagent:\n{\"conversationId\":\"child-big-rpc\"}",
     );
-
-    // 2. Also create a non-agy Claude Agent subagent through a real ACP turn
-    engine
-        .send_turn_for_thread(&main.thread_id, "NON_AGY_CLAUDE_SUBAGENT")
-        .await
-        .expect("non-agy turn");
-    tokio::time::sleep(Duration::from_millis(60)).await;
 
     let sock_path = temp.path().join("guard5.sock");
     let sock_clone = sock_path.clone();

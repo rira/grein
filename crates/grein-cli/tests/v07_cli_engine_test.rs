@@ -1007,6 +1007,13 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         e,
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-sub-1"
     )));
+    let transcript = engine
+        .subagent_transcript(&main.thread_id, "tc-sub-1")
+        .await
+        .expect("subagent_transcript")
+        .expect("synthesized snapshot");
+    assert!(transcript.has_rich_log);
+    assert!(!transcript.entries.is_empty());
 
     // Background Claude subagent stays active after ToolCallUpdate completed
     engine
@@ -1052,15 +1059,11 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
     )));
     let retained = engine.list_subagents().await.expect("list_subagents");
     let thread_subs = retained.get(&main.thread_id).expect("thread subagents");
-    assert!(thread_subs.iter().any(|s| s.id == "tc-sub-1" && s.status == SubagentStatus::Completed));
+    assert!(
+        !thread_subs.iter().any(|s| s.id == "tc-sub-1"),
+        "prior-turn completed subagent tc-sub-1 must be pruned when subsequent turn starts"
+    );
     assert!(thread_subs.iter().any(|s| s.id == "tc-sub-bg" && s.status == SubagentStatus::Completed));
-    let transcript = engine
-        .subagent_transcript(&main.thread_id, "tc-sub-1")
-        .await
-        .expect("subagent_transcript")
-        .expect("synthesized snapshot");
-    assert!(transcript.has_rich_log);
-    assert!(!transcript.entries.is_empty());
 
     engine.shutdown().await;
 }

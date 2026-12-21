@@ -651,7 +651,6 @@ impl AgentTurnService {
                 .await;
             for tid in invalidated {
                 self.runtime.reconcile_parent_idle(&tid, true);
-                self.runtime.prune_terminal_subagents(&tid);
             }
             let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
             let already_emitted = if session_handle
@@ -689,7 +688,6 @@ impl AgentTurnService {
                         .await;
                     for tid in invalidated {
                         self.runtime.reconcile_parent_idle(&tid, true);
-                        self.runtime.prune_terminal_subagents(&tid);
                     }
                     let msg = "ACP stream closed before PromptCompleted".to_string();
                     self.runtime.mark_thread_error(tid, thread_id, &msg);

@@ -425,8 +425,7 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
         engine
             .runtime
             .layer1_subagent_status(&main.thread_id, "sa-hung-1"),
-        None,
-        "wedged session invalidation must prune cancelled terminal subagent"
+        Some(SubagentStatus::Failed)
     );
 
     // Late ToolCallUpdate from dying/hung ACP must not resurrect cancelled subagent to Running.
@@ -450,8 +449,8 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
         engine
             .runtime
             .layer1_subagent_status(&main.thread_id, "sa-hung-1"),
-        None,
-        "late update must not resurrect pruned cancelled subagent"
+        Some(SubagentStatus::Failed),
+        "late update must not resurrect cancelled subagent"
     );
 
     let mut events = Vec::new();
@@ -462,11 +461,6 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
         e,
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "sa-hung-1" && subagent.status == SubagentStatus::Failed
-    )));
-    assert!(events.iter().any(|e| matches!(
-        e,
-        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
-            if thread_id == &main.thread_id && subagent_id == "sa-hung-1"
     )));
     assert!(events.iter().any(|e| matches!(
         e,

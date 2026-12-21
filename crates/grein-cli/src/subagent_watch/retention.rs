@@ -492,10 +492,6 @@ impl Layer1SubagentStore {
         true
     }
 
-    pub fn dismiss_terminal_subagents(&mut self, thread_id: &str) -> Vec<String> {
-        self.prune_terminal_subagents(thread_id)
-    }
-
     pub fn sync_terminal_from_observer(
         &mut self,
         thread_id: &str,

@@ -18,7 +18,7 @@ use crate::subagent_watch::{
 
 const SUBAGENT_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
-pub(super) struct SweepTaskGuard {
+pub(in crate::engine) struct SweepTaskGuard {
     shutdown: Arc<Notify>,
     abort: AbortHandle,
 }

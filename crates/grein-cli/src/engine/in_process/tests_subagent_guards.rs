@@ -466,14 +466,16 @@ async fn start_solicited_prunes_terminal_subagents_and_preserves_running() {
 
     let driver = dummy_driver().await;
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-    let (cmd_tx, h) = spawn_session_listener(
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
         Arc::clone(&engine.runtime),
+        tid,
         main.thread_id.clone(),
         "s-prune".to_string(),
-        tid,
+        Arc::clone(&driver),
         leaf,
         ev_rx,
-        Arc::clone(&driver),
+        cmd_rx,
     );
     let (done_tx, done_rx) = oneshot::channel();
     let (ack_tx, ack_rx) = oneshot::channel();

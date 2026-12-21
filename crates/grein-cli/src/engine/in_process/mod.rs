@@ -416,7 +416,6 @@ impl EngineRuntime {
             }
         }
         self.reconcile_parent_idle(thread_id, true);
-        self.prune_terminal_subagents(thread_id);
     }
 }
 

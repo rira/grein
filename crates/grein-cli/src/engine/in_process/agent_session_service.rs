@@ -165,7 +165,6 @@ impl AgentSessionService {
                     .await;
                 for tid in invalidated {
                     self.runtime.reconcile_parent_idle(&tid, true);
-                    self.runtime.prune_terminal_subagents(&tid);
                 }
                 Err(if msg.contains("-32602") {
                     EngineError::InvalidParams(msg)
@@ -527,7 +526,6 @@ impl AgentSessionService {
                         .await;
                     for tid in invalidated {
                         self.runtime.reconcile_parent_idle(&tid, true);
-                        self.runtime.prune_terminal_subagents(&tid);
                     }
                     return Err(if matches!(err, AgentDriverError::Unsupported(_))
                         || is_unsupported_method_error(&err)
@@ -603,7 +601,6 @@ impl AgentSessionService {
                     .await;
                 for tid in invalidated {
                     self.runtime.reconcile_parent_idle(&tid, true);
-                    self.runtime.prune_terminal_subagents(&tid);
                 }
                 return Err(if matches!(err, AgentDriverError::Unsupported(_))
                     || is_unsupported_method_error(&err)
