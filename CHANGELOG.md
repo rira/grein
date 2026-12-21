@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-21
+
+### Fixed
+- **Post-Crash `"Waiting for model"` SQLite Reconciliation & Orphan Cancel (`grein-core`, `grein-cli`):** Automatically reconciles orphaned in-flight `threads.status` rows back to `idle` (preserving `error`) and cancels interrupted `running` races/racers on engine startup and clean shutdown, regardless of DB path; `cancel_turn` now resets orphaned non-idle/non-error threads and emits `ThreadStatusChanged("idle")` + `TurnCancelled` when no live ACP session is active.
+- **ACP Session Resume Timeouts & Wedged Driver Eviction (`grein-cli`):** Bounded post-handshake ACP session RPCs (`session/resume`, `session/load`, `session/new`, `set_config_option`, `set_session_model`, `set_session_mode`) with a 20s timeout, unconditionally evicting and shutting down hung drivers so timed-out `session/resume` falls back cleanly to a fresh driver + `session/new`, invokes `alias_session` on remapped IDs, and prevents `agent_options` from holding the thread lock indefinitely.
+
+### Refactored
+- **Horizontal Two-Tier TUI Feature Architecture (`grein-tui`, `grein-cli`):** Added Tier 1 `FeatureHost` SPI and scoped keybind collision guard (`features/`), extracted `SideQuestionFeature`, `SnapshotsFeature`, `RaceFeature`, `ControlTowerFeature`, and `TraceInspectorFeature` with isolated black-box tests, and consolidated redundant Core stage switchboards cleanly below the 1,000-line file ceiling.
+
 ## [0.20.3] - 2026-12-19
 
 ### Fixed
