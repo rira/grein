@@ -388,7 +388,7 @@ impl AgentTurnService {
                 })
         };
 
-        let (session_handle, mut outgoing_prompt) = match existing_handle {
+        let (driver, session_handle, mut outgoing_prompt) = match existing_handle {
             Some(handle) => {
                 let is_slash_cmd = prompt.trim_start().starts_with('/');
                 let prompt_text = {
@@ -422,7 +422,7 @@ impl AgentTurnService {
                         )
                     }
                 };
-                (handle, prompt_text)
+                (driver, handle, prompt_text)
             }
             None => {
                 tokio::select! {
@@ -441,7 +441,7 @@ impl AgentTurnService {
                         Some(user_node_id),
                         true,
                     ) => match res {
-                        Ok((_, handle)) => (handle, prompt.to_string()),
+                        Ok((fresh_driver, handle)) => (fresh_driver, handle, prompt.to_string()),
                         Err(err) => {
                             self.runtime
                                 .mark_thread_error(tid, thread_id, &err.to_string());
