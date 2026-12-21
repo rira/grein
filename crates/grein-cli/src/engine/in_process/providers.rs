@@ -17,8 +17,28 @@ use super::super::types::{
     format_driver_failure, AcpBackendConfig, EngineError, RegisteredAgentProvider,
     CLOSE_SESSION_TIMEOUT,
 };
-use super::{DriverCapabilities, DriverSlot, EngineDependencies, EngineState};
+use super::{
+    ActiveAcpSession, DriverCapabilities, DriverSlot, EngineDependencies, EngineRuntime, EngineState,
+};
 use crate::subagent_watch::SubagentObserverPort;
+
+fn prune_evicted_sessions_locked(
+    locked: &mut EngineState,
+    mut matches: impl FnMut(&ActiveAcpSession) -> bool,
+) -> Vec<String> {
+    let mut removed_pairs = Vec::new();
+    locked.active_acp_sessions.retain(|tid, s| {
+        let remove = matches(s);
+        if remove {
+            removed_pairs.push((tid.clone(), s.session_id.clone()));
+        }
+        !remove
+    });
+    for (rt, rs) in &removed_pairs {
+        EngineRuntime::prune_pending_permissions_locked(locked, Some(rt), Some(rs));
+    }
+    removed_pairs.into_iter().map(|(tid, _)| tid).collect()
+}
 
 pub(super) struct AcpProviderRuntime {
     pub(super) id: String,
@@ -103,23 +123,27 @@ impl AcpProviderRuntime {
         &self,
         scope_key: &str,
         state: &Mutex<EngineState>,
-    ) -> Option<(Arc<dyn AgentDriver>, u64)> {
+    ) -> (Option<(Arc<dyn AgentDriver>, u64)>, Vec<String>) {
         let mut guard = self.acp_drivers.lock().await;
         if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
-                return Some((Arc::clone(&slot.driver), slot.generation));
+                return (Some((Arc::clone(&slot.driver), slot.generation)), Vec::new());
             }
             let dead_gen = slot.generation;
             guard.remove(scope_key);
-            if let Ok(mut locked) = state.lock() {
-                locked.active_acp_sessions.retain(|_, s| {
-                    !(s.provider_id == self.id
+            drop(guard);
+            let evicted = if let Ok(mut locked) = state.lock() {
+                prune_evicted_sessions_locked(&mut locked, |s| {
+                    s.provider_id == self.id
                         && s.driver_scope_key == scope_key
-                        && s.driver_gen == dead_gen)
-                });
-            }
+                        && s.driver_gen == dead_gen
+                })
+            } else {
+                Vec::new()
+            };
+            return (None, evicted);
         }
-        None
+        (None, Vec::new())
     }
 
     pub(super) async fn ensure_driver(
@@ -260,19 +284,15 @@ impl AcpProviderRuntime {
             guard.remove(scope_key);
         }
         drop(guard);
-        let mut removed_threads = Vec::new();
         if let Ok(mut locked) = state.lock() {
-            locked.active_acp_sessions.retain(|tid, s| {
-                let remove = s.provider_id == self.id
+            prune_evicted_sessions_locked(&mut locked, |s| {
+                s.provider_id == self.id
                     && s.driver_scope_key == scope_key
-                    && s.driver_gen == generation;
-                if remove {
-                    removed_threads.push(tid.clone());
-                }
-                !remove
-            });
+                    && s.driver_gen == generation
+            })
+        } else {
+            Vec::new()
         }
-        removed_threads
     }
 
     pub(super) async fn invalidate_driver_if_dead(

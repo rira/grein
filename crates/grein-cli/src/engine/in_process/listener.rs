@@ -145,12 +145,12 @@ impl ListenerContext {
                 self.awaiting_permission = false;
                 self.user_chunk_buf.clear();
                 self.unsolicited_tracker.reset();
+                self.runtime.prune_terminal_subagents(&self.thread_id);
                 self.tool_tracker.on_start_solicited(
                     &self.runtime,
                     self.subagent_observer.as_ref(),
                     &self.thread_id,
                 );
-                self.runtime.prune_terminal_subagents(&self.thread_id);
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
                     accumulated_text: String::new(),

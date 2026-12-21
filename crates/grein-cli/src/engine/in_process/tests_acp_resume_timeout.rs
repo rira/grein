@@ -6,18 +6,19 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use grein_acp::{
-    AcpConfigOption, AcpInitializeResult, AcpMcpServer, AcpSessionCapabilities, AcpSessionInfo,
-    AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
+    AcpConfigOption, AcpInitializeResult, AcpMcpServer, AcpPermissionOption,
+    AcpSessionCapabilities, AcpSessionInfo, AcpSpawnConfig, AgentDriver, AgentDriverError,
+    AgentDriverFactory, DriverEvent, ToolInvocationRequest,
 };
 use grein_core::model::ThreadId;
-use grein_core::port::dto::TuiEngineEvent;
+use grein_core::port::dto::{SubagentSnapshot, SubagentStatus, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::super::ports::{AgentSessionPort, AgentTurnPort, ThreadUseCasePort};
 use super::super::types::{parse_typed_id, EngineError, RegisteredAgentProvider};
-use super::{EngineDependencies, InProcessEngine};
+use super::{EngineDependencies, InProcessEngine, PendingPermissionRecord};
 use crate::subagent_watch::NoopSubagentObserver;
 
 struct StubResumeDriver {
@@ -553,6 +554,131 @@ async fn attach_resumed_acp_session_timeout_force_invalidates_driver() {
     assert!(matches!(err, EngineError::Transport(_)), "got {err:?}");
     assert!(driver1.shutdown_called.load(Ordering::SeqCst));
     assert!(!driver1.is_running());
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn dead_driver_eviction_and_invalidation_prune_permissions_and_reconcile_subagents() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let driver1 = Arc::new(StubResumeDriver::new("sess-dead-1"));
+    let driver2 = Arc::new(StubResumeDriver::new("sess-live-2"));
+    let factory = Arc::new(SequenceDriverFactory::new(vec![
+        Arc::clone(&driver1),
+        Arc::clone(&driver2),
+    ]));
+    let engine = build_engine_with_timeout(temp.path(), factory, Duration::from_millis(150));
+    let main = engine.ensure_main_thread().await.expect("main");
+
+    engine
+        .send_turn_for_thread(&main.thread_id, "boot")
+        .await
+        .expect("boot turn");
+    let (sid1, scope_key) = {
+        let state = engine.runtime.lock().unwrap();
+        let entry = state.active_acp_sessions.get(&main.thread_id).unwrap();
+        (entry.session_id.clone(), entry.driver_scope_key.clone())
+    };
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.pending_permissions.insert(
+            "perm-dead".into(),
+            PendingPermissionRecord {
+                driver: Arc::clone(&driver1) as Arc<dyn AgentDriver>,
+                json_rpc_id: serde_json::json!(1),
+                options: vec![AcpPermissionOption {
+                    option_id: "allow".into(),
+                    name: "Allow".into(),
+                    kind: "allow_once".into(),
+                }],
+                session_id: sid1,
+                thread_id: main.thread_id.clone(),
+                request: ToolInvocationRequest::new("bash", serde_json::json!({})),
+                policy_gate: None,
+            },
+        );
+        state.pending_permissions.insert(
+            "perm-other".into(),
+            PendingPermissionRecord {
+                driver: Arc::clone(&driver2) as Arc<dyn AgentDriver>,
+                json_rpc_id: serde_json::json!(2),
+                options: Vec::new(),
+                session_id: "other-sess".into(),
+                thread_id: "other-thread".into(),
+                request: ToolInvocationRequest::new("read", serde_json::json!({})),
+                policy_gate: None,
+            },
+        );
+    }
+    engine.runtime.record_layer1_subagent(
+        &main.thread_id,
+        SubagentSnapshot {
+            id: "sa-dead-drv".into(),
+            role: "Worker".into(),
+            agent_type: "research".into(),
+            model: None,
+            activity: Some("running".into()),
+            status: SubagentStatus::Running,
+            started_at_ms: 1000,
+            completed_at_ms: None,
+        },
+    );
+
+    // Simulate dead driver1; agent_options calls current_driver_if_running and must evict + prune + reconcile.
+    driver1.running.store(false, Ordering::SeqCst);
+    engine
+        .agent_options(&main.thread_id)
+        .await
+        .expect("agent_options recovers");
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-dead-drv"),
+        Some(SubagentStatus::Failed)
+    );
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(!state.pending_permissions.contains_key("perm-dead"));
+        assert!(state.pending_permissions.contains_key("perm-other"));
+    }
+
+    // Force-invalidation must also prune pending_permissions for the invalidated session.
+    let (sid2, gen2) = {
+        let state = engine.runtime.lock().unwrap();
+        let entry = state.active_acp_sessions.get(&main.thread_id).unwrap();
+        (entry.session_id.clone(), entry.driver_gen)
+    };
+    engine.runtime.lock().unwrap().pending_permissions.insert(
+        "perm-inv".into(),
+        PendingPermissionRecord {
+            driver: Arc::clone(&driver2) as Arc<dyn AgentDriver>,
+            json_rpc_id: serde_json::json!(3),
+            options: Vec::new(),
+            session_id: sid2,
+            thread_id: main.thread_id.clone(),
+            request: ToolInvocationRequest::new("write", serde_json::json!({})),
+            policy_gate: None,
+        },
+    );
+    let provider = engine
+        .runtime
+        .driver_registry
+        .get("resume-stub")
+        .expect("provider");
+    let evicted = provider
+        .force_invalidate_driver(
+            &scope_key,
+            &(Arc::clone(&driver2) as Arc<dyn AgentDriver>),
+            gen2,
+            &engine.runtime.state,
+        )
+        .await;
+    assert_eq!(evicted, vec![main.thread_id.clone()]);
+    let state = engine.runtime.lock().unwrap();
+    assert!(!state.active_acp_sessions.contains_key(&main.thread_id));
+    assert!(!state.pending_permissions.contains_key("perm-inv"));
+    assert!(state.pending_permissions.contains_key("perm-other"));
+    drop(state);
 
     engine.shutdown().await;
 }

@@ -14,10 +14,14 @@ mod stream;
 
 use super::super::types::{
     extract_subagent_role, extract_subagent_type, extract_tool_call_summary_with_raw_input,
-    now_epoch_ms, truncate_chars_with_ellipsis,
+    now_epoch_ms,
 };
 use super::task_tracker::ClaudeTaskTracker;
 use super::{EngineRuntime, SubagentOrigin, TrackedLayer1Subagent};
+use stream::{
+    failure_reason, format_child_activity, is_failed_or_cancelled_tool_status, normalize_non_empty,
+    resolve_tool_name,
+};
 
 pub(super) struct ListenerToolContext<'a> {
     pub(super) runtime: &'a Arc<EngineRuntime>,
@@ -90,12 +94,30 @@ impl ListenerToolTracker {
         }
     }
 
+    fn is_subagent_terminal(
+        runtime: &EngineRuntime,
+        observer: &dyn SubagentObserverPort,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> bool {
+        matches!(
+            runtime.layer1_subagent_status(thread_id, subagent_id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        ) || matches!(
+            observer.subagent_status(thread_id, subagent_id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        )
+    }
+
     fn is_running_anywhere(
         runtime: &EngineRuntime,
         observer: &dyn SubagentObserverPort,
         thread_id: &str,
         subagent_id: &str,
     ) -> bool {
+        if Self::is_subagent_terminal(runtime, observer, thread_id, subagent_id) {
+            return false;
+        }
         runtime.layer1_subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running)
             || observer.subagent_status(thread_id, subagent_id) == Some(SubagentStatus::Running)
     }
@@ -418,6 +440,9 @@ impl ListenerToolTracker {
         let drained: Vec<(String, TrackedLayer1Subagent)> = self.active_subagents.drain().collect();
         self.last_active_seq.clear();
         for (id, mut sa) in drained {
+            if Self::is_subagent_terminal(runtime, observer, thread_id, &id) {
+                continue;
+            }
             match sa.origin {
                 SubagentOrigin::InvokeSubagent => match observer.subagent_status(thread_id, &id) {
                     Some(SubagentStatus::Running) => {
@@ -512,16 +537,6 @@ impl ListenerToolTracker {
         );
     }
 
-    fn is_terminal_elsewhere(&self, ctx: &ListenerToolContext<'_>, subagent_id: &str) -> bool {
-        matches!(
-            ctx.runtime.layer1_subagent_status(ctx.thread_id, subagent_id),
-            Some(SubagentStatus::Completed | SubagentStatus::Failed)
-        ) || matches!(
-            ctx.observer.subagent_status(ctx.thread_id, subagent_id),
-            Some(SubagentStatus::Completed | SubagentStatus::Failed)
-        )
-    }
-
     fn resolve_target_subagent_id(
         &mut self,
         ctx: &ListenerToolContext<'_>,
@@ -529,14 +544,16 @@ impl ListenerToolTracker {
     ) -> Option<String> {
         let candidate = if !pid.is_empty() && self.active_subagents.contains_key(pid) {
             pid.to_string()
-        } else if !pid.is_empty() && self.is_terminal_elsewhere(ctx, pid) {
+        } else if !pid.is_empty()
+            && Self::is_subagent_terminal(ctx.runtime, ctx.observer, ctx.thread_id, pid)
+        {
             return None;
         } else if self.active_subagents.len() == 1 {
             self.active_subagents.keys().next().cloned()?
         } else {
             return None;
         };
-        if self.is_terminal_elsewhere(ctx, &candidate) {
+        if Self::is_subagent_terminal(ctx.runtime, ctx.observer, ctx.thread_id, &candidate) {
             self.active_subagents.remove(&candidate);
             self.last_active_seq.remove(&candidate);
             return None;
@@ -948,47 +965,5 @@ pub(super) fn sync_session_plan_entries(
             thread_id: thread_id.to_string(),
             entries,
         });
-    }
-}
-
-fn normalize_non_empty(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn resolve_tool_name(name: &str, claude_tool_name: Option<&str>, title: &str) -> String {
-    if !name.is_empty() {
-        name.to_string()
-    } else if let Some(cn) = normalize_non_empty(claude_tool_name) {
-        cn
-    } else if !title.is_empty() {
-        title.to_string()
-    } else {
-        "tool".to_string()
-    }
-}
-
-fn format_child_activity(child_name: &str, summary: Option<&str>, is_failed: bool) -> String {
-    let raw = match summary {
-        Some(s) if s != child_name => format!("{child_name}: {s}"),
-        _ if is_failed => format!("{child_name}: failed"),
-        _ => child_name.to_string(),
-    };
-    truncate_chars_with_ellipsis(&raw, 80)
-}
-
-fn is_failed_or_cancelled_tool_status(status: &str) -> bool {
-    matches!(
-        status.trim().to_ascii_lowercase().as_str(),
-        "failed" | "error" | "cancelled" | "canceled" | "aborted"
-    )
-}
-
-fn failure_reason(output: &str) -> String {
-    if output.trim().is_empty() {
-        "failed".to_string()
-    } else {
-        output.trim().chars().take(60).collect()
     }
 }
