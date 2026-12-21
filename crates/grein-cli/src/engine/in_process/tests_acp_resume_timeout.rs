@@ -286,6 +286,7 @@ fn build_engine_with_timeout(
         quota_provider: None,
     };
     let mut deps = EngineDependencies::for_storage(storage, temp_dir.to_path_buf(), None);
+    deps.set_isolated_workspace_bases(temp_dir.join("worktrees"), temp_dir.join("shadow"));
     deps.providers = vec![provider];
     deps.session_rpc_timeout = Some(rpc_timeout);
     Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"))
