@@ -7,7 +7,7 @@ use super::super::types::{
 };
 use super::acp_session::{AppliedConfigUpdate, ConfigApplyError};
 use super::agent_turn_service::AgentTurnService;
-use super::{ConfigTarget, EngineRuntime};
+use super::ConfigTarget;
 
 impl AgentTurnService {
     pub(super) async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {

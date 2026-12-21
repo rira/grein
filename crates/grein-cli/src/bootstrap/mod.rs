@@ -342,6 +342,7 @@ pub fn build_engine_dependencies_with_prefs(
         worktrees_base_dir: config.worktrees_base_dir.clone(),
         shadow_base_dir: config.shadow_base_dir.clone(),
         snapshots_base_dir: Some(snapshots_base_dir),
+        session_rpc_timeout: None,
         command_discovery: Some(Arc::new(
             crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
         )),
@@ -505,6 +506,7 @@ pub fn build_headless_deps(
                 worktrees_base_dir: worktrees_base_dir.clone(),
                 shadow_base_dir: shadow_base_dir.clone(),
                 snapshots_base_dir: Some(snapshots_base_dir),
+                session_rpc_timeout: None,
                 command_discovery: Some(Arc::new(
                     crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
                 )),

@@ -148,19 +148,19 @@ async fn startup_reconciles_inflight_threads_and_running_races_while_preserving_
         .expect("racer1 thread");
 
     storage
-        .update_thread_status(&streaming_tid, ThreadStatus::Streaming)
+        .update_thread_status(&streaming_tid.0, ThreadStatus::Streaming)
         .expect("set streaming");
     storage
-        .update_thread_status(&perm_tid, ThreadStatus::PermissionRequired)
+        .update_thread_status(&perm_tid.0, ThreadStatus::PermissionRequired)
         .expect("set permission_required");
     storage
-        .update_thread_status(&error_tid, ThreadStatus::Error)
+        .update_thread_status(&error_tid.0, ThreadStatus::Error)
         .expect("set error");
     storage
-        .update_thread_status(&racer0_tid, ThreadStatus::PermissionRequired)
+        .update_thread_status(&racer0_tid.0, ThreadStatus::PermissionRequired)
         .expect("set racer0 permission_required");
     storage
-        .update_thread_status(&racer1_tid, ThreadStatus::Streaming)
+        .update_thread_status(&racer1_tid.0, ThreadStatus::Streaming)
         .expect("set racer1 streaming");
 
     let race_id = seed_running_race(&storage, streaming_tid, root.id, racer0_tid, racer1_tid);
