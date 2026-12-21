@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -16,7 +16,9 @@ use super::parser::{
     resolve_parent_owner_thread, scan_brain_dir_candidates, ChildTranscriptDelta,
     DiscoveredSubagent, ParentTranscriptDelta, MAX_BRAIN_DIR_ENTRIES,
 };
-use super::retention::{now_epoch_ms, retention_sort_key, MAX_SUBAGENTS_PER_THREAD};
+use super::retention::{
+    is_terminal_expired, now_epoch_ms, retention_sort_key, MAX_SUBAGENTS_PER_THREAD,
+};
 use super::transcript::parse_transcript_value_into;
 use super::{shorten_model_name, EventEmitter};
 
@@ -381,12 +383,14 @@ impl WatcherShared {
             if newly_linked.is_empty() {
                 apply_child_deltas(
                     &mut guard,
+                    &self.brain_root,
                     std::mem::take(&mut child_deltas),
                     &HashSet::new(),
                     &mut events_to_emit,
                 );
                 apply_discovered_senders(
                     &mut guard,
+                    &self.brain_root,
                     &discovered_senders,
                     &mut events_to_emit,
                 );
@@ -404,11 +408,17 @@ impl WatcherShared {
             }
             apply_child_deltas(
                 &mut guard,
+                &self.brain_root,
                 child_deltas,
                 &newly_linked_keys,
                 &mut events_to_emit,
             );
-            apply_discovered_senders(&mut guard, &discovered_senders, &mut events_to_emit);
+            apply_discovered_senders(
+                &mut guard,
+                &self.brain_root,
+                &discovered_senders,
+                &mut events_to_emit,
+            );
         }
 
         for ev in events_to_emit {
@@ -451,6 +461,7 @@ impl WatcherShared {
             }
             apply_child_deltas(
                 &mut guard,
+                &self.brain_root,
                 child_deltas,
                 &newly_linked_keys,
                 &mut events_to_emit,
@@ -462,8 +473,25 @@ impl WatcherShared {
     }
 }
 
+pub(super) fn remove_watcher_entry_locked(
+    guard: &mut WatcherState,
+    brain_root: &Path,
+    key: &str,
+) -> Option<(String, String)> {
+    guard.transcript_seqs.remove(key);
+    guard.emitted_rich_logs.remove(key);
+    let entry = guard.entries.remove(key)?;
+    if let Some(cid) = entry.child_conversation_id {
+        guard.child_to_subagent.remove(&cid);
+        let c_path = child_transcript_path(brain_root, &cid);
+        guard.child_cursors.remove(&c_path);
+    }
+    Some((entry.thread_id, entry.snapshot.id))
+}
+
 pub(super) fn enforce_thread_retention_locked(
     guard: &mut WatcherState,
+    brain_root: &Path,
     thread_id: &str,
 ) -> Vec<(String, String)> {
     let mut ranked: Vec<(String, _)> = guard
@@ -488,20 +516,80 @@ pub(super) fn enforce_thread_retention_locked(
     ranked.sort_by_key(|(_, rank)| *rank);
     let mut evicted = Vec::new();
     for (key, _) in ranked.into_iter().skip(MAX_SUBAGENTS_PER_THREAD) {
-        guard.transcript_seqs.remove(&key);
-        guard.emitted_rich_logs.remove(&key);
-        if let Some(entry) = guard.entries.remove(&key) {
-            if let Some(cid) = entry.child_conversation_id {
-                guard.child_to_subagent.remove(&cid);
-            }
-            evicted.push((entry.thread_id, entry.snapshot.id));
+        if let Some(pair) = remove_watcher_entry_locked(guard, brain_root, &key) {
+            evicted.push(pair);
         }
     }
     evicted
 }
 
+pub(super) fn prune_watcher_terminal_locked(
+    guard: &mut WatcherState,
+    brain_root: &Path,
+    thread_id: &str,
+) -> Vec<String> {
+    let keys: Vec<String> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| e.thread_id == thread_id && e.snapshot.status != SubagentStatus::Running)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut removed = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some((_, subagent_id)) = remove_watcher_entry_locked(guard, brain_root, &key) {
+            removed.push(subagent_id);
+        }
+    }
+    removed
+}
+
+pub(super) fn evict_watcher_expired_locked(
+    guard: &mut WatcherState,
+    brain_root: &Path,
+    done_ttl: Duration,
+    stale_ttl: Duration,
+) -> Vec<(String, String)> {
+    let now_ms = now_epoch_ms();
+    let keys: Vec<String> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| {
+            is_terminal_expired(
+                &e.snapshot,
+                e.completed_at_ms,
+                now_ms,
+                done_ttl,
+                stale_ttl,
+            )
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut removed = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some(pair) = remove_watcher_entry_locked(guard, brain_root, &key) {
+            removed.push(pair);
+        }
+    }
+    removed
+}
+
+pub(super) fn dismiss_watcher_subagent_locked(
+    guard: &mut WatcherState,
+    brain_root: &Path,
+    key: &str,
+) -> bool {
+    let Some(entry) = guard.entries.get(key) else {
+        return false;
+    };
+    if entry.snapshot.status == SubagentStatus::Running {
+        return false;
+    }
+    remove_watcher_entry_locked(guard, brain_root, key).is_some()
+}
+
 fn apply_child_deltas(
     guard: &mut WatcherState,
+    brain_root: &Path,
     deltas: Vec<ChildTranscriptDelta>,
     newly_linked_keys: &HashSet<String>,
     events_to_emit: &mut Vec<EngineStreamEvent>,
@@ -534,8 +622,8 @@ fn apply_child_deltas(
         let Some(entry) = guard.entries.get_mut(&delta.sub_key) else {
             continue;
         };
-        let was_running = entry.snapshot.status == SubagentStatus::Running;
-        if !was_running && !is_initial_link {
+        let mut still_running = entry.snapshot.status == SubagentStatus::Running;
+        if !still_running && !is_initial_link {
             continue;
         }
         if is_initial_link {
@@ -548,7 +636,7 @@ fn apply_child_deltas(
         let mut parsed_entries: Vec<SubagentTranscriptEntry> = Vec::new();
         for val in &vals {
             parse_transcript_value_into(val, &mut parsed_entries);
-            if !was_running {
+            if !still_running {
                 continue;
             }
             if let Some(raw_model) = val.get("model").and_then(Value::as_str) {
@@ -565,12 +653,14 @@ fn apply_child_deltas(
                 }
             }
             if let Some((term_status, term_act)) = detect_child_terminal_state(val) {
+                let completed_ms = now_epoch_ms();
                 entry.snapshot.status = term_status;
                 entry.snapshot.activity = Some(term_act);
-                entry.completed_at_ms = Some(now_epoch_ms());
+                entry.completed_at_ms = Some(completed_ms);
+                entry.snapshot.completed_at_ms = Some(completed_ms);
                 entry.order_seq = seq_bump;
                 changed = true;
-                break;
+                still_running = false;
             }
         }
 
@@ -583,7 +673,7 @@ fn apply_child_deltas(
         if changed {
             if snap.status != SubagentStatus::Running {
                 guard.next_gen = seq_bump + 1;
-                for (etid, esid) in enforce_thread_retention_locked(guard, &tid) {
+                for (etid, esid) in enforce_thread_retention_locked(guard, brain_root, &tid) {
                     events_to_emit.push(EngineStreamEvent::SubagentRemoved {
                         thread_id: etid,
                         subagent_id: esid,
@@ -644,6 +734,7 @@ fn apply_child_deltas(
 
 fn apply_discovered_senders(
     guard: &mut WatcherState,
+    brain_root: &Path,
     discovered_senders: &[(Option<String>, String)],
     events_to_emit: &mut Vec<EngineStreamEvent>,
 ) {
@@ -654,9 +745,11 @@ fn apply_discovered_senders(
                 if owner_tid.as_deref().is_some_and(|t| t != entry.thread_id) {
                     None
                 } else if entry.snapshot.status == SubagentStatus::Running {
+                    let completed_ms = now_epoch_ms();
                     entry.snapshot.status = SubagentStatus::Completed;
                     entry.snapshot.activity = Some("done".to_string());
-                    entry.completed_at_ms = Some(now_epoch_ms());
+                    entry.completed_at_ms = Some(completed_ms);
+                    entry.snapshot.completed_at_ms = Some(completed_ms);
                     entry.order_seq = next_seq;
                     entry.last_activity_at = SystemTime::now();
                     Some((entry.thread_id.clone(), entry.snapshot.clone()))
@@ -672,7 +765,7 @@ fn apply_discovered_senders(
                     thread_id: tid.clone(),
                     subagent: snap,
                 });
-                for (etid, esid) in enforce_thread_retention_locked(guard, &tid) {
+                for (etid, esid) in enforce_thread_retention_locked(guard, brain_root, &tid) {
                     events_to_emit.push(EngineStreamEvent::SubagentRemoved {
                         thread_id: etid,
                         subagent_id: esid,

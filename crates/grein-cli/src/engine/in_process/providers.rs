@@ -17,8 +17,28 @@ use super::super::types::{
     format_driver_failure, AcpBackendConfig, EngineError, RegisteredAgentProvider,
     CLOSE_SESSION_TIMEOUT,
 };
-use super::{DriverCapabilities, DriverSlot, EngineDependencies, EngineState};
+use super::{
+    ActiveAcpSession, DriverCapabilities, DriverSlot, EngineDependencies, EngineRuntime, EngineState,
+};
 use crate::subagent_watch::SubagentObserverPort;
+
+pub(super) fn prune_evicted_sessions_locked(
+    locked: &mut EngineState,
+    mut matches: impl FnMut(&ActiveAcpSession) -> bool,
+) -> Vec<String> {
+    let mut removed_pairs = Vec::new();
+    locked.active_acp_sessions.retain(|tid, s| {
+        let remove = matches(s);
+        if remove {
+            removed_pairs.push((tid.clone(), s.session_id.clone()));
+        }
+        !remove
+    });
+    for (rt, rs) in &removed_pairs {
+        EngineRuntime::prune_pending_permissions_locked(locked, Some(rt), Some(rs));
+    }
+    removed_pairs.into_iter().map(|(tid, _)| tid).collect()
+}
 
 pub(super) struct AcpProviderRuntime {
     pub(super) id: String,
@@ -103,23 +123,27 @@ impl AcpProviderRuntime {
         &self,
         scope_key: &str,
         state: &Mutex<EngineState>,
-    ) -> Option<(Arc<dyn AgentDriver>, u64)> {
+    ) -> (Option<(Arc<dyn AgentDriver>, u64)>, Vec<String>) {
         let mut guard = self.acp_drivers.lock().await;
         if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
-                return Some((Arc::clone(&slot.driver), slot.generation));
+                return (Some((Arc::clone(&slot.driver), slot.generation)), Vec::new());
             }
             let dead_gen = slot.generation;
             guard.remove(scope_key);
-            if let Ok(mut locked) = state.lock() {
-                locked.active_acp_sessions.retain(|_, s| {
-                    !(s.provider_id == self.id
+            drop(guard);
+            let evicted = if let Ok(mut locked) = state.lock() {
+                prune_evicted_sessions_locked(&mut locked, |s| {
+                    s.provider_id == self.id
                         && s.driver_scope_key == scope_key
-                        && s.driver_gen == dead_gen)
-                });
-            }
+                        && s.driver_gen == dead_gen
+                })
+            } else {
+                Vec::new()
+            };
+            return (None, evicted);
         }
-        None
+        (None, Vec::new())
     }
 
     pub(super) async fn ensure_driver(
@@ -254,18 +278,20 @@ impl AcpProviderRuntime {
         scope_key: &str,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
+    ) -> Vec<String> {
         let mut guard = self.acp_drivers.lock().await;
         if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
             guard.remove(scope_key);
         }
         drop(guard);
         if let Ok(mut locked) = state.lock() {
-            locked.active_acp_sessions.retain(|_, s| {
-                !(s.provider_id == self.id
+            prune_evicted_sessions_locked(&mut locked, |s| {
+                s.provider_id == self.id
                     && s.driver_scope_key == scope_key
-                    && s.driver_gen == generation)
-            });
+                    && s.driver_gen == generation
+            })
+        } else {
+            Vec::new()
         }
     }
 
@@ -275,12 +301,12 @@ impl AcpProviderRuntime {
         driver: &Arc<dyn AgentDriver>,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
+    ) -> Vec<String> {
         if driver.is_running() {
-            return;
+            return Vec::new();
         }
         self.invalidate_driver_and_sessions(scope_key, generation, state)
-            .await;
+            .await
     }
 
     pub(super) async fn force_invalidate_driver(
@@ -289,10 +315,12 @@ impl AcpProviderRuntime {
         driver: &Arc<dyn AgentDriver>,
         generation: u64,
         state: &Mutex<EngineState>,
-    ) {
-        self.invalidate_driver_and_sessions(scope_key, generation, state)
+    ) -> Vec<String> {
+        let removed = self
+            .invalidate_driver_and_sessions(scope_key, generation, state)
             .await;
         let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
+        removed
     }
 
     pub(super) async fn close_session_if_running(

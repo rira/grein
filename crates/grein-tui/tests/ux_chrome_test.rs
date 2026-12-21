@@ -679,6 +679,7 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
                     activity: Some(format!("task {i}")),
                     status,
                     started_at_ms: 0,
+                    completed_at_ms: None,
                 },
             },
         );
@@ -690,8 +691,34 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
     assert!(populated_screen.contains("Agent(research: Worker 1)"));
     assert!(populated_screen.contains("gemini-2.5-pro"));
     assert!(populated_screen.contains("task 1"));
-    assert!(populated_screen.contains("+2 more"));
+    assert!(!populated_screen.contains("Worker 6"));
+    assert!(!populated_screen.contains("Worker 7"));
+    assert!(!populated_screen.contains("+2 more"));
     assert!(populated_screen.contains("5 active subagents"));
+    assert_eq!(app.active_subagent_strip_height(), subagent_strip_height(5));
+
+    // Overflow (+2 more) triggers when more than 5 subagents are Running
+    for i in 8..=9 {
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::SubagentUpdated {
+                thread_id: "t-1".to_string(),
+                subagent: SubagentSnapshot {
+                    id: format!("sa-{i}"),
+                    role: format!("Worker {i}"),
+                    agent_type: "research".to_string(),
+                    model: Some("gemini-2.5-pro".to_string()),
+                    activity: Some(format!("task {i}")),
+                    status: SubagentStatus::Running,
+                    started_at_ms: 0,
+                    completed_at_ms: None,
+                },
+            },
+        );
+    }
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let overflow_screen = render_screen(&terminal);
+    assert!(overflow_screen.contains("+2 more"));
 
     // Switching to t-2 (0 subagents) auto-hides the strip
     app.switch_thread("t-2");
@@ -700,9 +727,33 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
     assert!(!other_screen.contains("Subagents"));
     assert!(other_screen.contains("0 subagents"));
 
-    // Switching back and removing subagents eventually auto-hides the strip
+    // Switching back and marking all remaining subagents terminal auto-hides the strip
     app.switch_thread("t-1");
-    for i in 1..=7 {
+    for i in (1..=5).chain(8..=9) {
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::SubagentUpdated {
+                thread_id: "t-1".to_string(),
+                subagent: SubagentSnapshot {
+                    id: format!("sa-{i}"),
+                    role: format!("Worker {i}"),
+                    agent_type: "research".to_string(),
+                    model: Some("gemini-2.5-pro".to_string()),
+                    activity: Some("done".to_string()),
+                    status: SubagentStatus::Completed,
+                    started_at_ms: 0,
+                    completed_at_ms: Some(1_000),
+                },
+            },
+        );
+    }
+    assert_eq!(app.active_subagent_strip_height(), 0);
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let terminal_only_screen = render_screen(&terminal);
+    assert!(!terminal_only_screen.contains("Subagents"));
+
+    // Removing subagents leaves strip hidden
+    for i in 1..=9 {
         apply_engine_event(
             &mut app,
             TuiEngineEvent::SubagentRemoved {

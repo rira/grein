@@ -175,6 +175,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
                 activity: None,
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );
@@ -486,4 +487,51 @@ fn help_modal_documents_split_directional_nav_and_explicit_copy_within_110x30() 
             "help modal missing {expected:?}:\n{screen}"
         );
     }
+}
+
+#[test]
+fn split_footer_omits_subagent_badge_when_only_terminal_subagents_exist() {
+    let mut app = seed_rich_app();
+    app.execute_sidebar_command(":pin s1 1");
+    assert!(app.split.is_split());
+    let theme = app.ui_prefs.theme_palette.clone();
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "a1".to_string(),
+            subagent: SubagentSnapshot {
+                id: "sa-done".to_string(),
+                role: "Worker".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Completed,
+                started_at_ms: 100,
+                completed_at_ms: Some(500),
+            },
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "a1".to_string(),
+            subagent: SubagentSnapshot {
+                id: "sa-fail".to_string(),
+                role: "Broken".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Failed,
+                started_at_ms: 100,
+                completed_at_ms: Some(600),
+            },
+        },
+    );
+
+    let line = line_plain(&format_agent_footer_line(&app, "a1", 120, &theme).expect("footer"));
+    assert!(
+        !line.contains(" sub"),
+        "terminal subagents must not emit a footer badge when running == 0: {line}"
+    );
 }

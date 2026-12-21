@@ -597,6 +597,36 @@ impl AgentTurnPort for UnixSocketEngineClient {
         .await
     }
 
+    async fn dismiss_subagent(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<bool, EngineError> {
+        let value: serde_json::Value = self
+            .call_dedicated_typed(
+                "session.dismiss_subagent",
+                json!({"thread_id": thread_id, "subagent_id": subagent_id}),
+            )
+            .await?;
+        Ok(value
+            .get("dismissed")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    async fn dismiss_terminal_subagents(&self, thread_id: &str) -> Result<usize, EngineError> {
+        let value: serde_json::Value = self
+            .call_dedicated_typed(
+                "session.dismiss_terminal_subagents",
+                json!({"thread_id": thread_id}),
+            )
+            .await?;
+        Ok(value
+            .get("dismissed_count")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as usize)
+    }
+
     async fn list_execution_spans(
         &self,
         thread_id: &str,

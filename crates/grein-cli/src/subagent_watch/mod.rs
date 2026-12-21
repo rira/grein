@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -18,6 +18,8 @@ mod tests;
 mod tests_claude_observer;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_rev_observers;
 pub(crate) mod transcript;
 mod watcher_poll;
 
@@ -29,7 +31,11 @@ pub use retention::MAX_SUBAGENTS_PER_THREAD;
 use parser::{scan_brain_dir_candidates, MAX_BRAIN_DIR_ENTRIES};
 use parser::{child_transcript_path, subagent_key};
 use retention::{now_epoch_ms, retention_sort_key};
-use watcher_poll::{enforce_thread_retention_locked, TrackedEntry, WatcherShared, WatcherState};
+use watcher_poll::{
+    dismiss_watcher_subagent_locked, enforce_thread_retention_locked,
+    evict_watcher_expired_locked, prune_watcher_terminal_locked, remove_watcher_entry_locked,
+    TrackedEntry, WatcherShared, WatcherState,
+};
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub const DEFAULT_STALE_QUIET_THRESHOLD: Duration = Duration::from_secs(60);
@@ -108,6 +114,28 @@ pub trait SubagentObserverPort: Send + Sync {
     fn has_linked_transcript(&self, _thread_id: &str, _subagent_id: &str) -> bool {
         false
     }
+
+    fn prune_terminal_subagents(&self, _thread_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn evict_expired_terminal_subagents(
+        &self,
+        _done_ttl: Duration,
+        _stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn dismiss_subagent(&self, _thread_id: &str, _subagent_id: &str) -> bool {
+        false
+    }
+
+    fn dismiss_terminal_subagents(&self, _thread_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn set_terminal_ttls(&self, _done_ttl: Duration, _stale_ttl: Duration) {}
 
     fn shutdown(&self);
 }
@@ -244,7 +272,7 @@ impl SubagentWatcher {
         *self.shared.emit.lock().unwrap_or_else(|p| p.into_inner()) = emit;
     }
 
-    pub fn register_subagent(&self, thread_id: &str, snapshot: SubagentSnapshot) {
+    pub fn register_subagent(&self, thread_id: &str, mut snapshot: SubagentSnapshot) {
         let (should_spawn, evicted) = {
             let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down {
@@ -253,8 +281,10 @@ impl SubagentWatcher {
             let gen_id = guard.next_gen;
             guard.next_gen += 1;
             let key = subagent_key(thread_id, &snapshot.id);
-            let completed_at_ms = (snapshot.status != SubagentStatus::Running).then(now_epoch_ms);
-            guard.emitted_rich_logs.remove(&key);
+            let completed_at_ms = (snapshot.status != SubagentStatus::Running)
+                .then(|| snapshot.completed_at_ms.unwrap_or_else(now_epoch_ms));
+            snapshot.completed_at_ms = completed_at_ms;
+            remove_watcher_entry_locked(&mut guard, &self.shared.brain_root, &key);
             guard.entries.insert(
                 key,
                 TrackedEntry {
@@ -267,7 +297,8 @@ impl SubagentWatcher {
                     last_activity_at: SystemTime::now(),
                 },
             );
-            let evicted = enforce_thread_retention_locked(&mut guard, thread_id);
+            let evicted =
+                enforce_thread_retention_locked(&mut guard, &self.shared.brain_root, thread_id);
             let should_spawn = if !guard.polling_active && guard.has_running() {
                 guard.polling_active = true;
                 true
@@ -360,8 +391,13 @@ impl SubagentWatcher {
     }
 
     pub fn is_confirmed_running(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let threshold = *self
+            .shared
+            .stale_quiet_threshold
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let key = subagent_key(thread_id, subagent_id);
-        let child_id = {
+        let (child_id, last_activity_at) = {
             let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let Some(entry) = guard.entries.get(&key) else {
                 return false;
@@ -372,16 +408,27 @@ impl SubagentWatcher {
             let Some(ref child_id) = entry.child_conversation_id else {
                 return false;
             };
-            child_id.clone()
+            (child_id.clone(), entry.last_activity_at)
         };
         let transcript_path = child_transcript_path(&self.shared.brain_root, &child_id);
-        let exists_check = || transcript_path.exists();
+        let mem_fresh = last_activity_at.elapsed().unwrap_or(Duration::ZERO) < threshold;
+        let check_disk = || {
+            let Ok(meta) = std::fs::metadata(&transcript_path) else {
+                return false;
+            };
+            if mem_fresh {
+                return true;
+            }
+            meta.modified()
+                .ok()
+                .is_some_and(|mt| mt.elapsed().unwrap_or(Duration::ZERO) < threshold)
+        };
         if tokio::runtime::Handle::try_current()
             .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
         {
-            tokio::task::block_in_place(exists_check)
+            tokio::task::block_in_place(check_disk)
         } else {
-            exists_check()
+            check_disk()
         }
     }
 
@@ -412,12 +459,15 @@ impl SubagentWatcher {
                     SubagentStatus::Running => "running".to_string(),
                 });
             }
-            entry.completed_at_ms = (status != SubagentStatus::Running).then(now_epoch_ms);
+            let completed_ms = (status != SubagentStatus::Running).then(now_epoch_ms);
+            entry.completed_at_ms = completed_ms;
+            entry.snapshot.completed_at_ms = completed_ms;
             entry.order_seq = next_seq;
             entry.last_activity_at = SystemTime::now();
             let snap = entry.snapshot.clone();
             guard.next_gen = next_seq + 1;
-            let evicted = enforce_thread_retention_locked(&mut guard, thread_id);
+            let evicted =
+                enforce_thread_retention_locked(&mut guard, &self.shared.brain_root, thread_id);
             (snap, evicted)
         };
         self.shared.emit_event(EngineStreamEvent::SubagentUpdated {
@@ -577,16 +627,49 @@ impl SubagentWatcher {
                         .unwrap_or(Duration::ZERO)
                         >= threshold
             }) {
+                let completed_ms = now_epoch_ms();
                 entry.snapshot.status = SubagentStatus::Failed;
                 entry.snapshot.activity = Some(activity.clone());
-                entry.completed_at_ms = Some(now_epoch_ms());
+                entry.completed_at_ms = Some(completed_ms);
+                entry.snapshot.completed_at_ms = Some(completed_ms);
                 entry.order_seq = next_seq;
                 entry.last_activity_at = now;
                 updated.push(entry.snapshot.clone());
                 guard.next_gen = next_seq + 1;
             }
         }
+        let evicted = if updated.is_empty() {
+            Vec::new()
+        } else {
+            enforce_thread_retention_locked(&mut guard, &self.shared.brain_root, thread_id)
+        };
+        drop(guard);
+        self.shared.emit_removed(evicted);
         updated
+    }
+
+    pub fn prune_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        prune_watcher_terminal_locked(&mut guard, &self.shared.brain_root, thread_id)
+    }
+
+    pub fn evict_expired_terminal_subagents(
+        &self,
+        done_ttl: Duration,
+        stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        evict_watcher_expired_locked(&mut guard, &self.shared.brain_root, done_ttl, stale_ttl)
+    }
+
+    pub fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let key = subagent_key(thread_id, subagent_id);
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        dismiss_watcher_subagent_locked(&mut guard, &self.shared.brain_root, &key)
+    }
+
+    pub fn dismiss_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        self.prune_terminal_subagents(thread_id)
     }
 
     pub async fn subagent_transcript(
@@ -604,8 +687,10 @@ impl SubagentWatcher {
                 let guard = shared.state.lock().unwrap_or_else(|p| p.into_inner());
                 let entry = guard.entries.get(&key)?;
                 let seq = guard.transcript_seqs.get(&key).copied().unwrap_or(0);
+                let mut snap = entry.snapshot.clone();
+                snap.completed_at_ms = snap.completed_at_ms.or(entry.completed_at_ms);
                 (
-                    entry.snapshot.clone(),
+                    snap,
                     entry.child_conversation_id.clone(),
                     seq,
                 )
@@ -660,7 +745,7 @@ impl SubagentWatcher {
     pub fn clear_thread_subagents(&self, thread_id: &str) {
         let removed = {
             let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            Self::remove_thread_entries_locked(&mut guard, thread_id)
+            Self::remove_thread_entries_locked(&mut guard, &self.shared.brain_root, thread_id)
         };
         self.shared.emit_removed(removed);
     }
@@ -668,7 +753,8 @@ impl SubagentWatcher {
     pub fn clear_thread(&self, thread_id: &str) {
         let removed = {
             let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let out = Self::remove_thread_entries_locked(&mut guard, thread_id);
+            let out =
+                Self::remove_thread_entries_locked(&mut guard, &self.shared.brain_root, thread_id);
             if let Some(sid) = guard.thread_to_session.remove(thread_id) {
                 if guard.session_to_thread.get(&sid).map(String::as_str) == Some(thread_id) {
                     guard.session_to_thread.remove(&sid);
@@ -685,6 +771,7 @@ impl SubagentWatcher {
 
     fn remove_thread_entries_locked(
         guard: &mut WatcherState,
+        brain_root: &Path,
         thread_id: &str,
     ) -> Vec<(String, String)> {
         let keys: Vec<String> = guard
@@ -695,13 +782,8 @@ impl SubagentWatcher {
             .collect();
         let mut out = Vec::new();
         for k in keys {
-            guard.transcript_seqs.remove(&k);
-            guard.emitted_rich_logs.remove(&k);
-            if let Some(entry) = guard.entries.remove(&k) {
-                if let Some(cid) = entry.child_conversation_id {
-                    guard.child_to_subagent.remove(&cid);
-                }
-                out.push((entry.thread_id, entry.snapshot.id));
+            if let Some(pair) = remove_watcher_entry_locked(guard, brain_root, &k) {
+                out.push(pair);
             }
         }
         out
@@ -828,6 +910,26 @@ impl SubagentObserverPort for SubagentWatcher {
         let key = subagent_key(thread_id, subagent_id);
         let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.emitted_rich_logs.contains(&key)
+    }
+
+    fn prune_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        SubagentWatcher::prune_terminal_subagents(self, thread_id)
+    }
+
+    fn evict_expired_terminal_subagents(
+        &self,
+        done_ttl: Duration,
+        stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        SubagentWatcher::evict_expired_terminal_subagents(self, done_ttl, stale_ttl)
+    }
+
+    fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> bool {
+        SubagentWatcher::dismiss_subagent(self, thread_id, subagent_id)
+    }
+
+    fn dismiss_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        SubagentWatcher::dismiss_terminal_subagents(self, thread_id)
     }
 
     fn shutdown(&self) {

@@ -21,7 +21,7 @@ use crate::status::now_epoch_ms;
 use crate::syntax::default_highlighter;
 use crate::theme::ThemePalette;
 
-use super::chrome::format_elapsed_ms;
+use super::chrome::format_subagent_elapsed;
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block_styled,
     theme_text_style,
@@ -52,6 +52,7 @@ struct ResolvedSubagentView<'a> {
     model: &'a str,
     status: SubagentStatus,
     started_at_ms: u64,
+    completed_at_ms: Option<u64>,
     activity: Option<&'a str>,
     snapshot: Option<&'a SubagentTranscriptSnapshot>,
 }
@@ -107,6 +108,9 @@ fn resolve_subagent_view<'a>(
         .filter(|&ts| ts > 0)
         .or_else(|| snapshot.map(|s| s.started_at_ms))
         .unwrap_or(0);
+    let completed_at_ms = live
+        .and_then(|s| s.completed_at_ms)
+        .or_else(|| snapshot.and_then(|s| s.completed_at_ms));
     let activity = non_empty_trimmed(
         live.and_then(|s| s.activity.as_deref())
             .or_else(|| snapshot.and_then(|s| s.activity.as_deref())),
@@ -118,6 +122,7 @@ fn resolve_subagent_view<'a>(
         model,
         status,
         started_at_ms,
+        completed_at_ms,
         activity,
         snapshot,
     }
@@ -151,7 +156,7 @@ fn push_title_prefix(
 
 fn format_header_title(
     view: &ResolvedSubagentView<'_>,
-    elapsed: &str,
+    elapsed: Option<&str>,
     slot_badge: Option<&str>,
     max_width: usize,
     theme: &ThemePalette,
@@ -168,10 +173,11 @@ fn format_header_title(
 
     let mut full_spans = Vec::new();
     push_title_prefix(&mut full_spans, slot_prefix.as_deref(), view.role, theme);
-    full_spans.push(Span::styled(
-        format!(" · {} · {elapsed} · ", view.model),
-        muted,
-    ));
+    let meta_segment = match elapsed {
+        Some(elapsed) => format!(" · {} · {elapsed} · ", view.model),
+        None => format!(" · {} · ", view.model),
+    };
+    full_spans.push(Span::styled(meta_segment, muted));
     full_spans.push(Span::styled(badge, badge_style));
     full_spans.push(Span::styled(" · READ-ONLY ", muted));
     let full_line = Line::from(full_spans);
@@ -340,7 +346,7 @@ fn push_rich_entry_lines(
 fn push_fallback_status_card(
     lines: &mut Vec<WrappableLine>,
     view: &ResolvedSubagentView<'_>,
-    elapsed: &str,
+    elapsed: Option<&str>,
     theme: &ThemePalette,
 ) {
     let muted = Style::default().fg(theme.muted);
@@ -350,7 +356,7 @@ fn push_fallback_status_card(
     let activity_text = view.activity.unwrap_or("idle");
 
     lines.push(WrappableLine::plain(Line::raw("")));
-    for (label, value, style) in [
+    let mut rows = vec![
         (" Role:     ", view.role, value_style.add_modifier(Modifier::BOLD)),
         (" Type:     ", view.agent_type, value_style),
         (" Model:    ", view.model, value_style),
@@ -361,9 +367,12 @@ fn push_fallback_status_card(
                 .fg(badge_color)
                 .add_modifier(Modifier::BOLD),
         ),
-        (" Elapsed:  ", elapsed, value_style),
-        (" Activity: ", activity_text, value_style),
-    ] {
+    ];
+    if let Some(elapsed) = elapsed {
+        rows.push((" Elapsed:  ", elapsed, value_style));
+    }
+    rows.push((" Activity: ", activity_text, value_style));
+    for (label, value, style) in rows {
         lines.push(WrappableLine::plain(Line::from(vec![
             Span::styled(label, label_style),
             Span::styled(value.to_string(), style),
@@ -383,7 +392,7 @@ fn push_fallback_status_card(
 
 fn build_subagent_body_lines(
     view: &ResolvedSubagentView<'_>,
-    elapsed: &str,
+    elapsed: Option<&str>,
     max_width: usize,
     theme: &ThemePalette,
 ) -> Vec<WrappableLine> {
@@ -439,10 +448,15 @@ pub(super) fn render_subagent_inspector_pane(
     }
 
     let view = resolve_subagent_view(state, opts.parent_thread_id, opts.subagent_id);
-    let elapsed = format_elapsed_ms(view.started_at_ms, now_epoch_ms());
+    let elapsed = format_subagent_elapsed(
+        view.started_at_ms,
+        view.completed_at_ms,
+        view.status,
+        now_epoch_ms(),
+    );
     let (title, right_title) = format_header_title(
         &view,
-        &elapsed,
+        elapsed.as_deref(),
         opts.slot_badge,
         area.width.saturating_sub(2) as usize,
         theme,
@@ -486,7 +500,7 @@ pub(super) fn render_subagent_inspector_pane(
         };
     }
 
-    let raw_lines = build_subagent_body_lines(&view, &elapsed, inner.width as usize, theme);
+    let raw_lines = build_subagent_body_lines(&view, elapsed.as_deref(), inner.width as usize, theme);
     let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, inner.width as usize);
     let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
     let scroll_y = if state.interaction.subagent_inspector_scroll.auto_follow {
@@ -604,6 +618,7 @@ mod tests {
                 activity: Some("reading".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             }],
         );
         app.inspect_subagent("a1", "sa-1");
@@ -618,6 +633,7 @@ mod tests {
                 model: Some("sonnet".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: Some("reading".to_string()),
                 has_rich_log: true, seq: 0,
                 truncated: true,
@@ -660,6 +676,7 @@ mod tests {
                 model: None,
                 status: SubagentStatus::Failed,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: Some("build failed".to_string()),
                 has_rich_log: false, seq: 0,
                 truncated: false,
@@ -668,11 +685,12 @@ mod tests {
         );
 
         let (out, _, _) = render_pane_text(&app, 100, 16, None);
-        assert!(out.contains("◈ Worker · default · 0s · ✗ failed · READ-ONLY"), "{out}");
+        assert!(out.contains("◈ Worker · default · ✗ failed · READ-ONLY"), "{out}");
         assert!(out.contains("Role:     Worker"), "{out}");
         assert!(out.contains("Type:     codex"), "{out}");
         assert!(out.contains("Model:    default"), "{out}");
         assert!(out.contains("Status:   ✗ failed"), "{out}");
+        assert!(!out.contains("Elapsed:"), "{out}");
         assert!(out.contains("Activity: build failed"), "{out}");
         assert!(out.contains("aren't exposed by this provider"), "{out}");
         assert!(!out.contains('\u{2716}'));
@@ -694,6 +712,7 @@ mod tests {
                 model: Some("sonnet".to_string()),
                 status: SubagentStatus::Completed,
                 started_at_ms: 0,
+                completed_at_ms: None,
                 activity: None,
                 has_rich_log: true,
                 seq: 1,
@@ -756,5 +775,31 @@ mod tests {
             captured_meta[detail_idx].link_at(url_col),
             Some("https://example.org/docs/page")
         );
+    }
+
+    #[test]
+    fn freezes_elapsed_timer_for_terminal_subagent_with_completed_at_ms() {
+        let mut app = App::new();
+        app.thread_store.thread_subagents.insert(
+            "a1".to_string(),
+            vec![SubagentSnapshot {
+                id: "sa-done".to_string(),
+                role: "Verifier".to_string(),
+                agent_type: "research".to_string(),
+                model: Some("sonnet".to_string()),
+                activity: Some("verified".to_string()),
+                status: SubagentStatus::Completed,
+                started_at_ms: 10_000,
+                completed_at_ms: Some(75_000),
+            }],
+        );
+        app.inspect_subagent("a1", "sa-done");
+
+        let (out, _, _) = render_pane_text(&app, 100, 16, None);
+        assert!(
+            out.contains("◈ Verifier · sonnet · 1m 05s · ✓ done · READ-ONLY"),
+            "{out}"
+        );
+        assert!(out.contains("Elapsed:  1m 05s"), "{out}");
     }
 }

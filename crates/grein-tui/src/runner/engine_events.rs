@@ -20,7 +20,7 @@ use crate::app::{
     find_config_option, normalize_custom_name, ActiveToolActivity,
     App, FocusedPane, SidebarView, ThreadItem,
 };
-use crate::engine_port::{ThreadMeta, TuiEngineEvent};
+use crate::engine_port::{SubagentStatus, ThreadMeta, TuiEngineEvent};
 use crate::transcript::UserTurnStatus;
 
 use super::transcript_sync::{
@@ -51,6 +51,7 @@ pub(super) fn apply_user_turn_started(
     }
     let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
     app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
+    app.prune_terminal_subagents_local(&thread_id);
 
     let display_prompt = format_user_display_prompt(&content, attachment_count);
     if matched_local {
@@ -903,28 +904,20 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
             rebuild_tree_nodes(app);
         }
-        TuiEngineEvent::SubagentRemoved {
-            thread_id,
-            subagent_id,
-        } => {
-            let key = (thread_id.clone(), subagent_id.clone());
-            app.interaction.subagent_transcript_seqs.remove(&key);
-            app.interaction.subagent_transcript_generations.remove(&key);
-            app.interaction.subagent_latest_dispatch_ids.remove(&key);
-            app.interaction.subagent_pending_deltas.remove(&key);
+        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } => {
+            app.remove_subagent_inspector_metadata(&thread_id, &subagent_id);
+            let mut has_terminal = false;
             if let Some(list) = app.thread_store.thread_subagents.get_mut(&thread_id) {
                 list.retain(|s| s.id != subagent_id);
+                has_terminal = list.iter().any(|s| s.status != SubagentStatus::Running);
                 if list.is_empty() {
                     app.thread_store.thread_subagents.remove(&thread_id);
-                    app.interaction.expanded_subagent_groups.remove(&thread_id);
                 }
             }
-            if app
-                .interaction
-                .inspected_subagent
-                .as_ref()
-                .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
-            {
+            if !has_terminal {
+                app.interaction.expanded_subagent_groups.remove(&thread_id);
+            }
+            if app.interaction.inspected_subagent.as_ref().is_some_and(|(p, s)| p == &thread_id && s == &subagent_id) {
                 app.exit_subagent_inspector();
             } else {
                 rebuild_tree_nodes(app);

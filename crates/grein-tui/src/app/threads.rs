@@ -331,7 +331,11 @@ impl App {
             .thread_store
             .thread_subagents
             .get(&self.thread_store.active_thread_id)
-            .map_or(0, Vec::len);
+            .map_or(0, |list| {
+                list.iter()
+                    .filter(|s| s.status == crate::engine_port::SubagentStatus::Running)
+                    .count()
+            });
         crate::layout::subagent_strip_height(sub_count)
     }
 
@@ -449,8 +453,15 @@ impl App {
     }
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
+        self.switch_thread_inner(thread_id.into(), true);
+    }
+
+    pub(crate) fn switch_thread_preserving_tree_selection(&mut self, thread_id: impl Into<String>) {
+        self.switch_thread_inner(thread_id.into(), false);
+    }
+
+    fn switch_thread_inner(&mut self, target_thread: String, select_in_tree: bool) {
         let prev_thread_id = self.thread_store.active_thread_id.clone();
-        let target_thread = thread_id.into();
         let prev_is_agent = !self.is_terminal_thread(&self.thread_store.active_thread_id)
             && !self.is_group_thread(&self.thread_store.active_thread_id);
         let prev_cwd = if prev_is_agent {
@@ -511,7 +522,9 @@ impl App {
         self.refresh_autocomplete_context_for_active(prev_cwd);
         self.unfold_ancestors_for(&active_id);
         self.sync_anchors();
-        self.select_active_thread_in_tree();
+        if select_in_tree {
+            self.select_active_thread_in_tree();
+        }
         self.sync_focus_for_active_thread();
         self.composer.composer_completion_dismissed = false;
         self.composer.slash_popup_dismissed = false;
@@ -610,6 +623,94 @@ impl App {
     pub fn clear_inspected_subagent(&mut self) {
         if self.interaction.inspected_subagent.is_some() {
             self.reset_subagent_inspector_state();
+            crate::runner::rebuild_tree_nodes(self);
+        }
+    }
+
+    pub(crate) fn remove_subagent_inspector_metadata(&mut self, thread_id: &str, subagent_id: &str) {
+        let key = (thread_id.to_string(), subagent_id.to_string());
+        self.interaction.subagent_transcript_seqs.remove(&key);
+        self.interaction.subagent_transcript_generations.remove(&key);
+        self.interaction.subagent_latest_dispatch_ids.remove(&key);
+        self.interaction.subagent_pending_deltas.remove(&key);
+        if self
+            .interaction
+            .subagent_fetch_watermark
+            .as_ref()
+            .is_some_and(|(k, _, _)| k == &key)
+        {
+            self.interaction.subagent_fetch_watermark = None;
+        }
+    }
+
+    pub fn dismiss_terminal_subagent_local(&mut self, thread_id: &str, subagent_id: &str) -> bool {
+        let Some(list) = self.thread_store.thread_subagents.get_mut(thread_id) else {
+            return false;
+        };
+        let is_terminal = list
+            .iter()
+            .find(|s| s.id == subagent_id)
+            .is_some_and(|s| s.status != crate::engine_port::SubagentStatus::Running);
+        if !is_terminal {
+            return false;
+        }
+        list.retain(|s| s.id != subagent_id);
+        let has_terminal = list
+            .iter()
+            .any(|s| s.status != crate::engine_port::SubagentStatus::Running);
+        if list.is_empty() {
+            self.thread_store.thread_subagents.remove(thread_id);
+        }
+        if !has_terminal {
+            self.interaction.expanded_subagent_groups.remove(thread_id);
+        }
+        self.remove_subagent_inspector_metadata(thread_id, subagent_id);
+        if self
+            .interaction
+            .inspected_subagent
+            .as_ref()
+            .is_some_and(|(p, s)| p == thread_id && s == subagent_id)
+        {
+            self.exit_subagent_inspector();
+        } else {
+            crate::runner::rebuild_tree_nodes(self);
+        }
+        true
+    }
+
+    pub fn prune_terminal_subagents_local(&mut self, thread_id: &str) {
+        let removed_ids: Vec<String> = self
+            .thread_store
+            .thread_subagents
+            .get(thread_id)
+            .map(|list| {
+                list.iter()
+                    .filter(|s| s.status != crate::engine_port::SubagentStatus::Running)
+                    .map(|s| s.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if removed_ids.is_empty() {
+            return;
+        }
+        if let Some(list) = self.thread_store.thread_subagents.get_mut(thread_id) {
+            list.retain(|s| s.status == crate::engine_port::SubagentStatus::Running);
+            if list.is_empty() {
+                self.thread_store.thread_subagents.remove(thread_id);
+            }
+        }
+        self.interaction.expanded_subagent_groups.remove(thread_id);
+        for subagent_id in &removed_ids {
+            self.remove_subagent_inspector_metadata(thread_id, subagent_id);
+        }
+        let inspecting_removed = self
+            .interaction
+            .inspected_subagent
+            .as_ref()
+            .is_some_and(|(p, s)| p == thread_id && removed_ids.iter().any(|id| id == s));
+        if inspecting_removed {
+            self.exit_subagent_inspector();
+        } else {
             crate::runner::rebuild_tree_nodes(self);
         }
     }

@@ -44,6 +44,7 @@ fn make_subagent(id: &str, role: &str, status: SubagentStatus) -> SubagentSnapsh
         activity: Some("streaming".to_string()),
         status,
         started_at_ms: 1_000,
+        completed_at_ms: None,
     }
 }
 
@@ -311,6 +312,7 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
             activity: None,
             has_rich_log: false, seq: 0,
             entries: vec![SubagentTranscriptEntry {
@@ -350,6 +352,7 @@ fn subagent_pane_renders_entries_even_when_has_rich_log_is_false() {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1_000,
+            completed_at_ms: None,
             activity: Some("editing".to_string()),
             has_rich_log: false, seq: 0,
             entries: vec![SubagentTranscriptEntry {
@@ -671,6 +674,7 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
             activity: None,
             has_rich_log: true, seq: 0,
             entries: vec![SubagentTranscriptEntry {
@@ -821,6 +825,7 @@ fn out_of_order_dispatch_id_rejected_and_sa1_sa2_sa1_keeps_nonzero_in_flight_id(
         model: Some("sonnet".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 1000,
+        completed_at_ms: None,
         activity: None,
         has_rich_log: true, seq: 0,
         entries: vec![SubagentTranscriptEntry {
@@ -957,6 +962,7 @@ fn stage_focused_transcript_pane_guards_mutating_bindable_actions() {
             model: None,
             status: SubagentStatus::Running,
             started_at_ms: 1,
+            completed_at_ms: None,
             activity: None,
             has_rich_log: true,
             seq: 0,
@@ -1198,6 +1204,7 @@ fn mid_stream_fetch_reconciles_pending_deltas_and_deduplicates_by_snapshot_seq()
         model: None,
         status: SubagentStatus::Running,
         started_at_ms: 1000,
+        completed_at_ms: None,
         activity: None,
         has_rich_log: true,
         seq: 1,
@@ -1237,6 +1244,7 @@ fn mid_stream_fetch_reconciles_pending_deltas_and_deduplicates_by_snapshot_seq()
         model: None,
         status: SubagentStatus::Running,
         started_at_ms: 1000,
+        completed_at_ms: None,
         activity: None,
         has_rich_log: true,
         seq: 3,

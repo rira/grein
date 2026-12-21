@@ -5,7 +5,7 @@ use crate::engine_port::{SubagentSnapshot, SubagentStatus, ThreadMeta};
 
 use super::tree::{ThreadNode, TreeNode, TreeSelectionKey};
 
-pub const ATTENTION_COMPLETED_INLINE_LIMIT: usize = 8;
+pub const ATTENTION_COMPLETED_INLINE_LIMIT: usize = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SidebarTreeLayout {
@@ -80,7 +80,7 @@ fn build_parent_subagent_nodes(
     }
 
     let hidden_count_when_collapsed = completed_count.saturating_sub(default_visible_ids.len());
-    let is_older_overflow = is_attention_focused;
+    let is_older_overflow = false;
 
     let mut out = Vec::with_capacity(running_count + completed_count + 1);
     for (_, sa) in running {

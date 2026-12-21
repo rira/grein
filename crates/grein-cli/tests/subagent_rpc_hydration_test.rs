@@ -360,7 +360,14 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     let main = engine.ensure_main_thread().await.expect("main");
 
-    // 1. Register rich agy subagent linked to >256 KiB / >200-entry child transcript
+    // 1. Create a non-agy Claude Agent subagent through a real ACP turn
+    engine
+        .send_turn_for_thread(&main.thread_id, "NON_AGY_CLAUDE_SUBAGENT")
+        .await
+        .expect("non-agy turn");
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    // 2. Register rich agy subagent linked to >256 KiB / >200-entry child transcript
     observer.register_subagent(
         &main.thread_id,
         SubagentSnapshot {
@@ -371,6 +378,7 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
             activity: Some("reading logs".to_string()),
             status: SubagentStatus::Completed,
             started_at_ms: 4_000,
+            completed_at_ms: None,
         },
     );
     observer.ingest_tool_output(
@@ -378,13 +386,6 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
         "sa-agy-big",
         "Created the following subagent:\n{\"conversationId\":\"child-big-rpc\"}",
     );
-
-    // 2. Also create a non-agy Claude Agent subagent through a real ACP turn
-    engine
-        .send_turn_for_thread(&main.thread_id, "NON_AGY_CLAUDE_SUBAGENT")
-        .await
-        .expect("non-agy turn");
-    tokio::time::sleep(Duration::from_millis(60)).await;
 
     let sock_path = temp.path().join("guard5.sock");
     let sock_clone = sock_path.clone();
@@ -506,6 +507,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
                 activity: Some("done".to_string()),
                 status: SubagentStatus::Completed,
                 started_at_ms: i * 10,
+                completed_at_ms: None,
             },
         );
     }
@@ -520,6 +522,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 10 + i,
+                completed_at_ms: None,
             },
         );
     }
@@ -533,6 +536,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 500,
+            completed_at_ms: None,
         },
     );
 
@@ -619,8 +623,15 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
         }
     }
     assert!(saw_stale_idle, "expected stale parent idle SubagentUpdated");
+    let after_stale = tui_port.list_subagents().await.expect("after stale list");
+    assert!(
+        after_stale
+            .get(&t1.thread_id)
+            .is_some_and(|v| v.iter().any(|s| s.id == "sa-stale-rpc" && s.status == SubagentStatus::Failed)),
+        "sa-stale-rpc should be Failed before next solicited turn prunes it"
+    );
 
-    // 4. Guard 4 (Cancel Turn): active Running subagent is reconciled to Failed ("cancelled")
+    // 4. Guard 4 (Cancel Turn): starting a new turn prunes prior terminal subagents, and active Running subagent is reconciled to Failed ("cancelled")
     engine.set_subagent_stale_quiet_threshold(Duration::from_secs(60));
     let cancel_engine = Arc::clone(&engine);
     let cancel_tid = t1.thread_id.clone();
@@ -648,6 +659,13 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
         }
     }
     assert!(saw_running, "expected sa-cancel-rpc to start running");
+    assert!(
+        !tui_port
+            .dismiss_subagent(&t1.thread_id, "sa-cancel-rpc")
+            .await
+            .expect("dismiss running over RPC"),
+        "running subagent must not be dismissible"
+    );
 
     engine
         .cancel_turn(&t1.thread_id)
@@ -677,8 +695,69 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
 
     let final_list = tui_port.list_subagents().await.expect("final list");
     let t1_final = final_list.get(&t1.thread_id).expect("t1 retained after reconcile");
-    assert!(t1_final.iter().any(|s| s.id == "sa-stale-rpc" && s.status == SubagentStatus::Failed));
+    assert!(!t1_final.iter().any(|s| s.id == "sa-stale-rpc"));
     assert!(t1_final.iter().any(|s| s.id == "sa-cancel-rpc" && s.status == SubagentStatus::Failed));
+
+    // 5. RPC dismiss_subagent & dismiss_terminal_subagents roundtrip
+    assert!(tui_port
+        .dismiss_subagent(&t1.thread_id, "sa-cancel-rpc")
+        .await
+        .expect("dismiss cancelled over RPC"));
+    let post_dismiss = tui_port.list_subagents().await.expect("post dismiss list");
+    assert!(!post_dismiss.contains_key(&t1.thread_id));
+
+    observer.register_subagent(
+        &t1.thread_id,
+        SubagentSnapshot {
+            id: "sa-term-batch-1".to_string(),
+            role: "Batch 1".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("done".to_string()),
+            status: SubagentStatus::Completed,
+            started_at_ms: 900,
+            completed_at_ms: Some(950),
+        },
+    );
+    observer.register_subagent(
+        &t1.thread_id,
+        SubagentSnapshot {
+            id: "sa-term-batch-2".to_string(),
+            role: "Batch 2".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("failed".to_string()),
+            status: SubagentStatus::Failed,
+            started_at_ms: 910,
+            completed_at_ms: Some(960),
+        },
+    );
+    observer.register_subagent(
+        &t1.thread_id,
+        SubagentSnapshot {
+            id: "sa-live-batch-1".to_string(),
+            role: "Live Batch".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("running".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 920,
+            completed_at_ms: None,
+        },
+    );
+    assert_eq!(
+        tui_port
+            .dismiss_terminal_subagents(&t1.thread_id)
+            .await
+            .expect("dismiss terminal over RPC"),
+        2
+    );
+    let after_batch = tui_port.list_subagents().await.expect("after batch");
+    let remaining: Vec<&str> = after_batch
+        .get(&t1.thread_id)
+        .map(|v| v.iter().map(|s| s.id.as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(remaining, vec!["sa-live-batch-1"]);
 
     server.abort();
     engine.shutdown().await;

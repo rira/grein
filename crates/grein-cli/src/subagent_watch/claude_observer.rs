@@ -12,10 +12,11 @@ use grein_core::port::dto::{
 use tokio::sync::Notify;
 
 use super::claude_parser::{
-    apply_claude_delta, extract_agent_id_from_path, extract_claude_agent_id_hint,
-    locate_session_subagents_dirs,
+    apply_claude_delta, collect_claude_deltas, dismiss_claude_subagent_locked,
+    enforce_claude_retention_locked, evict_claude_expired_locked, extract_claude_agent_id_hint,
+    prune_claude_terminal_locked, remove_claude_entry_locked,
 };
-use super::parser::{read_complete_lines_from, subagent_key};
+use super::parser::subagent_key;
 use super::retention::{now_epoch_ms, retention_sort_key, MAX_SUBAGENTS_PER_THREAD};
 use super::{
     noop_emitter, EventEmitter, SubagentObserverPort, DEFAULT_POLL_INTERVAL,
@@ -23,7 +24,7 @@ use super::{
 };
 
 pub(super) const MAX_CLAUDE_PROJECT_DIRS: usize = 512;
-const STALE_FILE_GRACE: Duration = Duration::from_secs(30);
+pub(super) const STALE_FILE_GRACE: Duration = Duration::from_secs(30);
 
 pub(crate) fn encode_claude_project_dir(cwd: &str) -> String {
     let trimmed = cwd.trim();
@@ -62,6 +63,8 @@ pub(super) struct ClaudeSubagentEntry {
     pub(super) last_activity_at: SystemTime,
     pub(super) final_polled: bool,
     pub(super) tool_names: HashMap<String, String>,
+    pub(super) last_assistant_final_text: bool,
+    pub(super) has_pending_tool_use: bool,
 }
 
 #[derive(Debug, Default)]
@@ -75,6 +78,7 @@ pub(super) struct ClaudeObserverState {
     pub(super) entries: HashMap<String, ClaudeSubagentEntry>,
     pub(super) agent_to_subagent: HashMap<(String, String), String>,
     pub(super) file_cursors: HashMap<PathBuf, ClaudeFileCursor>,
+    pub(super) retired_paths: HashSet<PathBuf>,
     pub(super) thread_to_session: HashMap<String, String>,
     pub(super) session_to_thread: HashMap<String, String>,
     pub(super) thread_to_cwd: HashMap<String, String>,
@@ -90,6 +94,7 @@ impl ClaudeObserverState {
             entries: HashMap::new(),
             agent_to_subagent: HashMap::new(),
             file_cursors: HashMap::new(),
+            retired_paths: HashSet::new(),
             thread_to_session: HashMap::new(),
             session_to_thread: HashMap::new(),
             thread_to_cwd: HashMap::new(),
@@ -203,6 +208,12 @@ impl ClaudeSubagentObserver {
             self.shared.poll_once_blocking();
         }
     }
+
+    #[cfg(test)]
+    pub(in crate::subagent_watch) fn debug_map_counts(&self) -> (usize, usize) {
+        let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        (guard.agent_to_subagent.len(), guard.file_cursors.len())
+    }
 }
 
 impl Drop for ClaudeSubagentObserver {
@@ -292,7 +303,7 @@ impl ClaudeShared {
 
     fn poll_once_blocking(self: &Arc<Self>) {
         let _poll_guard = self.poll_mutex.lock().unwrap_or_else(|p| p.into_inner());
-        let (created_at, targets, file_offsets, linked_paths, terminal_candidates) = {
+        let (created_at, targets, file_offsets, linked_paths, retired_paths, terminal_candidates) = {
             let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down || guard.entries.is_empty() {
                 return;
@@ -321,6 +332,7 @@ impl ClaudeShared {
                 .values()
                 .filter_map(|e| e.linked_path.clone())
                 .collect();
+            let retired_paths = guard.retired_paths.clone();
             let terminal_candidates: Vec<(String, u64)> = guard
                 .entries
                 .iter()
@@ -336,6 +348,7 @@ impl ClaudeShared {
                 targets,
                 file_offsets,
                 linked_paths,
+                retired_paths,
                 terminal_candidates,
             )
         };
@@ -344,56 +357,14 @@ impl ClaudeShared {
             return;
         }
 
-        let cutoff = created_at
-            .checked_sub(STALE_FILE_GRACE)
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        let mut discovered_deltas = Vec::new();
-        let mut seen_paths = HashSet::new();
-
-        for (thread_id, session_id, cwd_opt) in targets {
-            let subagents_dirs =
-                locate_session_subagents_dirs(&self.projects_root, &session_id, cwd_opt.as_deref());
-            for dir in subagents_dirs {
-                let Ok(read_dir) = fs::read_dir(&dir) else {
-                    continue;
-                };
-                for entry in read_dir.flatten() {
-                    let path = entry.path();
-                    if !seen_paths.insert(path.clone()) {
-                        continue;
-                    }
-                    let Some(agent_id) = extract_agent_id_from_path(&path) else {
-                        continue;
-                    };
-                    let Ok(meta) = fs::metadata(&path) else {
-                        continue;
-                    };
-                    if !meta.is_file() {
-                        continue;
-                    }
-                    let modified_at = meta.modified().ok();
-                    if !linked_paths.contains(&path)
-                        && modified_at.is_some_and(|mt| mt < cutoff)
-                    {
-                        continue;
-                    }
-                    let prev_offset = file_offsets.get(&path).copied().unwrap_or(0);
-                    let (new_offset, lines) = read_complete_lines_from(&path, prev_offset);
-                    if lines.is_empty() && new_offset == prev_offset {
-                        continue;
-                    }
-                    discovered_deltas.push(DiscoveredAgentDelta {
-                        thread_id: thread_id.clone(),
-                        session_id: session_id.clone(),
-                        agent_id,
-                        path,
-                        new_offset,
-                        lines,
-                        modified_at,
-                    });
-                }
-            }
-        }
+        let discovered_deltas = collect_claude_deltas(
+            &self.projects_root,
+            created_at,
+            targets,
+            &file_offsets,
+            &linked_paths,
+            &retired_paths,
+        );
 
         if discovered_deltas.is_empty() && terminal_candidates.is_empty() {
             return;
@@ -425,45 +396,6 @@ impl ClaudeShared {
     }
 }
 
-fn enforce_claude_retention_locked(
-    guard: &mut ClaudeObserverState,
-    thread_id: &str,
-) -> Vec<(String, String)> {
-    let mut ranked: Vec<(String, _)> = guard
-        .entries
-        .iter()
-        .filter(|(_, e)| e.thread_id == thread_id)
-        .map(|(k, e)| {
-            (
-                k.clone(),
-                retention_sort_key(
-                    e.snapshot.status,
-                    e.snapshot.started_at_ms,
-                    e.completed_at_ms,
-                    e.order_seq,
-                ),
-            )
-        })
-        .collect();
-    if ranked.len() <= MAX_SUBAGENTS_PER_THREAD {
-        return Vec::new();
-    }
-    ranked.sort_by_key(|(_, r)| *r);
-    let mut evicted = Vec::new();
-    for (key, _) in ranked.into_iter().skip(MAX_SUBAGENTS_PER_THREAD) {
-        if let Some(entry) = guard.entries.remove(&key) {
-            if let Some(aid) = entry.linked_agent_id {
-                guard.agent_to_subagent.retain(|(_, id), v| !(id == &aid && v == &key));
-            }
-            if let Some(path) = entry.linked_path {
-                guard.file_cursors.remove(&path);
-            }
-            evicted.push((entry.thread_id, entry.snapshot.id));
-        }
-    }
-    evicted
-}
-
 #[async_trait::async_trait]
 impl SubagentObserverPort for ClaudeSubagentObserver {
     fn attach_emitter(&self, emit: EventEmitter) {
@@ -475,7 +407,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
         true
     }
 
-    fn register_subagent(&self, thread_id: &str, snapshot: SubagentSnapshot) {
+    fn register_subagent(&self, thread_id: &str, mut snapshot: SubagentSnapshot) {
         let (should_spawn, evicted) = {
             let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down {
@@ -484,36 +416,33 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             let gen_id = guard.next_gen;
             guard.next_gen += 1;
             let key = subagent_key(thread_id, &snapshot.id);
-            let completed_at_ms = (snapshot.status != SubagentStatus::Running).then(now_epoch_ms);
-            if let Some(existing) = guard.entries.get_mut(&key) {
-                existing.snapshot = snapshot;
-                existing.order_seq = gen_id;
-                existing.completed_at_ms = completed_at_ms;
-                existing.last_activity_at = SystemTime::now();
-                existing.final_polled = false;
-            } else {
-                guard.entries.insert(
-                    key,
-                    ClaudeSubagentEntry {
-                        thread_id: thread_id.to_string(),
-                        snapshot,
-                        prompt: None,
-                        hint_agent_id: None,
-                        linked_agent_id: None,
-                        linked_path: None,
-                        entries: Vec::new(),
-                        truncated: false,
-                        transcript_seq: 0,
-                        has_rich_log: false,
-                        generation: gen_id,
-                        order_seq: gen_id,
-                        completed_at_ms,
-                        last_activity_at: SystemTime::now(),
-                        final_polled: false,
-                        tool_names: HashMap::new(),
-                    },
-                );
-            }
+            let completed_at_ms = (snapshot.status != SubagentStatus::Running)
+                .then(|| snapshot.completed_at_ms.unwrap_or_else(now_epoch_ms));
+            snapshot.completed_at_ms = completed_at_ms;
+            remove_claude_entry_locked(&mut guard, &key);
+            guard.entries.insert(
+                key,
+                ClaudeSubagentEntry {
+                    thread_id: thread_id.to_string(),
+                    snapshot,
+                    prompt: None,
+                    hint_agent_id: None,
+                    linked_agent_id: None,
+                    linked_path: None,
+                    entries: Vec::new(),
+                    truncated: false,
+                    transcript_seq: 0,
+                    has_rich_log: false,
+                    generation: gen_id,
+                    order_seq: gen_id,
+                    completed_at_ms,
+                    last_activity_at: SystemTime::now(),
+                    final_polled: false,
+                    tool_names: HashMap::new(),
+                    last_assistant_final_text: false,
+                    has_pending_tool_use: false,
+                },
+            );
             let evicted = enforce_claude_retention_locked(&mut guard, thread_id);
             let should_spawn = if !guard.polling_active && guard.has_running() {
                 guard.polling_active = true;
@@ -599,11 +528,44 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
     }
 
     fn is_confirmed_running(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let threshold = *self
+            .shared
+            .stale_quiet_threshold
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let key = subagent_key(thread_id, subagent_id);
-        let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        guard.entries.get(&key).is_some_and(|e| {
-            e.snapshot.status == SubagentStatus::Running && e.linked_path.is_some()
-        })
+        let (linked_path, last_activity_at) = {
+            let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(entry) = guard.entries.get(&key) else {
+                return false;
+            };
+            if entry.snapshot.status != SubagentStatus::Running {
+                return false;
+            }
+            let Some(ref path) = entry.linked_path else {
+                return false;
+            };
+            (path.clone(), entry.last_activity_at)
+        };
+        let mem_fresh = last_activity_at.elapsed().unwrap_or(Duration::ZERO) < threshold;
+        let check_disk = || {
+            let Ok(meta) = fs::metadata(&linked_path) else {
+                return false;
+            };
+            if mem_fresh {
+                return true;
+            }
+            meta.modified()
+                .ok()
+                .is_some_and(|mt| mt.elapsed().unwrap_or(Duration::ZERO) < threshold)
+        };
+        if tokio::runtime::Handle::try_current()
+            .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+        {
+            tokio::task::block_in_place(check_disk)
+        } else {
+            check_disk()
+        }
     }
 
     fn mark_terminal(
@@ -628,7 +590,9 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             SubagentStatus::Failed => "failed".to_string(),
             SubagentStatus::Running => "running".to_string(),
         }));
-        entry.completed_at_ms = (status != SubagentStatus::Running).then(now_epoch_ms);
+        let completed_ms = (status != SubagentStatus::Running).then(now_epoch_ms);
+        entry.completed_at_ms = completed_ms;
+        entry.snapshot.completed_at_ms = completed_ms;
         entry.order_seq = next_seq;
         entry.last_activity_at = SystemTime::now();
         entry.final_polled = false;
@@ -653,13 +617,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
                 .collect();
             let mut out = Vec::new();
             for k in keys {
-                if let Some(entry) = guard.entries.remove(&k) {
-                    if let Some(aid) = entry.linked_agent_id {
-                        guard.agent_to_subagent.retain(|(_, id), v| !(id == &aid && v == &k));
-                    }
-                    if let Some(path) = entry.linked_path {
-                        guard.file_cursors.remove(&path);
-                    }
+                if let Some(entry) = remove_claude_entry_locked(&mut guard, &k) {
                     out.push((entry.thread_id, entry.snapshot.id));
                 }
             }
@@ -784,6 +742,20 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
         };
+        if !force_cancel {
+            let has_linked = {
+                let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                !guard.shut_down
+                    && guard.entries.values().any(|e| {
+                        e.thread_id == thread_id
+                            && e.snapshot.status == SubagentStatus::Running
+                            && e.linked_path.is_some()
+                    })
+            };
+            if has_linked {
+                self.poll_once();
+            }
+        }
         let candidates: Vec<(String, Option<PathBuf>, u64, SystemTime)> = {
             let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down {
@@ -850,11 +822,6 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             return Vec::new();
         }
 
-        let activity = if force_cancel {
-            "cancelled".to_string()
-        } else {
-            "stale · parent idle".to_string()
-        };
         let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if guard.shut_down {
             return Vec::new();
@@ -870,9 +837,18 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
                         .unwrap_or(Duration::ZERO)
                         >= threshold
             }) {
-                entry.snapshot.status = SubagentStatus::Failed;
-                entry.snapshot.activity = Some(activity.clone());
-                entry.completed_at_ms = Some(now_epoch_ms());
+                let (next_status, next_activity) = if force_cancel {
+                    (SubagentStatus::Failed, "cancelled".to_string())
+                } else if entry.last_assistant_final_text && !entry.has_pending_tool_use {
+                    (SubagentStatus::Completed, "done".to_string())
+                } else {
+                    (SubagentStatus::Failed, "stale · parent idle".to_string())
+                };
+                let completed_ms = now_epoch_ms();
+                entry.snapshot.status = next_status;
+                entry.snapshot.activity = Some(next_activity);
+                entry.completed_at_ms = Some(completed_ms);
+                entry.snapshot.completed_at_ms = Some(completed_ms);
                 entry.order_seq = next_seq;
                 entry.last_activity_at = now;
                 entry.final_polled = false;
@@ -880,7 +856,38 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
                 guard.next_gen = next_seq + 1;
             }
         }
+        let evicted = if updated.is_empty() {
+            Vec::new()
+        } else {
+            enforce_claude_retention_locked(&mut guard, thread_id)
+        };
+        drop(guard);
+        self.shared.emit_removed(evicted);
         updated
+    }
+
+    fn prune_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        prune_claude_terminal_locked(&mut guard, thread_id)
+    }
+
+    fn evict_expired_terminal_subagents(
+        &self,
+        done_ttl: Duration,
+        stale_ttl: Duration,
+    ) -> Vec<(String, String)> {
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        evict_claude_expired_locked(&mut guard, done_ttl, stale_ttl)
+    }
+
+    fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> bool {
+        let key = subagent_key(thread_id, subagent_id);
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        dismiss_claude_subagent_locked(&mut guard, &key)
+    }
+
+    fn dismiss_terminal_subagents(&self, thread_id: &str) -> Vec<String> {
+        self.prune_terminal_subagents(thread_id)
     }
 
     async fn subagent_transcript(
@@ -917,6 +924,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             model: entry.snapshot.model.clone(),
             status: entry.snapshot.status,
             started_at_ms: entry.snapshot.started_at_ms,
+            completed_at_ms: entry.completed_at_ms.or(entry.snapshot.completed_at_ms),
             activity: entry.snapshot.activity.clone(),
             has_rich_log: true,
             seq: entry.transcript_seq,
@@ -933,6 +941,7 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             guard.entries.clear();
             guard.agent_to_subagent.clear();
             guard.file_cursors.clear();
+            guard.retired_paths.clear();
             guard.thread_to_session.clear();
             guard.session_to_thread.clear();
             guard.thread_to_cwd.clear();

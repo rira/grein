@@ -42,6 +42,7 @@ fn snap(id: &str, role: &str) -> SubagentSnapshot {
         activity: Some("running".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 1_700_000_000_000,
+        completed_at_ms: None,
     }
 }
 
@@ -768,4 +769,200 @@ fn watcher_has_linked_transcript_and_fast_ingest_tool_output() {
         } if subagent_id == "sa-fast" && entries.iter().any(|x| x.detail.as_deref() == Some("fast result"))
     )));
     watcher.shutdown();
+}
+
+#[tokio::test]
+async fn claude_observer_detects_end_turn_and_result_terminal_states_and_quiet_final_text() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-term";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-term";
+    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+
+    let file_end = subagents_dir.join("agent-end1.jsonl");
+    write_jsonl(
+        &file_end,
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Task end_turn"}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]}}),
+        ],
+    );
+
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let observer = ClaudeSubagentObserver::with_timings(
+        projects_root,
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+        Duration::from_secs(60),
+        Duration::from_millis(50),
+    );
+    observer.bind_thread_session("t-term", session_id, Some(cwd));
+    observer.register_subagent("t-term", snap("sa-end", "EndTurn"));
+    observer.note_subagent_prompt("t-term", "sa-end", "Task end_turn");
+    observer.poll_once();
+    assert_eq!(
+        observer.subagent_status("t-term", "sa-end"),
+        Some(SubagentStatus::Running),
+        "tool_use must stay Running"
+    );
+    assert!(observer.is_confirmed_running("t-term", "sa-end"));
+
+    append_jsonl(
+        &file_end,
+        &json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}),
+    );
+    append_jsonl(
+        &file_end,
+        &json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "All done."}]}}),
+    );
+    observer.poll_once();
+    assert_eq!(
+        observer.subagent_status("t-term", "sa-end"),
+        Some(SubagentStatus::Completed)
+    );
+    assert!(!observer.is_confirmed_running("t-term", "sa-end"));
+    let listed = observer.list_subagents("t-term");
+    let end_snap = listed.iter().find(|s| s.id == "sa-end").unwrap();
+    assert_eq!(end_snap.activity.as_deref(), Some("done"));
+    assert!(end_snap.completed_at_ms.is_some());
+
+    // type == "result" (success & error)
+    let file_res = subagents_dir.join("agent-res1.jsonl");
+    write_jsonl(
+        &file_res,
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Task result"}}),
+            json!({"type": "result", "sessionId": session_id, "is_error": false, "result": "ok"}),
+        ],
+    );
+    observer.register_subagent("t-term", snap("sa-res", "ResultOk"));
+    observer.note_subagent_prompt("t-term", "sa-res", "Task result");
+    observer.poll_once();
+    assert_eq!(
+        observer.subagent_status("t-term", "sa-res"),
+        Some(SubagentStatus::Completed)
+    );
+
+    let file_err = subagents_dir.join("agent-err1.jsonl");
+    write_jsonl(
+        &file_err,
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Task err"}}),
+            json!({"type": "result", "sessionId": session_id, "is_error": true, "result": "boom"}),
+        ],
+    );
+    observer.register_subagent("t-term", snap("sa-err", "ResultErr"));
+    observer.note_subagent_prompt("t-term", "sa-err", "Task err");
+    observer.poll_once();
+    assert_eq!(
+        observer.subagent_status("t-term", "sa-err"),
+        Some(SubagentStatus::Failed)
+    );
+
+    // Quiet fallback with final text (no stop_reason) reconciles to Completed("done")
+    // while quiet tool_use reconciles to Failed("stale · parent idle")
+    let file_quiet_text = subagents_dir.join("agent-qtext.jsonl");
+    write_jsonl(
+        &file_quiet_text,
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Quiet text"}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "Summary ready"}]}}),
+        ],
+    );
+    let file_quiet_tool = subagents_dir.join("agent-qtool.jsonl");
+    write_jsonl(
+        &file_quiet_tool,
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Quiet tool"}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu-q", "name": "Bash", "input": {}}]}}),
+        ],
+    );
+    observer.register_subagent("t-term", snap("sa-qtext", "QuietText"));
+    observer.note_subagent_prompt("t-term", "sa-qtext", "Quiet text");
+    observer.register_subagent("t-term", snap("sa-qtool", "QuietTool"));
+    observer.note_subagent_prompt("t-term", "sa-qtool", "Quiet tool");
+    observer.poll_once();
+
+    std::thread::sleep(Duration::from_millis(70));
+    assert!(!observer.is_confirmed_running("t-term", "sa-qtool"));
+
+    let reconciled = observer.reconcile_parent_idle("t-term", false);
+    let qtext_snap = reconciled.iter().find(|s| s.id == "sa-qtext").unwrap();
+    assert_eq!(qtext_snap.status, SubagentStatus::Completed);
+    assert_eq!(qtext_snap.activity.as_deref(), Some("done"));
+    assert!(qtext_snap.completed_at_ms.is_some());
+
+    let qtool_snap = reconciled.iter().find(|s| s.id == "sa-qtool").unwrap();
+    assert_eq!(qtool_snap.status, SubagentStatus::Failed);
+    assert_eq!(qtool_snap.activity.as_deref(), Some("stale · parent idle"));
+    assert!(qtool_snap.completed_at_ms.is_some());
+
+    observer.shutdown();
+}
+
+#[tokio::test]
+async fn claude_observer_prune_evict_and_dismiss_clean_up_entries_and_maps() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-clean";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-clean";
+    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+
+    write_jsonl(
+        &subagents_dir.join("agent-c1.jsonl"),
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "One"}}),
+            json!({"type": "result", "sessionId": session_id, "is_error": false}),
+        ],
+    );
+    write_jsonl(
+        &subagents_dir.join("agent-c2.jsonl"),
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Two"}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu-2", "name": "Bash", "input": {}}]}}),
+        ],
+    );
+
+    let observer = ClaudeSubagentObserver::with_timings(
+        projects_root,
+        Arc::new(|_| {}),
+        Duration::from_secs(60),
+        Duration::from_millis(15),
+    );
+    observer.bind_thread_session("t-c", session_id, Some(cwd));
+    observer.register_subagent("t-c", snap("sa-done", "Done"));
+    observer.note_subagent_prompt("t-c", "sa-done", "One");
+    observer.register_subagent("t-c", snap("sa-stale", "Stale"));
+    observer.note_subagent_prompt("t-c", "sa-stale", "Two");
+    observer.poll_once();
+
+    assert_eq!(observer.debug_map_counts(), (2, 2));
+    assert!(observer.dismiss_subagent("t-c", "sa-done"));
+    assert_eq!(observer.debug_map_counts(), (1, 1));
+
+    // Reconcile sa-stale as stale failed, then register sa-run and test eviction
+    std::thread::sleep(Duration::from_millis(25));
+    let _ = observer.reconcile_parent_idle("t-c", false);
+
+    observer.register_subagent("t-c", snap("sa-run", "Run"));
+    assert!(!observer.dismiss_subagent("t-c", "sa-run"));
+    observer.register_subagent("t-c", snap("sa-done2", "Done2"));
+    observer.mark_terminal("t-c", "sa-done2", SubagentStatus::Completed, None);
+    std::thread::sleep(Duration::from_millis(25));
+
+    let evicted_stale =
+        observer.evict_expired_terminal_subagents(Duration::from_secs(60), Duration::from_millis(10));
+    assert_eq!(evicted_stale, vec![("t-c".to_string(), "sa-stale".to_string())]);
+    assert_eq!(observer.debug_map_counts(), (0, 0));
+
+    let pruned = observer.prune_terminal_subagents("t-c");
+    assert_eq!(pruned, vec!["sa-done2".to_string()]);
+    assert_eq!(observer.subagent_status("t-c", "sa-run"), Some(SubagentStatus::Running));
+
+    observer.mark_terminal("t-c", "sa-run", SubagentStatus::Completed, None);
+    assert_eq!(observer.dismiss_terminal_subagents("t-c"), vec!["sa-run".to_string()]);
+    assert!(observer.list_subagents("t-c").is_empty());
+    observer.shutdown();
 }

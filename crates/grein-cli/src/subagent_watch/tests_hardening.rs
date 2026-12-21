@@ -24,6 +24,7 @@ fn make_snap(id: &str, role: &str, agent_type: &str) -> SubagentSnapshot {
         activity: Some("running".into()),
         status: SubagentStatus::Running,
         started_at_ms: 1000,
+        completed_at_ms: None,
     }
 }
 
@@ -554,4 +555,33 @@ fn is_confirmed_running_works_in_multithread_tokio_runtime() {
     });
     assert!(confirmed);
     watcher.shutdown();
+}
+
+#[test]
+fn missing_or_unreadable_child_dir_metadata_is_treated_as_stale() {
+    use super::parser::parse_parent_transcript_lines;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let parent_log = brain.join("parent-stale/.system_generated/logs/transcript.jsonl");
+    let line = json!({
+        "step_index": 1,
+        "type": "GENERIC",
+        "status": "DONE",
+        "content": "Created the following subagent:\n{\"conversationId\":\"deleted-child-dir\"}"
+    })
+    .to_string();
+
+    let parsed = parse_parent_transcript_lines(
+        &brain,
+        &parent_log,
+        &[line],
+        SystemTime::UNIX_EPOCH,
+    );
+    assert_eq!(parsed.discoveries.len(), 1);
+    assert_eq!(parsed.discoveries[0].0.conversation_id, "deleted-child-dir");
+    assert!(
+        parsed.discoveries[0].1,
+        "missing child directory metadata must be treated as stale"
+    );
 }

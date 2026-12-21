@@ -301,12 +301,17 @@ fn render_app_inner(
     let display_thread_id = preview.map(|(id, _)| id).unwrap_or(active_id);
     let display_is_terminal = state.is_terminal_thread(display_thread_id);
     let display_is_group = state.is_group_thread(display_thread_id);
-    let active_subagents: &[SubagentSnapshot] = state
+    let active_subagents: Vec<SubagentSnapshot> = state
         .thread_store
         .thread_subagents
         .get(active_id)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .map(|list| {
+            list.iter()
+                .filter(|s| s.status == SubagentStatus::Running)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
 
     if state.split.is_split() {
         let layout = compute_app_layout_with_home(state, f.area(), 0, true, home_dir);
@@ -567,14 +572,11 @@ fn render_app_inner(
     }
 
     if let Some(strip_area) = layout.subagent_strip_area {
-        render_subagent_strip(f, strip_area, active_subagents, theme);
+        render_subagent_strip(f, strip_area, &active_subagents, theme);
     }
 
     let effective_search = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
-    let active_sa_count = active_subagents
-        .iter()
-        .filter(|s| s.status == SubagentStatus::Running)
-        .count();
+    let active_sa_count = active_subagents.len();
     let cursor_pos = render_status_and_cursor(
         f,
         layout.status_bar_area,

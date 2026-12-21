@@ -366,17 +366,14 @@ impl AgentTurnService {
             }
         };
 
+        self.runtime.reconcile_stale_scope_sessions(
+            &provider.id,
+            &driver_scope_key,
+            driver_gen,
+            thread_id,
+        );
         let existing_handle = {
-            let mut state = self.runtime.lock()?;
-            let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
-                s.provider_id != provider.id
-                    || s.driver_scope_key != driver_scope_key
-                    || s.driver_gen != driver_gen
-                    || s.cmd_tx.is_closed()
-            });
-            if stale {
-                state.active_acp_sessions.remove(thread_id);
-            }
+            let state = self.runtime.lock()?;
             state
                 .active_acp_sessions
                 .get(thread_id)
@@ -641,7 +638,7 @@ impl AgentTurnService {
                     )
                     .await;
             }
-            provider
+            let invalidated = provider
                 .invalidate_driver_if_dead(
                     &driver_scope_key,
                     &driver,
@@ -649,6 +646,9 @@ impl AgentTurnService {
                     &self.runtime.state,
                 )
                 .await;
+            for tid in invalidated {
+                self.runtime.reconcile_parent_idle(&tid, true);
+            }
             let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
             let already_emitted = if session_handle
                 .cmd_tx
@@ -675,7 +675,7 @@ impl AgentTurnService {
                 }),
                 Ok(Err(err)) => Err(err),
                 Err(_) => {
-                    provider
+                    let invalidated = provider
                         .invalidate_driver_if_dead(
                             &driver_scope_key,
                             &driver,
@@ -683,6 +683,9 @@ impl AgentTurnService {
                             &self.runtime.state,
                         )
                         .await;
+                    for tid in invalidated {
+                        self.runtime.reconcile_parent_idle(&tid, true);
+                    }
                     let msg = "ACP stream closed before PromptCompleted".to_string();
                     self.runtime.mark_thread_error(tid, thread_id, &msg);
                     Err(EngineError::Transport(msg))

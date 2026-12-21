@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use grein_core::port::dto::{
     EngineStreamEvent, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
@@ -10,10 +10,13 @@ use serde_json::Value;
 
 use super::claude_observer::{
     encode_claude_project_dir, ClaudeObserverState, ClaudeSubagentEntry, DiscoveredAgentDelta,
-    MAX_CLAUDE_PROJECT_DIRS,
+    MAX_CLAUDE_PROJECT_DIRS, STALE_FILE_GRACE,
 };
-use super::retention::MAX_LAYER1_ENTRY_CHARS;
-use super::retention::MAX_LAYER1_TRANSCRIPT_ENTRIES;
+use super::parser::read_complete_lines_from;
+use super::retention::{
+    is_terminal_expired, now_epoch_ms, retention_sort_key, MAX_LAYER1_ENTRY_CHARS,
+    MAX_LAYER1_TRANSCRIPT_ENTRIES, MAX_SUBAGENTS_PER_THREAD,
+};
 use super::shorten_model_name;
 use super::transcript::{
     cap_entry_detail_chars, format_tool_args_detail, parse_timestamp_ms, truncate_detail_preview,
@@ -26,6 +29,179 @@ pub(super) struct ParsedClaudeRecords {
     pub(super) model: Option<String>,
     pub(super) latest_activity: Option<String>,
     pub(super) tool_names: HashMap<String, String>,
+    pub(super) terminal_status: Option<(SubagentStatus, String)>,
+    pub(super) last_assistant_final_text: bool,
+    pub(super) has_pending_tool_use: bool,
+}
+
+pub(super) fn remove_claude_entry_locked(
+    guard: &mut ClaudeObserverState,
+    key: &str,
+) -> Option<ClaudeSubagentEntry> {
+    let entry = guard.entries.remove(key)?;
+    if let Some(ref aid) = entry.linked_agent_id {
+        guard
+            .agent_to_subagent
+            .retain(|(_, id), v| !(id == aid && v == key));
+    }
+    if let Some(ref path) = entry.linked_path {
+        guard.file_cursors.remove(path);
+        guard.retired_paths.insert(path.clone());
+    }
+    Some(entry)
+}
+
+pub(super) fn enforce_claude_retention_locked(
+    guard: &mut ClaudeObserverState,
+    thread_id: &str,
+) -> Vec<(String, String)> {
+    let mut ranked: Vec<(String, _)> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| e.thread_id == thread_id)
+        .map(|(k, e)| {
+            (
+                k.clone(),
+                retention_sort_key(
+                    e.snapshot.status,
+                    e.snapshot.started_at_ms,
+                    e.completed_at_ms,
+                    e.order_seq,
+                ),
+            )
+        })
+        .collect();
+    if ranked.len() <= MAX_SUBAGENTS_PER_THREAD {
+        return Vec::new();
+    }
+    ranked.sort_by_key(|(_, r)| *r);
+    let mut evicted = Vec::new();
+    for (key, _) in ranked.into_iter().skip(MAX_SUBAGENTS_PER_THREAD) {
+        if let Some(entry) = remove_claude_entry_locked(guard, &key) {
+            evicted.push((entry.thread_id, entry.snapshot.id));
+        }
+    }
+    evicted
+}
+
+pub(super) fn prune_claude_terminal_locked(
+    guard: &mut ClaudeObserverState,
+    thread_id: &str,
+) -> Vec<String> {
+    let keys: Vec<String> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| e.thread_id == thread_id && e.snapshot.status != SubagentStatus::Running)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut removed = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some(entry) = remove_claude_entry_locked(guard, &key) {
+            removed.push(entry.snapshot.id);
+        }
+    }
+    removed
+}
+
+pub(super) fn evict_claude_expired_locked(
+    guard: &mut ClaudeObserverState,
+    done_ttl: Duration,
+    stale_ttl: Duration,
+) -> Vec<(String, String)> {
+    let now_ms = now_epoch_ms();
+    let keys: Vec<String> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| {
+            is_terminal_expired(
+                &e.snapshot,
+                e.completed_at_ms,
+                now_ms,
+                done_ttl,
+                stale_ttl,
+            )
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut removed = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some(entry) = remove_claude_entry_locked(guard, &key) {
+            removed.push((entry.thread_id, entry.snapshot.id));
+        }
+    }
+    removed
+}
+
+pub(super) fn dismiss_claude_subagent_locked(
+    guard: &mut ClaudeObserverState,
+    key: &str,
+) -> bool {
+    let Some(entry) = guard.entries.get(key) else {
+        return false;
+    };
+    if entry.snapshot.status == SubagentStatus::Running {
+        return false;
+    }
+    remove_claude_entry_locked(guard, key).is_some()
+}
+
+pub(super) fn collect_claude_deltas(
+    projects_root: &Path,
+    created_at: SystemTime,
+    targets: Vec<(String, String, Option<String>)>,
+    file_offsets: &HashMap<PathBuf, u64>,
+    linked_paths: &HashSet<PathBuf>,
+    retired_paths: &HashSet<PathBuf>,
+) -> Vec<DiscoveredAgentDelta> {
+    let cutoff = created_at
+        .checked_sub(STALE_FILE_GRACE)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut discovered_deltas = Vec::new();
+    let mut seen_paths = HashSet::new();
+
+    for (thread_id, session_id, cwd_opt) in targets {
+        let subagents_dirs =
+            locate_session_subagents_dirs(projects_root, &session_id, cwd_opt.as_deref());
+        for dir in subagents_dirs {
+            let Ok(read_dir) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                if retired_paths.contains(&path) || !seen_paths.insert(path.clone()) {
+                    continue;
+                }
+                let Some(agent_id) = extract_agent_id_from_path(&path) else {
+                    continue;
+                };
+                let Ok(meta) = fs::metadata(&path) else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let modified_at = meta.modified().ok();
+                if !linked_paths.contains(&path) && modified_at.is_some_and(|mt| mt < cutoff) {
+                    continue;
+                }
+                let prev_offset = file_offsets.get(&path).copied().unwrap_or(0);
+                let (new_offset, lines) = read_complete_lines_from(&path, prev_offset);
+                if lines.is_empty() && new_offset == prev_offset {
+                    continue;
+                }
+                discovered_deltas.push(DiscoveredAgentDelta {
+                    thread_id: thread_id.clone(),
+                    session_id: session_id.clone(),
+                    agent_id,
+                    path,
+                    new_offset,
+                    lines,
+                    modified_at,
+                });
+            }
+        }
+    }
+    discovered_deltas
 }
 
 pub(super) fn locate_session_subagents_dirs(
@@ -74,14 +250,25 @@ pub(super) fn apply_claude_delta(
     delta: DiscoveredAgentDelta,
     events_to_emit: &mut Vec<EngineStreamEvent>,
 ) {
-    let existing_tool_names = guard
+    if guard.retired_paths.contains(&delta.path) {
+        return;
+    }
+    let existing_entry = guard
         .agent_to_subagent
         .get(&(delta.session_id.clone(), delta.agent_id.clone()))
-        .and_then(|k| guard.entries.get(k))
+        .and_then(|k| guard.entries.get(k));
+    let existing_tool_names = existing_entry
         .map(|e| e.tool_names.clone())
         .unwrap_or_default();
+    let initial_final_text = existing_entry.is_some_and(|e| e.last_assistant_final_text);
+    let initial_pending_tool_use = existing_entry.is_some_and(|e| e.has_pending_tool_use);
 
-    let parsed = parse_claude_lines(&delta.lines, existing_tool_names);
+    let parsed = parse_claude_lines(
+        &delta.lines,
+        existing_tool_names,
+        initial_final_text,
+        initial_pending_tool_use,
+    );
     let file_session = parsed.session_id.as_deref().or_else(|| {
         guard
             .file_cursors
@@ -141,13 +328,17 @@ pub(super) fn apply_claude_delta(
         cursor.session_id = parsed.session_id;
     }
 
+    let next_gen = guard.next_gen;
     let Some(entry) = guard.entries.get_mut(&sub_key) else {
         return;
     };
     entry.tool_names = parsed.tool_names;
+    entry.last_assistant_final_text = parsed.last_assistant_final_text;
+    entry.has_pending_tool_use = parsed.has_pending_tool_use;
     entry.last_activity_at = SystemTime::now();
 
     let mut snap_changed = false;
+    let mut transitioned_terminal = false;
     if let Some(model) = parsed.model {
         if entry.snapshot.model.as_deref() != Some(&model) {
             entry.snapshot.model = Some(model);
@@ -155,16 +346,27 @@ pub(super) fn apply_claude_delta(
         }
     }
     if entry.snapshot.status == SubagentStatus::Running {
-        if let Some(act) = parsed.latest_activity {
+        if let Some((term_status, term_act)) = parsed.terminal_status {
+            let completed_ms = now_epoch_ms();
+            entry.snapshot.status = term_status;
+            entry.snapshot.activity = Some(term_act);
+            entry.completed_at_ms = Some(completed_ms);
+            entry.snapshot.completed_at_ms = Some(completed_ms);
+            entry.order_seq = next_gen;
+            entry.final_polled = true;
+            snap_changed = true;
+            transitioned_terminal = true;
+        } else if let Some(act) = parsed.latest_activity {
             if entry.snapshot.activity.as_deref() != Some(&act) {
                 entry.snapshot.activity = Some(act);
                 snap_changed = true;
             }
         }
     }
+    let tid = entry.thread_id.clone();
     if snap_changed {
         events_to_emit.push(EngineStreamEvent::SubagentUpdated {
-            thread_id: entry.thread_id.clone(),
+            thread_id: tid.clone(),
             subagent: entry.snapshot.clone(),
         });
     }
@@ -250,6 +452,15 @@ pub(super) fn apply_claude_delta(
                     has_rich_log: entry.has_rich_log,
                 });
             }
+        }
+    }
+    if transitioned_terminal {
+        guard.next_gen = next_gen + 1;
+        for (etid, esid) in enforce_claude_retention_locked(guard, &tid) {
+            events_to_emit.push(EngineStreamEvent::SubagentRemoved {
+                thread_id: etid,
+                subagent_id: esid,
+            });
         }
     }
 }
@@ -403,6 +614,8 @@ fn find_matching_claude_subagent(
 pub(super) fn parse_claude_lines(
     lines: &[String],
     mut tool_names: HashMap<String, String>,
+    initial_final_text: bool,
+    initial_pending_tool_use: bool,
 ) -> ParsedClaudeRecords {
     let mut out = ParsedClaudeRecords {
         entries: Vec::new(),
@@ -411,6 +624,9 @@ pub(super) fn parse_claude_lines(
         model: None,
         latest_activity: None,
         tool_names: HashMap::new(),
+        terminal_status: None,
+        last_assistant_final_text: initial_final_text,
+        has_pending_tool_use: initial_pending_tool_use,
     };
 
     for line in lines {
@@ -446,6 +662,20 @@ pub(super) fn parse_claude_lines(
                 detail: msg,
                 timestamp_ms: ts,
             });
+            out.last_assistant_final_text = false;
+            out.terminal_status = None;
+            continue;
+        }
+
+        if ty.eq_ignore_ascii_case("result") {
+            let is_err = val.get("is_error").and_then(Value::as_bool) == Some(true);
+            out.terminal_status = Some(if is_err {
+                (SubagentStatus::Failed, "error".to_string())
+            } else {
+                (SubagentStatus::Completed, "done".to_string())
+            });
+            out.last_assistant_final_text = false;
+            out.has_pending_tool_use = false;
             continue;
         }
 
@@ -459,6 +689,9 @@ pub(super) fn parse_claude_lines(
         let content = msg_obj.get("content").or_else(|| val.get("content"));
 
         if ty.eq_ignore_ascii_case("user") && !is_meta {
+            out.terminal_status = None;
+            out.last_assistant_final_text = false;
+            out.has_pending_tool_use = false;
             match content {
                 Some(Value::String(s)) => {
                     let trimmed = s.trim();
@@ -487,9 +720,16 @@ pub(super) fn parse_claude_lines(
         if ty.eq_ignore_ascii_case("assistant")
             || msg_obj.get("role").and_then(Value::as_str) == Some("assistant")
         {
+            let stop_reason = msg_obj
+                .get("stop_reason")
+                .or_else(|| val.get("stop_reason"))
+                .and_then(Value::as_str);
+            let mut has_tool_use = false;
+            let mut has_text = false;
             match content {
                 Some(Value::String(s)) => {
                     if let Some(detail) = truncate_detail_preview(s) {
+                        has_text = true;
                         out.entries.push(SubagentTranscriptEntry {
                             kind: SubagentTranscriptEntryKind::Message,
                             title: "Message".to_string(),
@@ -500,10 +740,39 @@ pub(super) fn parse_claude_lines(
                 }
                 Some(Value::Array(blocks)) => {
                     for block in blocks {
+                        let btype = block.get("type").and_then(Value::as_str).unwrap_or("");
+                        if btype == "tool_use" {
+                            has_tool_use = true;
+                        } else if btype == "text"
+                            && block
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .is_some_and(|t| !t.trim().is_empty())
+                        {
+                            has_text = true;
+                        }
                         parse_claude_content_block(block, false, ts, &mut tool_names, &mut out);
                     }
                 }
                 _ => {}
+            }
+            if has_tool_use || stop_reason == Some("tool_use") {
+                out.terminal_status = None;
+                out.last_assistant_final_text = false;
+                out.has_pending_tool_use = true;
+            } else if matches!(
+                stop_reason,
+                Some("end_turn" | "stop_sequence" | "max_tokens")
+            ) {
+                out.terminal_status = Some((SubagentStatus::Completed, "done".to_string()));
+                out.last_assistant_final_text = true;
+                out.has_pending_tool_use = false;
+            } else if has_text {
+                out.last_assistant_final_text = true;
+                out.has_pending_tool_use = false;
+            } else {
+                out.last_assistant_final_text = false;
+                out.has_pending_tool_use = false;
             }
         }
     }
@@ -652,7 +921,10 @@ pub(super) fn extract_claude_agent_id_hint(output: &str) -> Option<String> {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
                 .collect();
-            if !id.is_empty() {
+            if !id.is_empty()
+                && !id.eq_ignore_ascii_case("null")
+                && !id.eq_ignore_ascii_case("undefined")
+            {
                 return Some(id);
             }
         }

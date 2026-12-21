@@ -310,6 +310,28 @@ pub(super) async fn route(
                     .await?,
             )?
         }
+        "session.dismiss_subagent" | "dismiss_subagent" => {
+            let args: SubagentTranscriptParams = parse_params(params)?;
+            if args.thread_id.trim().is_empty() || args.subagent_id.trim().is_empty() {
+                return Err(EngineError::InvalidParams(
+                    "thread_id and subagent_id must not be empty".to_string(),
+                ));
+            }
+            let dismissed = engine
+                .dismiss_subagent(&args.thread_id, &args.subagent_id)
+                .await?;
+            to_json(&serde_json::json!({ "dismissed": dismissed }))?
+        }
+        "session.dismiss_terminal_subagents" | "dismiss_terminal_subagents" => {
+            let args: ThreadIdParams = parse_params(params)?;
+            if args.thread_id.trim().is_empty() {
+                return Err(EngineError::InvalidParams(
+                    "thread_id must not be empty".to_string(),
+                ));
+            }
+            let dismissed_count = engine.dismiss_terminal_subagents(&args.thread_id).await?;
+            to_json(&serde_json::json!({ "dismissed_count": dismissed_count }))?
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))

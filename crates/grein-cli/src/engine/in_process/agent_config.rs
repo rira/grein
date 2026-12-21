@@ -68,10 +68,13 @@ impl AgentTurnService {
         let provider_hint =
             (!provider.id.eq_ignore_ascii_case("default")).then(|| provider.id.clone());
         let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
-        if let Some((_, current_gen)) = provider
+        let (running_driver, evicted_threads) = provider
             .current_driver_if_running(&driver_scope_key, &self.runtime.state)
-            .await
-        {
+            .await;
+        for evicted_tid in evicted_threads {
+            self.runtime.reconcile_parent_idle(&evicted_tid, true);
+        }
+        if let Some((_, current_gen)) = running_driver {
             let has_live_session = {
                 let state = self.runtime.lock()?;
                 state.active_acp_sessions.get(thread_id).is_some_and(|s| {
@@ -258,10 +261,13 @@ impl AgentTurnService {
             .ok_or_else(|| EngineError::Transport("no ACP agent configured".to_string()))?;
 
         let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
-        let existing = if let Some((driver, current_gen)) = provider
+        let (running_driver, evicted_threads) = provider
             .current_driver_if_running(&driver_scope_key, &self.runtime.state)
-            .await
-        {
+            .await;
+        for evicted_tid in evicted_threads {
+            self.runtime.reconcile_parent_idle(&evicted_tid, true);
+        }
+        let existing = if let Some((driver, current_gen)) = running_driver {
             let state = self.runtime.lock()?;
             state
                 .active_acp_sessions

@@ -317,3 +317,92 @@ async fn provider_quota_rpc_routes_both_aliases_and_validates_params() {
     assert_eq!(resp["result"]["provider_id"], "agy");
     assert_eq!(resp["result"]["groups"][0]["buckets"][0]["remaining_fraction"], 0.5);
 }
+
+#[tokio::test]
+async fn dismiss_subagent_and_dismiss_terminal_subagents_rpc_routes() {
+    use grein_core::port::dto::{SubagentSnapshot, SubagentStatus};
+    use grein_core::storage::sqlite::SqliteStorage;
+    use crate::engine::{AgentTurnPort, EngineDependencies};
+    use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
+    let watcher = SubagentWatcher::unattached(temp.path().join("brain"));
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let main = engine.ensure_main_thread().await.expect("main");
+
+    let snap = |id: &str| SubagentSnapshot {
+        id: id.into(),
+        role: id.into(),
+        agent_type: "research".into(),
+        model: None,
+        activity: Some("running".into()),
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        completed_at_ms: None,
+    };
+    watcher.register_subagent(&main.thread_id, snap("sa-run"));
+    watcher.register_subagent(&main.thread_id, snap("sa-done"));
+    watcher.mark_terminal(&main.thread_id, "sa-done", SubagentStatus::Completed, Some("done".into()));
+    watcher.register_subagent(&main.thread_id, snap("sa-fail"));
+    watcher.mark_terminal(&main.thread_id, "sa-fail", SubagentStatus::Failed, Some("err".into()));
+
+    for method in ["session.dismiss_subagent", "dismiss_subagent"] {
+        let bad: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &engine,
+                &json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"thread_id":"","subagent_id":"sa-done"}}).to_string(),
+            )
+            .await,
+        )
+        .expect("json");
+        assert_eq!(bad["error"]["code"], -32602);
+    }
+
+    let running_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            &json!({"jsonrpc":"2.0","id":2,"method":"session.dismiss_subagent","params":{"thread_id":main.thread_id,"subagent_id":"sa-run"}}).to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(running_resp["result"]["dismissed"], Value::Bool(false));
+
+    let done_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            &json!({"jsonrpc":"2.0","id":3,"method":"dismiss_subagent","params":{"thread_id":main.thread_id,"subagent_id":"sa-done"}}).to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(done_resp["result"]["dismissed"], Value::Bool(true));
+
+    let bad_term: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            &json!({"jsonrpc":"2.0","id":4,"method":"session.dismiss_terminal_subagents","params":{"thread_id":" "}}).to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(bad_term["error"]["code"], -32602);
+
+    let term_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            &json!({"jsonrpc":"2.0","id":5,"method":"dismiss_terminal_subagents","params":{"thread_id":main.thread_id}}).to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(term_resp["result"]["dismissed_count"], json!(1));
+    assert_eq!(
+        engine.list_subagents().await.expect("list").get(&main.thread_id).map(|v| v.len()),
+        Some(1)
+    );
+}

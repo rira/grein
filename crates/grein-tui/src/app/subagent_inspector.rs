@@ -413,7 +413,7 @@ impl App {
                                 if stage_tid != self.thread_store.active_thread_id
                                     && self.thread_store.threads.iter().any(|t| t.id == stage_tid)
                                 {
-                                    self.switch_thread(stage_tid);
+                                    self.switch_thread_preserving_tree_selection(stage_tid);
                                 }
                             } else {
                                 let _ = self.request_activate_thread(&stage_tid, true);
@@ -423,7 +423,7 @@ impl App {
                         let _ = self.split.focus_slot(slot);
                         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
                             if self.thread_store.threads.iter().any(|t| t.id == tid) {
-                                self.switch_thread(tid);
+                                self.switch_thread_preserving_tree_selection(tid);
                             }
                         }
                     } else {
@@ -570,6 +570,7 @@ mod tests {
             activity: Some("analyzing".to_string()),
             status,
             started_at_ms: 0,
+            completed_at_ms: None,
         }
     }
 
@@ -590,6 +591,7 @@ mod tests {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
             activity: Some("tailing".to_string()),
             has_rich_log: true, seq: 0,
             entries,
@@ -929,6 +931,55 @@ mod tests {
             ))
             .count();
         assert_eq!(refresh_count, 1);
+    }
+
+    #[test]
+    fn dismiss_terminal_subagent_local_clears_expanded_group_when_only_running_remains() {
+        let mut app = build_app_with_threads(&["a1"]);
+        app.thread_store.thread_subagents.insert(
+            "a1".to_string(),
+            vec![
+                make_sa("sa-run", "Runner", SubagentStatus::Running),
+                make_sa("sa-done", "Done", SubagentStatus::Completed),
+            ],
+        );
+        app.interaction.expanded_subagent_groups.insert("a1".to_string());
+        assert!(app.dismiss_terminal_subagent_local("a1", "sa-done"));
+        assert!(!app.interaction.expanded_subagent_groups.contains("a1"));
+        assert_eq!(app.thread_store.thread_subagents.get("a1").map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn dismiss_inspected_terminal_subagent_in_tree_split_mode_preserves_tree_cursor() {
+        let mut app = build_app_with_threads(&["a1", "a2", "a3"]);
+        app.execute_sidebar_command(":pin a1 1");
+        app.thread_store
+            .thread_subagents
+            .insert("a3".to_string(), vec![make_sa("sa-done", "Worker", SubagentStatus::Completed)]);
+        rebuild_tree_nodes(&mut app);
+        app.toggle_subagent_group_expand("a3");
+        let sa_idx = app
+            .thread_store
+            .tree
+            .nodes
+            .iter()
+            .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"))
+            .unwrap();
+        app.thread_store.tree.select_index(sa_idx);
+        app.inspect_subagent("a3", "sa-done");
+        app.split.focus_slot(app.split.stage_slot_id());
+        app.set_focus(FocusedPane::Tree);
+
+        app.handle_key_event(key(KeyCode::Char('d')));
+
+        assert_eq!(app.interaction.inspected_subagent, None);
+        assert_eq!(app.interaction.focused_pane, FocusedPane::Tree);
+        assert_eq!(app.selected_tree_thread_id_str(), Some("a3"));
+        assert!(matches!(
+            app.pending_actions.back(),
+            Some(AppAction::DismissSubagent { thread_id, subagent_id })
+                if thread_id == "a3" && subagent_id == "sa-done"
+        ));
     }
 }
 

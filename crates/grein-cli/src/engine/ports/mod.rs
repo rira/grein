@@ -420,6 +420,16 @@ pub trait AgentTurnPort: Send + Sync {
     ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
         Ok(None)
     }
+    async fn dismiss_subagent(
+        &self,
+        _thread_id: &str,
+        _subagent_id: &str,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+    async fn dismiss_terminal_subagents(&self, _thread_id: &str) -> Result<usize, EngineError> {
+        Ok(0)
+    }
     async fn list_execution_spans(
         &self,
         _thread_id: &str,

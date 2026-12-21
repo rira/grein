@@ -62,6 +62,7 @@ fn make_subagent(
         activity: Some(format!("step {id}")),
         status,
         started_at_ms,
+        completed_at_ms: None,
     }
 }
 
@@ -309,6 +310,7 @@ impl TuiEnginePort for MockInspectorEngine {
             model: Some("sonnet".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 100,
+            completed_at_ms: None,
             activity: Some("reading".to_string()),
             has_rich_log: true, seq: 0,
             entries: vec![SubagentTranscriptEntry {
@@ -372,14 +374,11 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
         );
     }
 
-    // Focused r1 shows 1 running + 8 recent finished + `▸ ◈ +2 older`
-    // Background r2 shows 1 running + `▸ ◈ 3 completed`
+    // Option 2A: Focused r1 and pinned r2 keep only Running inline and collapse completed into `▸ ◈ N completed`
     let screen_initial = render_app_to_string(&app, 140, 34);
     assert!(screen_initial.contains("├─ ◈ ● ActiveScout"), "{screen_initial}");
-    assert!(screen_initial.contains("├─ ◈ ✗ Done 10"), "{screen_initial}");
-    assert!(screen_initial.contains("├─ ◈ ✓ Done 3"), "{screen_initial}");
-    assert!(!screen_initial.contains("Done 2 "), "{screen_initial}");
-    assert!(screen_initial.contains("├─ ▸ ◈ +2 older"), "{screen_initial}");
+    assert!(screen_initial.contains("├─ ▸ ◈ 10 completed"), "{screen_initial}");
+    assert!(!screen_initial.contains("Done 10"), "{screen_initial}");
     assert!(screen_initial.contains("├─ ◈ ● BgWorker"), "{screen_initial}");
     assert!(screen_initial.contains("└─ ▸ ◈ 3 completed"), "{screen_initial}");
     assert!(!screen_initial.contains("BgDone 1"), "{screen_initial}");
@@ -388,16 +387,15 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
     assert!(!screen_initial.contains('\u{2716}'), "must never use emoji cross");
     assert!(!screen_initial.contains('\u{2699}'), "must never use emoji gear");
 
-    // Pinning r2 promotes r2 to attention-focused (all 3 completed visible inline)
+    // Pinning r2 keeps r2's completed subagents collapsed under `▸ ◈ 3 completed`
     app.execute_sidebar_command(":pin r2 1");
     assert!(app.request_activate_thread("r1", true));
     let screen_pinned = render_app_to_string(&app, 140, 36);
-    assert!(screen_pinned.contains("◈ ✓ BgDone 1"), "{screen_pinned}");
-    assert!(screen_pinned.contains("◈ ✓ BgDone 3"), "{screen_pinned}");
-    assert!(!screen_pinned.contains("▸ ◈ 3 completed"), "{screen_pinned}");
-    assert!(screen_pinned.contains("├─ ▸ ◈ +2 older"), "{screen_pinned}");
+    assert!(!screen_pinned.contains("◈ ✓ BgDone 1"), "{screen_pinned}");
+    assert!(screen_pinned.contains("▸ ◈ 3 completed"), "{screen_pinned}");
+    assert!(screen_pinned.contains("├─ ▸ ◈ 10 completed"), "{screen_pinned}");
 
-    // Expanding `▸ ◈ +2 older` via Space / l / Enter reveals older items, and `h` jumps to r1
+    // Expanding `▸ ◈ 10 completed` via Space / l / Enter reveals finished items, and `h` jumps to r1
     app.set_focus(FocusedPane::Tree);
     let r1_group_idx = app
         .thread_store
@@ -410,12 +408,12 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
                 TreeNode::SubagentGroup { parent_thread_id, .. } if parent_thread_id == "r1"
             )
         })
-        .expect("r1 overflow group");
+        .expect("r1 completed group");
     app.thread_store.tree.select_index(r1_group_idx);
     handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
     let screen_expanded = render_app_to_string(&app, 140, 38);
-    assert!(screen_expanded.contains("├─ ▾ ◈ +2 older"), "{screen_expanded}");
-    assert!(screen_expanded.contains("├─ ◈ ✓ Done 2"), "{screen_expanded}");
+    assert!(screen_expanded.contains("├─ ▾ ◈ 10 completed"), "{screen_expanded}");
+    assert!(screen_expanded.contains("├─ ◈ ✗ Done 10"), "{screen_expanded}");
     assert!(screen_expanded.contains("├─ ◈ ✓ Done 1"), "{screen_expanded}");
 
     handle_key_event(&mut app, key(KeyCode::Char('h'))).unwrap();
@@ -728,9 +726,18 @@ fn non_destructive_guards_on_virtual_subagent_rows() {
     assert_ne!(app.thread_store.tree.selected_index(), next_before);
     assert!(app.pending_actions.is_empty());
 
-    // Re-select virtual subagent row and check all mutating keys & palette commands
+    // `d` refuses Running subagents; other mutating keys show read-only notice
     app.thread_store.tree.select_index(sa_idx);
-    for ch in ['d', 'r', 'f', 'a', 's', 'p'] {
+    app.interaction.status_notice = None;
+    handle_key_event(&mut app, key(KeyCode::Char('d'))).unwrap();
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Running subagents cannot be dismissed")
+    );
+    assert!(app.pending_actions.is_empty());
+    assert!(app.modals.thread_delete().is_none());
+
+    for ch in ['r', 'f', 'a', 's', 'p'] {
         app.interaction.status_notice = None;
         handle_key_event(&mut app, key(KeyCode::Char(ch))).unwrap();
         assert!(
@@ -807,6 +814,7 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
         model: Some("gemini-3-pro".to_string()),
         status: SubagentStatus::Running,
         started_at_ms: 100,
+        completed_at_ms: None,
         activity: Some("streaming output".to_string()),
         has_rich_log: true,
         seq: 0,

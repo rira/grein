@@ -51,6 +51,9 @@ fn sync_snapshot_metadata(snap: &mut SubagentTranscriptSnapshot, meta: &Subagent
     if meta.started_at_ms > 0 {
         snap.started_at_ms = meta.started_at_ms;
     }
+    if meta.completed_at_ms.is_some() {
+        snap.completed_at_ms = meta.completed_at_ms;
+    }
     snap.activity = meta.activity.clone();
 }
 
@@ -68,6 +71,7 @@ fn make_snapshot_from_meta(
             model: m.model.clone(),
             status: m.status,
             started_at_ms: m.started_at_ms,
+            completed_at_ms: m.completed_at_ms,
             activity: m.activity.clone(),
             has_rich_log: false,
             seq: 0,
@@ -82,6 +86,7 @@ fn make_snapshot_from_meta(
             model: None,
             status: SubagentStatus::Running,
             started_at_ms: 0,
+            completed_at_ms: None,
             activity: None,
             has_rich_log: false,
             seq: 0,

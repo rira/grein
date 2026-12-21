@@ -27,8 +27,10 @@ use super::types::{
 };
 use crate::skills_discovery::AgentCommandDiscoveryPort;
 use crate::subagent_watch::{
-    retention::Layer1SubagentStore, SubagentObserverPort, SubagentWatcher,
-    DEFAULT_STALE_QUIET_THRESHOLD,
+    retention::{
+        Layer1SubagentStore, DEFAULT_DONE_RETENTION_TTL, DEFAULT_STALE_RETENTION_TTL,
+    },
+    SubagentObserverPort, SubagentWatcher, DEFAULT_STALE_QUIET_THRESHOLD,
 };
 
 mod acp_session;
@@ -88,6 +90,8 @@ mod tests_side_question;
 mod tests_span_collector;
 #[cfg(test)]
 mod tests_subagent_guards;
+#[cfg(test)]
+mod tests_subagent_lifecycle;
 #[cfg(test)]
 mod tests_workspace_roots;
 #[cfg(test)]
@@ -230,6 +234,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
     pub(super) subagent_stale_quiet_threshold: Mutex<Duration>,
+    pub(super) subagent_ttls: Mutex<(Duration, Duration)>,
+    pub(super) subagent_sweep_guard: Mutex<Option<subagent_ops::SweepTaskGuard>>,
     pub(super) layer1_subagents: Mutex<Layer1SubagentStore>,
     pub(super) repo_remote_cache: Mutex<HashMap<PathBuf, Option<String>>>,
     pub(super) active_pty_sessions: Arc<Mutex<HashMap<String, Arc<dyn TerminalPtyHandle>>>>,
@@ -411,6 +417,7 @@ impl EngineRuntime {
                     .await;
             }
         }
+        self.reconcile_parent_idle(thread_id, true);
     }
 }
 
@@ -432,6 +439,7 @@ pub struct InProcessEngine {
 
 impl Drop for InProcessEngine {
     fn drop(&mut self) {
+        self.runtime.stop_subagent_sweep();
         self.runtime.race_coordinator.shutdown();
         self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();
@@ -621,6 +629,8 @@ impl InProcessEngine {
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
             subagent_stale_quiet_threshold: Mutex::new(DEFAULT_STALE_QUIET_THRESHOLD),
+            subagent_ttls: Mutex::new((DEFAULT_DONE_RETENTION_TTL, DEFAULT_STALE_RETENTION_TTL)),
+            subagent_sweep_guard: Mutex::new(None),
             layer1_subagents: Mutex::new(Layer1SubagentStore::default()),
             repo_remote_cache: Mutex::new(HashMap::new()),
             active_pty_sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -652,6 +662,7 @@ impl InProcessEngine {
             agent_turn_service.clone(),
         );
         let snapshot_service = SnapshotService::new(Arc::clone(&runtime));
+        runtime.start_subagent_sweep();
 
         Ok(Self {
             runtime,
@@ -761,6 +772,12 @@ impl InProcessEngine {
         self.runtime.set_subagent_stale_quiet_threshold_all(dur);
     }
 
+    #[doc(hidden)]
+    pub fn set_subagent_terminal_ttls(&self, done_ttl: Duration, stale_ttl: Duration) {
+        self.runtime
+            .set_subagent_terminal_ttls_all(done_ttl, stale_ttl);
+    }
+
     pub fn subscribe_tui_events(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
         self.runtime.event_bus.subscribe()
     }
@@ -776,6 +793,7 @@ impl InProcessEngine {
     }
 
     pub async fn shutdown(&self) {
+        self.runtime.stop_subagent_sweep();
         self.runtime.race_coordinator.shutdown();
         self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();

@@ -195,6 +195,17 @@ impl ThreadLockRegistry {
         Ok(mutex.try_lock_owned().ok())
     }
 
+    pub(super) fn busy_thread_ids(&self) -> Vec<String> {
+        let Ok(guard) = self.locks.lock() else {
+            return Vec::new();
+        };
+        guard
+            .iter()
+            .filter(|&(_, mutex)| mutex.try_lock().is_err())
+            .map(|(tid, _)| tid.clone())
+            .collect()
+    }
+
     pub(super) fn remove(&self, thread_id: &str) {
         if let Ok(mut guard) = self.locks.lock() {
             guard.remove(thread_id);
@@ -268,6 +279,13 @@ impl InFlightTurnRegistry {
             .lock()
             .ok()
             .and_then(|guard| guard.get(thread_id).cloned())
+    }
+
+    pub(super) fn active_thread_ids(&self) -> Vec<String> {
+        self.turns
+            .lock()
+            .map(|guard| guard.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub(super) fn remove_if_seq(&self, thread_id: &str, seq: u64) {

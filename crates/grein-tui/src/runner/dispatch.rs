@@ -716,6 +716,33 @@ pub(super) fn dispatch_action(
                 local_ev_tx,
             );
         }
+        AppAction::DismissSubagent {
+            thread_id,
+            subagent_id,
+        } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine.dismiss_subagent(&thread_id, &subagent_id).await {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Could not dismiss subagent: {err}"
+                    )));
+                    if let Ok(subagents) = engine.list_subagents().await {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentsListed { subagents });
+                    }
+                }
+            });
+        }
+        AppAction::DismissTerminalSubagents { thread_id } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine.dismiss_terminal_subagents(&thread_id).await {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Could not dismiss finished subagents: {err}"
+                    )));
+                    if let Ok(subagents) = engine.list_subagents().await {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentsListed { subagents });
+                    }
+                }
+            });
+        }
         AppAction::FetchExecutionTrace { thread_id } => {
             tokio::spawn(async move {
                 match engine.list_execution_spans(&thread_id).await {

@@ -70,6 +70,8 @@ pub struct SubagentSnapshot {
     pub activity: Option<String>,
     pub status: SubagentStatus,
     pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<u64>,
 }
 
 /// Kind of entry inside a subagent's parsed execution transcript.
@@ -105,6 +107,8 @@ pub struct SubagentTranscriptSnapshot {
     pub model: Option<String>,
     pub status: SubagentStatus,
     pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
     pub has_rich_log: bool,

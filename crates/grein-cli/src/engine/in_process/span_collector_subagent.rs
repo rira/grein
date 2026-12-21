@@ -326,6 +326,7 @@ mod tests {
                 activity: Some("searching".into()),
                 status: SubagentStatus::Running,
                 started_at_ms: 15,
+                completed_at_ms: None,
             };
             SpanCollectorHost::handle_subagent_updated(&mut tracker, "t-1", &running, 15, &mut fx);
             tracker.close_span("subagent:sa-1", terminal_phase, 25, None, &mut fx);
@@ -340,6 +341,7 @@ mod tests {
                 activity: Some("resurrected".into()),
                 status: SubagentStatus::Running,
                 started_at_ms: 15,
+                completed_at_ms: None,
             };
             SpanCollectorHost::handle_subagent_updated(&mut tracker, "t-1", &late, 30, &mut fx);
 

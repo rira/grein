@@ -53,6 +53,7 @@ fn missing_brain_root_no_ops_gracefully() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
     watcher.poll_once();
@@ -146,6 +147,7 @@ async fn extracts_model_live_activity_and_parent_sender_completion() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
 
@@ -242,6 +244,7 @@ async fn detects_child_terminal_completion_and_stops_polling_when_empty() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -299,6 +302,7 @@ fn noop_subagent_observer_implements_port_safely() {
             activity: None,
             status: SubagentStatus::Running,
             started_at_ms: 1,
+            completed_at_ms: None,
         },
     );
     observer.ingest_tool_output("t-1", "s-1", "output");
@@ -334,6 +338,7 @@ fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 1000 + i,
+                completed_at_ms: None,
             },
         );
         watcher.mark_terminal("t-retain", &id, SubagentStatus::Completed, None);
@@ -350,6 +355,7 @@ fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
                 activity: Some("working".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 500 + i,
+                completed_at_ms: None,
             },
         );
     }
@@ -401,6 +407,7 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
                 activity: Some("running".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 1000,
+                completed_at_ms: None,
             },
         );
         watcher.ingest_tool_output(
@@ -419,6 +426,7 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
             activity: Some("running".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1001,
+            completed_at_ms: None,
         },
     );
 
@@ -467,6 +475,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: Some("searching".to_string()),
             status: SubagentStatus::Running,
             started_at_ms: 1234,
+            completed_at_ms: None,
         },
     );
     let fallback = watcher
@@ -520,6 +529,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: None,
             status: SubagentStatus::Completed,
             started_at_ms: 2000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -569,6 +579,7 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             activity: None,
             status: SubagentStatus::Failed,
             started_at_ms: 3000,
+            completed_at_ms: None,
         },
     );
     watcher.ingest_tool_output(
@@ -590,5 +601,158 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
             && e.detail.as_deref().is_some_and(|d| d.contains("TAIL_MARKER_PRESENT"))
     }));
 
+    watcher.shutdown();
+}
+
+#[test]
+fn layer1_store_prune_evict_dismiss_and_sync_terminal_lifecycle() {
+    use super::retention::{
+        is_stale_failed_snapshot, is_terminal_expired, now_epoch_ms, Layer1SubagentStore,
+    };
+
+    let mut store = Layer1SubagentStore::default();
+    let run_snap = SubagentSnapshot {
+        id: "sa-run".to_string(),
+        role: "Runner".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        activity: Some("working".to_string()),
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        completed_at_ms: None,
+    };
+    let done_snap = SubagentSnapshot {
+        id: "sa-done".to_string(),
+        role: "Done".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        activity: Some("done".to_string()),
+        status: SubagentStatus::Completed,
+        started_at_ms: 1000,
+        completed_at_ms: None,
+    };
+    let stale_snap = SubagentSnapshot {
+        id: "sa-stale".to_string(),
+        role: "Stale".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        activity: Some("stale · parent idle".to_string()),
+        status: SubagentStatus::Failed,
+        started_at_ms: 1000,
+        completed_at_ms: None,
+    };
+    assert!(is_stale_failed_snapshot(&stale_snap));
+    assert!(!is_stale_failed_snapshot(&done_snap));
+    assert!(!is_terminal_expired(
+        &run_snap,
+        None,
+        now_epoch_ms() + 1_000_000,
+        Duration::ZERO,
+        Duration::ZERO
+    ));
+
+    store.upsert("t-1", run_snap.clone());
+    store.upsert("t-1", done_snap.clone());
+    store.upsert("t-1", stale_snap.clone());
+    let done_tx = store.synthesize_transcript("t-1", "sa-done").unwrap();
+    assert!(done_tx.completed_at_ms.is_some());
+
+    assert!(!store.dismiss_subagent("t-1", "sa-run"));
+    assert!(store.dismiss_subagent("t-1", "sa-done"));
+
+    std::thread::sleep(Duration::from_millis(25));
+    let mut done2 = done_snap.clone();
+    done2.id = "sa-done2".to_string();
+    store.upsert("t-1", done2);
+
+    // Sync running subagent to terminal via observer snapshot
+    let mut synced = run_snap.clone();
+    synced.status = SubagentStatus::Completed;
+    synced.activity = Some("done".to_string());
+    synced.completed_at_ms = Some(now_epoch_ms());
+    store.sync_terminal_from_observer("t-1", &synced);
+    assert_eq!(
+        store.subagent_status("t-1", "sa-run"),
+        Some(SubagentStatus::Completed)
+    );
+
+    // Stale expired (10ms) evicted while done2 / synced (< 60s) preserved
+    let evicted = store.evict_expired_terminal_subagents(
+        Duration::from_secs(60),
+        Duration::from_millis(10),
+    );
+    assert_eq!(evicted, vec![("t-1".to_string(), "sa-stale".to_string())]);
+
+    let pruned = store.prune_terminal_subagents("t-1");
+    assert_eq!(pruned.len(), 2);
+    assert!(store.list_all().is_empty());
+
+    store.upsert("t-2", done_snap);
+    assert_eq!(store.prune_terminal_subagents("t-2"), vec!["sa-done".to_string()]);
+}
+
+#[test]
+fn watcher_prune_evict_dismiss_and_confirmed_running_staleness() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let child_log = brain.join("c-live/.system_generated/logs/transcript.jsonl");
+    write_jsonl(&child_log, &[json!({"step_index": 1, "thinking": "live"})]);
+
+    let watcher = SubagentWatcher::with_quiet_threshold(
+        brain,
+        Arc::new(|_| {}),
+        Duration::from_secs(60),
+        Duration::from_millis(50),
+    );
+    let snap = |id: &str| SubagentSnapshot {
+        id: id.to_string(),
+        role: "Worker".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        activity: Some("running".to_string()),
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        completed_at_ms: None,
+    };
+    watcher.register_subagent("t-w", snap("sa-live"));
+    watcher.ingest_tool_output(
+        "t-w",
+        "sa-live",
+        "Created the following subagent:\n{\"conversationId\":\"c-live\"}",
+    );
+    assert!(watcher.is_confirmed_running("t-w", "sa-live"));
+    std::thread::sleep(Duration::from_millis(70));
+    assert!(
+        !watcher.is_confirmed_running("t-w", "sa-live"),
+        "quiet subagent past threshold must not report confirmed running"
+    );
+
+    watcher.mark_terminal("t-w", "sa-live", SubagentStatus::Completed, None);
+    let list = watcher.list_subagents("t-w");
+    assert!(list[0].completed_at_ms.is_some());
+    assert!(watcher.dismiss_subagent("t-w", "sa-live"));
+    {
+        let guard = watcher.state.lock().unwrap();
+        assert!(guard.child_to_subagent.is_empty());
+        assert!(guard.child_cursors.is_empty());
+    }
+
+    watcher.register_subagent("t-w", snap("sa-stale"));
+    std::thread::sleep(Duration::from_millis(65));
+    let reconciled = watcher.reconcile_parent_idle("t-w", false);
+    assert!(reconciled.iter().any(|s| s.id == "sa-stale"));
+
+    std::thread::sleep(Duration::from_millis(25));
+    let evicted = watcher.evict_expired_terminal_subagents(
+        Duration::from_secs(60),
+        Duration::from_millis(10),
+    );
+    assert!(evicted.iter().any(|(t, id)| t == "t-w" && id == "sa-stale"));
+
+    watcher.register_subagent("t-w", snap("sa-run"));
+    assert!(!watcher.dismiss_subagent("t-w", "sa-run"));
+    watcher.mark_terminal("t-w", "sa-run", SubagentStatus::Completed, None);
+    assert_eq!(watcher.dismiss_terminal_subagents("t-w"), vec!["sa-run".to_string()]);
+    assert!(watcher.list_subagents("t-w").is_empty());
     watcher.shutdown();
 }

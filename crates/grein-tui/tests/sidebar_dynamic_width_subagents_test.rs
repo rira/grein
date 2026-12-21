@@ -35,6 +35,7 @@ fn make_subagent(
         activity: activity.map(str::to_string),
         status,
         started_at_ms,
+        completed_at_ms: None,
     }
 }
 
@@ -158,7 +159,7 @@ fn dynamic_sidebar_width_is_invariant_across_subagent_spawns_mutations_and_group
 
     // 3. Populate enough completed subagents for both SubagentGroup variants:
     //    - background r2 -> `12 completed` group
-    //    - active r1 -> `+8 older` overflow group (sa-1 + 15 completed = 16 > 8 inline)
+    //    - active r1 -> `16 completed` group (sa-1 + 15 completed collapsed under Option 2A)
     for i in 1..=12 {
         apply_engine_event(
             &mut app,
@@ -206,8 +207,8 @@ fn dynamic_sidebar_width_is_invariant_across_subagent_spawns_mutations_and_group
         n,
         TreeNode::SubagentGroup {
             parent_thread_id,
-            hidden_count: 8,
-            is_older_overflow: true,
+            hidden_count: 16,
+            is_older_overflow: false,
             ..
         } if parent_thread_id == "r1"
     )));

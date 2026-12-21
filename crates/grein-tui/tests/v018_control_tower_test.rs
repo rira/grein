@@ -141,6 +141,7 @@ fn seed_fleet_app() -> App {
                 activity: Some("reading".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 100,
+                completed_at_ms: None,
             },
         },
     );

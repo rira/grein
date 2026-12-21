@@ -410,6 +410,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         activity: Some("reading".into()),
         status: SubagentStatus::Running,
         started_at_ms: 42,
+        completed_at_ms: None,
     };
     let thread_meta = ThreadMeta {
         thread_id: "t-1".into(),
@@ -1364,6 +1365,7 @@ fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
         model: Some("gemini-2.5-pro".into()),
         status: SubagentStatus::Completed,
         started_at_ms: 1_700_000_000_000,
+        completed_at_ms: None,
         activity: Some("done".into()),
         has_rich_log: true, seq: 0,
         entries: vec![

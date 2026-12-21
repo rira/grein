@@ -123,9 +123,12 @@ impl EngineRuntime {
                     timeout_ms = self.session_rpc_timeout.as_millis() as u64,
                     "ACP session RPC timed out; force-invalidating wedged driver"
                 );
-                provider
+                let invalidated = provider
                     .force_invalidate_driver(driver_scope_key, driver, driver_gen, &self.state)
                     .await;
+                for tid in invalidated {
+                    self.reconcile_parent_idle(&tid, true);
+                }
                 Err(EngineError::Transport(format!(
                     "ACP {op_name} timed out after {}ms",
                     self.session_rpc_timeout.as_millis()
@@ -605,17 +608,14 @@ impl EngineRuntime {
             )
             .await?;
 
+        self.reconcile_stale_scope_sessions(
+            &provider.id,
+            driver_scope_key,
+            driver_gen,
+            thread_id,
+        );
         let existing_handle = {
-            let mut state = self.lock()?;
-            let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
-                s.provider_id != provider.id
-                    || s.driver_scope_key != driver_scope_key
-                    || s.driver_gen != driver_gen
-                    || s.cmd_tx.is_closed()
-            });
-            if stale {
-                state.active_acp_sessions.remove(thread_id);
-            }
+            let state = self.lock()?;
             state
                 .active_acp_sessions
                 .get(thread_id)
@@ -686,7 +686,7 @@ impl EngineRuntime {
                                 &err,
                                 driver.as_ref(),
                             );
-                            provider
+                            let invalidated = provider
                                 .invalidate_driver_if_dead(
                                     driver_scope_key,
                                     &driver,
@@ -694,6 +694,9 @@ impl EngineRuntime {
                                     &self.state,
                                 )
                                 .await;
+                            for tid in invalidated {
+                                self.reconcile_parent_idle(&tid, true);
+                            }
                             return Err(EngineError::Transport(msg));
                         }
                         tracing::debug!(
@@ -711,7 +714,7 @@ impl EngineRuntime {
                             timeout_ms = self.session_rpc_timeout.as_millis() as u64,
                             "ACP resume_session timed out; force-invalidating wedged driver and falling back to new_session"
                         );
-                        provider
+                        let invalidated = provider
                             .force_invalidate_driver(
                                 driver_scope_key,
                                 &driver,
@@ -719,6 +722,9 @@ impl EngineRuntime {
                                 &self.state,
                             )
                             .await;
+                        for tid in invalidated {
+                            self.reconcile_parent_idle(&tid, true);
+                        }
                         let (fresh_driver, fresh_gen, fresh_caps) = provider
                             .ensure_driver_with_caps(
                                 driver_scope_key,
@@ -761,7 +767,7 @@ impl EngineRuntime {
                     Err(err) => {
                         let msg =
                             format_driver_failure("ACP new_session failed", &err, driver.as_ref());
-                        provider
+                        let invalidated = provider
                             .invalidate_driver_if_dead(
                                 driver_scope_key,
                                 &driver,
@@ -769,6 +775,9 @@ impl EngineRuntime {
                                 &self.state,
                             )
                             .await;
+                        for tid in invalidated {
+                            self.reconcile_parent_idle(&tid, true);
+                        }
                         return Err(EngineError::Transport(msg));
                     }
                 }

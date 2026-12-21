@@ -157,6 +157,7 @@ fn push_subagent(app: &mut App, thread_id: &str, id: &str, role: &str, activity:
                 activity: Some(activity.to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
+                completed_at_ms: None,
             },
         },
     );

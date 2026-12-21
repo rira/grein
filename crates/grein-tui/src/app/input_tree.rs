@@ -264,11 +264,56 @@ impl App {
                 None
             }
             (KeyCode::Char('d'), _) if no_ctrl_alt => {
-                if self.guard_virtual_subagent_mutation() {
-                    return None;
+                let selected_subagent = if self.worktree_panel.sidebar_view
+                    == super::types::SidebarView::Grein
+                {
+                    self.thread_store
+                        .tree
+                        .selected_index()
+                        .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+                        .and_then(|node| match node {
+                            crate::ui::tree::TreeNode::Subagent {
+                                parent_thread_id,
+                                subagent_id,
+                                status,
+                                ..
+                            } => Some((
+                                Some((parent_thread_id.clone(), subagent_id.clone(), *status)),
+                                None,
+                            )),
+                            crate::ui::tree::TreeNode::SubagentGroup {
+                                parent_thread_id, ..
+                            } => Some((None, Some(parent_thread_id.clone()))),
+                            _ => None,
+                        })
+                } else {
+                    None
+                };
+                match selected_subagent {
+                    Some((Some((parent_thread_id, subagent_id, status)), None)) => {
+                        if status == crate::engine_port::SubagentStatus::Running {
+                            self.set_persistent_notice("Running subagents cannot be dismissed");
+                        } else if self
+                            .dismiss_terminal_subagent_local(&parent_thread_id, &subagent_id)
+                        {
+                            self.pending_actions.push_back(AppAction::DismissSubagent {
+                                thread_id: parent_thread_id,
+                                subagent_id,
+                            });
+                        }
+                    }
+                    Some((None, Some(parent_thread_id))) => {
+                        self.prune_terminal_subagents_local(&parent_thread_id);
+                        self.pending_actions
+                            .push_back(AppAction::DismissTerminalSubagents {
+                                thread_id: parent_thread_id,
+                            });
+                    }
+                    _ => {
+                        let (thread_id, _) = self.selected_tree_thread_info();
+                        self.confirm_delete_thread(thread_id);
+                    }
                 }
-                let (thread_id, _) = self.selected_tree_thread_info();
-                self.confirm_delete_thread(thread_id);
                 None
             }
             (KeyCode::Char('H'), _) if no_ctrl_alt => {

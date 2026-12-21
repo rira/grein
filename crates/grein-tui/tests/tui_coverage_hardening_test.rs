@@ -762,6 +762,7 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
                 activity: Some("reading files".to_string()),
                 status: SubagentStatus::Running,
                 started_at_ms: 1000,
+                completed_at_ms: None,
             }],
         );
         let _ = compute_app_layout(&app, Rect::new(0, 0, w, h), 3, false);
