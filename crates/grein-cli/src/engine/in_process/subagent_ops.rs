@@ -422,6 +422,48 @@ impl EngineRuntime {
         }
     }
 
+    pub(super) fn reconcile_stale_scope_sessions(
+        &self,
+        provider_id: &str,
+        scope_key: &str,
+        live_gen: u64,
+        thread_id: &str,
+    ) {
+        let evicted = if let Ok(mut state) = self.lock() {
+            let mut removed = super::providers::prune_evicted_sessions_locked(&mut state, |s| {
+                (s.provider_id == provider_id
+                    && s.driver_scope_key == scope_key
+                    && s.driver_gen != live_gen)
+                    || s.cmd_tx.is_closed()
+            });
+            let is_stale_current = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
+                s.provider_id != provider_id
+                    || s.driver_scope_key != scope_key
+                    || s.driver_gen != live_gen
+                    || s.cmd_tx.is_closed()
+            });
+            if is_stale_current {
+                if let Some(session) = state.active_acp_sessions.remove(thread_id) {
+                    EngineRuntime::prune_pending_permissions_locked(
+                        &mut state,
+                        Some(thread_id),
+                        Some(&session.session_id),
+                    );
+                    removed.push(thread_id.to_string());
+                }
+            }
+            removed
+        } else {
+            Vec::new()
+        };
+        let mut seen = HashSet::new();
+        for tid in evicted {
+            if seen.insert(tid.clone()) {
+                self.reconcile_parent_idle(&tid, true);
+            }
+        }
+    }
+
     pub(super) fn collect_busy_thread_ids(&self) -> HashSet<String> {
         let mut busy = HashSet::new();
         for tid in self.in_flight_turns.active_thread_ids() {

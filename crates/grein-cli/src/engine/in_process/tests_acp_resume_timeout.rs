@@ -681,5 +681,49 @@ async fn dead_driver_eviction_and_invalidation_prune_permissions_and_reconcile_s
         assert!(state.pending_permissions.contains_key("perm-other"));
     }
 
+    // Also verify reconcile_stale_scope_sessions evicts wrong-gen sibling session + permissions + reconciles subagents.
+    let sibling = engine.create_root_thread(Some("Sibling")).await.expect("sibling");
+    let _ = engine.send_turn_for_thread(&sibling.thread_id, "boot").await.expect("boot sibling");
+    let sib_sid = {
+        let state = engine.runtime.lock().unwrap();
+        state.active_acp_sessions.get(&sibling.thread_id).unwrap().session_id.clone()
+    };
+    engine.runtime.record_layer1_subagent(
+        &sibling.thread_id,
+        grein_core::port::dto::SubagentSnapshot {
+            id: "sa-sib-stale".into(),
+            role: "Sibling".into(),
+            agent_type: "research".into(),
+            model: None,
+            activity: Some("running".into()),
+            status: SubagentStatus::Running,
+            started_at_ms: 1000,
+            completed_at_ms: None,
+        },
+    );
+    engine.runtime.lock().unwrap().pending_permissions.insert(
+        "perm-sib-stale".into(),
+        PendingPermissionRecord {
+            driver: Arc::clone(&driver2) as Arc<dyn AgentDriver>,
+            json_rpc_id: serde_json::json!(4),
+            options: Vec::new(),
+            session_id: sib_sid,
+            thread_id: sibling.thread_id.clone(),
+            request: ToolInvocationRequest::new("write", serde_json::json!({})),
+            policy_gate: None,
+        },
+    );
+    engine.runtime.reconcile_stale_scope_sessions("resume-stub", &scope_key, gen2 + 99, &main.thread_id);
+    assert_eq!(
+        engine.runtime.layer1_subagent_status(&sibling.thread_id, "sa-sib-stale"),
+        Some(SubagentStatus::Failed)
+    );
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(!state.active_acp_sessions.contains_key(&sibling.thread_id));
+        assert!(!state.pending_permissions.contains_key("perm-sib-stale"));
+        assert!(state.pending_permissions.contains_key("perm-other"));
+    }
+
     engine.shutdown().await;
 }

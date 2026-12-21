@@ -608,17 +608,14 @@ impl EngineRuntime {
             )
             .await?;
 
+        self.reconcile_stale_scope_sessions(
+            &provider.id,
+            driver_scope_key,
+            driver_gen,
+            thread_id,
+        );
         let existing_handle = {
-            let mut state = self.lock()?;
-            let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
-                s.provider_id != provider.id
-                    || s.driver_scope_key != driver_scope_key
-                    || s.driver_gen != driver_gen
-                    || s.cmd_tx.is_closed()
-            });
-            if stale {
-                state.active_acp_sessions.remove(thread_id);
-            }
+            let state = self.lock()?;
             state
                 .active_acp_sessions
                 .get(thread_id)

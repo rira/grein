@@ -22,7 +22,7 @@ use super::{
 };
 use crate::subagent_watch::SubagentObserverPort;
 
-fn prune_evicted_sessions_locked(
+pub(super) fn prune_evicted_sessions_locked(
     locked: &mut EngineState,
     mut matches: impl FnMut(&ActiveAcpSession) -> bool,
 ) -> Vec<String> {

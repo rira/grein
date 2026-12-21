@@ -836,27 +836,40 @@ impl ListenerToolTracker {
                         }
                     }
                     self.last_active_seq.remove(&ev.tool_call_id);
-                } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
-                    self.last_active_seq.insert(
-                        ev.tool_call_id.clone(),
-                        (ctx.solicited_turn_seq, ctx.wakeup_seq),
-                    );
-                    ctx.observer
-                        .ingest_tool_output(ctx.thread_id, &ev.tool_call_id, &ev.output);
-                    sa.snapshot.activity = Some("background active".to_string());
-                    ctx.observer.update_activity_if_unlinked(
-                        ctx.thread_id,
-                        &ev.tool_call_id,
-                        "background active",
-                    );
-                    if ctx
-                        .observer
-                        .subagent_status(ctx.thread_id, &ev.tool_call_id)
-                        .is_none()
-                    {
-                        ctx.runtime
-                            .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+                } else if Self::is_running_anywhere(
+                    ctx.runtime,
+                    ctx.observer,
+                    ctx.thread_id,
+                    &ev.tool_call_id,
+                ) {
+                    if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
+                        self.last_active_seq.insert(
+                            ev.tool_call_id.clone(),
+                            (ctx.solicited_turn_seq, ctx.wakeup_seq),
+                        );
+                        ctx.observer.ingest_tool_output(
+                            ctx.thread_id,
+                            &ev.tool_call_id,
+                            &ev.output,
+                        );
+                        sa.snapshot.activity = Some("background active".to_string());
+                        ctx.observer.update_activity_if_unlinked(
+                            ctx.thread_id,
+                            &ev.tool_call_id,
+                            "background active",
+                        );
+                        if ctx
+                            .observer
+                            .subagent_status(ctx.thread_id, &ev.tool_call_id)
+                            .is_none()
+                        {
+                            ctx.runtime
+                                .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+                        }
                     }
+                } else {
+                    self.active_subagents.remove(&ev.tool_call_id);
+                    self.last_active_seq.remove(&ev.tool_call_id);
                 }
             }
             None => {}
