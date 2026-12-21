@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grein_core::port::dto::{
@@ -33,12 +33,14 @@ pub fn is_terminal_expired(
     if snapshot.status == SubagentStatus::Running {
         return false;
     }
+    let Some(reference_ms) = completed_at_ms.or(snapshot.completed_at_ms) else {
+        return false;
+    };
     let ttl = if is_stale_failed_snapshot(snapshot) {
         stale_ttl
     } else {
         done_ttl
     };
-    let reference_ms = completed_at_ms.unwrap_or(snapshot.started_at_ms);
     u128::from(now_ms.saturating_sub(reference_ms)) >= ttl.as_millis()
 }
 
@@ -172,6 +174,21 @@ impl Layer1SubagentStore {
         force_cancel: bool,
         quiet_threshold: Duration,
     ) -> Vec<SubagentSnapshot> {
+        self.reconcile_parent_idle_excluding(
+            thread_id,
+            force_cancel,
+            quiet_threshold,
+            &HashSet::new(),
+        )
+    }
+
+    pub fn reconcile_parent_idle_excluding(
+        &mut self,
+        thread_id: &str,
+        force_cancel: bool,
+        quiet_threshold: Duration,
+        excluded_ids: &HashSet<String>,
+    ) -> Vec<SubagentSnapshot> {
         let Some(list) = self.by_thread.get_mut(thread_id) else {
             return Vec::new();
         };
@@ -189,6 +206,9 @@ impl Layer1SubagentStore {
         let mut updated = Vec::new();
         for entry in list.iter_mut() {
             if entry.snapshot.status != SubagentStatus::Running {
+                continue;
+            }
+            if !force_cancel && excluded_ids.contains(&entry.snapshot.id) {
                 continue;
             }
             let elapsed = now

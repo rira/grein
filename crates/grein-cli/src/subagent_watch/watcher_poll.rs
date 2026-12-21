@@ -622,8 +622,8 @@ fn apply_child_deltas(
         let Some(entry) = guard.entries.get_mut(&delta.sub_key) else {
             continue;
         };
-        let was_running = entry.snapshot.status == SubagentStatus::Running;
-        if !was_running && !is_initial_link {
+        let mut still_running = entry.snapshot.status == SubagentStatus::Running;
+        if !still_running && !is_initial_link {
             continue;
         }
         if is_initial_link {
@@ -636,7 +636,7 @@ fn apply_child_deltas(
         let mut parsed_entries: Vec<SubagentTranscriptEntry> = Vec::new();
         for val in &vals {
             parse_transcript_value_into(val, &mut parsed_entries);
-            if !was_running {
+            if !still_running {
                 continue;
             }
             if let Some(raw_model) = val.get("model").and_then(Value::as_str) {
@@ -660,7 +660,7 @@ fn apply_child_deltas(
                 entry.snapshot.completed_at_ms = Some(completed_ms);
                 entry.order_seq = seq_bump;
                 changed = true;
-                break;
+                still_running = false;
             }
         }
 
