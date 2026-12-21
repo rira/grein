@@ -427,11 +427,11 @@ async fn agent_options_falls_back_on_session_init_error_and_releases_turn_guard(
         .update_thread_acp_session_id(&tid, Some("stale-fail-1"))
         .expect("seed acp_session_id");
 
-    let snap = timeout(Duration::from_secs(2), engine.agent_options(&main.thread_id))
+    let err = timeout(Duration::from_secs(2), engine.agent_options(&main.thread_id))
         .await
-        .expect("agent_options must fall back rather than hang")
-        .expect("agent_options must return Ok snapshot on ensure failure");
-    assert_eq!(snap.thread_id, main.thread_id);
+        .expect("agent_options must time out promptly rather than hang")
+        .expect_err("agent_options must propagate error when new_session fallback times out");
+    assert!(matches!(err, EngineError::Transport(_)), "got {err:?}");
     assert!(driver1.shutdown_called.load(Ordering::SeqCst));
     assert!(driver2.shutdown_called.load(Ordering::SeqCst));
 
@@ -442,7 +442,7 @@ async fn agent_options_falls_back_on_session_init_error_and_releases_turn_guard(
     .await
     .expect("subsequent send_turn must not be blocked")
     .expect("send_turn ok");
-    assert_eq!(driver3.new_session_called.load(Ordering::SeqCst), 1);
+    assert_eq!(driver3.resume_called.load(Ordering::SeqCst), 1);
     assert_eq!(driver3.submit_called.load(Ordering::SeqCst), 1);
 
     engine.shutdown().await;

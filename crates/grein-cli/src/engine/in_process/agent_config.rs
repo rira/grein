@@ -147,8 +147,7 @@ impl AgentTurnService {
             .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
             .await?;
 
-        if let Err(err) = self
-            .runtime
+        self.runtime
             .ensure_acp_session_for_thread(
                 &fresh_provider,
                 &fresh_cfg,
@@ -160,18 +159,7 @@ impl AgentTurnService {
                 None,
                 true,
             )
-            .await
-        {
-            tracing::warn!(
-                thread_id,
-                error = %err,
-                "agent_options failed to ensure ACP session; returning discovered snapshot"
-            );
-            return self
-                .runtime
-                .agent_options_snapshot_with_discovery(thread_id, fresh_hint, fresh_cwd)
-                .await;
-        }
+            .await?;
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
         self.wait_for_available_commands(thread_id, deadline).await?;
