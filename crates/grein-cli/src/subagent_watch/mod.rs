@@ -18,6 +18,8 @@ mod tests;
 mod tests_claude_observer;
 #[cfg(test)]
 mod tests_hardening;
+#[cfg(test)]
+mod tests_rev_observers;
 pub(crate) mod transcript;
 mod watcher_poll;
 
@@ -282,7 +284,7 @@ impl SubagentWatcher {
             let completed_at_ms = (snapshot.status != SubagentStatus::Running)
                 .then(|| snapshot.completed_at_ms.unwrap_or_else(now_epoch_ms));
             snapshot.completed_at_ms = completed_at_ms;
-            guard.emitted_rich_logs.remove(&key);
+            remove_watcher_entry_locked(&mut guard, &self.shared.brain_root, &key);
             guard.entries.insert(
                 key,
                 TrackedEntry {
@@ -419,8 +421,7 @@ impl SubagentWatcher {
             }
             meta.modified()
                 .ok()
-                .and_then(|mt| mt.elapsed().ok())
-                .is_some_and(|el| el < threshold)
+                .is_some_and(|mt| mt.elapsed().unwrap_or(Duration::ZERO) < threshold)
         };
         if tokio::runtime::Handle::try_current()
             .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)

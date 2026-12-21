@@ -46,6 +46,7 @@ pub(super) fn remove_claude_entry_locked(
     }
     if let Some(ref path) = entry.linked_path {
         guard.file_cursors.remove(path);
+        guard.retired_paths.insert(path.clone());
     }
     Some(entry)
 }
@@ -150,6 +151,7 @@ pub(super) fn collect_claude_deltas(
     targets: Vec<(String, String, Option<String>)>,
     file_offsets: &HashMap<PathBuf, u64>,
     linked_paths: &HashSet<PathBuf>,
+    retired_paths: &HashSet<PathBuf>,
 ) -> Vec<DiscoveredAgentDelta> {
     let cutoff = created_at
         .checked_sub(STALE_FILE_GRACE)
@@ -166,7 +168,7 @@ pub(super) fn collect_claude_deltas(
             };
             for entry in read_dir.flatten() {
                 let path = entry.path();
-                if !seen_paths.insert(path.clone()) {
+                if retired_paths.contains(&path) || !seen_paths.insert(path.clone()) {
                     continue;
                 }
                 let Some(agent_id) = extract_agent_id_from_path(&path) else {
@@ -248,6 +250,9 @@ pub(super) fn apply_claude_delta(
     delta: DiscoveredAgentDelta,
     events_to_emit: &mut Vec<EngineStreamEvent>,
 ) {
+    if guard.retired_paths.contains(&delta.path) {
+        return;
+    }
     let existing_entry = guard
         .agent_to_subagent
         .get(&(delta.session_id.clone(), delta.agent_id.clone()))
@@ -657,6 +662,8 @@ pub(super) fn parse_claude_lines(
                 detail: msg,
                 timestamp_ms: ts,
             });
+            out.last_assistant_final_text = false;
+            out.terminal_status = None;
             continue;
         }
 
@@ -914,7 +921,10 @@ pub(super) fn extract_claude_agent_id_hint(output: &str) -> Option<String> {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
                 .collect();
-            if !id.is_empty() {
+            if !id.is_empty()
+                && !id.eq_ignore_ascii_case("null")
+                && !id.eq_ignore_ascii_case("undefined")
+            {
                 return Some(id);
             }
         }
