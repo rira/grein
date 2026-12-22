@@ -26,6 +26,11 @@ impl App {
                 | BindableAction::FocusPaneRight
                 | BindableAction::FocusPaneUp
                 | BindableAction::FocusPaneDown
+                | BindableAction::ResizePaneLeft
+                | BindableAction::ResizePaneRight
+                | BindableAction::ResizePaneUp
+                | BindableAction::ResizePaneDown
+                | BindableAction::ResetPaneSizes
                 | BindableAction::CommandPalette
                 | BindableAction::QuickSwitch
                 | BindableAction::Help

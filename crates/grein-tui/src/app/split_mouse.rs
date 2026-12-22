@@ -6,10 +6,24 @@ use ratatui::text::Line;
 
 use crate::markdown::LineMeta;
 use crate::selection::{selection_thread_id, PaneSelection, SelectionPane};
-use crate::split::{SplitPaneHit, SplitPaneKind};
+use crate::split::{
+    ratio_from_offset, snap_row_ratio_to_neighbor, DividerDragState, SplitDividerHit,
+    SplitDividerKind, SplitLayout, SplitPaneHit, SplitPaneKind, DEFAULT_SPLIT_RATIO_PERMILLE,
+    MIN_SPLIT_PANE_HEIGHT, MIN_SPLIT_PANE_WIDTH,
+};
+use crate::status::now_epoch_ms;
 
-use super::mouse_selection::{clamp_pos_to_content, resolve_table_cell_cols_for_pane};
+use super::mouse_selection::{
+    clamp_pos_to_content, next_click_count, resolve_table_cell_cols_for_pane,
+};
 use super::types::{App, AppAction, FocusedPane, SidebarView};
+
+fn hit_test_divider(dividers: &[SplitDividerHit], pos: Position) -> Option<&SplitDividerHit> {
+    dividers
+        .iter()
+        .find(|hit| hit.kind == SplitDividerKind::CrossSection && hit.rect.contains(pos))
+        .or_else(|| dividers.iter().find(|hit| hit.rect.contains(pos)))
+}
 
 impl App {
     pub(super) fn select_word_in_content(
@@ -557,9 +571,154 @@ impl App {
         false
     }
 
+    fn effective_split_dividers(&self) -> (Option<Rect>, Vec<SplitDividerHit>) {
+        if let Some(main_area) = self
+            .split
+            .split_main_area
+            .filter(|_| !self.split.dividers.is_empty())
+        {
+            return (Some(main_area), self.split.dividers.clone());
+        }
+        let Some(area) = self.interaction.last_frame_area else {
+            return (None, Vec::new());
+        };
+        if area.width == 0 || area.height == 0 {
+            return (None, Vec::new());
+        }
+        let layout = crate::render::compute_app_layout(self, area, 0, true);
+        let main_area = layout.transcript_area;
+        if main_area.width == 0 || main_area.height == 0 {
+            return (None, Vec::new());
+        }
+        let dividers = self
+            .split
+            .compute_split_dividers_with_preview(main_area, self.is_stage_preview_active());
+        (Some(main_area), dividers)
+    }
+
+    fn handle_active_divider_drag(&mut self, mouse: MouseEvent, pos: Position) -> Option<bool> {
+        let drag = self.split.active_divider_drag?;
+        let main_area = self
+            .split
+            .split_main_area
+            .filter(|area| area.width > 0 && area.height > 0)
+            .unwrap_or(drag.main_area);
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let col_ratio = ratio_from_offset(
+                    pos.x.saturating_sub(main_area.x),
+                    main_area.width,
+                    MIN_SPLIT_PANE_WIDTH,
+                );
+                let row_ratio = ratio_from_offset(
+                    pos.y.saturating_sub(main_area.y),
+                    main_area.height,
+                    MIN_SPLIT_PANE_HEIGHT,
+                );
+                let effective_layout = self.split.effective_layout(self.is_stage_preview_active());
+                match drag.kind {
+                    SplitDividerKind::Vertical => {
+                        self.split.ratios.col_x = col_ratio;
+                    }
+                    SplitDividerKind::HorizontalLeft => {
+                        self.split.ratios.left_y = if effective_layout == SplitLayout::FourGrid {
+                            snap_row_ratio_to_neighbor(
+                                row_ratio,
+                                self.split.ratios.right_y,
+                                main_area.height,
+                            )
+                        } else {
+                            row_ratio
+                        };
+                    }
+                    SplitDividerKind::HorizontalRight => {
+                        self.split.ratios.right_y = if effective_layout == SplitLayout::FourGrid {
+                            snap_row_ratio_to_neighbor(
+                                row_ratio,
+                                self.split.ratios.left_y,
+                                main_area.height,
+                            )
+                        } else {
+                            row_ratio
+                        };
+                    }
+                    SplitDividerKind::CrossSection => {
+                        self.split.ratios.col_x = col_ratio;
+                        self.split.ratios.left_y = row_ratio;
+                        self.split.ratios.right_y = row_ratio;
+                    }
+                }
+                if let Some(ref mut state) = self.split.active_divider_drag {
+                    state.moved = true;
+                }
+                self.interaction.last_click_info = None;
+                Some(true)
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                let moved = drag.moved;
+                self.split.active_divider_drag = None;
+                if moved {
+                    self.clear_pane_selection();
+                } else {
+                    self.interaction.pane_selection = None;
+                    self.interaction.frozen_pty_snapshot = None;
+                    self.split.selection_slot = None;
+                }
+                self.maybe_queue_terminal_resize();
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    fn try_handle_divider_press(&mut self, pos: Position, modifiers: KeyModifiers) -> bool {
+        if modifiers != KeyModifiers::NONE {
+            return false;
+        }
+        let (main_area_opt, dividers) = self.effective_split_dividers();
+        let (Some(main_area), Some(divider)) =
+            (main_area_opt, hit_test_divider(&dividers, pos).copied())
+        else {
+            return false;
+        };
+        let now_ms = now_epoch_ms();
+        let prev_click_info = self.interaction.last_click_info;
+        self.clear_pane_selection();
+        let click_count = next_click_count(prev_click_info, pos, now_ms);
+        self.interaction.last_click_info = Some((now_ms, pos.x, pos.y, click_count));
+        if click_count == 2 {
+            match divider.kind {
+                SplitDividerKind::Vertical => {
+                    self.split.ratios.col_x = DEFAULT_SPLIT_RATIO_PERMILLE;
+                }
+                SplitDividerKind::HorizontalLeft => {
+                    self.split.ratios.left_y = DEFAULT_SPLIT_RATIO_PERMILLE;
+                }
+                SplitDividerKind::HorizontalRight => {
+                    self.split.ratios.right_y = DEFAULT_SPLIT_RATIO_PERMILLE;
+                }
+                SplitDividerKind::CrossSection => {
+                    self.split.ratios.reset();
+                }
+            }
+            self.maybe_queue_terminal_resize();
+        } else {
+            self.split.active_divider_drag = Some(DividerDragState {
+                kind: divider.kind,
+                main_area,
+                start_ratios: self.split.ratios,
+                moved: false,
+            });
+        }
+        true
+    }
+
     pub(super) fn handle_split_mouse_event(&mut self, mouse: MouseEvent) -> bool {
-        let rects = self.effective_pane_rects();
         let pos = Position::new(mouse.column, mouse.row);
+        if let Some(handled) = self.handle_active_divider_drag(mouse, pos) {
+            return handled;
+        }
+        let rects = self.effective_pane_rects();
         let hits = self.effective_split_hits();
         let is_dragging = self.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging);
 
@@ -612,11 +771,15 @@ impl App {
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                self.split.active_divider_drag = None;
                 if let Some(tree_inner) = rects.tree_inner {
                     if tree_inner.contains(pos) {
                         self.handle_tree_left_press(pos, tree_inner);
                         return true;
                     }
+                }
+                if self.try_handle_divider_press(pos, mouse.modifiers) {
+                    return true;
                 }
                 if self.try_handle_queued_strip_left_press(pos) {
                     return true;

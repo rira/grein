@@ -15,7 +15,7 @@ use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
-use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
+use crate::split::{SlotId, SplitDividerHit, SplitDividerKind, SplitPaneHit, SplitPaneKind};
 use crate::stage_views::StageViewId;
 use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
@@ -80,6 +80,8 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
 
 pub(super) struct SplitRenderOutput {
     pub(super) rendered_panes: Vec<SplitPaneHit>,
+    pub(super) dividers: Vec<SplitDividerHit>,
+    pub(super) main_area: Rect,
     pub(super) terminal_sizes: Vec<(String, u16, u16)>,
     pub(super) agent_max_scrolls: Vec<(String, usize)>,
     pub(super) primary_thread_id: String,
@@ -200,6 +202,9 @@ pub(super) fn render_split_workspace(
         active_id
     };
 
+    let dividers = state
+        .split
+        .compute_split_dividers_with_preview(main_area, state.is_stage_preview_active());
     let slots = state
         .split
         .compute_split_rects_with_preview(main_area, state.is_stage_preview_active());
@@ -654,8 +659,14 @@ pub(super) fn render_split_workspace(
         });
     }
 
+    if let Some(drag) = state.split.active_divider_drag {
+        highlight_active_divider_seam(f, &dividers, drag.kind, theme);
+    }
+
     SplitRenderOutput {
         rendered_panes,
+        dividers,
+        main_area,
         terminal_sizes,
         agent_max_scrolls,
         primary_thread_id,
@@ -686,6 +697,44 @@ pub(super) fn render_split_workspace(
         queued_strip_hit_map,
         link_runs,
         occluded_rects,
+    }
+}
+
+fn is_box_drawing_border_symbol(sym: &str) -> bool {
+    matches!(
+        sym,
+        "─" | "│" | "╭" | "╮" | "╰" | "╯" | "┌" | "┐" | "└" | "┘" | "├" | "┤" | "┬" | "┴" | "┼"
+    )
+}
+
+fn highlight_active_divider_seam(
+    f: &mut Frame,
+    dividers: &[SplitDividerHit],
+    drag_kind: SplitDividerKind,
+    theme: &ThemePalette,
+) {
+    let buf = f.buffer_mut();
+    let buf_area = buf.area;
+    let accent_fg = theme.accent;
+    for div in dividers {
+        let matches = match drag_kind {
+            SplitDividerKind::CrossSection => true,
+            other => div.kind == other,
+        };
+        if !matches {
+            continue;
+        }
+        let clipped = div.rect.intersection(buf_area);
+        for y in clipped.y..clipped.y.saturating_add(clipped.height) {
+            for x in clipped.x..clipped.x.saturating_add(clipped.width) {
+                let cell = &mut buf[(x, y)];
+                if is_box_drawing_border_symbol(cell.symbol()) {
+                    cell.set_fg(accent_fg);
+                    cell.modifier.remove(Modifier::DIM);
+                    cell.modifier.insert(Modifier::BOLD);
+                }
+            }
+        }
     }
 }
 

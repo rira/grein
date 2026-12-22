@@ -70,6 +70,9 @@ pub(crate) fn queue_pty_resize_if_changed(app: &mut App, thread_id: &str, rows: 
 }
 
 pub(crate) fn sync_rendered_split_pty_sizes(app: &mut App, sizes: &[(String, u16, u16)]) {
+    if app.split.active_divider_drag.is_some() {
+        return;
+    }
     for (tid, rows, cols) in sizes {
         queue_pty_resize_if_changed(app, tid, *rows, *cols);
         if !app.thread_store.pty_screens.contains_key(tid) {
@@ -144,17 +147,22 @@ impl App {
         self.interaction.queued_strip_hit_map = output.queued_strip_hit_map;
         if let Some(split_panes) = output.split_rendered_panes {
             self.split.rendered_panes = split_panes;
+            self.split.dividers = output.split_dividers.unwrap_or_default();
+            self.split.split_main_area = output.split_main_area;
             for (tid, max_s) in output.split_agent_max_scrolls {
                 self.transcript_viewport_mut(&tid).set_max_scroll(max_s);
             }
-            sync_rendered_split_pty_sizes(self, &output.split_terminal_sizes);
+            if self.split.active_divider_drag.is_none() {
+                sync_rendered_split_pty_sizes(self, &output.split_terminal_sizes);
+            }
             if let Some((rows, cols)) = output.terminal_inner_size {
                 if rows >= 1 && cols >= 1 {
                     self.interaction.terminal_pane_size = (rows, cols);
                 }
             }
         } else {
-            self.split.rendered_panes.clear();
+            self.split.clear_transient_hit_state();
+            self.split.split_main_area = None;
             if let Some((rows, cols)) = output.terminal_inner_size {
                 if rows >= 1 && cols >= 1 {
                     self.interaction.terminal_pane_size = (rows, cols);

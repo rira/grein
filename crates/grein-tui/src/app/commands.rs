@@ -142,6 +142,10 @@ impl App {
                 self.execute_unpin_all_command();
                 true
             }
+            "/resize" | "/resizesplit" => {
+                self.execute_resize_command(rest);
+                true
+            }
             "/copy" => {
                 match rest.to_ascii_lowercase().as_str() {
                     "" => self.copy_transcript_content(CopyMode::LastReply),

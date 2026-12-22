@@ -140,7 +140,8 @@ pub fn handle_event(app: &mut App, event: Event) -> io::Result<bool> {
         }
         Event::Resize(w, h) => {
             app.interaction.last_frame_area = Some(ratatui::layout::Rect::new(0, 0, w, h));
-            app.split.rendered_panes.clear();
+            app.split.clear_transient_hit_state();
+            app.split.split_main_area = None;
             app.clear_pane_selection();
             app.maybe_queue_terminal_resize();
         }
