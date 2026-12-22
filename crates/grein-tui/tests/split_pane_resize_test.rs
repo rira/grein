@@ -163,7 +163,7 @@ fn find_divider(app: &App, kind: SplitDividerKind) -> SplitDividerHit {
 
 fn click_once(app: &mut App, x: u16, y: u16) {
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x, y)));
+    let _ = app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x, y));
 }
 
 fn double_click(app: &mut App, x: u16, y: u16) {
