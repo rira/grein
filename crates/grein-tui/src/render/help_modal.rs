@@ -122,6 +122,31 @@ fn format_split_focus_keys(km: &Keymap) -> String {
     }
 }
 
+fn format_split_resize_keys(km: &Keymap) -> String {
+    let dir_actions = [
+        BindableAction::ResizePaneLeft,
+        BindableAction::ResizePaneRight,
+        BindableAction::ResizePaneUp,
+        BindableAction::ResizePaneDown,
+    ];
+    let dir_part = if dir_actions.iter().all(|&a| km.is_default_chords(a)) {
+        Some(match km.preset {
+            KeymapPreset::MacOs => "Opt+Shift+Arrows".to_string(),
+            KeymapPreset::Standard => "Alt+Shift+Arrows".to_string(),
+        })
+    } else {
+        join_bound_chords(km, &dir_actions, "/")
+    };
+    let reset_part = (!km.chords_for(BindableAction::ResetPaneSizes).is_empty())
+        .then(|| format_action_os_aware(km, BindableAction::ResetPaneSizes));
+    match (dir_part, reset_part) {
+        (Some(d), Some(r)) => format!("{d}, {r}"),
+        (Some(d), None) => d,
+        (None, Some(r)) => r,
+        (None, None) => "unbound".to_string(),
+    }
+}
+
 fn format_completion_keys(km: &Keymap) -> String {
     let compact = |a: BindableAction| -> Option<String> {
         (!km.chords_for(a).is_empty()).then(|| {
@@ -235,6 +260,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let toggle_cards_key = format_action_os_aware(km, BindableAction::ToggleCards);
     let toggle_tower_key = format_action_os_aware(km, BindableAction::ToggleTower);
     let split_focus_key = format_split_focus_keys(km);
+    let split_resize_key = format_split_resize_keys(km);
     let ac_label = format_completion_keys(km);
     let manage_scroll_desc = match scroll_slash {
         Some(ref s) => format!("Full/half-page preview; {s}"),
@@ -324,8 +350,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: WRITE_SEC,
             keys: split_focus_key,
-            description: "Directional split pane focus (w cycles)".to_string(),
-            keywords: "keybind split pane focus directional ctrl+shift arrows up down left right navigate cycle",
+            description: format!("Focus pane (w); resize: {split_resize_key}"),
+            keywords: "keybind split pane focus directional ctrl+shift alt+shift opt+shift arrows up down left right resize reset alt+0 opt+0 navigate cycle /:resize",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -409,9 +435,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd> /:clear /:unqueue".to_string(),
+            keys: "/:resize /:clear /:unqueue".to_string(),
             description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork time-travel",
+            keywords: "resize /:resize /:resizesplit align reset clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork time-travel",
         },
     ]);
 

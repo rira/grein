@@ -1,8 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
 
 use crate::keymap::BindableAction;
 use crate::split::{
-    PinSlotOption, PinSlotPickerModal, SlotId, SplitDirection, MAX_PINNED_PANES,
+    clamp_split_ratio, snap_row_ratio_to_neighbor, PinSlotOption, PinSlotPickerModal, SlotId,
+    SplitDirection, SplitLayout, MAX_PINNED_PANES, MIN_SPLIT_PANE_HEIGHT, MIN_SPLIT_PANE_WIDTH,
 };
 
 use super::types::{App, AppAction, FocusedPane, OverlayModal, SidebarView};
@@ -384,15 +386,7 @@ impl App {
         self.focus_split_slot(target)
     }
 
-    pub(crate) fn execute_focus_pane_direction(
-        &mut self,
-        action: BindableAction,
-        dir: SplitDirection,
-    ) {
-        if self.split.is_split() {
-            let _ = self.focus_split_direction(dir);
-            return;
-        }
+    fn forward_split_action_to_pty(&mut self, action: BindableAction) {
         if self.interaction.focused_pane == FocusedPane::Terminal
             && !self.is_terminal_exited(&self.thread_store.active_thread_id)
         {
@@ -412,6 +406,159 @@ impl App {
                 }
             }
         }
+    }
+
+    pub(crate) fn execute_focus_pane_direction(
+        &mut self,
+        action: BindableAction,
+        dir: SplitDirection,
+    ) {
+        if self.split.is_split() {
+            let _ = self.focus_split_direction(dir);
+            return;
+        }
+        self.forward_split_action_to_pty(action);
+    }
+
+    fn split_resize_main_area(&self) -> Option<Rect> {
+        self.split
+            .split_main_area
+            .filter(|area| area.width > 0 && area.height > 0)
+            .or_else(|| {
+                self.interaction
+                    .last_frame_area
+                    .filter(|area| area.width > 0 && area.height > 0)
+                    .map(|area| crate::render::compute_app_layout(self, area, 0, true).transcript_area)
+            })
+    }
+
+    fn focused_is_right_col(&self, stage_preview_active: bool) -> bool {
+        let eff = self.split.effective_layout(stage_preview_active);
+        let focused = self.split.focused_pane;
+        match eff {
+            SplitLayout::Single => false,
+            SplitLayout::TwoEqual => focused == SlotId::Slot2,
+            SplitLayout::ThreeLeftOneRightTwo => {
+                if self.split.is_four_grid_stage_demounted(stage_preview_active) {
+                    matches!(focused, SlotId::Slot2 | SlotId::Slot4)
+                } else {
+                    matches!(focused, SlotId::Slot2 | SlotId::Slot3)
+                }
+            }
+            SplitLayout::ThreeLeftTwoRightOne => {
+                if self.split.is_four_grid_stage_demounted(stage_preview_active) {
+                    matches!(focused, SlotId::Slot2 | SlotId::Slot4)
+                } else {
+                    focused == SlotId::Slot3
+                }
+            }
+            SplitLayout::FourGrid => matches!(focused, SlotId::Slot2 | SlotId::Slot4),
+        }
+    }
+
+    fn focused_column_is_left_for_row_resize(&self, stage_preview_active: bool) -> Option<bool> {
+        let eff = self.split.effective_layout(stage_preview_active);
+        let is_right = self.focused_is_right_col(stage_preview_active);
+        match eff {
+            SplitLayout::Single | SplitLayout::TwoEqual => None,
+            SplitLayout::ThreeLeftOneRightTwo => is_right.then_some(false),
+            SplitLayout::ThreeLeftTwoRightOne => (!is_right).then_some(true),
+            SplitLayout::FourGrid => Some(!is_right),
+        }
+    }
+
+    pub(super) fn execute_resize_pane_direction(
+        &mut self,
+        action: BindableAction,
+        dir: SplitDirection,
+    ) {
+        if !self.split.is_split() {
+            self.forward_split_action_to_pty(action);
+            return;
+        }
+        const STEP_PERMILLE: u16 = 50;
+        let main_area = self.split_resize_main_area();
+        let total_w = main_area.map_or(0, |r| r.width);
+        let total_h = main_area.map_or(0, |r| r.height);
+        let stage_preview_active = self.is_stage_preview_active();
+        let eff = self.split.effective_layout(stage_preview_active);
+
+        let changed = match dir {
+            SplitDirection::Left | SplitDirection::Right => {
+                let cur = self.split.ratios.col_x;
+                let raw = if dir == SplitDirection::Left {
+                    cur.saturating_sub(STEP_PERMILLE)
+                } else {
+                    cur.saturating_add(STEP_PERMILLE)
+                };
+                let next = clamp_split_ratio(raw, total_w, MIN_SPLIT_PANE_WIDTH);
+                if next != cur {
+                    self.split.ratios.col_x = next;
+                    true
+                } else {
+                    false
+                }
+            }
+            SplitDirection::Up | SplitDirection::Down => {
+                let Some(is_left) = self.focused_column_is_left_for_row_resize(stage_preview_active)
+                else {
+                    return;
+                };
+                let (cur, neighbor) = if is_left {
+                    (self.split.ratios.left_y, self.split.ratios.right_y)
+                } else {
+                    (self.split.ratios.right_y, self.split.ratios.left_y)
+                };
+                let raw = if dir == SplitDirection::Up {
+                    cur.saturating_sub(STEP_PERMILLE)
+                } else {
+                    cur.saturating_add(STEP_PERMILLE)
+                };
+                let clamped = clamp_split_ratio(raw, total_h, MIN_SPLIT_PANE_HEIGHT);
+                let next = if eff == SplitLayout::FourGrid && cur != neighbor {
+                    let moving_toward_neighbor = (dir == SplitDirection::Up && neighbor < cur)
+                        || (dir == SplitDirection::Down && neighbor > cur);
+                    if moving_toward_neighbor {
+                        let snapped = snap_row_ratio_to_neighbor(clamped, neighbor, total_h);
+                        clamp_split_ratio(snapped, total_h, MIN_SPLIT_PANE_HEIGHT)
+                    } else {
+                        clamped
+                    }
+                } else {
+                    clamped
+                };
+                if next != cur {
+                    if is_left {
+                        self.split.ratios.left_y = next;
+                    } else {
+                        self.split.ratios.right_y = next;
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+
+        if changed {
+            self.maybe_queue_terminal_resize();
+        }
+    }
+
+    pub(super) fn reset_split_ratios(&mut self) {
+        self.split.ratios.reset();
+        self.maybe_queue_terminal_resize();
+        if self.split.is_split() {
+            self.set_positive_toast("Reset split pane sizes to 50/50");
+        }
+    }
+
+    pub(super) fn execute_reset_pane_sizes(&mut self, action: BindableAction) {
+        if !self.split.is_split() {
+            self.forward_split_action_to_pty(action);
+            return;
+        }
+        self.reset_split_ratios();
     }
 
     pub fn cycle_split_focus(&mut self, forward: bool) {
@@ -570,6 +717,106 @@ impl App {
             crate::runner::rebuild_tree_nodes(self);
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned all ({removed}) pane(s)"));
+        }
+    }
+
+    fn parse_resize_permille(token: &str) -> Option<u16> {
+        let cleaned = token.strip_suffix('%').unwrap_or(token);
+        let pct = cleaned.parse::<u16>().ok()?;
+        (10..=90).contains(&pct).then_some(pct * 10)
+    }
+
+    fn format_ratio_pct(permille: u16) -> u16 {
+        (permille + 5) / 10
+    }
+
+    pub(super) fn execute_resize_command(&mut self, rest: &str) {
+        const RESIZE_USAGE: &str = "Usage: /:resize [reset|align|<10..90>|col|left|right <10..90>]";
+        let tokens: Vec<&str> = rest.split_whitespace().collect();
+        let main_area = self.split_resize_main_area();
+        let total_w = main_area.map_or(0, |r| r.width);
+        let total_h = main_area.map_or(0, |r| r.height);
+
+        match tokens.as_slice() {
+            [] => {
+                let r = self.split.ratios;
+                self.interaction.status_notice = Some(format!(
+                    "Split ratios: col {}%, left {}%, right {}%",
+                    Self::format_ratio_pct(r.col_x),
+                    Self::format_ratio_pct(r.left_y),
+                    Self::format_ratio_pct(r.right_y),
+                ));
+            }
+            [single] if single.eq_ignore_ascii_case("reset") => {
+                self.reset_split_ratios();
+                if !self.split.is_split() {
+                    self.set_positive_toast("Reset split pane sizes to 50/50");
+                }
+            }
+            [single] if single.eq_ignore_ascii_case("align") => {
+                let stage_preview_active = self.is_stage_preview_active();
+                let target = if self.focused_is_right_col(stage_preview_active) {
+                    self.split.ratios.right_y
+                } else {
+                    self.split.ratios.left_y
+                };
+                let clamped = clamp_split_ratio(target, total_h, MIN_SPLIT_PANE_HEIGHT);
+                self.split.ratios.left_y = clamped;
+                self.split.ratios.right_y = clamped;
+                self.maybe_queue_terminal_resize();
+                self.set_positive_toast(format!(
+                    "Aligned split rows to {}%",
+                    Self::format_ratio_pct(clamped)
+                ));
+            }
+            [single] => {
+                let Some(permille) = Self::parse_resize_permille(single) else {
+                    self.set_persistent_notice(RESIZE_USAGE);
+                    return;
+                };
+                let clamped = clamp_split_ratio(permille, total_w, MIN_SPLIT_PANE_WIDTH);
+                self.split.ratios.col_x = clamped;
+                self.maybe_queue_terminal_resize();
+                self.set_positive_toast(format!(
+                    "Split col: {}%",
+                    Self::format_ratio_pct(clamped)
+                ));
+            }
+            [axis, val] => {
+                let Some(permille) = Self::parse_resize_permille(val) else {
+                    self.set_persistent_notice(RESIZE_USAGE);
+                    return;
+                };
+                let (label, clamped) = match axis.to_ascii_lowercase().as_str() {
+                    "col" => {
+                        let c = clamp_split_ratio(permille, total_w, MIN_SPLIT_PANE_WIDTH);
+                        self.split.ratios.col_x = c;
+                        ("col", c)
+                    }
+                    "left" => {
+                        let c = clamp_split_ratio(permille, total_h, MIN_SPLIT_PANE_HEIGHT);
+                        self.split.ratios.left_y = c;
+                        ("left", c)
+                    }
+                    "right" => {
+                        let c = clamp_split_ratio(permille, total_h, MIN_SPLIT_PANE_HEIGHT);
+                        self.split.ratios.right_y = c;
+                        ("right", c)
+                    }
+                    _ => {
+                        self.set_persistent_notice(RESIZE_USAGE);
+                        return;
+                    }
+                };
+                self.maybe_queue_terminal_resize();
+                self.set_positive_toast(format!(
+                    "Split {label}: {}%",
+                    Self::format_ratio_pct(clamped)
+                ));
+            }
+            _ => {
+                self.set_persistent_notice(RESIZE_USAGE);
+            }
         }
     }
 }

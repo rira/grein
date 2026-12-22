@@ -171,8 +171,18 @@ impl App {
             BindableAction::ResizePaneLeft
             | BindableAction::ResizePaneRight
             | BindableAction::ResizePaneUp
-            | BindableAction::ResizePaneDown
-            | BindableAction::ResetPaneSizes => {}
+            | BindableAction::ResizePaneDown => {
+                let dir = match action {
+                    BindableAction::ResizePaneLeft => SplitDirection::Left,
+                    BindableAction::ResizePaneRight => SplitDirection::Right,
+                    BindableAction::ResizePaneUp => SplitDirection::Up,
+                    _ => SplitDirection::Down,
+                };
+                self.execute_resize_pane_direction(action, dir);
+            }
+            BindableAction::ResetPaneSizes => {
+                self.execute_reset_pane_sizes(action);
+            }
             BindableAction::AcceptCompletion
             | BindableAction::NextCompletion
             | BindableAction::PrevCompletion
