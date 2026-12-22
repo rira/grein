@@ -180,12 +180,19 @@ impl App {
                         && hit.body_area.height > 0
                         && hit.body_area.contains(pos)
                     {
-                        let _ = self.maybe_queue_link_click(
+                        if !self.maybe_queue_link_click(
                             &hit.rendered_meta,
                             sel.anchor,
                             mouse.modifiers,
                             click_count,
-                        );
+                        ) {
+                            let _ = self.maybe_copy_code_block_click(
+                                &hit.rendered_meta,
+                                sel.anchor,
+                                mouse.modifiers,
+                                click_count,
+                            );
+                        }
                     }
                     return true;
                 }

@@ -303,7 +303,14 @@ impl App {
                     && !self.is_queued_strip_hit_at(pos)
                 {
                     let meta = std::sync::Arc::clone(&self.interaction.last_rendered_meta);
-                    let _ = self.maybe_queue_link_click(&meta, sel.anchor, modifiers, click_count);
+                    if !self.maybe_queue_link_click(&meta, sel.anchor, modifiers, click_count) {
+                        let _ = self.maybe_copy_code_block_click(
+                            &meta,
+                            sel.anchor,
+                            modifiers,
+                            click_count,
+                        );
+                    }
                 }
             }
             return true;

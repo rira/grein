@@ -1,0 +1,479 @@
+use std::sync::{Arc, Mutex};
+
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use grein_core::ThreadKind;
+use grein_tui::app::{
+    ActiveModal, App, FocusedPane, SideQuestionExchange, TuiServices,
+};
+use grein_tui::clipboard::ClipboardPort;
+use grein_tui::engine_port::{
+    HydratedSession, HydratedThread, HydratedTurn, SideQuestionContextMode, ThreadMeta,
+    TuiEngineEvent,
+};
+use grein_tui::markdown::{wrap_tagged_lines_with_meta, CodeCopyTarget, LineMeta, WrappableLine};
+use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
+use grein_tui::selection::{extract_lines_selection, resolve_double_click_selection};
+use ratatui::backend::TestBackend;
+use ratatui::text::{Line, Span};
+use ratatui::Terminal;
+
+#[derive(Default)]
+struct RecordingClipboard {
+    copies: Mutex<Vec<String>>,
+}
+
+impl RecordingClipboard {
+    fn copies(&self) -> Vec<String> {
+        self.copies.lock().expect("copies lock").clone()
+    }
+}
+
+impl ClipboardPort for RecordingClipboard {
+    fn copy(&self, text: &str) -> Result<String, String> {
+        self.copies
+            .lock()
+            .expect("copies lock")
+            .push(text.to_string());
+        Ok("test".to_string())
+    }
+
+    fn read_clipboard(&self) -> Result<String, String> {
+        Ok(self
+            .copies
+            .lock()
+            .expect("copies lock")
+            .last()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn read_primary(&self) -> Result<String, String> {
+        Ok(String::new())
+    }
+}
+
+fn mouse_ev(kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers,
+    }
+}
+
+fn click(app: &mut App, column: u16, row: u16, modifiers: KeyModifiers) {
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        column,
+        row,
+        modifiers,
+    )));
+}
+
+fn setup_two_agent_app(a2_prompt_on_enter: bool) -> (App, Arc<RecordingClipboard>) {
+    let clip = Arc::new(RecordingClipboard::default());
+    let services =
+        TuiServices::default().with_clipboard(Arc::clone(&clip) as Arc<dyn ClipboardPort>);
+    let mut app = App::with_services(services);
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "a1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "a1".to_string(),
+                    title: "Agent One".to_string(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                    turns: vec![HydratedTurn {
+                        id: "t-1".to_string(),
+                        role: "Assistant".to_string(),
+                        content: "Primary pane content".to_string(),
+                    }],
+                    ..HydratedThread::default()
+                },
+                HydratedThread {
+                    id: "a2".to_string(),
+                    title: "Agent Two".to_string(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                    turns: vec![HydratedTurn {
+                        id: "t-2".to_string(),
+                        role: "Assistant".to_string(),
+                        content: "Secondary pane content".to_string(),
+                    }],
+                    ..HydratedThread::default()
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                ThreadMeta {
+                    thread_id: "a1".to_string(),
+                    kind: ThreadKind::Agent,
+                    cwd: Some("/repos/grein".to_string()),
+                    agent_provider: Some("agy".to_string()),
+                    ..ThreadMeta::default()
+                },
+                ThreadMeta {
+                    thread_id: "a2".to_string(),
+                    kind: ThreadKind::Agent,
+                    cwd: Some("/repos/grein".to_string()),
+                    agent_provider: Some("agy".to_string()),
+                    profile_id: a2_prompt_on_enter.then(|| "isolated".to_string()),
+                    profile_prompt_on_enter: a2_prompt_on_enter,
+                    ..ThreadMeta::default()
+                },
+            ],
+        },
+    );
+    app.set_focus(FocusedPane::Composer);
+    app.pending_actions.clear();
+    (app, clip)
+}
+
+fn build_code_fence_fixture() -> (Vec<Line<'static>>, Vec<LineMeta>, &'static str) {
+    let payload = "let x = 1;\n\nlet y = 2;";
+    let mut header = WrappableLine::plain(Line::from(vec![
+        Span::raw("╭─ rust ─"),
+        Span::raw(" ⧉"),
+    ]));
+    header.is_fence_chrome = true;
+    header.code_copy = Some(CodeCopyTarget {
+        start_col: 9,
+        end_col: 11,
+        text: Arc::from(payload),
+    });
+    header.no_wrap = true;
+
+    let mut body1 = WrappableLine::plain(Line::raw("│ let x = 1;"));
+    body1.gutter_prefix_cols = 2;
+
+    let mut blank = WrappableLine::plain(Line::raw("│ "));
+    blank.gutter_prefix_cols = 2;
+
+    let mut body2 = WrappableLine::plain(Line::raw("│ let y = 2;"));
+    body2.gutter_prefix_cols = 2;
+
+    let mut footer = WrappableLine::plain(Line::raw("╰───"));
+    footer.is_fence_chrome = true;
+    footer.no_wrap = true;
+
+    let (lines, meta) = wrap_tagged_lines_with_meta(vec![header, body1, blank, body2, footer], 80);
+    (lines, meta, payload)
+}
+
+#[test]
+fn line_meta_code_copy_at_enforces_half_open_column_bounds() {
+    let meta = LineMeta {
+        is_fence_chrome: true,
+        code_copy: Some(CodeCopyTarget {
+            start_col: 9,
+            end_col: 11,
+            text: Arc::from("fn main() {}"),
+        }),
+        ..LineMeta::default()
+    };
+
+    assert_eq!(meta.code_copy_at(8), None);
+    assert_eq!(meta.code_copy_at(9), Some("fn main() {}"));
+    assert_eq!(meta.code_copy_at(10), Some("fn main() {}"));
+    assert_eq!(meta.code_copy_at(11), None);
+}
+
+#[test]
+fn extract_lines_selection_skips_fence_chrome_preserves_inner_blanks_and_strips_gutters() {
+    let (lines, meta, payload) = build_code_fence_fixture();
+
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (4, 3)), payload);
+    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (4, 3)), payload);
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (3, 20)), payload);
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (0, 10)), "");
+    assert_eq!(extract_lines_selection(&lines, &meta, (4, 0), (4, 3)), "");
+    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (1, 1)), "");
+    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (3, 1)), "let x = 1;");
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (1, 2), (3, 2)),
+        "let x = 1;\n\nl"
+    );
+}
+
+#[test]
+fn extract_lines_selection_strips_gutter_across_wrapped_blockquote_lines() {
+    let mut quote1 = WrappableLine::plain(Line::raw("│ alpha beta"));
+    quote1.gutter_prefix_cols = 2;
+
+    let mut quote2 = WrappableLine::plain(Line::raw("│ gamma"));
+    quote2.gutter_prefix_cols = 2;
+    quote2.soft_wrapped = true;
+    quote2.joined_by_space = true;
+    quote2.no_wrap = true;
+
+    let (lines, meta) = wrap_tagged_lines_with_meta(vec![quote1, quote2], 80);
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (0, 0), (1, 20)),
+        "alpha beta gamma"
+    );
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (0, 2), (0, 6)),
+        "alpha"
+    );
+}
+
+#[test]
+fn double_click_ignores_fence_chrome_and_gutter_prefix() {
+    let (lines, meta, _) = build_code_fence_fixture();
+
+    assert_eq!(resolve_double_click_selection(&lines, &meta, 0, 3), None);
+    assert_eq!(resolve_double_click_selection(&lines, &meta, 0, 10), None);
+    assert_eq!(resolve_double_click_selection(&lines, &meta, 4, 1), None);
+    assert_eq!(resolve_double_click_selection(&lines, &meta, 1, 0), None);
+    assert_eq!(resolve_double_click_selection(&lines, &meta, 1, 1), None);
+    assert_eq!(
+        resolve_double_click_selection(&lines, &meta, 1, 3),
+        Some(((1, 2), (1, 4), None))
+    );
+}
+
+#[test]
+fn single_pane_code_copy_click_drag_double_triple_and_modifier_guards() {
+    let (mut app, clip) = setup_two_agent_app(false);
+    let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
+    let (lines, meta, payload) = build_code_fence_fixture();
+    app.interaction.last_rendered_lines = Arc::new(lines);
+    app.interaction.last_rendered_meta = Arc::new(meta);
+    app.interaction.last_transcript_scroll_y = 0;
+
+    let chrome_y = right_inner.y;
+    let icon_start_x = right_inner.x + 9;
+    let icon_end_x = right_inner.x + 11;
+
+    click(&mut app, icon_start_x - 1, chrome_y, KeyModifiers::NONE);
+    app.interaction.last_click_info = None;
+    click(&mut app, icon_end_x, chrome_y, KeyModifiers::NONE);
+    app.interaction.last_click_info = None;
+    click(&mut app, icon_start_x, chrome_y, KeyModifiers::SHIFT);
+    app.interaction.last_click_info = None;
+    assert!(clip.copies().is_empty());
+
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        icon_start_x,
+        chrome_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Drag(MouseButton::Left),
+        icon_start_x + 1,
+        chrome_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        icon_start_x,
+        chrome_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(clip.copies().is_empty());
+    app.clear_pane_selection();
+
+    click(&mut app, icon_start_x, chrome_y, KeyModifiers::NONE);
+    assert_eq!(clip.copies(), vec![payload.to_string()]);
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some(payload));
+    assert!(app.dopamine.copy_flash.is_some());
+
+    // Immediate second click at the same cell is a double-click and must not re-copy or select chrome.
+    click(&mut app, icon_start_x, chrome_y, KeyModifiers::NONE);
+    assert_eq!(clip.copies().len(), 1);
+    assert!(app.interaction.pane_selection.is_none());
+
+    app.interaction.last_click_info = None;
+    app.clear_copy_flash();
+    click(&mut app, icon_start_x + 1, chrome_y, KeyModifiers::NONE);
+    assert_eq!(clip.copies().len(), 2);
+
+    // Drag across entire code fence skips chrome, strips gutters, and keeps inner blank line.
+    app.interaction.last_click_info = None;
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        right_inner.x,
+        chrome_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Drag(MouseButton::Left),
+        right_inner.x + 3,
+        chrome_y + 4,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        right_inner.x + 3,
+        chrome_y + 4,
+        KeyModifiers::NONE,
+    )));
+    assert_eq!(
+        app.interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some(payload)
+    );
+
+    // Triple-click on guttered body line strips `"│ "`; triple-click on chrome yields no selection.
+    app.clear_pane_selection();
+    for _ in 0..3 {
+        click(&mut app, right_inner.x + 3, chrome_y + 1, KeyModifiers::NONE);
+    }
+    assert_eq!(
+        app.interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some("let x = 1;")
+    );
+
+    app.clear_pane_selection();
+    for _ in 0..3 {
+        click(&mut app, right_inner.x + 2, chrome_y, KeyModifiers::NONE);
+    }
+    assert!(app.interaction.pane_selection.is_none());
+}
+
+#[test]
+fn split_pane_code_copy_click_targets_slot_and_respects_profile_confirm_guard() {
+    let (mut app, clip) = setup_two_agent_app(false);
+    app.execute_sidebar_command(":pin a2 1");
+    let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    let (lines, meta, payload) = build_code_fence_fixture();
+    let pinned_idx = app
+        .split
+        .rendered_panes
+        .iter()
+        .position(|h| h.thread_id.as_deref() == Some("a2"))
+        .expect("pinned pane hit");
+    let pinned_hit = &mut app.split.rendered_panes[pinned_idx];
+    let inner = pinned_hit.content_inner.expect("pinned content_inner");
+    let expected_slot = pinned_hit.slot_id;
+    pinned_hit.scroll_y = 0;
+    pinned_hit.rendered_lines = Arc::new(lines);
+    pinned_hit.rendered_meta = Arc::new(meta);
+
+    click(&mut app, inner.x + 8, inner.y, KeyModifiers::NONE);
+    app.interaction.last_click_info = None;
+    assert!(clip.copies().is_empty());
+
+    click(&mut app, inner.x + 9, inner.y, KeyModifiers::NONE);
+    assert_eq!(clip.copies(), vec![payload.to_string()]);
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some(payload));
+    assert_eq!(
+        app.dopamine
+            .copy_flash
+            .as_ref()
+            .and_then(|flash| flash.slot_id),
+        Some(expected_slot)
+    );
+
+    // Unfocused split pane requiring profile confirmation must not copy underneath the modal.
+    let (mut guarded_app, guarded_clip) = setup_two_agent_app(true);
+    guarded_app.execute_sidebar_command(":pin a2 2");
+    guarded_app.switch_thread("a1");
+    guarded_app.split.align_focus_with_active(Some("a1"));
+    draw_frame_mut(&mut terminal, &mut guarded_app).unwrap();
+
+    let (g_lines, g_meta, _) = build_code_fence_fixture();
+    let g_idx = guarded_app
+        .split
+        .rendered_panes
+        .iter()
+        .position(|h| h.thread_id.as_deref() == Some("a2"))
+        .expect("guarded pinned pane hit");
+    let g_hit = &mut guarded_app.split.rendered_panes[g_idx];
+    let g_inner = g_hit.content_inner.expect("guarded content_inner");
+    g_hit.scroll_y = 0;
+    g_hit.rendered_lines = Arc::new(g_lines);
+    g_hit.rendered_meta = Arc::new(g_meta);
+
+    click(&mut guarded_app, g_inner.x + 9, g_inner.y, KeyModifiers::NONE);
+    assert_eq!(guarded_app.top_modal(), Some(ActiveModal::ProfileEnterConfirm));
+    assert!(guarded_clip.copies().is_empty());
+}
+
+#[test]
+fn side_question_modal_code_copy_click_and_drag_selection() {
+    let (mut app, clip) = setup_two_agent_app(false);
+    app.open_side_question_modal(SideQuestionContextMode::Btw, None);
+    app.modals.side_question_mut().unwrap().exchanges = vec![SideQuestionExchange {
+        question: "Show code".to_string(),
+        thought: String::new(),
+        answer: "```rust\nlet x = 1;\n```".to_string(),
+        error: None,
+    }];
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    let (lines, meta, payload) = build_code_fence_fixture();
+    let body_area = {
+        let hit = app
+            .interaction
+            .side_question_modal_hit_map
+            .as_mut()
+            .expect("side question hit map");
+        hit.scroll_y = 0;
+        hit.rendered_lines = lines;
+        hit.rendered_meta = meta;
+        hit.body_area
+    };
+
+    click(&mut app, body_area.x + 8, body_area.y, KeyModifiers::NONE);
+    app.interaction.last_click_info = None;
+    click(&mut app, body_area.x + 11, body_area.y, KeyModifiers::NONE);
+    app.interaction.last_click_info = None;
+    assert!(clip.copies().is_empty());
+
+    click(&mut app, body_area.x + 10, body_area.y, KeyModifiers::NONE);
+    assert_eq!(clip.copies(), vec![payload.to_string()]);
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some(payload));
+
+    app.interaction.last_click_info = None;
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        body_area.x,
+        body_area.y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Drag(MouseButton::Left),
+        body_area.x + 3,
+        body_area.y + 4,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        body_area.x + 3,
+        body_area.y + 4,
+        KeyModifiers::NONE,
+    )));
+    assert_eq!(
+        app.interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some(payload)
+    );
+}
