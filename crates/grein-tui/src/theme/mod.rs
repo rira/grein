@@ -366,6 +366,7 @@ impl ThemePalette {
         nudge_if_collides(self.user_text, &mut adapted.user_text, &[adapted.panel_bg]);
         nudge_if_collides(self.code_comment, &mut adapted.code_comment, &[adapted.panel_bg]);
         nudge_if_collides(self.table_header, &mut adapted.table_header, &[adapted.panel_bg]);
+        nudge_if_collides(self.table_border, &mut adapted.table_border, &[adapted.panel_bg]);
         nudge_if_collides(self.heading, &mut adapted.heading, &[adapted.panel_bg]);
         nudge_if_collides(
             self.selection_fg,

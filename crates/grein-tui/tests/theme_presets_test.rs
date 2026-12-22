@@ -655,10 +655,24 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
 
     for &preset in ThemePreset::all() {
         let palette = ThemePalette::from_preset(preset);
-        assert_eq!(
-            palette.table_border, palette.border_unfocused,
-            "Preset {preset:?} table_border must default to border_unfocused"
-        );
+        if preset == ThemePreset::Ansi {
+            assert_eq!(palette.table_border, Color::DarkGray);
+        } else {
+            let (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) =
+                (palette.border_unfocused, palette.muted)
+            else {
+                panic!("Expected RGB border_unfocused and muted for {preset:?}");
+            };
+            let expected = Color::Rgb(
+                ((u16::from(r1) + u16::from(r2)) / 2) as u8,
+                ((u16::from(g1) + u16::from(g2)) / 2) as u8,
+                ((u16::from(b1) + u16::from(b2)) / 2) as u8,
+            );
+            assert_eq!(
+                palette.table_border, expected,
+                "Preset {preset:?} table_border must blend border_unfocused 50% toward muted"
+            );
+        }
         assert_eq!(
             palette.table_header, palette.accent_secondary,
             "Preset {preset:?} table_header must default to accent_secondary"
@@ -691,6 +705,7 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
             );
         }
         let adapted = palette.adapt_for_color_support(false);
+        assert_ne!(adapted.table_border, adapted.panel_bg);
         assert_ne!(adapted.table_header, adapted.panel_bg);
         assert_ne!(adapted.heading, adapted.panel_bg);
     }

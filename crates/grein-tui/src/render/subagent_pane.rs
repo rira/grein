@@ -213,6 +213,13 @@ fn prepend_prefix_to_wrappable(
             r.col_start += prefix_w;
             r.col_end += prefix_w;
         }
+        if item.gutter_prefix_cols > 0 {
+            item.gutter_prefix_cols += prefix_w;
+        }
+        if let Some(ref mut cc) = item.code_copy {
+            cc.start_col += prefix_w;
+            cc.end_col += prefix_w;
+        }
         if let Some(ref mut tr) = item.table_row {
             for cell in &mut tr.cells {
                 cell.col_start += prefix_w;

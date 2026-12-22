@@ -382,12 +382,12 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
         .iter()
         .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::Magenta)));
 
-    assert_eq!(texts[4], "╭─ markdown ─");
-    assert_eq!(texts[5], "│ | a | b |");
-    assert_eq!(texts[6], "│ | --- | --- |");
-    assert_eq!(texts[7], "│ | 1 | 2 |");
-    assert_eq!(texts[8], "│ # not a heading");
-    assert_eq!(texts[9], "│ ---");
+    assert_eq!(texts[4], "╭─ markdown ─ ⧉");
+    assert_eq!(texts[5], "| a | b |");
+    assert_eq!(texts[6], "| --- | --- |");
+    assert_eq!(texts[7], "| 1 | 2 |");
+    assert_eq!(texts[8], "# not a heading");
+    assert_eq!(texts[9], "---");
     assert_eq!(texts[10], "╰───");
 
     assert!(lines[4]
@@ -395,9 +395,9 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
         .iter()
         .all(|s| s.style.fg == Some(Color::DarkGray)));
     for line in &lines[5..=9] {
-        assert_eq!(line.spans[0].content, "│ ");
-        assert_eq!(line.spans[0].style.fg, Some(Color::DarkGray));
-        assert_eq!(line.spans[1].style.fg, Some(Color::Magenta));
+        assert_eq!(line.spans.len(), 1);
+        assert_eq!(line.spans[0].style.fg, Some(Color::Magenta));
+        assert!(!line.spans[0].style.add_modifier.contains(Modifier::DIM));
     }
     assert!(lines[10]
         .spans
@@ -586,7 +586,7 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     let fence_texts = lines_text(&fence_lines);
     assert_eq!(
         fence_texts,
-        vec!["✦", "╭─ rust ─", "let x = 1;", "╰───"]
+        vec!["✦", "╭─ rust ─ ⧉", "let x = 1;", "╰───"]
     );
     assert_eq!(fence_lines[0].spans[0].style.fg, Some(Color::Cyan));
     assert!(fence_lines[0].spans[0]
@@ -598,7 +598,7 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     let tilde_fence = "## Agent (agy)\n~~~python\nprint(1)\n~~~";
     assert_eq!(
         lines_text(&render_markdown_lines(tilde_fence)),
-        vec!["✦", "╭─ python ─", "print(1)", "╰───"]
+        vec!["✦", "╭─ python ─ ⧉", "print(1)", "╰───"]
     );
 
     let table_first = "## Assistant\n| A | B |\n| --- | --- |\n| 1 | 2 |";
@@ -611,9 +611,9 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     assert_eq!(
         lines_text(&render_markdown_lines(literal_in_fence)),
         vec![
-            "╭─ markdown ─",
-            "│ ## Assistant",
-            "│ ## Agent (agy)",
+            "╭─ markdown ─ ⧉",
+            "## Assistant",
+            "## Agent (agy)",
             "╰───"
         ]
     );
@@ -748,7 +748,7 @@ fn test_ansi_fenced_block_parses_sgr_styles_persists_across_lines_and_hides_fenc
     assert_eq!(texts[6], "persist_line2_after_empty_reset");
     assert_eq!(texts[7], "[stderr]");
     assert_eq!(texts[8], "err msg");
-    assert_eq!(texts[9], "╭─ rust ─");
+    assert_eq!(texts[9], "╭─ rust ─ ⧉");
     assert_eq!(texts[10], "let x = 1;");
     assert_eq!(texts[11], "╰───");
 
@@ -1009,7 +1009,7 @@ fn test_markdown_fences_unlock_extended_two_face_languages_without_plain_dim_fal
     for (lang, md, token) in cases {
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
         let texts = lines_text(&lines);
-        assert_eq!(texts[0], format!("╭─ {lang} ─"), "header for {lang}");
+        assert_eq!(texts[0], format!("╭─ {lang} ─ ⧉"), "header for {lang}");
         assert_eq!(texts.last().map(String::as_str), Some("╰───"), "footer for {lang}");
         let body = &lines[1..lines.len() - 1];
         assert!(
@@ -1089,7 +1089,7 @@ fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streami
     ] {
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
         let texts = lines_text(&lines);
-        assert_eq!(texts[0], format!("╭─ {expected_lang} ─"), "{texts:?}");
+        assert_eq!(texts[0], format!("╭─ {expected_lang} ─ ⧉"), "{texts:?}");
         assert!(!texts[1].starts_with("│ "), "{texts:?}");
         assert!(
             lines[1]
@@ -1114,7 +1114,7 @@ fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streami
         nested_texts,
         vec![
             "• outer item",
-            "╭─ java ─",
+            "╭─ java ─ ⧉",
             "public class Nested {",
             "    String msg = \"ok\";",
             "}",
@@ -1135,7 +1135,7 @@ fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streami
     let stream_texts = lines_text(&stream_lines);
     assert_eq!(
         stream_texts,
-        vec!["╭─ java ─", "public class Stream {", "  String s = \"open\";"]
+        vec!["╭─ java ─ ⧉", "public class Stream {", "  String s = \"open\";"]
     );
     assert!(!stream_texts.iter().any(|l| l == "╰───"));
     assert!(stream_lines[1]

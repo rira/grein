@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use ratatui::style::{Color, Modifier, Style};
@@ -12,11 +13,11 @@ use super::ansi::AnsiLineRenderer;
 use super::inline::parse_inline_spans_with_ranges;
 use super::table::{render_table, try_parse_table};
 use super::table_meta::{shift_inline_code_ranges, shift_link_ranges, InlineRanges};
-use super::wrap::{str_display_width, WrappableLine};
+use super::wrap::{str_display_width, CodeCopyTarget, WrappableLine};
 use super::{
-    is_closing_fence_for, normalize_fence_tag, open_fence_header, parse_opening_fence,
-    parse_shell_header_line, render_plain_fence_line, strip_blockquote_prefix,
-    strip_heading_prefix, MarkdownDocumentParser,
+    fence_header_prefix, is_closing_fence_for, normalize_fence_tag, open_fence_header,
+    parse_opening_fence, parse_shell_header_line, render_plain_fence_line,
+    strip_blockquote_prefix, strip_heading_prefix, MarkdownDocumentParser,
 };
 
 pub(super) struct PulldownMarkdownParser;
@@ -75,9 +76,19 @@ impl<'a> RenderCtx<'a> {
 
     fn push_tagged_with_accent(
         &mut self,
+        line: Line<'static>,
+        ranges: InlineRanges,
+        is_list_item: bool,
+    ) {
+        self.push_tagged_with_accent_and_gutter(line, ranges, is_list_item, 0);
+    }
+
+    fn push_tagged_with_accent_and_gutter(
+        &mut self,
         mut line: Line<'static>,
         mut ranges: InlineRanges,
         is_list_item: bool,
+        mut gutter_prefix_cols: usize,
     ) {
         if std::mem::take(&mut self.pending_assistant_accent) {
             let mut spans = Vec::with_capacity(line.spans.len() + 1);
@@ -86,11 +97,15 @@ impl<'a> RenderCtx<'a> {
             line.spans = spans;
             shift_inline_code_ranges(&mut ranges.code, 2);
             shift_link_ranges(&mut ranges.links, 2);
+            if gutter_prefix_cols > 0 {
+                gutter_prefix_cols += 2;
+            }
         }
         let mut w = WrappableLine::plain(line);
         w.is_list_item = is_list_item;
         w.inline_code_ranges = ranges.code;
         w.link_ranges = ranges.links;
+        w.gutter_prefix_cols = gutter_prefix_cols;
         self.out.push(w);
     }
 
@@ -482,10 +497,6 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
     );
 
     let is_ansi = lang.eq_ignore_ascii_case("ansi");
-    if !is_ansi {
-        push_plain(&mut ctx.out, open_fence_header(&lang, ctx.theme));
-    }
-
     if is_ansi {
         let mut ansi_style = Style::default();
         for &line in body_lines {
@@ -499,17 +510,31 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
                 ),
             );
         }
-    } else if !ctx.highlighter.supports_language(&lang) {
+        return;
+    }
+
+    let body_joined = body_lines
+        .iter()
+        .map(|l| strip_leading_indent(l.strip_suffix('\r').unwrap_or(l), indent_cols))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let prefix_w = str_display_width(&fence_header_prefix(&lang));
+    let mut header = WrappableLine::plain(open_fence_header(&lang, ctx.theme));
+    header.is_fence_chrome = true;
+    header.no_wrap = true;
+    header.code_copy = Some(CodeCopyTarget {
+        start_col: prefix_w,
+        end_col: prefix_w + str_display_width(" ⧉"),
+        text: Arc::from(body_joined.as_str()),
+    });
+    ctx.out.push(header);
+
+    if !ctx.highlighter.supports_language(&lang) {
         for &line in body_lines {
             let line = strip_leading_indent(line.strip_suffix('\r').unwrap_or(line), indent_cols);
             push_plain(&mut ctx.out, render_plain_fence_line(line, ctx.theme));
         }
     } else if !body_lines.is_empty() {
-        let body_joined = body_lines
-            .iter()
-            .map(|l| strip_leading_indent(l.strip_suffix('\r').unwrap_or(l), indent_cols))
-            .collect::<Vec<_>>()
-            .join("\n");
         let syntax_palette = SyntaxPalette::from_theme(ctx.theme);
         let highlighted = ctx
             .highlighter
@@ -534,14 +559,14 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
         }
     }
 
-    if !is_ansi && is_closed {
-        push_plain(
-            &mut ctx.out,
-            Line::from(Span::styled(
-                "╰───".to_string(),
-                Style::default().fg(ctx.theme.muted),
-            )),
-        );
+    if is_closed {
+        let mut footer = WrappableLine::plain(Line::from(Span::styled(
+            "╰───".to_string(),
+            Style::default().fg(ctx.theme.muted),
+        )));
+        footer.is_fence_chrome = true;
+        footer.no_wrap = true;
+        ctx.out.push(footer);
     }
 }
 
@@ -561,7 +586,7 @@ fn render_blockquote_slice(slice: &str, ctx: &mut RenderCtx<'_>) {
         shift_inline_code_ranges(&mut ranges.code, 2);
         shift_link_ranges(&mut ranges.links, 2);
         spans.extend(inline_spans);
-        ctx.push_tagged_with_accent(Line::from(spans), ranges, false);
+        ctx.push_tagged_with_accent_and_gutter(Line::from(spans), ranges, false, 2);
     }
 }
 

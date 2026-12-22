@@ -437,7 +437,8 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
     let plain_span = find_span(&fence[1], "plain line");
     assert_eq!(plain_span.style.fg, Some(tokyo.inline_code));
     assert_eq!(plain_span.style.bg, None);
-    assert!(plain_span.style.add_modifier.contains(Modifier::DIM));
+    assert!(!plain_span.style.add_modifier.contains(Modifier::DIM));
+    assert!(!line_text(&fence[1]).starts_with("│ "));
 
     let mut app = App::new();
     apply_hydrated_session(
