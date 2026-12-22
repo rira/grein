@@ -270,6 +270,13 @@ impl SplitState {
         }
     }
 
+    pub(crate) fn clear_transient_hit_state(&mut self) {
+        self.rendered_panes.clear();
+        self.dividers.clear();
+        self.selection_slot = None;
+        self.active_divider_drag = None;
+    }
+
     pub fn is_split(&self) -> bool {
         !self.pinned.is_empty()
     }
@@ -462,8 +469,7 @@ impl SplitState {
         self.stage_slot = assignment.stage_slot;
         self.focused_pane = SlotId::from_index(assignment.pin_slot).unwrap_or(SlotId::Slot1);
         self.last_focused_pane = None;
-        self.rendered_panes.clear();
-        self.selection_slot = None;
+        self.clear_transient_hit_state();
         Ok(())
     }
 
@@ -519,10 +525,7 @@ impl SplitState {
                 self.reconcile_focus_after_collapse(prev_focused_thread.as_deref(), thread_id);
             }
         }
-        self.rendered_panes.clear();
-        self.dividers.clear();
-        self.selection_slot = None;
-        self.active_divider_drag = None;
+        self.clear_transient_hit_state();
         self.last_focused_pane = None;
         true
     }
@@ -565,10 +568,7 @@ impl SplitState {
         self.stage_slot = 0;
         self.focused_pane = SlotId::Slot1;
         self.last_focused_pane = None;
-        self.rendered_panes.clear();
-        self.dividers.clear();
-        self.selection_slot = None;
-        self.active_divider_drag = None;
+        self.clear_transient_hit_state();
         count
     }
 
