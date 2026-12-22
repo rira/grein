@@ -351,32 +351,31 @@ Inline ```ticks``` not fence.";
     let lines = render_markdown_lines(md);
     let texts = lines_text(&lines);
 
-    assert_eq!(texts[0], "╭─ markdown ─");
+    assert_eq!(texts[0], "╭─ markdown ─ ⧉");
     assert_eq!(lines[0].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(texts[1], "│ ```rust");
-    assert_eq!(lines[1].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(lines[1].spans[1].style.fg, Some(Color::Magenta));
-    assert_eq!(lines[1].spans[1].style.bg, None);
-    assert_eq!(texts[2], "│ let inside = 1;");
-    assert_eq!(texts[3], "│ ```");
+    assert_eq!(texts[1], "```rust");
+    assert_eq!(lines[1].spans[0].style.fg, Some(Color::Magenta));
+    assert_eq!(lines[1].spans[0].style.bg, None);
+    assert!(!lines[1].spans[0].style.add_modifier.contains(Modifier::DIM));
+    assert_eq!(texts[2], "let inside = 1;");
+    assert_eq!(texts[3], "```");
     assert_eq!(texts[4], "╰───");
     assert_eq!(lines[4].spans[0].style.fg, Some(Color::DarkGray));
 
-    assert_eq!(texts[6], "╭─ python ─");
+    assert_eq!(texts[6], "╭─ python ─ ⧉");
     assert_eq!(texts[7], "```");
     assert_eq!(texts[8], "def hi():");
     assert_eq!(find_span(&lines[8], "def").style.fg, Some(Color::Magenta));
     assert_eq!(texts[9], "    return 42");
     assert_eq!(texts[10], "╰───");
 
-    assert_eq!(texts[12], "╭───");
+    assert_eq!(texts[12], "╭─── ⧉");
     assert_eq!(lines[12].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(texts[13], "│ plain block");
-    assert_eq!(lines[13].spans[0].content, "│ ");
-    assert_eq!(lines[13].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(lines[13].spans[1].content, "plain block");
-    assert_eq!(lines[13].spans[1].style.fg, Some(Color::Magenta));
-    assert_eq!(lines[13].spans[1].style.bg, None);
+    assert_eq!(texts[13], "plain block");
+    assert_eq!(lines[13].spans[0].content, "plain block");
+    assert_eq!(lines[13].spans[0].style.fg, Some(Color::Magenta));
+    assert_eq!(lines[13].spans[0].style.bg, None);
+    assert!(!lines[13].spans[0].style.add_modifier.contains(Modifier::DIM));
     assert_eq!(texts[14], "╰───");
 
     let last = lines.last().unwrap();
@@ -493,9 +492,9 @@ fn test_assistant_accent_wrapping_and_fenced_headers() {
     assert_eq!(
         lines_text(&render_markdown_lines(fenced)),
         vec![
-            "╭─ markdown ─",
-            "│ ## Assistant",
-            "│ ## Agent (agy)",
+            "╭─ markdown ─ ⧉",
+            "## Assistant",
+            "## Agent (agy)",
             "╰───"
         ]
     );
@@ -557,7 +556,7 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
 
     let fence_hdr = lines
         .iter()
-        .find(|l| line_text(l) == "╭─ rust ─")
+        .find(|l| line_text(l) == "╭─ rust ─ ⧉")
         .expect("fence header missing");
     assert_eq!(fence_hdr.spans[0].style.fg, Some(palette.muted));
 

@@ -1,3 +1,4 @@
+use crate::markdown::WrappableLine;
 use crate::theme::ThemePalette;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -105,7 +106,7 @@ pub(super) fn render_tool_call(
     view: ToolCallView<'_>,
     width: usize,
     theme: &ThemePalette,
-    out: &mut Vec<Line<'static>>,
+    out: &mut Vec<WrappableLine>,
 ) {
     let ToolCallView {
         tool_name,
@@ -151,7 +152,7 @@ pub(super) fn render_tool_call(
         if !suffix.is_empty() {
             spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
         }
-        out.push(truncate_spans_to_width(spans, width));
+        out.push(WrappableLine::plain(truncate_spans_to_width(spans, width)));
         return;
     }
 
@@ -218,7 +219,7 @@ pub(super) fn render_tool_call(
         if !suffix.is_empty() {
             spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
         }
-        out.push(truncate_spans_to_width(spans, width));
+        out.push(WrappableLine::plain(truncate_spans_to_width(spans, width)));
         return;
     }
 
@@ -243,7 +244,7 @@ pub(super) fn render_tool_call(
             Style::default().fg(theme.muted),
         ));
     }
-    out.push(Line::from(header_spans));
+    out.push(WrappableLine::plain(Line::from(header_spans)));
 
     let clean_output = trim_trailing_newlines(output);
     if clean_output.is_empty() {
@@ -251,9 +252,14 @@ pub(super) fn render_tool_call(
     }
 
     let gutter_style = Style::default().fg(theme.muted);
+    let mut push_gutter_line = |line: Line<'static>| {
+        let mut w = WrappableLine::plain(line);
+        w.gutter_prefix_cols = 2;
+        out.push(w);
+    };
     if looks_like_unified_diff(clean_output) {
         for body_line in clean_output.lines() {
-            out.push(Line::from(vec![
+            push_gutter_line(Line::from(vec![
                 Span::styled("│ ", gutter_style),
                 style_diff_line(body_line, theme),
             ]));
@@ -263,7 +269,7 @@ pub(super) fn render_tool_call(
             let mut spans = Vec::with_capacity(ansi_line.spans.len() + 1);
             spans.push(Span::styled("│ ", gutter_style));
             spans.extend(ansi_line.spans);
-            out.push(Line::from(spans));
+            push_gutter_line(Line::from(spans));
         }
     }
 }
