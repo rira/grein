@@ -11,13 +11,15 @@ use grein_tui::engine_port::{
     TuiEngineEvent,
 };
 use grein_tui::markdown::{
-    render_markdown_tagged_with_width_and_theme, wrap_tagged_lines_with_meta, CodeCopyTarget,
+    default_ansi_renderer, default_markdown_parser, wrap_tagged_lines_with_meta, CodeCopyTarget,
     LineMeta, WrappableLine,
 };
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
 use grein_tui::selection::{extract_lines_selection, resolve_double_click_selection};
+use grein_tui::syntax::default_highlighter;
 use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::Terminal;
 
@@ -491,11 +493,16 @@ fn side_question_modal_code_copy_click_and_drag_selection() {
 #[test]
 fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
     let palette = ThemePalette::from_preset(ThemePreset::CappuccinoDark);
+    let parser = default_markdown_parser();
 
-    let plain_tagged = render_markdown_tagged_with_width_and_theme(
+    let plain_tagged = parser.render_document(
         "```text\nalpha\n\nbeta\n```",
         Some(80),
         &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
     );
     let (plain_lines, plain_meta) = wrap_tagged_lines_with_meta(plain_tagged, 80);
     let plain_texts: Vec<String> = plain_lines
@@ -511,10 +518,14 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         "alpha\n\nbeta"
     );
 
-    let rust_tagged = render_markdown_tagged_with_width_and_theme(
+    let rust_tagged = parser.render_document(
         "```rust\n    fn f() {}\n```",
         Some(80),
         &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
     );
     let (rust_lines, rust_meta) = wrap_tagged_lines_with_meta(rust_tagged, 80);
     assert_eq!(rust_meta[0].code_copy_at(9), Some("fn f() {}"));
@@ -523,10 +534,14 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         "fn f() {}"
     );
 
-    let quote_tagged = render_markdown_tagged_with_width_and_theme(
+    let quote_tagged = parser.render_document(
         "> quoted one\n>\n> quoted two",
         Some(80),
         &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
     );
     let (quote_lines, quote_meta) = wrap_tagged_lines_with_meta(quote_tagged, 80);
     assert_eq!(quote_meta[0].gutter_prefix_cols, 2);
