@@ -170,6 +170,24 @@ fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(WrappableLine::plain));
 }
 
+fn wrappable_from_line_meta(
+    line: Line<'static>,
+    meta: crate::markdown::LineMeta,
+) -> WrappableLine {
+    let mut w = WrappableLine::plain(line);
+    w.no_wrap = meta.is_fence_chrome || meta.table_row.is_some();
+    w.table_row = meta.table_row.map(|b| *b);
+    w.inline_code_ranges = meta.inline_code_ranges;
+    w.link_ranges = meta.link_ranges;
+    w.is_fence_chrome = meta.is_fence_chrome;
+    w.gutter_prefix_cols = meta.gutter_prefix_cols;
+    w.code_copy = meta.code_copy;
+    w.soft_wrapped = meta.soft_wrapped;
+    w.joined_by_space = meta.joined_by_space;
+    w.hanging_indent_cols = meta.hanging_indent_cols;
+    w
+}
+
 fn wrap_user_markdown_tagged(
     clean: &str,
     wrap_width: Option<usize>,
@@ -192,6 +210,9 @@ fn wrap_user_markdown_tagged(
                     table_row: w.table_row.clone().map(Box::new),
                     inline_code_ranges: w.inline_code_ranges.clone(),
                     link_ranges: w.link_ranges.clone(),
+                    is_fence_chrome: w.is_fence_chrome,
+                    gutter_prefix_cols: w.gutter_prefix_cols,
+                    code_copy: w.code_copy.clone(),
                 })
                 .collect();
             let lines = md_tagged.into_iter().map(|w| w.line).collect();
@@ -257,14 +278,7 @@ pub(super) fn render_block_with_theme_tagged(
                     out.push(WrappableLine::plain(Line::from(Span::styled("❯", prompt_style))));
                 }
                 for (line, meta) in body_lines.into_iter().zip(body_meta) {
-                    let mut w = WrappableLine::plain(line);
-                    w.table_row = meta.table_row.map(|b| *b);
-                    w.inline_code_ranges = meta.inline_code_ranges;
-                    w.link_ranges = meta.link_ranges;
-                    w.soft_wrapped = meta.soft_wrapped;
-                    w.joined_by_space = meta.joined_by_space;
-                    w.hanging_indent_cols = meta.hanging_indent_cols;
-                    out.push(w);
+                    out.push(wrappable_from_line_meta(line, meta));
                 }
                 return;
             }
@@ -301,29 +315,11 @@ pub(super) fn render_block_with_theme_tagged(
                         appended_pill_inline = true;
                     }
                 }
-                let mut w = WrappableLine::plain(Line::from(spans));
-                w.inline_code_ranges = meta
-                    .inline_code_ranges
-                    .into_iter()
-                    .map(|mut r| {
-                        r.col_start += 2;
-                        r.col_end += 2;
-                        r
-                    })
-                    .collect();
-                w.link_ranges = meta
-                    .link_ranges
-                    .into_iter()
-                    .map(|mut r| {
-                        r.col_start += 2;
-                        r.col_end += 2;
-                        r
-                    })
-                    .collect();
-                w.soft_wrapped = idx > 0 && meta.soft_wrapped;
-                w.joined_by_space = meta.joined_by_space;
-                w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped {
-                    2 + meta.hanging_indent_cols
+                let mut w = wrappable_from_line_meta(Line::from(spans), meta);
+                w.shift_cols(2);
+                w.soft_wrapped = idx > 0 && w.soft_wrapped;
+                w.hanging_indent_cols = if w.soft_wrapped {
+                    2 + w.hanging_indent_cols
                 } else {
                     0
                 };
@@ -361,14 +357,7 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.push(Span::styled("✦ ", accent_style));
                     spans.extend(first.line.spans);
                     first.line.spans = spans;
-                    for r in &mut first.inline_code_ranges {
-                        r.col_start += 2;
-                        r.col_end += 2;
-                    }
-                    for r in &mut first.link_ranges {
-                        r.col_start += 2;
-                        r.col_end += 2;
-                    }
+                    first.shift_cols(2);
                     out.push(first);
                 }
                 out.extend(iter);
@@ -386,7 +375,6 @@ pub(super) fn render_block_with_theme_tagged(
             live_status,
             ..
         } => {
-            let mut plain_out = Vec::new();
             render_tool_call(
                 ToolCallView {
                     tool_name,
@@ -401,9 +389,8 @@ pub(super) fn render_block_with_theme_tagged(
                 },
                 width,
                 theme,
-                &mut plain_out,
+                out,
             );
-            push_plain_lines(out, plain_out);
         }
         TranscriptBlock::ShellExecution {
             command,

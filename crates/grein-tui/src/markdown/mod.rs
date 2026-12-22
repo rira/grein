@@ -14,10 +14,10 @@ pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
 pub use wrap::{
     wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
     wrap_styled_lines_plain_with_meta, wrap_styled_lines_with_meta, wrap_tagged_lines_with_meta,
-    LineMeta, WrappableLine,
+    CodeCopyTarget, LineMeta, WrappableLine,
 };
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::syntax::{default_highlighter, CodeSyntaxHighlighter};
@@ -117,26 +117,33 @@ pub(crate) fn render_user_markdown_tagged_with_width_and_theme(
     )
 }
 
-pub(super) fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
-    let header = if lang.is_empty() {
+pub(super) fn fence_header_prefix(lang: &str) -> String {
+    if lang.is_empty() {
         "╭───".to_string()
     } else {
         format!("╭─ {lang} ─")
+    }
+}
+
+pub(super) fn open_fence_header(
+    lang: &str,
+    theme: &ThemePalette,
+    show_copy_icon: bool,
+) -> Line<'static> {
+    let prefix = fence_header_prefix(lang);
+    let header = if show_copy_icon {
+        format!("{prefix} ⧉")
+    } else {
+        prefix
     };
     Line::from(Span::styled(header, Style::default().fg(theme.muted)))
 }
 
 pub(super) fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
-    let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
-    if !line.is_empty() {
-        spans.push(Span::styled(
-            line.to_string(),
-            Style::default()
-                .fg(theme.inline_code)
-                .add_modifier(Modifier::DIM),
-        ));
-    }
-    Line::from(spans)
+    Line::from(Span::styled(
+        line.to_string(),
+        Style::default().fg(theme.inline_code),
+    ))
 }
 
 fn render_markdown_internal(
@@ -339,7 +346,7 @@ mod tests {
             .collect();
         assert_eq!(
             texts,
-            vec!["╭─ rust ─", "rust>let a = 1;", "╰───", "", "ansi>raw"]
+            vec!["╭─ rust ─ ⧉", "rust>let a = 1;", "╰───", "", "ansi>raw"]
         );
         assert_eq!(lines[1].line.spans[0].style.fg, Some(palette.code_comment));
         assert_eq!(lines[4].line.spans[0].style.fg, Some(Color::Green));
@@ -367,6 +374,45 @@ mod tests {
         );
         assert_eq!(parse_opening_fence("```ansi"), Some(('`', 3, "ansi".into())));
         assert_eq!(parse_opening_fence("```rust `bad`"), None);
+    }
+
+    #[test]
+    fn test_fence_chrome_code_copy_and_blockquote_gutter_meta() {
+        let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let md = "> quoted **line**\n\n- item\n  ```rust\n  let a = 1;\n  let b = 2;\n  ```\n\n```\nplain\n```";
+        let tagged = render_markdown_tagged_with_width_and_theme(md, 80, &palette);
+        let (lines, meta) = wrap_tagged_lines_with_meta(tagged, 80);
+
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+
+        let quote_idx = texts.iter().position(|t| t == "│ quoted line").unwrap();
+        assert_eq!(meta[quote_idx].gutter_prefix_cols, 2);
+        assert!(!meta[quote_idx].is_fence_chrome);
+
+        let rust_hdr_idx = texts.iter().position(|t| t == "╭─ rust ─ ⧉").unwrap();
+        assert!(meta[rust_hdr_idx].is_fence_chrome);
+        assert_eq!(meta[rust_hdr_idx].code_copy_at(8), None);
+        assert_eq!(
+            meta[rust_hdr_idx].code_copy_at(9),
+            Some("let a = 1;\nlet b = 2;")
+        );
+        assert_eq!(
+            meta[rust_hdr_idx].code_copy_at(10),
+            Some("let a = 1;\nlet b = 2;")
+        );
+        assert_eq!(meta[rust_hdr_idx].code_copy_at(11), None);
+
+        let rust_ftr_idx = texts.iter().position(|t| t == "╰───").unwrap();
+        assert!(meta[rust_ftr_idx].is_fence_chrome);
+        assert_eq!(meta[rust_ftr_idx].code_copy, None);
+
+        let plain_hdr_idx = texts.iter().position(|t| t == "╭─── ⧉").unwrap();
+        assert!(meta[plain_hdr_idx].is_fence_chrome);
+        assert_eq!(meta[plain_hdr_idx].code_copy_at(4), Some("plain"));
+        assert_eq!(meta[plain_hdr_idx].code_copy_at(5), Some("plain"));
     }
 }
 

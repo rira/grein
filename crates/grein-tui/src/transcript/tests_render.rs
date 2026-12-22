@@ -30,25 +30,19 @@ fn test_assistant_markdown_first_line_bullet_preserves_meta_and_adaptive_spacing
                 soft_wrapped: false,
                 joined_by_space: false,
                 hanging_indent_cols: 0,
-                table_row: None,
-                inline_code_ranges: vec![],
-                link_ranges: vec![],
+                ..LineMeta::default()
             },
             LineMeta {
                 soft_wrapped: true,
                 joined_by_space: true,
                 hanging_indent_cols: 4,
-                table_row: None,
-                inline_code_ranges: vec![],
-                link_ranges: vec![],
+                ..LineMeta::default()
             },
             LineMeta {
                 soft_wrapped: false,
                 joined_by_space: false,
                 hanging_indent_cols: 0,
-                table_row: None,
-                inline_code_ranges: vec![],
-                link_ranges: vec![],
+                ..LineMeta::default()
             },
         ]
     );

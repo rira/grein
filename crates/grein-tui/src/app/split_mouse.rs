@@ -83,6 +83,12 @@ impl App {
         meta: &[LineMeta],
     ) {
         if pane != SelectionPane::Terminal {
+            if meta.get(content_row).is_some_and(|m| m.is_fence_chrome) {
+                self.interaction.pane_selection = None;
+                self.interaction.frozen_pty_snapshot = None;
+                self.split.selection_slot = None;
+                return;
+            }
             if let Some((cell_idx, col_start, col_end)) = meta
                 .get(content_row)
                 .and_then(|m| m.table_row.as_deref())
@@ -174,7 +180,12 @@ impl App {
             }
         };
 
-        let Some(line_end) = end_col else {
+        let start_col = if pane == SelectionPane::Terminal {
+            0
+        } else {
+            meta.get(content_row).map_or(0, |m| m.gutter_prefix_cols)
+        };
+        let Some(line_end) = end_col.filter(|&end| start_col <= end) else {
             self.interaction.pane_selection = None;
             self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
@@ -184,7 +195,7 @@ impl App {
         let mut sel = PaneSelection {
             pane,
             thread_id: selection_thread_id(pane, display_thread_id),
-            anchor: (content_row, 0),
+            anchor: (content_row, start_col),
             focus: (content_row, line_end),
             dragging: false,
             drag_moved: false,
@@ -429,12 +440,23 @@ impl App {
                         SplitPaneKind::Terminal | SplitPaneKind::EmptyStage | SplitPaneKind::Group
                     )
                     && !self.is_queued_strip_hit_at(pos)
-                {
-                    let _ = self.maybe_queue_link_click(
+                    && !self.maybe_queue_link_click(
                         &hit.rendered_meta,
                         sel.anchor,
                         modifiers,
                         click_count,
+                    )
+                    && self.maybe_copy_code_block_click(
+                        &hit.rendered_meta,
+                        sel.anchor,
+                        modifiers,
+                        click_count,
+                    )
+                {
+                    self.trigger_copy_flash_for_slot(
+                        FocusedPane::Transcript,
+                        Some(hit.slot_id),
+                        true,
                     );
                 }
             }

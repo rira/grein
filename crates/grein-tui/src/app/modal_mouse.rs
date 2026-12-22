@@ -179,8 +179,14 @@ impl App {
                     if hit.body_area.width > 0
                         && hit.body_area.height > 0
                         && hit.body_area.contains(pos)
+                        && !self.maybe_queue_link_click(
+                            &hit.rendered_meta,
+                            sel.anchor,
+                            mouse.modifiers,
+                            click_count,
+                        )
                     {
-                        let _ = self.maybe_queue_link_click(
+                        let _ = self.maybe_copy_code_block_click(
                             &hit.rendered_meta,
                             sel.anchor,
                             mouse.modifiers,

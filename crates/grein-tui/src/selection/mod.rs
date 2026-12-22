@@ -211,6 +211,7 @@ pub fn extract_lines_selection(
     }
 
     let mut out = String::new();
+    let mut emitted_any = false;
     let mut logical_line_has_content = false;
 
     for (row, line) in lines
@@ -220,21 +221,27 @@ pub fn extract_lines_selection(
         .skip(first_row)
     {
         let row_meta = meta.get(row);
+        if row_meta.is_some_and(|m| m.is_fence_chrome) {
+            continue;
+        }
         let soft_wrapped = row_meta.is_some_and(|m| m.soft_wrapped);
         let joined_by_space = row_meta.is_some_and(|m| m.joined_by_space);
         let hanging_indent_cols = row_meta.map_or(0, |m| m.hanging_indent_cols);
+        let gutter_prefix_cols = row_meta
+            .filter(|m| m.table_row.is_none())
+            .map_or(0, |m| m.gutter_prefix_cols);
         let base_start = if row == first_row { start.1 } else { 0 };
-        let row_start_col = if soft_wrapped {
-            base_start.max(hanging_indent_cols)
-        } else {
-            base_start
-        };
+        let min_col = gutter_prefix_cols.max(if soft_wrapped { hanging_indent_cols } else { 0 });
+        let row_start_col = base_start.max(min_col);
         let row_end_col = if row == end.0 { end.1 } else { usize::MAX };
+        if row_start_col > row_end_col {
+            continue;
+        }
         let is_hard_ended = !meta.get(row + 1).is_some_and(|m| m.soft_wrapped);
         let char_limit = is_hard_ended.then(|| line_non_trailing_space_limit(line));
 
         let slice = extract_single_line_cols(line, row_start_col, row_end_col, char_limit);
-        if row > first_row {
+        if emitted_any {
             if soft_wrapped {
                 if joined_by_space && logical_line_has_content && !slice.is_empty() {
                     out.push(' ');
@@ -248,6 +255,7 @@ pub fn extract_lines_selection(
             out.push_str(&slice);
             logical_line_has_content = true;
         }
+        emitted_any = true;
     }
 
     out
@@ -520,7 +528,7 @@ fn content_span_for_row(
         return Some((cs, ce, tr.is_continuation, cell.joined_by_space));
     }
     let m = meta.get(row)?;
-    if m.table_row.is_some() {
+    if m.is_fence_chrome || m.table_row.is_some() {
         return None;
     }
     let eff = plain_text_effective(lines, meta, row)?;
@@ -528,7 +536,9 @@ fn content_span_for_row(
     if total_w == 0 {
         return None;
     }
-    let cs = if m.soft_wrapped { m.hanging_indent_cols } else { 0 };
+    let cs = m
+        .gutter_prefix_cols
+        .max(if m.soft_wrapped { m.hanging_indent_cols } else { 0 });
     (cs < total_w).then_some((cs, total_w - 1, m.soft_wrapped, m.joined_by_space))
 }
 
@@ -539,6 +549,9 @@ pub fn resolve_double_click_selection(
     row: usize,
     col: usize,
 ) -> Option<((usize, usize), (usize, usize), Option<(usize, usize)>)> {
+    if meta.get(row).is_some_and(|m| m.is_fence_chrome) {
+        return None;
+    }
     let table_info = table_cell_at(meta, row, col).map(|(idx, c)| (idx, c.col_start, c.col_end));
     let cell_cols = table_info.map(|(_, cs, ce)| (cs, ce));
 

@@ -2,8 +2,19 @@ use ratatui::style::Color;
 
 use super::{ThemePalette, ThemePreset};
 
+fn blend_rgb_midpoint(a: Color, b: Color) -> Color {
+    match (a, b) {
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => Color::Rgb(
+            ((u16::from(r1) + u16::from(r2)) / 2) as u8,
+            ((u16::from(g1) + u16::from(g2)) / 2) as u8,
+            ((u16::from(b1) + u16::from(b2)) / 2) as u8,
+        ),
+        _ => a,
+    }
+}
+
 pub(super) fn palette_for_preset(preset: ThemePreset) -> ThemePalette {
-    match preset {
+    let mut palette = match preset {
         ThemePreset::TokyoNight => ThemePalette {
             bg: Color::Rgb(0x1a, 0x1b, 0x26),
             panel_bg: Color::Rgb(0x16, 0x16, 0x1e),
@@ -616,5 +627,9 @@ pub(super) fn palette_for_preset(preset: ThemePreset) -> ThemePalette {
             pill_manage_bg: Color::Rgb(0x90, 0x7a, 0xa9),
             pill_manage_fg: Color::Rgb(0x1a, 0x19, 0x18),
         },
+    };
+    if preset != ThemePreset::Ansi {
+        palette.table_border = blend_rgb_midpoint(palette.border_unfocused, palette.muted);
     }
+    palette
 }

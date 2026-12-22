@@ -633,7 +633,7 @@ fn test_assistant_markdown_code_fence_empty_and_plain_text_contracts() {
         .style
         .add_modifier
         .contains(Modifier::BOLD));
-    assert_eq!(bt_texts[1], "╭─ rust ─");
+    assert_eq!(bt_texts[1], "╭─ rust ─ ⧉");
     assert_eq!(bt_texts[2], "fn main() {}");
     assert_eq!(bt_texts[3], "╰───");
     assert_eq!(
@@ -654,7 +654,7 @@ fn test_assistant_markdown_code_fence_empty_and_plain_text_contracts() {
     tilde_byte0.append_assistant_chunk("~~~sh\necho hi\n~~~");
     let tb0_lines = tilde_byte0.render_lines(80);
     let tb0_texts = lines_text(&tb0_lines);
-    assert_eq!(tb0_texts, vec!["✦", "╭─ sh ─", "echo hi", "╰───"]);
+    assert_eq!(tb0_texts, vec!["✦", "╭─ sh ─ ⧉", "echo hi", "╰───"]);
     assert_eq!(tb0_lines[0].spans[0].style.fg, Some(Color::Cyan));
     assert!(tb0_lines[0].spans[0]
         .style
@@ -674,7 +674,7 @@ fn test_assistant_markdown_code_fence_empty_and_plain_text_contracts() {
         .style
         .add_modifier
         .contains(Modifier::BOLD));
-    assert!(tilde_texts.iter().any(|l| l == "╭─ python ─"));
+    assert!(tilde_texts.iter().any(|l| l == "╭─ python ─ ⧉"));
     assert!(tilde_texts.iter().any(|l| l == "print('ok')"));
     assert_eq!(
         tilde.full_plain_text(),
@@ -843,17 +843,13 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
                 soft_wrapped: false,
                 joined_by_space: false,
                 hanging_indent_cols: 0,
-                table_row: None,
-                inline_code_ranges: vec![],
-                link_ranges: Vec::new(),
+                ..grein_tui::markdown::LineMeta::default()
             },
             grein_tui::markdown::LineMeta {
                 soft_wrapped: true,
                 joined_by_space: true,
                 hanging_indent_cols: 0,
-                table_row: None,
-                inline_code_ranges: vec![],
-                link_ranges: Vec::new(),
+                ..grein_tui::markdown::LineMeta::default()
             },
         ]
     );
