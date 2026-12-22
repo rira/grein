@@ -528,10 +528,35 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         default_ansi_renderer(),
     );
     let (rust_lines, rust_meta) = wrap_tagged_lines_with_meta(rust_tagged, 80);
-    assert_eq!(rust_meta[0].code_copy_at(9), Some("fn f() {}"));
+    assert_eq!(rust_meta[0].code_copy_at(9), Some("    fn f() {}"));
     assert_eq!(
         extract_lines_selection(&rust_lines, &rust_meta, (0, 0), (2, 4)),
-        "fn f() {}"
+        "    fn f() {}"
+    );
+
+    let indented_tagged = parser.render_document(
+        "- item\n\n  ```rust\n      let x = 1;\n  ```",
+        Some(80),
+        &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
+    );
+    let (indented_lines, indented_meta) = wrap_tagged_lines_with_meta(indented_tagged, 80);
+    let header_idx = indented_meta
+        .iter()
+        .position(|m| m.code_copy.is_some())
+        .expect("indented fence header");
+    assert_eq!(indented_meta[header_idx].code_copy_at(9), Some("    let x = 1;"));
+    assert_eq!(
+        extract_lines_selection(
+            &indented_lines,
+            &indented_meta,
+            (header_idx, 0),
+            (header_idx + 2, 4),
+        ),
+        "    let x = 1;"
     );
 
     let quote_tagged = parser.render_document(
