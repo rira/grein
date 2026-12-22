@@ -86,14 +86,12 @@ fn plain_unlabeled_and_console_code_fences_render_gutter_and_inline_code_color()
     let unlab_texts = lines_text(&unlab_lines);
     assert_eq!(
         unlab_texts,
-        vec!["╭───", "│ echo hello", "│ ", "│ world", "╰───"]
+        vec!["╭─── ⧉", "echo hello", "", "world", "╰───"]
     );
     assert_eq!(unlab_lines[0].spans[0].style.fg, Some(palette.muted));
-    assert_eq!(unlab_lines[1].spans[0].content, "│ ");
-    assert_eq!(unlab_lines[1].spans[0].style.fg, Some(palette.muted));
-    assert_eq!(unlab_lines[1].spans[1].content, "echo hello");
-    assert_eq!(unlab_lines[1].spans[1].style.fg, Some(palette.inline_code));
-    assert!(unlab_lines[1].spans[1]
+    assert_eq!(unlab_lines[1].spans[0].content, "echo hello");
+    assert_eq!(unlab_lines[1].spans[0].style.fg, Some(palette.inline_code));
+    assert!(!unlab_lines[1].spans[0]
         .style
         .add_modifier
         .contains(Modifier::DIM));
@@ -105,21 +103,19 @@ fn plain_unlabeled_and_console_code_fences_render_gutter_and_inline_code_color()
     assert_eq!(
         console_texts,
         vec![
-            "╭─ console ─",
-            "│ $ cargo test -p grein-tui",
-            "│ test result: ok.",
+            "╭─ console ─ ⧉",
+            "$ cargo test -p grein-tui",
+            "test result: ok.",
             "╰───",
         ]
     );
     assert_eq!(console_lines[0].spans[0].style.fg, Some(palette.muted));
-    assert_eq!(console_lines[1].spans[0].content, "│ ");
-    assert_eq!(console_lines[1].spans[0].style.fg, Some(palette.muted));
     assert_eq!(
-        console_lines[1].spans[1].style.fg,
+        console_lines[1].spans[0].style.fg,
         Some(palette.inline_code)
     );
     assert_eq!(
-        console_lines[2].spans[1].style.fg,
+        console_lines[2].spans[0].style.fg,
         Some(palette.inline_code)
     );
 
@@ -127,9 +123,9 @@ fn plain_unlabeled_and_console_code_fences_render_gutter_and_inline_code_color()
     let text_lines = render_markdown_lines_with_width_and_theme(text_md, 80, &palette);
     assert_eq!(
         lines_text(&text_lines),
-        vec!["╭─ text ─", "│ plain output", "╰───"]
+        vec!["╭─ text ─ ⧉", "plain output", "╰───"]
     );
-    assert_eq!(text_lines[1].spans[1].style.fg, Some(palette.inline_code));
+    assert_eq!(text_lines[1].spans[0].style.fg, Some(palette.inline_code));
 }
 
 #[test]
@@ -141,20 +137,19 @@ fn user_turn_leading_code_fence_places_prompt_above_aligned_block() {
     let lines = unlabeled.render_lines_with_theme(40, &palette);
     assert_eq!(
         lines_text(&lines),
-        vec!["❯", "╭───", "│ echo hi", "╰───"]
+        vec!["❯", "╭─── ⧉", "echo hi", "╰───"]
     );
     assert_eq!(lines[0].spans[0].style.fg, Some(palette.user_accent));
     assert!(lines[0].spans[0].style.add_modifier.contains(Modifier::BOLD));
     assert_eq!(lines[1].spans[0].style.fg, Some(palette.muted));
-    assert_eq!(lines[2].spans[0].style.fg, Some(palette.muted));
-    assert_eq!(lines[2].spans[1].style.fg, Some(palette.inline_code));
+    assert_eq!(lines[2].spans[0].style.fg, Some(palette.inline_code));
 
     let mut console_then_prose = ThreadTranscript::new();
     console_then_prose.push_user("```console\n$ ls -la\n```\nexplain this");
     let c_lines = console_then_prose.render_lines_with_theme(40, &palette);
     assert_eq!(
         lines_text(&c_lines),
-        vec!["❯", "╭─ console ─", "│ $ ls -la", "╰───", "explain this"]
+        vec!["❯", "╭─ console ─ ⧉", "$ ls -la", "╰───", "explain this"]
     );
     assert_eq!(c_lines[4].spans[0].style.fg, Some(palette.user_text));
 
@@ -167,7 +162,7 @@ fn user_turn_leading_code_fence_places_prompt_above_aligned_block() {
         );
     }
     assert_eq!(line_text(&narrow_lines[0]), "❯");
-    assert_eq!(line_text(&narrow_lines[1]), "╭─ console ─");
+    assert_eq!(line_text(&narrow_lines[1]), "╭─ console ─ ⧉");
 }
 
 #[test]
@@ -209,8 +204,8 @@ fn raw_markdown_user_fence_fallback_roundtrips_and_renders_cleanly() {
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
         let texts = lines_text(&lines);
         assert_eq!(texts[0], "❯", "for md:\n{md}");
-        assert_eq!(texts[1], "╭─ console ─", "for md:\n{md}");
-        assert!(texts.contains(&"│ $ echo ok".to_string()) || texts.contains(&"│ $ echo hi".to_string()));
+        assert_eq!(texts[1], "╭─ console ─ ⧉", "for md:\n{md}");
+        assert!(texts.contains(&"$ echo ok".to_string()) || texts.contains(&"$ echo hi".to_string()));
         assert!(texts.contains(&"╰───".to_string()));
         assert!(!texts.iter().any(|l| l.contains("```console")));
     }

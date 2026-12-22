@@ -440,24 +440,24 @@ impl App {
                         SplitPaneKind::Terminal | SplitPaneKind::EmptyStage | SplitPaneKind::Group
                     )
                     && !self.is_queued_strip_hit_at(pos)
+                    && !self.maybe_queue_link_click(
+                        &hit.rendered_meta,
+                        sel.anchor,
+                        modifiers,
+                        click_count,
+                    )
+                    && self.maybe_copy_code_block_click(
+                        &hit.rendered_meta,
+                        sel.anchor,
+                        modifiers,
+                        click_count,
+                    )
                 {
-                    if !self.maybe_queue_link_click(
-                        &hit.rendered_meta,
-                        sel.anchor,
-                        modifiers,
-                        click_count,
-                    ) && self.maybe_copy_code_block_click(
-                        &hit.rendered_meta,
-                        sel.anchor,
-                        modifiers,
-                        click_count,
-                    ) {
-                        self.trigger_copy_flash_for_slot(
-                            FocusedPane::Transcript,
-                            Some(hit.slot_id),
-                            true,
-                        );
-                    }
+                    self.trigger_copy_flash_for_slot(
+                        FocusedPane::Transcript,
+                        Some(hit.slot_id),
+                        true,
+                    );
                 }
             }
             return true;

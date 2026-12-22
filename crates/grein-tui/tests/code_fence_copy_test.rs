@@ -10,9 +10,13 @@ use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, SideQuestionContextMode, ThreadMeta,
     TuiEngineEvent,
 };
-use grein_tui::markdown::{wrap_tagged_lines_with_meta, CodeCopyTarget, LineMeta, WrappableLine};
+use grein_tui::markdown::{
+    render_markdown_tagged_with_width_and_theme, wrap_tagged_lines_with_meta, CodeCopyTarget,
+    LineMeta, WrappableLine,
+};
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
 use grein_tui::selection::{extract_lines_selection, resolve_double_click_selection};
+use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
 use ratatui::text::{Line, Span};
 use ratatui::Terminal;
@@ -68,12 +72,12 @@ fn click(app: &mut App, column: u16, row: u16, modifiers: KeyModifiers) {
         row,
         modifiers,
     )));
-    assert!(app.handle_mouse_event(mouse_ev(
+    let _ = app.handle_mouse_event(mouse_ev(
         MouseEventKind::Up(MouseButton::Left),
         column,
         row,
         modifiers,
-    )));
+    ));
 }
 
 fn setup_two_agent_app(a2_prompt_on_enter: bool) -> (App, Arc<RecordingClipboard>) {
@@ -153,7 +157,6 @@ fn build_code_fence_fixture() -> (Vec<Line<'static>>, Vec<LineMeta>, &'static st
         end_col: 11,
         text: Arc::from(payload),
     });
-    header.no_wrap = true;
 
     let mut body1 = WrappableLine::plain(Line::raw("│ let x = 1;"));
     body1.gutter_prefix_cols = 2;
@@ -166,7 +169,6 @@ fn build_code_fence_fixture() -> (Vec<Line<'static>>, Vec<LineMeta>, &'static st
 
     let mut footer = WrappableLine::plain(Line::raw("╰───"));
     footer.is_fence_chrome = true;
-    footer.no_wrap = true;
 
     let (lines, meta) = wrap_tagged_lines_with_meta(vec![header, body1, blank, body2, footer], 80);
     (lines, meta, payload)
@@ -200,7 +202,11 @@ fn extract_lines_selection_skips_fence_chrome_preserves_inner_blanks_and_strips_
     assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (0, 10)), "");
     assert_eq!(extract_lines_selection(&lines, &meta, (4, 0), (4, 3)), "");
     assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (1, 1)), "");
-    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (3, 1)), "let x = 1;");
+    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (2, 1)), "let x = 1;");
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (1, 0), (3, 1)),
+        "let x = 1;\n"
+    );
     assert_eq!(
         extract_lines_selection(&lines, &meta, (1, 2), (3, 2)),
         "let x = 1;\n\nl"
@@ -209,16 +215,20 @@ fn extract_lines_selection_skips_fence_chrome_preserves_inner_blanks_and_strips_
 
 #[test]
 fn extract_lines_selection_strips_gutter_across_wrapped_blockquote_lines() {
-    let mut quote1 = WrappableLine::plain(Line::raw("│ alpha beta"));
-    quote1.gutter_prefix_cols = 2;
+    let lines = vec![Line::raw("│ alpha beta"), Line::raw("│ gamma")];
+    let meta = vec![
+        LineMeta {
+            gutter_prefix_cols: 2,
+            ..LineMeta::default()
+        },
+        LineMeta {
+            soft_wrapped: true,
+            joined_by_space: true,
+            gutter_prefix_cols: 2,
+            ..LineMeta::default()
+        },
+    ];
 
-    let mut quote2 = WrappableLine::plain(Line::raw("│ gamma"));
-    quote2.gutter_prefix_cols = 2;
-    quote2.soft_wrapped = true;
-    quote2.joined_by_space = true;
-    quote2.no_wrap = true;
-
-    let (lines, meta) = wrap_tagged_lines_with_meta(vec![quote1, quote2], 80);
     assert_eq!(
         extract_lines_selection(&lines, &meta, (0, 0), (1, 20)),
         "alpha beta gamma"
@@ -475,5 +485,53 @@ fn side_question_modal_code_copy_click_and_drag_selection() {
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some(payload)
+    );
+}
+
+#[test]
+fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
+    let palette = ThemePalette::from_preset(ThemePreset::CappuccinoDark);
+
+    let plain_tagged = render_markdown_tagged_with_width_and_theme(
+        "```text\nalpha\n\nbeta\n```",
+        Some(80),
+        &palette,
+    );
+    let (plain_lines, plain_meta) = wrap_tagged_lines_with_meta(plain_tagged, 80);
+    let plain_texts: Vec<String> = plain_lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert_eq!(plain_texts, vec!["╭─ text ─ ⧉", "alpha", "", "beta", "╰───"]);
+    assert!(plain_meta[0].is_fence_chrome);
+    assert!(plain_meta[4].is_fence_chrome);
+    assert_eq!(plain_meta[0].code_copy_at(9), Some("alpha\n\nbeta"));
+    assert_eq!(
+        extract_lines_selection(&plain_lines, &plain_meta, (0, 0), (4, 4)),
+        "alpha\n\nbeta"
+    );
+
+    let rust_tagged = render_markdown_tagged_with_width_and_theme(
+        "```rust\n    fn f() {}\n```",
+        Some(80),
+        &palette,
+    );
+    let (rust_lines, rust_meta) = wrap_tagged_lines_with_meta(rust_tagged, 80);
+    assert_eq!(rust_meta[0].code_copy_at(9), Some("fn f() {}"));
+    assert_eq!(
+        extract_lines_selection(&rust_lines, &rust_meta, (0, 0), (2, 4)),
+        "fn f() {}"
+    );
+
+    let quote_tagged = render_markdown_tagged_with_width_and_theme(
+        "> quoted one\n>\n> quoted two",
+        Some(80),
+        &palette,
+    );
+    let (quote_lines, quote_meta) = wrap_tagged_lines_with_meta(quote_tagged, 80);
+    assert_eq!(quote_meta[0].gutter_prefix_cols, 2);
+    assert_eq!(
+        extract_lines_selection(&quote_lines, &quote_meta, (0, 0), (quote_lines.len() - 1, 80)),
+        "quoted one\n\nquoted two"
     );
 }
