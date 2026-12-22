@@ -576,16 +576,30 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         "quoted one\n\nquoted two"
     );
 
-    let (empty_lines, empty_meta) =
-        wrap_tagged_lines_with_meta(render_tagged("```rust\n```"), 80);
+    let empty_tagged = parser.render_document(
+        "```rust\n```",
+        Some(80),
+        &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
+    );
+    let (empty_lines, empty_meta) = wrap_tagged_lines_with_meta(empty_tagged, 80);
     assert!(empty_lines[0].spans.iter().map(|s| s.content.as_ref()).collect::<String>() == "╭─ rust ─ ⧉");
     assert!(empty_meta[0].code_copy.is_none());
     assert_eq!(empty_meta[0].code_copy_at(9), None);
 
-    let (mixed_lines, mixed_meta) = wrap_tagged_lines_with_meta(
-        render_tagged("Before\n\n```rust\nlet v = 1;\n```\n\nAfter"),
-        80,
+    let mixed_tagged = parser.render_document(
+        "Before\n\n```rust\nlet v = 1;\n```\n\nAfter",
+        Some(80),
+        &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
     );
+    let (mixed_lines, mixed_meta) = wrap_tagged_lines_with_meta(mixed_tagged, 80);
     assert_eq!(
         extract_lines_selection(&mixed_lines, &mixed_meta, (0, 0), (mixed_lines.len() - 1, 80)),
         "Before\n\nlet v = 1;\n\nAfter"
@@ -652,8 +666,8 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
         .expect("live rendered copy header");
     let scroll_y = target_row.saturating_sub(2);
     assert!(scroll_y > 0, "expected non-zero scroll_y for scrolled click test");
-    app.thread_store.threads[0].transcript.scroll_to_top();
-    app.thread_store.threads[0].transcript.scroll_down(scroll_y);
+    app.transcript_viewport_mut("a1").scroll_to_top();
+    app.transcript_viewport_mut("a1").scroll_down(scroll_y);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
 
     let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
