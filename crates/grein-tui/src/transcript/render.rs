@@ -170,36 +170,6 @@ fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(WrappableLine::plain));
 }
 
-fn shift_wrappable_cols(w: &mut WrappableLine, delta: usize) {
-    if delta == 0 {
-        return;
-    }
-    for r in &mut w.inline_code_ranges {
-        r.col_start += delta;
-        r.col_end += delta;
-    }
-    for r in &mut w.link_ranges {
-        r.col_start += delta;
-        r.col_end += delta;
-    }
-    if w.gutter_prefix_cols > 0 {
-        w.gutter_prefix_cols += delta;
-    }
-    if let Some(ref mut cc) = w.code_copy {
-        cc.start_col += delta;
-        cc.end_col += delta;
-    }
-    if let Some(ref mut tr) = w.table_row {
-        for cell in &mut tr.cells {
-            cell.col_start += delta;
-            cell.col_end += delta;
-            if let Some((s, e)) = cell.content_cols {
-                cell.content_cols = Some((s + delta, e + delta));
-            }
-        }
-    }
-}
-
 fn wrappable_from_line_meta(
     line: Line<'static>,
     meta: crate::markdown::LineMeta,
@@ -346,7 +316,7 @@ pub(super) fn render_block_with_theme_tagged(
                     }
                 }
                 let mut w = wrappable_from_line_meta(Line::from(spans), meta);
-                shift_wrappable_cols(&mut w, 2);
+                w.shift_cols(2);
                 w.soft_wrapped = idx > 0 && w.soft_wrapped;
                 w.hanging_indent_cols = if w.soft_wrapped {
                     2 + w.hanging_indent_cols
@@ -387,7 +357,7 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.push(Span::styled("✦ ", accent_style));
                     spans.extend(first.line.spans);
                     first.line.spans = spans;
-                    shift_wrappable_cols(&mut first, 2);
+                    first.shift_cols(2);
                     out.push(first);
                 }
                 out.extend(iter);

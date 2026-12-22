@@ -522,7 +522,7 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
     let mut header = WrappableLine::plain(open_fence_header(&lang, ctx.theme));
     header.is_fence_chrome = true;
     header.no_wrap = true;
-    header.code_copy = Some(CodeCopyTarget {
+    header.code_copy = (!body_joined.is_empty()).then(|| CodeCopyTarget {
         start_col: prefix_w,
         end_col: prefix_w + str_display_width(" ⧉"),
         text: Arc::from(body_joined.as_str()),

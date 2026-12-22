@@ -78,6 +78,36 @@ impl WrappableLine {
             no_wrap: false,
         }
     }
+
+    pub(crate) fn shift_cols(&mut self, delta: usize) {
+        if delta == 0 {
+            return;
+        }
+        for r in &mut self.inline_code_ranges {
+            r.col_start += delta;
+            r.col_end += delta;
+        }
+        for r in &mut self.link_ranges {
+            r.col_start += delta;
+            r.col_end += delta;
+        }
+        if self.gutter_prefix_cols > 0 {
+            self.gutter_prefix_cols += delta;
+        }
+        if let Some(ref mut cc) = self.code_copy {
+            cc.start_col += delta;
+            cc.end_col += delta;
+        }
+        if let Some(ref mut tr) = self.table_row {
+            for cell in &mut tr.cells {
+                cell.col_start += delta;
+                cell.col_end += delta;
+                if let Some((s, e)) = cell.content_cols {
+                    cell.content_cols = Some((s + delta, e + delta));
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -62,7 +62,7 @@ impl App {
         if modifiers != KeyModifiers::NONE || click_count != Some(1) {
             return false;
         }
-        let Some(code) = code else {
+        let Some(code) = code.filter(|c| !c.is_empty()) else {
             return false;
         };
         self.finish_copy_to_clipboard("code block", code.to_string());

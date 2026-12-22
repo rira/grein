@@ -504,8 +504,10 @@ impl App {
                 }
             }
         };
-        let border_only = self.interaction.pane_selection.is_none() || kind != "selection";
-        self.trigger_copy_flash(flash_pane, border_only);
+        if self.top_modal() != Some(crate::app::ActiveModal::SideQuestion) {
+            let border_only = self.interaction.pane_selection.is_none() || kind != "selection";
+            self.trigger_copy_flash(flash_pane, border_only);
+        }
         let osc52_supported = self
             .services
             .terminal

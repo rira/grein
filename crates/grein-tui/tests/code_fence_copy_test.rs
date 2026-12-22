@@ -461,6 +461,7 @@ fn side_question_modal_code_copy_click_and_drag_selection() {
     click(&mut app, body_area.x + 10, body_area.y, KeyModifiers::NONE);
     assert_eq!(clip.copies(), vec![payload.to_string()]);
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(payload));
+    assert!(app.dopamine.copy_flash.is_none());
 
     app.interaction.last_click_info = None;
     assert!(app.handle_mouse_event(mouse_ev(
@@ -573,5 +574,168 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
     assert_eq!(
         extract_lines_selection(&quote_lines, &quote_meta, (0, 0), (quote_lines.len() - 1, 80)),
         "quoted one\n\nquoted two"
+    );
+
+    let (empty_lines, empty_meta) =
+        wrap_tagged_lines_with_meta(render_tagged("```rust\n```"), 80);
+    assert!(empty_lines[0].spans.iter().map(|s| s.content.as_ref()).collect::<String>() == "╭─ rust ─ ⧉");
+    assert!(empty_meta[0].code_copy.is_none());
+    assert_eq!(empty_meta[0].code_copy_at(9), None);
+
+    let (mixed_lines, mixed_meta) = wrap_tagged_lines_with_meta(
+        render_tagged("Before\n\n```rust\nlet v = 1;\n```\n\nAfter"),
+        80,
+    );
+    assert_eq!(
+        extract_lines_selection(&mixed_lines, &mixed_meta, (0, 0), (mixed_lines.len() - 1, 80)),
+        "Before\n\nlet v = 1;\n\nAfter"
+    );
+}
+
+#[test]
+fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noop() {
+    let (mut app, clip) = setup_two_agent_app(false);
+    let mut filler = String::new();
+    for i in 1..=25 {
+        filler.push_str(&format!("Filler line {i}\n\n"));
+    }
+    filler.push_str("```rust\nlet live = 42;\n```\n\n```rust\n```\n\n> assistant quote");
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "a1".to_string(),
+            threads: vec![HydratedThread {
+                id: "a1".to_string(),
+                title: "Agent One".to_string(),
+                custom_name: None,
+                agent_provider: Some("agy".to_string()),
+                turns: vec![HydratedTurn {
+                    id: "t-live".to_string(),
+                    role: "Assistant".to_string(),
+                    content: filler,
+                }],
+                ..HydratedThread::default()
+            }],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ToolInvoked {
+            thread_id: "a1".to_string(),
+            tool_name: "bash".to_string(),
+            tool_call_id: Some("tc-err".to_string()),
+            summary: Some("cargo test".to_string()),
+            started_at_ms: None,
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ToolResult {
+            thread_id: "a1".to_string(),
+            tool_name: "bash".to_string(),
+            output: "tool err 1\ntool err 2".to_string(),
+            tool_call_id: Some("tc-err".to_string()),
+            is_error: true,
+            completed_at_ms: None,
+        },
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    // Scroll partway down so the rendered non-empty fence header is visible with scroll_y > 0.
+    let target_row = app
+        .interaction
+        .last_rendered_meta
+        .iter()
+        .position(|m| m.code_copy.is_some())
+        .expect("live rendered copy header");
+    let scroll_y = target_row.saturating_sub(2);
+    assert!(scroll_y > 0, "expected non-zero scroll_y for scrolled click test");
+    app.thread_store.threads[0].transcript.scroll_to_top();
+    app.thread_store.threads[0].transcript.scroll_down(scroll_y);
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
+    let icon_col = app.interaction.last_rendered_meta[target_row]
+        .code_copy
+        .as_ref()
+        .expect("live code_copy")
+        .start_col;
+    let viewport_y = right_inner.y + (target_row - app.interaction.last_transcript_scroll_y) as u16;
+    click(&mut app, right_inner.x + icon_col as u16, viewport_y, KeyModifiers::NONE);
+    assert_eq!(clip.copies(), vec!["let live = 42;".to_string()]);
+    assert!(app.dopamine.copy_flash.is_some());
+
+    // Empty fence rendered live must still show "╭─ rust ─ ⧉" chrome but clicking it is a no-op.
+    let empty_chrome_row = app
+        .interaction
+        .last_rendered_meta
+        .iter()
+        .enumerate()
+        .skip(target_row + 1)
+        .find(|(idx, m)| {
+            m.is_fence_chrome
+                && m.code_copy.is_none()
+                && app.interaction.last_rendered_lines[*idx]
+                    .spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+                    .contains("⧉")
+        })
+        .map(|(idx, _)| idx)
+        .expect("empty fence chrome header");
+    let empty_y =
+        right_inner.y + (empty_chrome_row - app.interaction.last_transcript_scroll_y) as u16;
+    app.interaction.last_click_info = None;
+    click(&mut app, right_inner.x + icon_col as u16, empty_y, KeyModifiers::NONE);
+    assert_eq!(clip.copies().len(), 1);
+
+    // Blockquote under filler has 2-col "│ " gutter (or 4-col when directly prefixed by "✦ ").
+    let quote_row = app
+        .interaction
+        .last_rendered_lines
+        .iter()
+        .position(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+                .contains("assistant quote")
+        })
+        .expect("blockquote row");
+    assert_eq!(
+        extract_lines_selection(
+            &app.interaction.last_rendered_lines,
+            &app.interaction.last_rendered_meta,
+            (quote_row, 0),
+            (quote_row, 80),
+        ),
+        "assistant quote"
+    );
+
+    // Expanded errored ToolCall output lines tag "│ " with gutter_prefix_cols = 2.
+    let tool_row1 = app
+        .interaction
+        .last_rendered_lines
+        .iter()
+        .position(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+                .contains("tool err 1")
+        })
+        .expect("tool err 1 row");
+    assert_eq!(app.interaction.last_rendered_meta[tool_row1].gutter_prefix_cols, 2);
+    assert_eq!(
+        extract_lines_selection(
+            &app.interaction.last_rendered_lines,
+            &app.interaction.last_rendered_meta,
+            (tool_row1, 0),
+            (tool_row1 + 1, 80),
+        ),
+        "tool err 1\ntool err 2"
     );
 }

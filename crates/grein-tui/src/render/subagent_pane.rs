@@ -204,32 +204,7 @@ fn prepend_prefix_to_wrappable(
     spans.push(prefix_span);
     spans.extend(item.line.spans);
     item.line.spans = spans;
-    if prefix_w > 0 {
-        for r in &mut item.inline_code_ranges {
-            r.col_start += prefix_w;
-            r.col_end += prefix_w;
-        }
-        for r in &mut item.link_ranges {
-            r.col_start += prefix_w;
-            r.col_end += prefix_w;
-        }
-        if item.gutter_prefix_cols > 0 {
-            item.gutter_prefix_cols += prefix_w;
-        }
-        if let Some(ref mut cc) = item.code_copy {
-            cc.start_col += prefix_w;
-            cc.end_col += prefix_w;
-        }
-        if let Some(ref mut tr) = item.table_row {
-            for cell in &mut tr.cells {
-                cell.col_start += prefix_w;
-                cell.col_end += prefix_w;
-                if let Some((s, e)) = cell.content_cols {
-                    cell.content_cols = Some((s + prefix_w, e + prefix_w));
-                }
-            }
-        }
-    }
+    item.shift_cols(prefix_w);
     item
 }
 
