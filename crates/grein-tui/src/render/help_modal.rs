@@ -258,6 +258,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         (None, None) => format!("{manage_first} Ctrl+P/N, [/]"),
     };
     let toggle_cards_key = format_action_os_aware(km, BindableAction::ToggleCards);
+    let toggle_trace_key = format_action_os_aware(km, BindableAction::ToggleTrace);
     let toggle_tower_key = format_action_os_aware(km, BindableAction::ToggleTower);
     let split_focus_key = format_split_focus_keys(km);
     let split_resize_key = format_split_resize_keys(km);
@@ -333,10 +334,10 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: if toggle_tower_key == "Ctrl+Shift+G" {
+            keys: if toggle_tower_key == "Ctrl+Shift+G" && toggle_trace_key == "Ctrl+Shift+T" {
                 format!("{toggle_cards_key}, Ctrl+Shift+T/G")
             } else {
-                format!("{toggle_cards_key}, Ctrl+Shift+T, {toggle_tower_key}")
+                format!("{toggle_cards_key}, {toggle_trace_key}, {toggle_tower_key}")
             },
             description: "Cards/tools; Trace waterfall; Control Tower".to_string(),
             keywords: "keybind ctrl+o ctrl+shift+t ctrl+shift+g toggle cards tool call shell expand collapse trace waterfall control tower dashboard fleet triage permission",

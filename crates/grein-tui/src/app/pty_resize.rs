@@ -164,6 +164,7 @@ impl App {
             self.split.rendered_panes.clear();
             self.split.dividers.clear();
             self.split.split_main_area = None;
+            self.split.active_divider_drag = None;
             if let Some((rows, cols)) = output.terminal_inner_size {
                 if rows >= 1 && cols >= 1 {
                     self.interaction.terminal_pane_size = (rows, cols);

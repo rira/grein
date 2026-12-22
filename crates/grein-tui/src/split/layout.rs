@@ -19,7 +19,7 @@ pub fn ratio_from_offset(offset: u16, total_cells: u16, min_cells: u16) -> u16 {
     if total_cells == 0 {
         return 500;
     }
-    let raw = ((u32::from(offset) * 1000) / u32::from(total_cells)) as u16;
+    let raw = ((u32::from(offset) * 1000) / u32::from(total_cells)).min(1000) as u16;
     clamp_split_ratio(raw, total_cells, min_cells)
 }
 

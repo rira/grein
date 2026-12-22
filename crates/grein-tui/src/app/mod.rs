@@ -188,6 +188,7 @@ impl App {
             sel.dragging = false;
         }
         self.interaction.suppress_drag_until_up = false;
+        self.split.active_divider_drag = None;
     }
 
     pub(crate) fn prepare_for_modal(&mut self) {

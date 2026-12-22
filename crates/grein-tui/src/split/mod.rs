@@ -520,7 +520,9 @@ impl SplitState {
             }
         }
         self.rendered_panes.clear();
+        self.dividers.clear();
         self.selection_slot = None;
+        self.active_divider_drag = None;
         self.last_focused_pane = None;
         true
     }
@@ -564,7 +566,9 @@ impl SplitState {
         self.focused_pane = SlotId::Slot1;
         self.last_focused_pane = None;
         self.rendered_panes.clear();
+        self.dividers.clear();
         self.selection_slot = None;
+        self.active_divider_drag = None;
         count
     }
 

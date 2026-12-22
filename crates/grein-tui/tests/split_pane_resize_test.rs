@@ -440,8 +440,55 @@ fn double_click_on_divider_resets_single_seam_or_all_on_cross_section() {
     };
     draw_frame_mut(&mut term, &mut app).unwrap();
     let cross = find_divider(&app, SplitDividerKind::CrossSection);
+    // Modified Shift+Click on divider does not trigger double-click reset
+    let shift_down = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: cross.rect.x,
+        row: cross.rect.y,
+        modifiers: KeyModifiers::SHIFT,
+    };
+    let shift_up = MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..shift_down
+    };
+    app.handle_mouse_event(shift_down);
+    app.handle_mouse_event(shift_up);
+    app.handle_mouse_event(shift_down);
+    app.handle_mouse_event(shift_up);
+    assert_eq!(app.split.ratios.col_x, 650);
+
+    // Opening Help modal mid-drag clears active_divider_drag cleanly
+    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), cross.rect.x, cross.rect.y));
+    assert!(app.split.active_divider_drag.is_some());
+    app.handle_key_event(alt(KeyCode::Char('p')));
+    assert!(app.split.active_divider_drag.is_none());
+    app.handle_key_event(key(KeyCode::Esc));
+
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let cross = find_divider(&app, SplitDividerKind::CrossSection);
     double_click(&mut app, cross.rect.x, cross.rect.y);
     assert_eq!(app.split.ratios, SplitRatios::default());
+
+    // Tall-terminal keyboard crossing snaps cleanly across neighbor rather than jumping past
+    let mut tall_term = Terminal::new(TestBackend::new(140, 120)).unwrap();
+    app.split.ratios = SplitRatios {
+        col_x: 500,
+        left_y: 510,
+        right_y: 500,
+    };
+    assert!(app.request_activate_thread("a1", true));
+    draw_frame_mut(&mut tall_term, &mut app).unwrap();
+    let stage_left = matches!(app.split.stage_slot_id(), SlotId::Slot1 | SlotId::Slot3);
+    if !stage_left {
+        app.split.ratios = SplitRatios {
+            col_x: 500,
+            left_y: 500,
+            right_y: 510,
+        };
+    }
+    assert!(app.handle_key_event(alt_shift(KeyCode::Up)));
+    assert_eq!(app.split.ratios.left_y, 500);
+    assert_eq!(app.split.ratios.right_y, 500);
 }
 
 #[test]
@@ -575,9 +622,11 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
         Some("Split ratios: col 50%, left 50%, right 50%")
     );
 
-    // Numeric percentage sets col_x
-    app.submit_composer_prompt("/:resize 65");
+    // Numeric percentage sets col_x (including '%' suffix and resizesplit alias)
+    app.submit_composer_prompt("/:resize 65%");
     assert_eq!(app.split.ratios.col_x, 650);
+    app.submit_composer_prompt("/:resizesplit 45");
+    assert_eq!(app.split.ratios.col_x, 450);
 
     // Axis subcommands
     app.submit_composer_prompt("/:resize left 70");

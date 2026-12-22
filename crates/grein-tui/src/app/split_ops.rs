@@ -516,9 +516,13 @@ impl App {
                 };
                 let clamped = clamp_split_ratio(raw, total_h, MIN_SPLIT_PANE_HEIGHT);
                 let next = if eff == SplitLayout::FourGrid && cur != neighbor {
+                    let crossed_neighbor = (dir == SplitDirection::Up && cur > neighbor && clamped <= neighbor)
+                        || (dir == SplitDirection::Down && cur < neighbor && clamped >= neighbor);
                     let moving_toward_neighbor = (dir == SplitDirection::Up && neighbor < cur)
                         || (dir == SplitDirection::Down && neighbor > cur);
-                    if moving_toward_neighbor {
+                    if crossed_neighbor {
+                        clamp_split_ratio(neighbor, total_h, MIN_SPLIT_PANE_HEIGHT)
+                    } else if moving_toward_neighbor {
                         let snapped = snap_row_ratio_to_neighbor(clamped, neighbor, total_h);
                         clamp_split_ratio(snapped, total_h, MIN_SPLIT_PANE_HEIGHT)
                     } else {

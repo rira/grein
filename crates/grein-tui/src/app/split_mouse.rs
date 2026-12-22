@@ -598,16 +598,21 @@ impl App {
 
     fn handle_active_divider_drag(&mut self, mouse: MouseEvent, pos: Position) -> Option<bool> {
         let drag = self.split.active_divider_drag?;
+        let main_area = self
+            .split
+            .split_main_area
+            .filter(|area| area.width > 0 && area.height > 0)
+            .unwrap_or(drag.main_area);
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 let col_ratio = ratio_from_offset(
-                    pos.x.saturating_sub(drag.main_area.x),
-                    drag.main_area.width,
+                    pos.x.saturating_sub(main_area.x),
+                    main_area.width,
                     MIN_SPLIT_PANE_WIDTH,
                 );
                 let row_ratio = ratio_from_offset(
-                    pos.y.saturating_sub(drag.main_area.y),
-                    drag.main_area.height,
+                    pos.y.saturating_sub(main_area.y),
+                    main_area.height,
                     MIN_SPLIT_PANE_HEIGHT,
                 );
                 let effective_layout = self.split.effective_layout(self.is_stage_preview_active());
@@ -620,7 +625,7 @@ impl App {
                             snap_row_ratio_to_neighbor(
                                 row_ratio,
                                 self.split.ratios.right_y,
-                                drag.main_area.height,
+                                main_area.height,
                             )
                         } else {
                             row_ratio
@@ -631,7 +636,7 @@ impl App {
                             snap_row_ratio_to_neighbor(
                                 row_ratio,
                                 self.split.ratios.left_y,
-                                drag.main_area.height,
+                                main_area.height,
                             )
                         } else {
                             row_ratio
@@ -666,7 +671,10 @@ impl App {
         }
     }
 
-    fn try_handle_divider_press(&mut self, pos: Position) -> bool {
+    fn try_handle_divider_press(&mut self, pos: Position, modifiers: KeyModifiers) -> bool {
+        if modifiers != KeyModifiers::NONE {
+            return false;
+        }
         let (main_area_opt, dividers) = self.effective_split_dividers();
         let (Some(main_area), Some(divider)) =
             (main_area_opt, hit_test_divider(&dividers, pos).copied())
@@ -770,10 +778,10 @@ impl App {
                         return true;
                     }
                 }
-                if self.try_handle_queued_strip_left_press(pos) {
+                if self.try_handle_divider_press(pos, mouse.modifiers) {
                     return true;
                 }
-                if self.try_handle_divider_press(pos) {
+                if self.try_handle_queued_strip_left_press(pos) {
                     return true;
                 }
                 let Some(hit) = hits.iter().find(|h| h.outer_rect.contains(pos)).cloned() else {
