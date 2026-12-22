@@ -464,6 +464,7 @@ fn double_click_on_divider_resets_single_seam_or_all_on_cross_section() {
     assert!(app.split.active_divider_drag.is_none());
     app.handle_key_event(key(KeyCode::Esc));
 
+    assert!(app.request_activate_thread("a1", true));
     draw_frame_mut(&mut term, &mut app).unwrap();
     let cross = find_divider(&app, SplitDividerKind::CrossSection);
     double_click(&mut app, cross.rect.x, cross.rect.y);
