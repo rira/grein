@@ -125,8 +125,17 @@ pub(super) fn fence_header_prefix(lang: &str) -> String {
     }
 }
 
-pub(super) fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
-    let header = format!("{} ⧉", fence_header_prefix(lang));
+pub(super) fn open_fence_header(
+    lang: &str,
+    theme: &ThemePalette,
+    show_copy_icon: bool,
+) -> Line<'static> {
+    let prefix = fence_header_prefix(lang);
+    let header = if show_copy_icon {
+        format!("{prefix} ⧉")
+    } else {
+        prefix
+    };
     Line::from(Span::styled(header, Style::default().fg(theme.muted)))
 }
 

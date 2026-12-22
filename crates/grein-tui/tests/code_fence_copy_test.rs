@@ -586,9 +586,36 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         default_ansi_renderer(),
     );
     let (empty_lines, empty_meta) = wrap_tagged_lines_with_meta(empty_tagged, 80);
-    assert!(empty_lines[0].spans.iter().map(|s| s.content.as_ref()).collect::<String>() == "╭─ rust ─ ⧉");
+    assert_eq!(
+        empty_lines[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect::<String>(),
+        "╭─ rust ─"
+    );
     assert!(empty_meta[0].code_copy.is_none());
     assert_eq!(empty_meta[0].code_copy_at(9), None);
+
+    let ws_tagged = parser.render_document(
+        "```rust\n   \n```",
+        Some(80),
+        &palette,
+        Style::default(),
+        true,
+        default_highlighter(),
+        default_ansi_renderer(),
+    );
+    let (ws_lines, ws_meta) = wrap_tagged_lines_with_meta(ws_tagged, 80);
+    assert_eq!(
+        ws_lines[0]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect::<String>(),
+        "╭─ rust ─"
+    );
+    assert!(ws_meta[0].code_copy.is_none());
 
     let mixed_tagged = parser.render_document(
         "Before\n\n```rust\nlet v = 1;\n```\n\nAfter",
@@ -681,7 +708,7 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
     assert_eq!(clip.copies(), vec!["let live = 42;".to_string()]);
     assert!(app.dopamine.copy_flash.is_some());
 
-    // Empty fence rendered live must still show "╭─ rust ─ ⧉" chrome but clicking it is a no-op.
+    // Empty fence rendered live omits " ⧉" and clicking its header is a no-op.
     let empty_chrome_row = app
         .interaction
         .last_rendered_meta
@@ -696,7 +723,7 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
                     .iter()
                     .map(|s| s.content.as_ref())
                     .collect::<String>()
-                    .contains("⧉")
+                    == "╭─ rust ─"
         })
         .map(|(idx, _)| idx)
         .expect("empty fence chrome header");

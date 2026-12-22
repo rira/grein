@@ -518,11 +518,12 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
         .map(|l| strip_leading_indent(l.strip_suffix('\r').unwrap_or(l), indent_cols))
         .collect::<Vec<_>>()
         .join("\n");
+    let has_copy = !body_joined.trim().is_empty();
     let prefix_w = str_display_width(&fence_header_prefix(&lang));
-    let mut header = WrappableLine::plain(open_fence_header(&lang, ctx.theme));
+    let mut header = WrappableLine::plain(open_fence_header(&lang, ctx.theme, has_copy));
     header.is_fence_chrome = true;
     header.no_wrap = true;
-    header.code_copy = (!body_joined.is_empty()).then(|| CodeCopyTarget {
+    header.code_copy = has_copy.then(|| CodeCopyTarget {
         start_col: prefix_w,
         end_col: prefix_w + str_display_width(" ⧉"),
         text: Arc::from(body_joined.as_str()),
