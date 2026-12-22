@@ -192,6 +192,9 @@ fn wrap_user_markdown_tagged(
                     table_row: w.table_row.clone().map(Box::new),
                     inline_code_ranges: w.inline_code_ranges.clone(),
                     link_ranges: w.link_ranges.clone(),
+                    is_fence_chrome: w.is_fence_chrome,
+                    gutter_prefix_cols: w.gutter_prefix_cols,
+                    code_copy: w.code_copy.clone(),
                 })
                 .collect();
             let lines = md_tagged.into_iter().map(|w| w.line).collect();

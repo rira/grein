@@ -14,7 +14,7 @@ pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
 pub use wrap::{
     wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
     wrap_styled_lines_plain_with_meta, wrap_styled_lines_with_meta, wrap_tagged_lines_with_meta,
-    LineMeta, WrappableLine,
+    CodeCopyTarget, LineMeta, WrappableLine,
 };
 
 use ratatui::style::{Color, Modifier, Style};

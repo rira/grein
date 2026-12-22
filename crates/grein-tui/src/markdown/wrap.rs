@@ -9,6 +9,13 @@ use super::table_meta::{
     LinkRange, TableRowMeta,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeCopyTarget {
+    pub start_col: usize,
+    pub end_col: usize,
+    pub text: Arc<str>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineMeta {
     pub soft_wrapped: bool,
@@ -17,6 +24,9 @@ pub struct LineMeta {
     pub table_row: Option<Box<TableRowMeta>>,
     pub inline_code_ranges: Vec<InlineCodeRange>,
     pub link_ranges: Vec<LinkRange>,
+    pub is_fence_chrome: bool,
+    pub gutter_prefix_cols: usize,
+    pub code_copy: Option<CodeCopyTarget>,
 }
 
 impl LineMeta {
@@ -25,6 +35,13 @@ impl LineMeta {
             .iter()
             .find(|r| col >= r.col_start && col <= r.col_end)
             .map(|r| r.url.as_ref())
+    }
+
+    pub fn code_copy_at(&self, col: usize) -> Option<&str> {
+        self.code_copy
+            .as_ref()
+            .filter(|target| col >= target.start_col && col < target.end_col)
+            .map(|target| target.text.as_ref())
     }
 }
 
@@ -35,6 +52,9 @@ pub struct WrappableLine {
     pub table_row: Option<TableRowMeta>,
     pub inline_code_ranges: Vec<InlineCodeRange>,
     pub link_ranges: Vec<LinkRange>,
+    pub is_fence_chrome: bool,
+    pub gutter_prefix_cols: usize,
+    pub code_copy: Option<CodeCopyTarget>,
     pub(crate) soft_wrapped: bool,
     pub(crate) joined_by_space: bool,
     pub(crate) hanging_indent_cols: usize,
@@ -49,6 +69,9 @@ impl WrappableLine {
             table_row: None,
             inline_code_ranges: Vec::new(),
             link_ranges: Vec::new(),
+            is_fence_chrome: false,
+            gutter_prefix_cols: 0,
+            code_copy: None,
             soft_wrapped: false,
             joined_by_space: false,
             hanging_indent_cols: 0,
@@ -439,9 +462,7 @@ fn push_wrapped_line(
             soft_wrapped: true,
             joined_by_space: next_joined_by_space,
             hanging_indent_cols: t.hanging_indent_cols,
-            table_row: None,
-            inline_code_ranges: Vec::new(),
-            link_ranges: Vec::new(),
+            ..LineMeta::default()
         };
         let mut finished = std::mem::replace(&mut t.next_meta, next_meta);
         finished.inline_code_ranges = std::mem::take(&mut t.cur_code_ranges);
@@ -621,6 +642,9 @@ pub fn wrap_tagged_lines_with_meta(
                 table_row: item.table_row.map(Box::new),
                 inline_code_ranges: item.inline_code_ranges,
                 link_ranges: item.link_ranges,
+                is_fence_chrome: item.is_fence_chrome,
+                gutter_prefix_cols: item.gutter_prefix_cols,
+                code_copy: item.code_copy,
             });
             continue;
         }
@@ -632,8 +656,11 @@ pub fn wrap_tagged_lines_with_meta(
             max_width,
             is_list_item,
         );
-        if fragments.len() == 1 {
-            if let Some(m) = meta.first_mut() {
+        if let Some(m) = meta.first_mut() {
+            m.is_fence_chrome = item.is_fence_chrome;
+            m.gutter_prefix_cols = item.gutter_prefix_cols;
+            m.code_copy = item.code_copy;
+            if fragments.len() == 1 {
                 if item.soft_wrapped {
                     m.soft_wrapped = true;
                     m.joined_by_space = item.joined_by_space;
