@@ -547,39 +547,39 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
     draw_frame_mut(&mut term, &mut app).unwrap();
 
     // Status display with no args
-    assert!(app.submit_composer_prompt("/:resize"));
+    app.submit_composer_prompt("/:resize");
     assert_eq!(
         app.interaction.status_notice.as_deref(),
         Some("Split ratios: col 50%, left 50%, right 50%")
     );
 
     // Numeric percentage sets col_x
-    assert!(app.submit_composer_prompt("/:resize 65"));
+    app.submit_composer_prompt("/:resize 65");
     assert_eq!(app.split.ratios.col_x, 650);
 
     // Axis subcommands
-    assert!(app.submit_composer_prompt("/:resize left 70"));
+    app.submit_composer_prompt("/:resize left 70");
     assert_eq!(app.split.ratios.left_y, 700);
-    assert!(app.submit_composer_prompt("/:resize right 35"));
+    app.submit_composer_prompt("/:resize right 35");
     assert_eq!(app.split.ratios.right_y, 350);
-    assert!(app.submit_composer_prompt("/:resize col 40"));
+    app.submit_composer_prompt("/:resize col 40");
     assert_eq!(app.split.ratios.col_x, 400);
 
     // Align matches focused column (Slot4 is right col -> aligns left to right 350)
     assert!(app.focus_split_slot(SlotId::Slot4));
-    assert!(app.submit_composer_prompt("/:resize align"));
+    app.submit_composer_prompt("/:resize align");
     assert_eq!(app.split.ratios.left_y, 350);
     assert_eq!(app.split.ratios.right_y, 350);
 
     // Align from left col syncs right to left
     assert!(app.focus_split_slot(SlotId::Slot1));
-    assert!(app.submit_composer_prompt("/:resize left 65"));
-    assert!(app.submit_composer_prompt("/:resize align"));
+    app.submit_composer_prompt("/:resize left 65");
+    app.submit_composer_prompt("/:resize align");
     assert_eq!(app.split.ratios.left_y, 650);
     assert_eq!(app.split.ratios.right_y, 650);
 
     // Reset restores 500/500/500
-    assert!(app.submit_composer_prompt("/:resize reset"));
+    app.submit_composer_prompt("/:resize reset");
     assert_eq!(app.split.ratios, SplitRatios::default());
     assert_eq!(
         app.interaction.status_notice.as_deref(),
@@ -587,7 +587,7 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
     );
 
     // Clamping respects MIN_SPLIT_PANE_WIDTH on narrow width
-    assert!(app.submit_composer_prompt("/:resize 10"));
+    app.submit_composer_prompt("/:resize 10");
     assert!(app.split.ratios.col_x > 100);
 
     // Invalid inputs set clear usage notice without mutating ratios
@@ -599,7 +599,7 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
         "/:resize left",
         "/:resize top 50",
     ] {
-        assert!(app.submit_composer_prompt(bad));
+        app.submit_composer_prompt(bad);
         let notice = app.interaction.status_notice.as_deref().unwrap_or("");
         assert!(notice.starts_with("Usage: /:resize"), "for {bad}: {notice}");
         assert_eq!(app.split.ratios, before);

@@ -450,8 +450,10 @@ fn split_dividers_seams_and_cross_section_priority() {
         ]
     );
 
-    let mut st = SplitState::default();
-    st.dividers = aligned;
+    let st = SplitState {
+        dividers: aligned,
+        ..Default::default()
+    };
     assert_eq!(
         st.divider_hit_test(Position::new(49, 24)).map(|h| h.kind),
         Some(SplitDividerKind::CrossSection)
