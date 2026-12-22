@@ -435,8 +435,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd> /:resize /:clear".to_string(),
-            description: "/:unqueue /:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
+            keys: "/:<cmd> /:clear /:resize".to_string(),
+            description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
             keywords: "resize /:resize /:resizesplit align reset clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork time-travel",
         },
     ]);
