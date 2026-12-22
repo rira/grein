@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.6] - 2026-12-22
+
+### Added
+- **Clickable Code-Block Quick Copy (`grein-tui`):** Added a `" ⧉"` quick-copy target (`CodeCopyTarget`) to non-empty fenced code block headers across the single-pane transcript, split-pane transcript, and side-question modal (omitting the icon on empty/whitespace-only fences and suppressing background pane flash behind active modals).
+
+### Fixed
+- **Lighter Table Borders & Un-Dimmed Plain Code Blocks (`grein-tui`):** Blended `table_border` 50% from `border_unfocused` toward `muted` across all 17 RGB presets (`Ansi` unchanged) with contrast nudging against `panel_bg` and `bg`, and removed `Modifier::DIM` on plain/`text`/`markdown` and untagged fenced code blocks to preserve crisp `inline_code` readability.
+- **Pipe-Free Code Fences & Clean Selection Extraction (`grein-tui`):** Removed the `"│ "` left rail from plain/`text` code blocks so both in-TUI selection and native terminal Shift+drag copy cleanly without pipe prefixes, and added `is_fence_chrome` skipping plus `gutter_prefix_cols` stripping on blockquotes and expanded tool outputs across drag, double-click, and triple-click selection.
+
 ## [0.20.5] - 2026-12-21
 
 ### Fixed

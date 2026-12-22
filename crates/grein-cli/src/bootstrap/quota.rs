@@ -313,7 +313,7 @@ JSON"#,
     #[tokio::test]
     async fn fetch_quota_reports_transport_errors_on_failure_cases() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let provider = AgyCliQuotaProvider::with_timeout(Duration::from_millis(100));
+        let provider = AgyCliQuotaProvider::with_timeout(Duration::from_secs(5));
 
         // 1. Spawn error
         let missing = temp.path().join("does-not-exist");
@@ -352,8 +352,9 @@ JSON"#,
         assert!(matches!(err, EngineError::Transport(ref m) if m.contains("status `ERROR`")));
 
         // 5. Timeout
+        let timeout_provider = AgyCliQuotaProvider::with_timeout(Duration::from_millis(100));
         let slow_script = write_script(temp.path(), "slow-agy", "sleep 2");
-        let err = provider
+        let err = timeout_provider
             .fetch_quota("agy", "Antigravity", &slow_script, temp.path())
             .await
             .expect_err("timeout");
