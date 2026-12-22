@@ -650,8 +650,15 @@ impl App {
                 Some(true)
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                let moved = drag.moved;
                 self.split.active_divider_drag = None;
-                self.clear_pane_selection();
+                if moved {
+                    self.clear_pane_selection();
+                } else {
+                    self.interaction.pane_selection = None;
+                    self.interaction.frozen_pty_snapshot = None;
+                    self.split.selection_slot = None;
+                }
                 self.maybe_queue_terminal_resize();
                 Some(true)
             }
@@ -667,9 +674,10 @@ impl App {
             return false;
         };
         let now_ms = now_epoch_ms();
-        let click_count = next_click_count(self.interaction.last_click_info, pos, now_ms);
-        self.interaction.last_click_info = Some((now_ms, pos.x, pos.y, click_count));
+        let prev_click_info = self.interaction.last_click_info;
         self.clear_pane_selection();
+        let click_count = next_click_count(prev_click_info, pos, now_ms);
+        self.interaction.last_click_info = Some((now_ms, pos.x, pos.y, click_count));
         if click_count == 2 {
             match divider.kind {
                 SplitDividerKind::Vertical => {

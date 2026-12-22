@@ -350,7 +350,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: WRITE_SEC,
             keys: split_focus_key,
-            description: format!("Focus pane (w); resize: {split_resize_key}"),
+            description: format!("Focus (w); resize {split_resize_key}"),
             keywords: "keybind split pane focus directional ctrl+shift alt+shift opt+shift arrows up down left right resize reset alt+0 opt+0 navigate cycle /:resize",
         },
         HelpEntry {
@@ -435,8 +435,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:resize /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
+            keys: "/:<cmd> /:resize /:clear".to_string(),
+            description: "/:unqueue /:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
             keywords: "resize /:resize /:resizesplit align reset clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork time-travel",
         },
     ]);

@@ -830,6 +830,18 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
     app.set_focus(FocusedPane::Composer);
     app.composer.input_buffer = "alpha beta gamma".to_string();
     app.composer.cursor_position = 8;
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Left,
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    )));
+    assert_eq!(app.composer.cursor_position, 8);
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Right,
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    )));
+    assert_eq!(app.composer.cursor_position, 8);
+    app.ui_prefs.keymap.bind(BindableAction::ResizePaneLeft, "none").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::ResizePaneRight, "none").unwrap();
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
         KeyModifiers::ALT | KeyModifiers::SHIFT,

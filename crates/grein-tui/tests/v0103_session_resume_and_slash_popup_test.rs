@@ -444,7 +444,7 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
             .into_iter()
             .map(|c| c.command)
             .collect::<Vec<_>>(),
-        vec!["/:resume", "/:resume-queue"]
+        vec!["/:resume", "/:resume-queue", "/:resize", "/:resizesplit"]
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.session_picker().is_none());
@@ -463,7 +463,7 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
             .into_iter()
             .map(|c| c.command)
             .collect::<Vec<_>>(),
-        vec!["/:resume", "/:resume-queue"]
+        vec!["/:resume", "/:resume-queue", "/:resize", "/:resizesplit"]
     );
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.composer_input(), "/:resume");

@@ -502,25 +502,47 @@ fn keyboard_alt_shift_arrows_and_alt_zero_resize_snap_breakout_reset_and_pty_pas
     let mut grid_app = build_resize_test_app();
     setup_mounted_four_grid(&mut grid_app);
     draw_frame_mut(&mut term, &mut grid_app).unwrap();
-    assert!(grid_app.focus_split_slot(SlotId::Slot1));
+    assert_eq!(grid_app.split.effective_layout(false), SplitLayout::FourGrid);
+
+    let stage_slot = grid_app.split.stage_slot_id();
+    assert_eq!(grid_app.split.focused_pane, stage_slot);
+    let stage_in_left = matches!(stage_slot, SlotId::Slot1 | SlotId::Slot3);
+    let stage_y = |app: &App| {
+        if stage_in_left {
+            app.split.ratios.left_y
+        } else {
+            app.split.ratios.right_y
+        }
+    };
+    let other_y = |app: &App| {
+        if stage_in_left {
+            app.split.ratios.right_y
+        } else {
+            app.split.ratios.left_y
+        }
+    };
 
     // Break out from aligned 500/500 without getting trapped
     assert!(grid_app.handle_key_event(alt_shift(KeyCode::Down)));
-    assert_eq!(grid_app.split.ratios.left_y, 550);
-    assert_eq!(grid_app.split.ratios.right_y, 500);
+    assert_eq!(stage_y(&grid_app), 550);
+    assert_eq!(other_y(&grid_app), 500);
 
     // Move away (Down) without snapping back
     assert!(grid_app.handle_key_event(alt_shift(KeyCode::Down)));
-    assert_eq!(grid_app.split.ratios.left_y, 600);
+    assert_eq!(stage_y(&grid_app), 600);
 
-    // Approach neighbor (Up): 600 -> 550 -> within +/-2 rows of 500 on 34-row pane -> snaps to 500
+    // Approach neighbor (Up): 600 -> 550 -> within +/-2 rows of 500 on 35-row pane -> snaps to 500
     assert!(grid_app.handle_key_event(alt_shift(KeyCode::Up)));
-    assert_eq!(grid_app.split.ratios.left_y, 500);
+    assert_eq!(stage_y(&grid_app), 500);
 
     // Snap when crossing neighbor
-    grid_app.split.ratios.left_y = 480;
+    if stage_in_left {
+        grid_app.split.ratios.left_y = 480;
+    } else {
+        grid_app.split.ratios.right_y = 480;
+    }
     assert!(grid_app.handle_key_event(alt_shift(KeyCode::Down)));
-    assert_eq!(grid_app.split.ratios.left_y, 500);
+    assert_eq!(stage_y(&grid_app), 500);
 
     // Alt+0 resets all ratios and queues PtyResize + status notice
     assert!(grid_app.handle_key_event(alt_shift(KeyCode::Right)));
@@ -626,7 +648,7 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
     }
 
     app.set_focus(FocusedPane::Composer);
-    for ch in "/:resize ".chars() {
+    for ch in "/:resize r".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let comp_matches: Vec<String> = app
