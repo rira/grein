@@ -386,6 +386,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "resize",
+        aliases: &["resizesplit"],
+        category: "Layout",
+        arg_hint: "[reset|align|<pct>|col|left|right <pct>]",
+        description: "Resize split pane layout ratios",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "help",
         aliases: &["?"],
         category: "Help",
@@ -570,6 +578,21 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
             } else if prior.len() == 1 && prior[0].eq_ignore_ascii_case("overflow") {
                 out.push("on".to_string());
                 out.push("off".to_string());
+            }
+        }
+        "resize" | "resizesplit" => {
+            if prior.is_empty() {
+                for sub in ["reset", "align", "col", "left", "right", "50", "60", "65", "70"] {
+                    out.push(sub.to_string());
+                }
+            } else if prior.len() == 1
+                && (prior[0].eq_ignore_ascii_case("col")
+                    || prior[0].eq_ignore_ascii_case("left")
+                    || prior[0].eq_ignore_ascii_case("right"))
+            {
+                for pct in ["30", "35", "40", "50", "60", "65", "70"] {
+                    out.push(pct.to_string());
+                }
             }
         }
         "autocomplete" => {
