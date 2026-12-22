@@ -174,6 +174,11 @@ const GROUPED_WRITE_ACTIONS: &[BindableAction] = &[
     BindableAction::FocusPaneDown,
     BindableAction::FocusNextPane,
     BindableAction::FocusPrevPane,
+    BindableAction::ResizePaneLeft,
+    BindableAction::ResizePaneRight,
+    BindableAction::ResizePaneUp,
+    BindableAction::ResizePaneDown,
+    BindableAction::ResetPaneSizes,
 ];
 
 pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {

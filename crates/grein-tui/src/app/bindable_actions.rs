@@ -168,6 +168,11 @@ impl App {
                 };
                 self.execute_focus_pane_direction(action, dir);
             }
+            BindableAction::ResizePaneLeft
+            | BindableAction::ResizePaneRight
+            | BindableAction::ResizePaneUp
+            | BindableAction::ResizePaneDown
+            | BindableAction::ResetPaneSizes => {}
             BindableAction::AcceptCompletion
             | BindableAction::NextCompletion
             | BindableAction::PrevCompletion

@@ -15,7 +15,7 @@ use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
-use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
+use crate::split::{SlotId, SplitDividerHit, SplitPaneHit, SplitPaneKind};
 use crate::stage_views::StageViewId;
 use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
@@ -80,6 +80,8 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
 
 pub(super) struct SplitRenderOutput {
     pub(super) rendered_panes: Vec<SplitPaneHit>,
+    pub(super) dividers: Vec<SplitDividerHit>,
+    pub(super) main_area: Rect,
     pub(super) terminal_sizes: Vec<(String, u16, u16)>,
     pub(super) agent_max_scrolls: Vec<(String, usize)>,
     pub(super) primary_thread_id: String,
@@ -200,6 +202,9 @@ pub(super) fn render_split_workspace(
         active_id
     };
 
+    let dividers = state
+        .split
+        .compute_split_dividers_with_preview(main_area, state.is_stage_preview_active());
     let slots = state
         .split
         .compute_split_rects_with_preview(main_area, state.is_stage_preview_active());
@@ -656,6 +661,8 @@ pub(super) fn render_split_workspace(
 
     SplitRenderOutput {
         rendered_panes,
+        dividers,
+        main_area,
         terminal_sizes,
         agent_max_scrolls,
         primary_thread_id,

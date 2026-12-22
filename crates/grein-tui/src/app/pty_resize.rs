@@ -144,6 +144,8 @@ impl App {
         self.interaction.queued_strip_hit_map = output.queued_strip_hit_map;
         if let Some(split_panes) = output.split_rendered_panes {
             self.split.rendered_panes = split_panes;
+            self.split.dividers = output.split_dividers.unwrap_or_default();
+            self.split.split_main_area = output.split_main_area;
             for (tid, max_s) in output.split_agent_max_scrolls {
                 self.transcript_viewport_mut(&tid).set_max_scroll(max_s);
             }
@@ -155,6 +157,8 @@ impl App {
             }
         } else {
             self.split.rendered_panes.clear();
+            self.split.dividers.clear();
+            self.split.split_main_area = None;
             if let Some((rows, cols)) = output.terminal_inner_size {
                 if rows >= 1 && cols >= 1 {
                     self.interaction.terminal_pane_size = (rows, cols);

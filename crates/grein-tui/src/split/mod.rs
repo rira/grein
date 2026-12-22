@@ -7,6 +7,59 @@ use crate::markdown::LineMeta;
 use crate::stage_views::StageViewId;
 
 pub const MAX_PINNED_PANES: usize = 3;
+pub const DEFAULT_SPLIT_RATIO_PERMILLE: u16 = 500;
+pub const MIN_SPLIT_PANE_WIDTH: u16 = 16;
+pub const MIN_SPLIT_PANE_HEIGHT: u16 = 6;
+pub const MAGNETIC_SNAP_ROWS: u16 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitRatios {
+    pub col_x: u16,
+    pub left_y: u16,
+    pub right_y: u16,
+}
+
+impl Default for SplitRatios {
+    fn default() -> Self {
+        Self {
+            col_x: DEFAULT_SPLIT_RATIO_PERMILLE,
+            left_y: DEFAULT_SPLIT_RATIO_PERMILLE,
+            right_y: DEFAULT_SPLIT_RATIO_PERMILLE,
+        }
+    }
+}
+
+impl SplitRatios {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub const fn is_rows_aligned(self) -> bool {
+        self.left_y == self.right_y
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDividerKind {
+    Vertical,
+    HorizontalLeft,
+    HorizontalRight,
+    CrossSection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitDividerHit {
+    pub kind: SplitDividerKind,
+    pub rect: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DividerDragState {
+    pub kind: SplitDividerKind,
+    pub main_area: Rect,
+    pub start_ratios: SplitRatios,
+    pub moved: bool,
+}
 
 pub type ThreadId = String;
 
@@ -130,6 +183,10 @@ mod pin_modal;
 #[cfg(test)]
 mod tests;
 
+pub use layout::{
+    clamp_split_ratio, ratio_from_offset, snap_row_ratio_to_neighbor, split_dividers_for_layout,
+    split_rects_for_layout_with_ratios,
+};
 pub use pin_modal::{PinSlotOption, PinSlotPickerModal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +236,10 @@ pub struct SplitState {
     pub last_focused_pane: Option<SlotId>,
     pub rendered_panes: Vec<SplitPaneHit>,
     pub selection_slot: Option<SlotId>,
+    pub ratios: SplitRatios,
+    pub dividers: Vec<SplitDividerHit>,
+    pub split_main_area: Option<Rect>,
+    pub active_divider_drag: Option<DividerDragState>,
 }
 
 impl Default for SplitState {
@@ -192,6 +253,10 @@ impl Default for SplitState {
             last_focused_pane: None,
             rendered_panes: Vec::new(),
             selection_slot: None,
+            ratios: SplitRatios::default(),
+            dividers: Vec::new(),
+            split_main_area: None,
+            active_divider_drag: None,
         }
     }
 }
@@ -687,6 +752,34 @@ impl SplitState {
             .find(|hit| hit.slot_id == slot)
     }
 
+    pub fn divider_hit_test(&self, pos: Position) -> Option<&SplitDividerHit> {
+        self.dividers
+            .iter()
+            .find(|hit| hit.kind == SplitDividerKind::CrossSection && hit.rect.contains(pos))
+            .or_else(|| self.dividers.iter().find(|hit| hit.rect.contains(pos)))
+    }
+
+    pub fn effective_layout(&self, stage_preview_active: bool) -> SplitLayout {
+        if self.is_four_grid_stage_demounted(stage_preview_active) {
+            let stage_idx = self.stage_slot_id().index();
+            if stage_idx == 0 || stage_idx == 2 {
+                SplitLayout::ThreeLeftOneRightTwo
+            } else {
+                SplitLayout::ThreeLeftTwoRightOne
+            }
+        } else {
+            self.layout
+        }
+    }
+
+    pub fn compute_split_dividers_with_preview(
+        &self,
+        area: Rect,
+        stage_preview_active: bool,
+    ) -> Vec<SplitDividerHit> {
+        layout::split_dividers_for_layout(self.effective_layout(stage_preview_active), area, self.ratios)
+    }
+
     pub fn compute_split_rects(&self, area: Rect) -> Vec<SplitPaneSlot> {
         self.compute_split_rects_with_preview(area, false)
     }
@@ -699,12 +792,8 @@ impl SplitState {
         if self.is_four_grid_stage_demounted(stage_preview_active) {
             let stage_idx = self.stage_slot_id().index();
             let left_col_stage = stage_idx == 0 || stage_idx == 2;
-            let three_layout = if left_col_stage {
-                SplitLayout::ThreeLeftOneRightTwo
-            } else {
-                SplitLayout::ThreeLeftTwoRightOne
-            };
-            let three_rects = layout::split_rects_for_layout(three_layout, area);
+            let three_layout = self.effective_layout(stage_preview_active);
+            let three_rects = layout::split_rects_for_layout_with_ratios(three_layout, area, self.ratios);
             let mut pin_cursor = 0usize;
             let mut out = Vec::with_capacity(3);
             for idx in 0..4usize {
@@ -736,7 +825,7 @@ impl SplitState {
             return out;
         }
 
-        let rects = layout::split_rects_for_layout(self.layout, area);
+        let rects = layout::split_rects_for_layout_with_ratios(self.layout, area, self.ratios);
         let total = rects.len();
         let stage_idx = self.stage_slot.min(total.saturating_sub(1));
         let mut pin_cursor = 0usize;

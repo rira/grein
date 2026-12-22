@@ -14,6 +14,11 @@ const GLOBAL_BINDABLE_ACTIONS: &[BindableAction] = &[
     BindableAction::FocusPaneRight,
     BindableAction::FocusPaneUp,
     BindableAction::FocusPaneDown,
+    BindableAction::ResizePaneLeft,
+    BindableAction::ResizePaneRight,
+    BindableAction::ResizePaneUp,
+    BindableAction::ResizePaneDown,
+    BindableAction::ResetPaneSizes,
 ];
 
 const MANAGE_RESERVED_CHORDS: &[(&str, &str)] = &[
