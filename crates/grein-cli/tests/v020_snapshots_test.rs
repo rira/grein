@@ -1294,9 +1294,9 @@ async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspa
         .expect("create snap in repo");
 
     std::fs::write(repo.join("app.txt"), "repo-edit\n").expect("edit repo");
-    let mut thread = storage.get_thread(&main_tid).expect("get thread").expect("thread exists");
-    thread.cwd = other_dir.to_string_lossy().to_string();
-    storage.update_thread(&thread).expect("move thread cwd to non-git dir");
+    storage
+        .update_thread_cwd(&main_tid, Some(&other_dir.to_string_lossy()))
+        .expect("move thread cwd to non-git dir");
 
     let diff = engine
         .snapshot_diff(&snap.id, None)
@@ -1310,7 +1310,7 @@ async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspa
     let other_main = other_engine.ensure_main_thread().await.expect("ensure other main");
     let other_tid: ThreadId =
         serde_json::from_value(json!(&other_main.thread_id)).expect("parse other tid");
-    let other_snap = other_engine
+    let mut other_snap = other_engine
         .create_snapshot(CreateSnapshotRequest {
             thread_id: other_tid,
             label: Some("other-snap".to_string()),
@@ -1318,6 +1318,7 @@ async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspa
         })
         .await
         .expect("create other snap");
+    other_snap.thread_id = main_tid;
     storage.insert_snapshot(&other_snap).expect("insert cross-workspace snap");
 
     let err = engine
