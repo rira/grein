@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-23
+
+### Changed
+- **Remove Bare `q` Quit in Manage Mode (`grein-tui`, #146):** Bare `q` no longer exits Grein in `MANAGE` (`FocusedPane::Tree` for both `Grein` and `Worktrees` views) or legacy `FocusedPane::Transcript`. `Ctrl+C` in `MANAGE` remains available as an emergency quit trigger, `:q` / `:quit` / `:exit` / `/:q` / `/:quit` / `/:exit` and user-bindable `BindableAction::Quit` continue to work, and `q` still dismisses modals, `LaunchMenu`, and Stage overlays without quitting. Updated the empty Composer `Ctrl+C` hint to `Use /:quit (or :q) to exit`, Help modal `MANAGE_SEC`, integration tests, and docs.
+
+### Fixed
+- **Claude in Chrome Support in Agent Mode (`grein-acp`, `grein-cli`, #146):** Added `AcpSessionOptions` and `*_with_options` methods on `AgentDriver` / `AcpStdioDriver` with recursive `_meta` object merging (preserving `_meta.antigravity` alongside `_meta.claudeCode` and omitting `_meta` when empty). Added a 9-tier Claude Chrome resolver (`GREIN_CLAUDE_CHROME` -> `managed-settings.json` -> `CLAUDE_CODE_ENABLE_CHROME` -> project `.claude/settings.local.json` -> project `.claude/settings.json` -> `$CLAUDE_CONFIG_DIR/settings.json` / `~/.claude/settings.json` -> `$CLAUDE_CONFIG_DIR/.claude.json` -> `~/.claude.json`), skipped for non-Claude providers and network-isolated Podman profiles, and offloaded to `spawn_blocking`.
+- **Quota Probe `ETXTBSY` Spawn Retry (`grein-cli`, #146):** Added a bounded `ETXTBSY` (`os error 26`) retry loop when spawning the quota probe command, matching `grein-acp/src/stdio/process.rs` and eliminating parallel Nix sandbox test flakes.
+
 ## [0.21.1] - 2026-12-23
 
 ### Changed
