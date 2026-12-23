@@ -38,6 +38,43 @@ pub(super) fn trimmed_non_empty_str(value: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+fn merge_json_object(
+    target: &mut serde_json::Map<String, Value>,
+    source: &serde_json::Map<String, Value>,
+) {
+    for (key, value) in source {
+        match (target.get_mut(key), value) {
+            (Some(Value::Object(existing)), Value::Object(incoming)) => {
+                merge_json_object(existing, incoming);
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+pub(super) fn merge_session_meta(
+    params: &mut Value,
+    extra_meta: &serde_json::Map<String, Value>,
+) {
+    if extra_meta.is_empty() {
+        return;
+    }
+    let Some(params_obj) = params.as_object_mut() else {
+        return;
+    };
+    let meta = params_obj
+        .entry("_meta".to_string())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    if !meta.is_object() {
+        *meta = Value::Object(serde_json::Map::new());
+    }
+    if let Some(meta_obj) = meta.as_object_mut() {
+        merge_json_object(meta_obj, extra_meta);
+    }
+}
+
 struct AntigravityProviderExtension;
 
 impl AcpProviderExtension for AntigravityProviderExtension {
@@ -49,18 +86,16 @@ impl AcpProviderExtension for AntigravityProviderExtension {
     }
 
     fn attach_system_prompt_append(&self, session_new_params: &mut Value, append: &str) {
-        if let Some(obj) = session_new_params.as_object_mut() {
-            obj.insert(
-                "_meta".to_string(),
-                serde_json::json!({
-                    "antigravity": {
-                        "systemPrompt": {
-                            "append": append,
-                        }
-                    }
-                }),
-            );
-        }
+        let mut antigravity_meta = serde_json::Map::new();
+        antigravity_meta.insert(
+            "antigravity".to_string(),
+            serde_json::json!({
+                "systemPrompt": {
+                    "append": append,
+                }
+            }),
+        );
+        merge_session_meta(session_new_params, &antigravity_meta);
     }
 }
 

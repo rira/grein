@@ -9,8 +9,8 @@ pub mod session;
 pub mod stdio;
 
 pub use driver::{
-    AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
-    AgentLifecycle, PromptExecutor, SessionConfigurator, SessionStore,
+    AcpImageAttachment, AcpSessionOptions, AcpSpawnConfig, AgentDriver, AgentDriverError,
+    AgentDriverFactory, AgentLifecycle, PromptExecutor, SessionConfigurator, SessionStore,
 };
 pub use mcp::{
     filter_supported_mcp_servers, AcpEnvVar, AcpHttpHeader, AcpMcpCapabilities, AcpMcpServer,
