@@ -116,16 +116,18 @@ pub(super) fn resolve_claude_chrome_mode(cwd: &Path, env: &ClaudeChromeEnv) -> C
         return mode_from_bool(enabled);
     }
 
-    if let Some(enabled) =
-        read_chrome_enabled_from_json(&cwd.join(".claude").join("settings.local.json"))
-    {
-        return mode_from_bool(enabled);
-    }
+    if let Some(cwd) = non_empty_path(Some(cwd)) {
+        if let Some(enabled) =
+            read_chrome_enabled_from_json(&cwd.join(".claude").join("settings.local.json"))
+        {
+            return mode_from_bool(enabled);
+        }
 
-    if let Some(enabled) =
-        read_chrome_enabled_from_json(&cwd.join(".claude").join("settings.json"))
-    {
-        return mode_from_bool(enabled);
+        if let Some(enabled) =
+            read_chrome_enabled_from_json(&cwd.join(".claude").join("settings.json"))
+        {
+            return mode_from_bool(enabled);
+        }
     }
 
     let config_dir = non_empty_path(env.claude_config_dir.as_deref());
@@ -423,6 +425,25 @@ mod tests {
         env.claude_env_override = Some("".to_string());
         env.claude_config_dir = Some(PathBuf::from("   "));
         assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+    }
+
+    #[test]
+    fn empty_or_whitespace_cwd_skips_project_settings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = tmp.path().join("home");
+        write_json(
+            &home.join(".claude.json"),
+            r#"{"claudeInChromeDefaultEnabled": true}"#,
+        );
+        let env = test_env(&home);
+        assert_eq!(
+            resolve_claude_chrome_mode(Path::new(""), &env),
+            ClaudeChromeMode::Enable
+        );
+        assert_eq!(
+            resolve_claude_chrome_mode(Path::new("   "), &env),
+            ClaudeChromeMode::Enable
+        );
     }
 
     #[test]

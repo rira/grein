@@ -16,7 +16,7 @@ fn test_terminal_guard_raii_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_runner_event_loop_quits_on_q_key_in_manage_and_leaves_ctrl_q_unbound_in_composer() {
+async fn test_runner_event_loop_ignores_q_and_quits_on_ctrl_c_in_manage() {
     let backend = TestBackend::new(80, 24);
     let _terminal = Terminal::new(backend).expect("failed to create test terminal");
     let mut app_state = grein_tui::state::AppState::new();

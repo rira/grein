@@ -369,7 +369,7 @@ fn test_composer_typing_immunity_for_q_and_brackets() {
 }
 
 #[test]
-fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_q_quits_in_manage() {
+fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_only_ctrl_c_quits_in_manage() {
     let mut app1 = App::new();
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());

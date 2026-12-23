@@ -1348,7 +1348,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     for expected in [
         "a / f / r / d",
         "Sibling agent / child fork / rename / delete",
-        "s, p, w, :, /, ?, z, q",
+        "s, p, w, :, /, ?, z, o",
         "Esc, q, or ? to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");

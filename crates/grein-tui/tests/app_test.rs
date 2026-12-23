@@ -69,7 +69,7 @@ fn character_input_routes_to_composer_only_when_composer_focused() {
 }
 
 #[test]
-fn quit_key_stops_app_only_in_manage_and_ctrl_q_does_not_hijack_composer() {
+fn q_does_not_quit_and_ctrl_c_stops_app_in_manage_only() {
     let mut app = App::default();
     app.set_focused_pane(FocusPane::Composer);
 
