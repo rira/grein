@@ -647,7 +647,7 @@ fn snapshots_pin_snaps_alias_paste_block_and_unbound_key_consumption() {
 fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     use grein_tui::app::{AppAction, SnapshotDiffMode};
 
-    let (mut app, t1) = setup_app_with_thread();
+    let (mut app, t1, _t2) = seed_two_agent_app();
 
     // Tab on empty timeline must not open diff box
     submit_composer(&mut app, "/:snaps");
@@ -656,9 +656,9 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     assert!(!app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
     assert_eq!(app.interaction.status_notice.as_deref(), Some("No snapshot selected"));
 
-    let s0 = make_snapshot(t1, SnapshotTrigger::TurnStart, Some("s0"), 100);
-    let s1 = make_snapshot(t1, SnapshotTrigger::PreEdit, Some("s1"), 200);
-    let s2 = make_snapshot(t1, SnapshotTrigger::Manual, Some("s2"), 300);
+    let s0 = make_snapshot(t1, SnapshotTrigger::TurnStart, Some("s0"), None, None, None, false, 100);
+    let s1 = make_snapshot(t1, SnapshotTrigger::PreEdit, Some("s1"), None, None, None, false, 200);
+    let s2 = make_snapshot(t1, SnapshotTrigger::Manual, Some("s2"), None, None, None, false, 300);
     app.apply_snapshots_loaded(&t1.to_string(), vec![s2.clone(), s1.clone(), s0.clone()]);
     app.pending_actions.clear();
 
