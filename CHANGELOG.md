@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-23
+
+### Added
+- **Column-First Split Pane Resizing (`grein-tui`, #141):** Added per-session `SplitRatios` (`col_x`, `left_y`, `right_y`) with minimum pane bounds (`16x6`), ±2-row magnetic snap, 2-cell seam mouse divider drag and aligned `CrossSection` dual drag with deferred `PtyResize` and double-click reset, `Alt+Shift+Arrows` / `Alt+0`, `/:resize`, and Help modal shortcuts.
+- **Snapshots Diff Mode Toggle (`grein-tui`, #142):** Added `Tab` / `BackTab` toggle inside Snapshots Timeline between **Diff vs Live Workspace** and **Diff vs Previous Snapshot**.
+
+### Fixed
+- **Snapshot Preview Diff Layout, State Races & Worktree Anchor (`grein-tui`, `grein-cli`, `grein-workspace`, #142):** Fixed collapsed empty diff box (`Constraint::Fill(45)`/`Fill(55)` plus height hint below 12 rows), globally monotonic `AtomicU64` request IDs with strict pair matching eliminating stale/reopen/pre-restore races, inline error display, accurate `diff_max_scroll` clamping, active thread worktree anchor resolution with workspace-root guard, cross-workspace diff rejection, shadow exclude argument order, `--no-ext-diff --no-textconv --` consistency, and inherited `GIT_*` env clearing.
+
 ## [0.20.6] - 2026-12-22
 
 ### Added
