@@ -916,7 +916,7 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::SnapshotsLoaded { .. }
         | RunnerLocalEvent::SnapshotCreated(_)
-        | RunnerLocalEvent::SnapshotDiffLoaded(_)
+        | RunnerLocalEvent::SnapshotDiffLoaded { .. }
         | RunnerLocalEvent::SnapshotDiffFailed { .. }
         | RunnerLocalEvent::SnapshotRewoundAndForked(_)
         | RunnerLocalEvent::SnapshotRestored(_)

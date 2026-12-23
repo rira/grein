@@ -14,8 +14,8 @@ use crate::theme::ThemePalette;
 use super::host::FeatureHost;
 use super::keybinds::verify_descriptor_collisions;
 use super::snapshots::{
-    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsFeature,
-    SNAPSHOTS_DESCRIPTOR,
+    toggle_diff, ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
+    SnapshotsFeature, SNAPSHOTS_DESCRIPTOR,
 };
 use super::spi::{
     FeatureId, FeatureKind, HostEffect, HostView, KeyScope, NoticeKind, StageFeatureComponent,
@@ -171,11 +171,13 @@ fn navigation_scroll_bounds_and_diff_toggle() {
     assert!(diff_out.handled);
     assert!(feature.state().unwrap().show_diff);
     assert_eq!(feature.state().unwrap().diff_loading, Some(s_new.id));
-    assert!(diff_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_new.id,
+    assert!(diff_out.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s_new.id
     )));
 
     feature.apply_diff_loaded(SnapshotDiffSummary {
@@ -197,11 +199,13 @@ fn navigation_scroll_bounds_and_diff_toggle() {
         feature.state().unwrap().selected_snapshot_id,
         Some(s_mid.id)
     );
-    assert!(next_row_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_mid.id,
+    assert!(next_row_out.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s_mid.id
     )));
 }
 
@@ -384,11 +388,13 @@ fn esc_cascade_mouse_click_and_render() {
         &view_no_sel,
     );
     assert!(feature.state().unwrap().show_diff);
-    assert!(click2.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s1.id,
+    assert!(click2.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s1.id
     )));
 
     // Esc cascade: armed -> disarm -> selection -> show_diff -> CloseSelf
@@ -418,4 +424,98 @@ fn esc_cascade_mouse_click_and_render() {
     let quit_out = feature.on_key(key(KeyCode::Char('q')), &view_no_sel);
     assert!(quit_out.effects.contains(&HostEffect::CloseSelf));
     assert!(!feature.is_active());
+}
+
+#[test]
+fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scroll() {
+    let theme = ThemePalette::default();
+    let keymap = Keymap::default();
+    let view = host_view(&theme, &keymap, false);
+
+    let tid = ThreadId::new_v7();
+    let s_old = make_snapshot(tid, SnapshotTrigger::TurnStart, Some("old"), 100);
+    let s_new = make_snapshot(tid, SnapshotTrigger::Manual, Some("new"), 200);
+
+    let mut feature = SnapshotsFeature::new();
+    feature.set_snapshots(vec![s_old.clone(), s_new.clone()]);
+    feature.open(tid.to_string(), "Main", None);
+    feature.state_mut().unwrap().selected_snapshot_id = None;
+
+    let snaps = feature.snapshots().to_vec();
+    let open_out = toggle_diff(feature.state_mut().unwrap(), &snaps);
+    assert_eq!(feature.state().unwrap().selected_snapshot_id, Some(s_new.id));
+    assert!(open_out.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to: None,
+            ..
+        }) if *snapshot_id == s_new.id
+    )));
+    feature.apply_diff_loaded(SnapshotDiffSummary {
+        snapshot_id: s_new.id,
+        compare_to_snapshot_id: None,
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        diff_text: "+1\n+2\n+3\n+4\n+5\n+6".to_string(),
+        truncated: false,
+    });
+    assert!(feature.state().unwrap().diff_preview.is_some());
+
+    // Render sets diff_max_scroll and diff_viewport_height; scroll_down clamps to diff_max_scroll
+    let mut terminal = Terminal::new(TestBackend::new(90, 18)).unwrap();
+    terminal
+        .draw(|f| {
+            let area = f.area();
+            feature.render(f, area, &view);
+        })
+        .unwrap();
+    let rendered_max = feature.state().unwrap().diff_max_scroll;
+    assert!(feature.state().unwrap().diff_viewport_height.is_some());
+    feature.state_mut().unwrap().scroll_down(50);
+    assert_eq!(feature.state().unwrap().diff_scroll_y, rendered_max);
+
+    // Tab toggles to VsPrevious and requests (s_old, Some(s_new))
+    let tab_prev = feature.on_key(key(KeyCode::Tab), &view);
+    assert_eq!(feature.state().unwrap().diff_mode, SnapshotDiffMode::VsPrevious);
+    assert!(feature.state().unwrap().show_diff);
+    assert!(tab_prev.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to,
+            ..
+        }) if *snapshot_id == s_old.id && *compare_to == Some(s_new.id)
+    )));
+    feature.apply_diff_loaded(SnapshotDiffSummary {
+        snapshot_id: s_old.id,
+        compare_to_snapshot_id: Some(s_new.id),
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        diff_text: "+delta".to_string(),
+        truncated: false,
+    });
+    assert_eq!(
+        feature
+            .state()
+            .unwrap()
+            .diff_preview
+            .as_ref()
+            .and_then(|d| d.compare_to_snapshot_id),
+        Some(s_new.id)
+    );
+
+    // BackTab toggles back to VsLive and requests (s_new, None)
+    let tab_live = feature.on_key(key(KeyCode::BackTab), &view);
+    assert_eq!(feature.state().unwrap().diff_mode, SnapshotDiffMode::VsLive);
+    assert!(tab_live.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to: None,
+            ..
+        }) if *snapshot_id == s_new.id
+    )));
 }

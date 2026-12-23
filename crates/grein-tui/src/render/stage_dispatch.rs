@@ -80,6 +80,9 @@ pub(super) struct StageOverlayRender {
     pub(super) tower_hit_map: Vec<TowerHitRow>,
     pub(super) race_hit_map: Vec<RaceHitRow>,
     pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
+    pub(super) snapshots_diff_max_scroll: Option<usize>,
+    pub(super) snapshots_diff_scroll_y: Option<usize>,
+    pub(super) snapshots_diff_viewport_height: Option<usize>,
 }
 
 impl StageOverlayRender {
@@ -100,6 +103,9 @@ impl StageOverlayRender {
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
             snapshots_hit_map: Vec::new(),
+            snapshots_diff_max_scroll: None,
+            snapshots_diff_scroll_y: None,
+            snapshots_diff_viewport_height: None,
         }
     }
 }
@@ -144,6 +150,9 @@ pub(super) fn try_render_stage_overlay(
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
             snapshots_hit_map: Vec::new(),
+            snapshots_diff_max_scroll: None,
+            snapshots_diff_scroll_y: None,
+            snapshots_diff_viewport_height: None,
         });
     }
 
@@ -193,6 +202,9 @@ pub(super) fn try_render_stage_overlay(
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
             snapshots_hit_map: Vec::new(),
+            snapshots_diff_max_scroll: None,
+            snapshots_diff_scroll_y: None,
+            snapshots_diff_viewport_height: None,
         });
     }
 
@@ -236,6 +248,9 @@ pub(super) fn try_render_stage_overlay(
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
             snapshots_hit_map: Vec::new(),
+            snapshots_diff_max_scroll: None,
+            snapshots_diff_scroll_y: None,
+            snapshots_diff_viewport_height: None,
         });
     }
 
@@ -305,6 +320,9 @@ pub(super) fn try_render_stage_overlay(
                     sn_res.max_scroll,
                 );
                 res.snapshots_hit_map = sn_res.hit_map;
+                res.snapshots_diff_max_scroll = sn_res.diff_max_scroll;
+                res.snapshots_diff_scroll_y = sn_res.diff_scroll_y;
+                res.snapshots_diff_viewport_height = sn_res.diff_viewport_height;
                 return Some(res);
             }
         }
@@ -351,6 +369,9 @@ pub(super) struct SinglePaneRightOutput {
     pub(super) snapshots_max_scroll: Option<usize>,
     pub(super) snapshots_scroll_y: usize,
     pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
+    pub(super) snapshots_diff_max_scroll: Option<usize>,
+    pub(super) snapshots_diff_scroll_y: Option<usize>,
+    pub(super) snapshots_diff_viewport_height: Option<usize>,
     pub(super) right_inner: Option<Rect>,
     pub(super) transcript_scroll_y: usize,
     pub(super) rendered_lines: Arc<Vec<Line<'static>>>,
@@ -384,6 +405,9 @@ pub(super) fn render_single_pane_right_pane(
         snapshots_max_scroll: None,
         snapshots_scroll_y: 0,
         snapshots_hit_map: Vec::new(),
+        snapshots_diff_max_scroll: None,
+        snapshots_diff_scroll_y: None,
+        snapshots_diff_viewport_height: None,
         right_inner: None,
         transcript_scroll_y: 0,
         rendered_lines: Arc::new(Vec::new()),
@@ -457,6 +481,9 @@ pub(super) fn render_single_pane_right_pane(
                 out.snapshots_max_scroll = Some(overlay.max_scroll);
                 out.snapshots_scroll_y = overlay.scroll_y;
                 out.snapshots_hit_map = overlay.snapshots_hit_map;
+                out.snapshots_diff_max_scroll = overlay.snapshots_diff_max_scroll;
+                out.snapshots_diff_scroll_y = overlay.snapshots_diff_scroll_y;
+                out.snapshots_diff_viewport_height = overlay.snapshots_diff_viewport_height;
                 out.max_scroll = overlay.max_scroll;
                 out.transcript_scroll_y = overlay.scroll_y;
             }

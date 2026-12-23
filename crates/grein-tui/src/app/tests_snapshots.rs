@@ -258,6 +258,7 @@ fn snapshots_timeline_nav_diff_arm_confirm_and_dismiss() {
         Some(AppAction::PreviewSnapshotDiff {
             snapshot_id,
             compare_to: None,
+            ..
         }) if snapshot_id == s_mid.id
     ));
 
@@ -395,10 +396,13 @@ fn hidden_layout_preserves_snapshots_scroll_and_hit_map_and_mouse_click() {
             screen_y: 6,
             snapshot_id: s1.id,
         }],
+        None,
+        None,
+        None,
     );
 
     // Hidden frame (max_scroll = None) preserves scroll_y, max_scroll, and hit_map
-    app.apply_snapshots_layout(None, 0, Vec::new());
+    app.apply_snapshots_layout(None, 0, Vec::new(), None, None, None);
     let tl = app.interaction.snapshots_timeline.as_ref().unwrap();
     assert_eq!(tl.max_scroll, 9);
     assert_eq!(tl.scroll_y, 4);
@@ -894,4 +898,89 @@ fn trace_inspector_bare_span_id_lookup_matches_tool_snapshot() {
     assert!(app.handle_key_trace_inspector(key(KeyCode::Down)));
     assert!(app.handle_key_trace_inspector(key(KeyCode::Char('f'))));
     assert!(app.pending_actions.is_empty());
+}
+
+#[test]
+fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
+    let mut app = App::new();
+    let tid = ThreadId::new_v7();
+    let t_str = tid.to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    app.thread_store
+        .thread_meta
+        .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store.active_thread_id = t_str.clone();
+
+    let s1 = make_snapshot(tid, None, None, None, SnapshotTrigger::Manual, Some("s1"), 100);
+    let s2 = make_snapshot(tid, None, None, None, SnapshotTrigger::Manual, Some("s2"), 200);
+    app.apply_snapshots_loaded(&t_str, vec![s1.clone()]);
+    app.open_snapshots_timeline(Some(&t_str), None);
+    app.pending_actions.clear();
+
+    // Clearing selected_snapshot_id before toggling diff persists selection and stores loaded diff
+    app.interaction.snapshots_timeline.as_mut().unwrap().selected_snapshot_id = None;
+    assert!(app.handle_key_event(key(KeyCode::Char('d'))));
+    assert_eq!(
+        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        Some(s1.id)
+    );
+    assert!(app.has_active_animation());
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to: None,
+            ..
+        }) if snapshot_id == s1.id
+    ));
+
+    app.apply_snapshot_diff_loaded(SnapshotDiffSummary {
+        snapshot_id: s1.id,
+        compare_to_snapshot_id: None,
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        diff_text: "+ok".to_string(),
+        truncated: false,
+    });
+    assert!(!app.has_active_animation());
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_preview.is_some());
+
+    // Pruning active snapshot while show_diff=true auto-refetches for shifted selection
+    app.apply_snapshot_created(s2.clone());
+    app.pending_actions.clear();
+    app.apply_snapshots_pruned(&t_str, &[s1.id]);
+    assert_eq!(
+        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        Some(s2.id)
+    );
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to: None,
+            ..
+        }) if snapshot_id == s2.id
+    ));
+
+    // Failure keeps show_diff=true and sets inline diff_error
+    app.apply_snapshot_diff_failed(s2.id, "disk read failed");
+    let tl = app.interaction.snapshots_timeline.as_ref().unwrap();
+    assert!(tl.show_diff);
+    assert_eq!(tl.diff_loading, None);
+    assert_eq!(tl.diff_error.as_deref(), Some("disk read failed"));
+
+    // scroll_down clamps to rendered diff_max_scroll when diff_viewport_height is Some
+    app.apply_snapshot_diff_loaded(SnapshotDiffSummary {
+        snapshot_id: s2.id,
+        compare_to_snapshot_id: None,
+        files_changed: 1,
+        insertions: 4,
+        deletions: 0,
+        diff_text: "+1\n+2\n+3\n+4".to_string(),
+        truncated: false,
+    });
+    app.apply_snapshots_layout(Some(0), 0, Vec::new(), Some(1), Some(0), Some(3));
+    app.scroll_snapshots_timeline_down(10);
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y, 1);
 }

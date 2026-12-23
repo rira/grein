@@ -3,13 +3,14 @@ use grein_core::{SnapshotDiffSummary, SnapshotId, WorkspaceSnapshot};
 use ratatui::layout::Position;
 
 use crate::features::snapshots::{
-    handle_timeline_key, handle_timeline_press, sort_snapshots_newest_first,
-    sync_timeline_selection,
+    handle_timeline_key, handle_timeline_press, request_diff_for_selection, resolve_diff_pair,
+    selected_snapshot_id, sort_snapshots_newest_first, sync_timeline_selection,
 };
 pub use crate::features::snapshots::{
-    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsTimelineState,
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
+    SnapshotsTimelineState,
 };
-use crate::features::FeatureId;
+use crate::features::{FeatureId, HostEffect};
 use crate::stage_views::StageViewId;
 
 use super::render_cache::StatusNoticeKind;
@@ -127,24 +128,31 @@ impl App {
     }
 
     pub fn invalidate_snapshots_diff_after_restore(&mut self, thread_id: &str) {
-        let mut refresh_id: Option<SnapshotId> = None;
-        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-            if tl.thread_id == thread_id {
-                tl.clear_diff_preview();
-                tl.diff_loading = None;
-                if tl.show_diff {
-                    refresh_id = tl.selected_snapshot_id;
-                    if let Some(sid) = refresh_id {
-                        tl.diff_loading = Some(sid);
-                    }
-                }
+        let effects = {
+            let Some(ref mut tl) = self.interaction.snapshots_timeline else {
+                return;
+            };
+            if tl.thread_id != thread_id {
+                return;
             }
-        }
-        if let Some(snapshot_id) = refresh_id {
-            self.pending_actions.push_back(AppAction::PreviewSnapshotDiff {
-                snapshot_id,
-                compare_to: None,
-            });
+            tl.clear_diff_preview();
+            tl.invalidate_in_flight_diff();
+            if tl.show_diff {
+                let list = self
+                    .interaction
+                    .thread_snapshots
+                    .get(&tl.thread_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                request_diff_for_selection(tl, list)
+            } else {
+                Vec::new()
+            }
+        };
+        for effect in effects {
+            if let HostEffect::QueueAction(act) = effect {
+                self.pending_actions.push_back(act);
+            }
         }
     }
 
@@ -177,15 +185,27 @@ impl App {
         }
         if let Some(ref mut tl) = self.interaction.snapshots_timeline {
             if tl.thread_id == thread_id {
-                if tl
-                    .diff_preview
-                    .as_ref()
-                    .is_some_and(|d| snapshot_ids.contains(&d.snapshot_id))
-                {
+                if tl.diff_preview.as_ref().is_some_and(|d| {
+                    snapshot_ids.contains(&d.snapshot_id)
+                        || d.compare_to_snapshot_id
+                            .is_some_and(|id| snapshot_ids.contains(&id))
+                }) {
                     tl.clear_diff_preview();
                 }
-                if tl.diff_loading.is_some_and(|id| snapshot_ids.contains(&id)) {
-                    tl.diff_loading = None;
+                if tl.diff_error_pair.is_some_and(|(from_id, to_id)| {
+                    snapshot_ids.contains(&from_id)
+                        || to_id.is_some_and(|id| snapshot_ids.contains(&id))
+                }) {
+                    tl.diff_error = None;
+                    tl.diff_error_pair = None;
+                }
+                if tl.diff_loading.is_some_and(|id| snapshot_ids.contains(&id))
+                    || tl.diff_from_id.is_some_and(|id| snapshot_ids.contains(&id))
+                    || tl
+                        .diff_compare_to
+                        .is_some_and(|id| snapshot_ids.contains(&id))
+                {
+                    tl.invalidate_in_flight_diff();
                 }
                 if tl
                     .armed_action
@@ -200,41 +220,133 @@ impl App {
     }
 
     pub fn apply_snapshot_diff_loaded(&mut self, diff: SnapshotDiffSummary) {
+        self.apply_snapshot_diff_loaded_for_request(diff, None);
+    }
+
+    pub fn apply_snapshot_diff_loaded_for_request(
+        &mut self,
+        diff: SnapshotDiffSummary,
+        request_id: Option<u64>,
+    ) {
         let Some(ref mut tl) = self.interaction.snapshots_timeline else {
             return;
         };
-        if tl.diff_loading == Some(diff.snapshot_id) {
-            tl.diff_loading = None;
+        if let Some(req_id) = request_id {
+            if tl.diff_in_flight_request_id != Some(req_id)
+                || tl.diff_from_id != Some(diff.snapshot_id)
+                || tl.diff_compare_to != diff.compare_to_snapshot_id
+            {
+                return;
+            }
         }
-        if tl.selected_snapshot_id == Some(diff.snapshot_id) {
+        let list = self
+            .interaction
+            .thread_snapshots
+            .get(&tl.thread_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let expected = if !list.is_empty() {
+            selected_snapshot_id(tl, list)
+                .and_then(|id| resolve_diff_pair(list, id, tl.diff_mode))
+        } else if tl.diff_mode == SnapshotDiffMode::VsLive {
+            tl.selected_snapshot_id.map(|id| (id, None))
+        } else {
+            None
+        };
+        let matches_in_flight = request_id.is_some()
+            || (tl.diff_from_id.is_some()
+                && tl.diff_from_id == Some(diff.snapshot_id)
+                && tl.diff_compare_to == diff.compare_to_snapshot_id)
+            || (tl.diff_from_id.is_none()
+                && tl.diff_loading == Some(diff.snapshot_id)
+                && diff.compare_to_snapshot_id.is_none());
+        if matches_in_flight {
+            tl.diff_loading = None;
+            tl.diff_from_id = None;
+            tl.diff_compare_to = None;
+            tl.diff_in_flight_request_id = None;
+        }
+        if expected == Some((diff.snapshot_id, diff.compare_to_snapshot_id)) {
             tl.diff_preview = Some(diff);
+            tl.diff_error = None;
+            tl.diff_error_pair = None;
             tl.diff_scroll_y = 0;
+            tl.recompute_diff_max_scroll();
         }
     }
 
     pub fn apply_snapshot_diff_failed(&mut self, snapshot_id: SnapshotId, err: &str) {
-        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-            if tl.diff_loading == Some(snapshot_id) {
+        self.apply_snapshot_diff_failed_for_request(snapshot_id, None, None, err);
+    }
+
+    pub fn apply_snapshot_diff_failed_for_request(
+        &mut self,
+        snapshot_id: SnapshotId,
+        compare_to: Option<SnapshotId>,
+        request_id: Option<u64>,
+        err: &str,
+    ) {
+        let matched = if let Some(ref mut tl) = self.interaction.snapshots_timeline {
+            let is_match = if let Some(req_id) = request_id {
+                tl.diff_in_flight_request_id == Some(req_id)
+                    && tl.diff_from_id == Some(snapshot_id)
+                    && tl.diff_compare_to == compare_to
+            } else if tl.diff_from_id.is_some() {
+                tl.diff_from_id == Some(snapshot_id) && tl.diff_compare_to == compare_to
+            } else {
+                tl.diff_loading == Some(snapshot_id)
+            };
+            if is_match {
+                let err_to_id = compare_to.or(tl.diff_compare_to);
                 tl.diff_loading = None;
-                tl.show_diff = false;
+                tl.diff_from_id = None;
+                tl.diff_compare_to = None;
+                tl.diff_in_flight_request_id = None;
+                tl.diff_preview = None;
                 tl.diff_scroll_y = 0;
+                tl.diff_max_scroll = 0;
+                tl.diff_error = Some(err.to_string());
+                tl.diff_error_pair = Some((snapshot_id, err_to_id));
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if matched {
+            self.set_typed_notice(
+                StatusNoticeKind::Warning,
+                format!("Snapshot diff failed: {err}"),
+                None,
+            );
         }
-        self.set_typed_notice(
-            StatusNoticeKind::Warning,
-            format!("Snapshot diff failed: {err}"),
-            None,
-        );
     }
 
     fn sync_snapshots_timeline_selection(&mut self) {
-        let Some(ref mut tl) = self.interaction.snapshots_timeline else {
-            return;
+        let effects = {
+            let Some(ref mut tl) = self.interaction.snapshots_timeline else {
+                return;
+            };
+            let Some(list) = self.interaction.thread_snapshots.get(&tl.thread_id) else {
+                return;
+            };
+            sync_timeline_selection(tl, list);
+            if tl.show_diff
+                && tl.diff_preview.is_none()
+                && tl.diff_loading.is_none()
+                && tl.diff_error.is_none()
+            {
+                request_diff_for_selection(tl, list)
+            } else {
+                Vec::new()
+            }
         };
-        let Some(list) = self.interaction.thread_snapshots.get(&tl.thread_id) else {
-            return;
-        };
-        sync_timeline_selection(tl, list);
+        for effect in effects {
+            if let HostEffect::QueueAction(act) = effect {
+                self.pending_actions.push_back(act);
+            }
+        }
     }
 
     pub fn open_snapshots_timeline(
@@ -312,6 +424,9 @@ impl App {
         max_scroll: Option<usize>,
         scroll_y: usize,
         hit_map: Vec<SnapshotHitRow>,
+        diff_max_scroll: Option<usize>,
+        diff_scroll_y: Option<usize>,
+        diff_viewport_height: Option<usize>,
     ) {
         let Some(max_scroll) = max_scroll else {
             return;
@@ -323,6 +438,14 @@ impl App {
         tl.scroll_y = scroll_y.min(max_scroll);
         tl.hit_map = hit_map;
         tl.ensure_selected_visible = false;
+        if let Some(d_max) = diff_max_scroll {
+            tl.diff_max_scroll = d_max;
+        }
+        if let Some(d_scroll) = diff_scroll_y {
+            tl.diff_scroll_y = d_scroll;
+        }
+        tl.diff_viewport_height = diff_viewport_height;
+        tl.diff_box_collapsed = tl.show_diff && diff_viewport_height.is_none();
     }
 
     pub(super) fn handle_key_snapshots_timeline(&mut self, key: KeyEvent) -> bool {

@@ -108,6 +108,9 @@ pub(super) struct SplitRenderOutput {
     pub(super) snapshots_max_scroll: Option<usize>,
     pub(super) snapshots_scroll_y: usize,
     pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
+    pub(super) snapshots_diff_max_scroll: Option<usize>,
+    pub(super) snapshots_diff_scroll_y: Option<usize>,
+    pub(super) snapshots_diff_viewport_height: Option<usize>,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
@@ -235,6 +238,9 @@ pub(super) fn render_split_workspace(
     let mut snapshots_max_scroll: Option<usize> = None;
     let mut snapshots_scroll_y = 0usize;
     let mut snapshots_hit_map = Vec::new();
+    let mut snapshots_diff_max_scroll: Option<usize> = None;
+    let mut snapshots_diff_scroll_y: Option<usize> = None;
+    let mut snapshots_diff_viewport_height: Option<usize> = None;
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
@@ -291,6 +297,9 @@ pub(super) fn render_split_workspace(
                         snapshots_max_scroll = Some(overlay.max_scroll);
                         snapshots_scroll_y = overlay.scroll_y;
                         snapshots_hit_map = overlay.snapshots_hit_map;
+                        snapshots_diff_max_scroll = overlay.snapshots_diff_max_scroll;
+                        snapshots_diff_scroll_y = overlay.snapshots_diff_scroll_y;
+                        snapshots_diff_viewport_height = overlay.snapshots_diff_viewport_height;
                     }
                     _ => {}
                 }
@@ -693,6 +702,9 @@ pub(super) fn render_split_workspace(
         snapshots_max_scroll,
         snapshots_scroll_y,
         snapshots_hit_map,
+        snapshots_diff_max_scroll,
+        snapshots_diff_scroll_y,
+        snapshots_diff_viewport_height,
         updated_search,
         queued_strip_hit_map,
         link_runs,

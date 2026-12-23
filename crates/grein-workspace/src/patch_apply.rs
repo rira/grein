@@ -40,7 +40,11 @@ pub(crate) fn run_git_capture(
         .arg(dir)
         .args(args)
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE");
     if optional_locks {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
