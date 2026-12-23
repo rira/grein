@@ -219,6 +219,8 @@ pub(super) fn render_turns_md(turns: &[HydratedTurn]) -> String {
 pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     let prev_split = app.split.clone();
     app.thread_store.threads.clear();
+    app.thread_store.thread_index.clear();
+    app.thread_store.authoritative_meta_ids.clear();
     app.thread_store.thread_transcripts.clear();
     app.thread_store.thread_blocks.clear();
     app.thread_store.thread_blocks_synced_md.clear();
@@ -350,7 +352,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
                     ..ThreadMeta::default()
                 });
         }
-        app.thread_store.threads.push(ThreadItem {
+        app.thread_store.push_thread(ThreadItem {
             id: t.id.clone(),
             title: t.title.clone(),
             custom_name: normalize_custom_name(t.custom_name.as_deref()),
@@ -467,7 +469,7 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
         }
         existing.anchors = anchors;
     } else {
-        app.thread_store.threads.push(ThreadItem {
+        app.thread_store.push_thread(ThreadItem {
             id: tid.clone(),
             title: thread.title.clone(),
             custom_name: incoming_custom,

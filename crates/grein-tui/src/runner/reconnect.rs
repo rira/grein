@@ -215,7 +215,7 @@ pub fn apply_reconnected_session(
 
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
-        apply_thread_metadata(app, meta, false);
+        let _ = apply_thread_metadata(app, meta, false);
     } else {
         app.thread_store.rebuild_thread_index();
     }
@@ -923,5 +923,31 @@ mod tests {
             }
             _ => panic!("expected ThreadCreated second"),
         }
+    }
+
+    #[test]
+    fn apply_hydrated_session_clears_authoritative_meta_ids_and_rebuilds_thread_index() {
+        use crate::runner::engine_events::apply_hydrated_session;
+        let mut app = App::default();
+        app.thread_store
+            .authoritative_meta_ids
+            .insert("stale-id".to_string());
+        app.thread_store.thread_index.insert("stale-id".to_string(), 99);
+
+        apply_hydrated_session(
+            &mut app,
+            &HydratedSession {
+                active_thread_id: "h2".to_string(),
+                threads: vec![
+                    HydratedThread { id: "h1".to_string(), title: "H1".to_string(), ..HydratedThread::default() },
+                    HydratedThread { id: "h2".to_string(), title: "H2".to_string(), ..HydratedThread::default() },
+                ],
+            },
+        );
+
+        assert!(app.thread_store.authoritative_meta_ids.is_empty());
+        assert_eq!(app.thread_store.thread_index.get("stale-id"), None);
+        assert_eq!(app.thread_store.thread_index.get("h1"), Some(&0));
+        assert_eq!(app.thread_store.thread_index.get("h2"), Some(&1));
     }
 }

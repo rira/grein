@@ -388,7 +388,7 @@ impl EngineRuntime {
         while let Some(cur) = stack.pop() {
             if let Some(kids) = children_map.get(&cur) {
                 for &kid in kids {
-                    if result.insert(kid) {
+                    if kid != root_tid && result.insert(kid) {
                         stack.push(kid);
                     }
                 }

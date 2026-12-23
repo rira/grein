@@ -628,7 +628,7 @@ fn validate_snapshot_ref(raw_ref: &str) -> Result<&str, WorkspaceError> {
     Ok(git_ref)
 }
 
-fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: &str) -> Result<(), WorkspaceError> {
+fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Result<(), WorkspaceError> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::time::Duration;
@@ -637,7 +637,7 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: &str) -> Resul
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(actual_primary)
-        .args(["update-ref", "--stdin"])
+        .args(["update-ref", "--stdin", "-z"])
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
@@ -657,16 +657,17 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: &str) -> Resul
         }
         buf
     });
-    if let Some(mut stdin) = child.stdin.take() {
-        if let Err(err) = stdin.write_all(stdin_payload.as_bytes()) {
-            if err.kind() != ErrorKind::BrokenPipe {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stderr_handle.join();
-                return Err(WorkspaceError::Io(err));
+    let stdin_pipe = child.stdin.take();
+    let stdin_handle = std::thread::spawn(move || -> std::io::Result<()> {
+        if let Some(mut stdin) = stdin_pipe {
+            if let Err(err) = stdin.write_all(&stdin_payload) {
+                if err.kind() != ErrorKind::BrokenPipe {
+                    return Err(err);
+                }
             }
         }
-    }
+        Ok(())
+    });
 
     let status = match child
         .wait_timeout(Duration::from_secs(30))
@@ -676,12 +677,14 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: &str) -> Resul
         None => {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = stdin_handle.join();
             let _ = stderr_handle.join();
             return Err(WorkspaceError::GitError(
                 "git update-ref --stdin timed out after 30000ms".to_string(),
             ));
         }
     };
+    let stdin_res = stdin_handle.join().unwrap_or(Ok(()));
     let stderr_bytes = stderr_handle.join().unwrap_or_default();
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
@@ -691,7 +694,7 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: &str) -> Resul
             stderr
         }));
     }
-    Ok(())
+    stdin_res.map_err(WorkspaceError::Io)
 }
 
 pub(crate) fn delete_git_snapshots_batch(
@@ -715,13 +718,13 @@ pub(crate) fn delete_git_snapshots_batch(
     let actual_primary = resolve_primary_repo_root(primary_root).ok_or_else(|| {
         WorkspaceError::GitError(format!("Not a git repository: {}", primary_root.display()))
     })?;
-    let mut payload = String::with_capacity(seen.iter().map(|r| r.len() + 8).sum());
+    let mut payload = Vec::with_capacity(seen.iter().map(|r| r.len() + 9).sum());
     for git_ref in seen {
-        payload.push_str("delete ");
-        payload.push_str(git_ref);
-        payload.push('\n');
+        payload.extend_from_slice(b"delete ");
+        payload.extend_from_slice(git_ref.as_bytes());
+        payload.extend_from_slice(b"\0\0");
     }
-    run_git_update_ref_stdin(&actual_primary, &payload)
+    run_git_update_ref_stdin(&actual_primary, payload)
 }
 
 pub(crate) fn delete_git_snapshot(

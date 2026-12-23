@@ -278,7 +278,15 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         primary_root: &Path,
         handles: &[SnapshotHandle],
     ) -> Result<(), WorkspaceError> {
-        crate::snapshot_git::delete_git_snapshots_batch(primary_root, handles)
+        let root = primary_root.to_path_buf();
+        let handles = handles.to_vec();
+        tokio::task::spawn_blocking(move || {
+            crate::snapshot_git::delete_git_snapshots_batch(&root, &handles)
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("snapshot batch delete task failed: {err}"))
+        })?
     }
 }
 

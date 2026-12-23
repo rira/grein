@@ -33,7 +33,7 @@ pub struct EngineClientPort<E> {
     pub(super) initial_mode: InitialSessionMode,
     pub(super) events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
     pub(super) events_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
-    pub(super) has_live_stream: AtomicBool,
+    pub(super) has_live_stream: Arc<AtomicBool>,
     pub(super) turn_dedup: Arc<TurnErrorDedup>,
     pub(super) initial_active_thread_id: StdMutex<Option<String>>,
     pub(super) initial_cwd: StdMutex<Option<String>>,
@@ -65,7 +65,7 @@ impl<E> EngineClientPort<E> {
             initial_mode,
             events_tx,
             events_rx: Mutex::new(Some(events_rx)),
-            has_live_stream: AtomicBool::new(false),
+            has_live_stream: Arc::new(AtomicBool::new(false)),
             turn_dedup: Arc::new(TurnErrorDedup::default()),
             initial_active_thread_id: StdMutex::new(None),
             initial_cwd: StdMutex::new(None),
@@ -757,7 +757,12 @@ where
             .ok_or_else(|| io::Error::other("event stream already subscribed"))?;
         if let Some(engine_rx) = self.client.subscribe_events().await.map_err(to_io)? {
             self.has_live_stream.store(true, Ordering::SeqCst);
-            spawn_event_bridge(engine_rx, self.events_tx.clone(), Arc::clone(&self.turn_dedup));
+            spawn_event_bridge(
+                engine_rx,
+                self.events_tx.clone(),
+                Arc::clone(&self.turn_dedup),
+                Arc::clone(&self.has_live_stream),
+            );
         }
         Ok(rx)
     }

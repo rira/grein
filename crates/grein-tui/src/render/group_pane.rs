@@ -268,6 +268,9 @@ fn count_descendant_groups(state: &AppState, group_id: &str) -> usize {
             if meta.parent_thread_id.as_deref() != Some(current.as_str()) {
                 continue;
             }
+            if !state.thread_store.contains_thread(&meta.thread_id) {
+                continue;
+            }
             if !visited.insert(meta.thread_id.clone()) {
                 continue;
             }
@@ -278,6 +281,50 @@ fn count_descendant_groups(state: &AppState, group_id: &str) -> usize {
         }
     }
     groups
+}
+
+fn primary_error_line(raw: &str) -> Option<&str> {
+    let first = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let stripped = first.strip_prefix("Error:").map(str::trim).unwrap_or(first);
+    (!stripped.is_empty()).then_some(stripped)
+}
+
+fn group_error_banner_text<'a>(state: &'a AppState, group_id: &str) -> &'a str {
+    if let Some(msg) = state
+        .thread_store
+        .thread_blocks
+        .get(group_id)
+        .and_then(|tb| {
+            tb.blocks.iter().rev().find_map(|block| match block {
+                crate::transcript::TranscriptBlock::ErrorNotice { message } => {
+                    primary_error_line(message)
+                }
+                _ => None,
+            })
+        })
+    {
+        return msg;
+    }
+    if let Some(transcript) = state.thread_store.thread_transcripts.get(group_id) {
+        if let Some(err_line) = transcript
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| l.starts_with("Error:"))
+        {
+            let stripped = err_line.strip_prefix("Error:").map(str::trim).unwrap_or(err_line);
+            if !stripped.is_empty() {
+                return stripped;
+            }
+        }
+        if let Some(last) = transcript.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+            let stripped = last.strip_prefix("Error:").map(str::trim).unwrap_or(last);
+            if !stripped.is_empty() {
+                return stripped;
+            }
+        }
+    }
+    "An error occurred"
 }
 
 pub(super) fn render_group_pane_with_borders(
@@ -381,22 +428,7 @@ pub(super) fn render_group_pane_with_borders(
         .map(String::as_str)
         == Some("error")
     {
-        let raw_err = state
-            .thread_store
-            .thread_transcripts
-            .get(group_id)
-            .and_then(|t| t.lines().rev().map(str::trim).find(|l| !l.is_empty()));
-        let banner_text = match raw_err {
-            Some(line) => {
-                let stripped = line.strip_prefix("Error:").map(str::trim).unwrap_or(line);
-                if stripped.is_empty() {
-                    "An error occurred"
-                } else {
-                    stripped
-                }
-            }
-            None => "An error occurred",
-        };
+        let banner_text = group_error_banner_text(state, group_id);
         lines.push(Line::from(vec![
             Span::styled(
                 " ⚠ Error: ",
@@ -518,5 +550,103 @@ pub(super) fn render_group_pane_with_borders(
         inner_rect,
         max_scroll,
         scroll_y,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, ThreadItem};
+    use crate::engine_port::ThreadMeta;
+    use crate::theme::ThemePalette;
+    use grein_core::ThreadKind;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn group_error_banner_uses_primary_line_of_latest_error_notice_and_falls_back_to_transcript() {
+        let mut app = App::default();
+        app.thread_store.replace_threads(vec![ThreadItem {
+            id: "g1".to_string(),
+            title: "Ops".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }]);
+        app.thread_store.thread_meta.insert(
+            "g1".to_string(),
+            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+        );
+        app.thread_store
+            .thread_statuses
+            .insert("g1".to_string(), "error".to_string());
+        app.thread_store.thread_blocks.entry("g1".to_string()).or_default().push_error(
+            "Primary failure\nsecond detail line\nlast stack frame",
+        );
+
+        let theme = ThemePalette::default();
+        let mut term = Terminal::new(TestBackend::new(80, 18)).unwrap();
+        term.draw(|f| {
+            render_group_pane_with_borders(
+                f,
+                f.area(),
+                &app,
+                &theme,
+                GroupPaneOptions {
+                    group_id: "g1",
+                    is_preview: false,
+                    focused: true,
+                    borders: Borders::ALL,
+                    slot_badge: None,
+                    home_dir: None,
+                },
+            );
+        })
+        .unwrap();
+        let buf = term.backend().buffer();
+        let screen: String = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Error: Primary failure"), "{screen}");
+        assert!(!screen.contains("last stack frame"), "{screen}");
+
+        app.thread_store.thread_blocks.remove("g1");
+        app.thread_store.thread_transcripts.insert(
+            "g1".to_string(),
+            "intro\nError: Fallback failure\ntrailing noise".to_string(),
+        );
+        assert_eq!(group_error_banner_text(&app, "g1"), "Fallback failure");
+    }
+
+    #[test]
+    fn count_descendant_groups_ignores_stale_meta_entries() {
+        let mut app = App::default();
+        app.thread_store.replace_threads(vec![
+            ThreadItem { id: "g1".to_string(), title: "G1".to_string(), custom_name: None, anchors: Vec::new() },
+            ThreadItem { id: "g-live".to_string(), title: "Live".to_string(), custom_name: None, anchors: Vec::new() },
+        ]);
+        app.thread_store.thread_meta.insert(
+            "g1".to_string(),
+            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+        );
+        app.thread_store.thread_meta.insert(
+            "g-live".to_string(),
+            ThreadMeta {
+                thread_id: "g-live".to_string(),
+                parent_thread_id: Some("g1".to_string()),
+                kind: ThreadKind::Group,
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "g-stale".to_string(),
+            ThreadMeta {
+                thread_id: "g-stale".to_string(),
+                parent_thread_id: Some("g1".to_string()),
+                kind: ThreadKind::Group,
+                ..ThreadMeta::default()
+            },
+        );
+        assert_eq!(count_descendant_groups(&app, "g1"), 1);
     }
 }

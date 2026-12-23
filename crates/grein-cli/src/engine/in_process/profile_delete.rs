@@ -205,6 +205,7 @@ impl ThreadService {
 
         let (
             _turn_guards,
+            _pause_guard,
             threads,
             deleted_thread,
             is_group_cascade,
@@ -212,8 +213,17 @@ impl ThreadService {
             descendants,
         ) = loop {
             let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-            let (_, initial_is_group, initial_is_root, initial_descendants) =
+            let (initial_target, initial_is_group, initial_is_root, initial_descendants) =
                 classify(&initial_threads)?;
+            let initial_remaining = initial_threads
+                .iter()
+                .filter(|t| {
+                    t.kind != ThreadKind::Group && t.id != tid && !initial_descendants.contains(&t.id)
+                })
+                .count();
+            if initial_remaining == 0 && initial_target.kind != ThreadKind::Group {
+                return Err(EngineError::InvalidParams("cannot delete the only thread".to_string()));
+            }
             let mut lock_ids: Vec<String> = initial_descendants
                 .iter()
                 .map(|id| id.0.to_string())
@@ -222,6 +232,8 @@ impl ThreadService {
             lock_ids.sort();
             lock_ids.dedup();
 
+            let pause_guard =
+                super::turn_queue::TurnQueueRegistry::pause_for_delete(&self.runtime, &lock_ids);
             self.pre_cancel_threads_for_delete(&lock_ids).await;
 
             let mut guards = Vec::with_capacity(lock_ids.len());
@@ -238,6 +250,7 @@ impl ThreadService {
             {
                 break (
                     guards,
+                    pause_guard,
                     fresh_threads,
                     fresh_target,
                     fresh_is_group,
@@ -372,7 +385,19 @@ impl ThreadService {
         self.runtime.prune_unused_profile_policy_gates(&remaining);
 
         let (seeded_group, seeded_agent, next_active_thread_id) = if need_reseed {
-            let (group_opt, agent) = self.seed_fresh_default_thread(&remaining)?;
+            let (group_opt, agent) = match self.seed_fresh_default_thread(&remaining) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    for victim in &delete_order {
+                        self.runtime.emit_tui(EngineStreamEvent::ThreadDeleted {
+                            thread_id: victim.id.0.to_string(),
+                            next_active_thread_id: String::new(),
+                        });
+                    }
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta: vec![] });
+                    return Err(err);
+                }
+            };
             let next_id = agent.id.0.to_string();
             (group_opt, Some(agent), next_id)
         } else {
@@ -931,6 +956,28 @@ mod tests {
         assert_eq!(discovery.calls.load(Ordering::SeqCst), 1);
         assert!(warm.available_commands.iter().any(|c| c.name == "local-skill"));
 
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn delete_sole_non_group_thread_preserves_queue_and_permission() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let driver = Arc::new(DeleteStubDriver::new(true));
+        let engine = build_engine_with_stub(temp.path(), Arc::clone(&driver), None);
+        let main = engine.ensure_main_thread().await.expect("main");
+        let mut rx = engine.subscribe_tui_events();
+        let (eng_turn, tid) = (Arc::clone(&engine), main.thread_id.clone());
+        let turn = tokio::spawn(async move { eng_turn.send_turn_for_thread(&tid, "wait").await });
+        timeout(Duration::from_secs(2), async {
+            while !matches!(rx.recv().await, Some(EngineStreamEvent::PermissionRequested { .. })) {}
+        }).await.expect("PermissionRequested");
+        engine.enqueue_thread_turn(&main.thread_id, "keep me", &[]).await.expect("enqueue");
+        let err = engine.delete_thread(&main.thread_id).await.expect_err("sole delete rejected");
+        assert!(matches!(err, EngineError::InvalidParams(ref m) if m == "cannot delete the only thread"));
+        assert!(driver.perm_responses.lock().unwrap().is_empty());
+        assert_eq!(engine.runtime.lock().unwrap().pending_permissions.len(), 1);
+        assert!(engine.runtime.turn_queues.snapshot_all().iter().any(|q| q.thread_id == main.thread_id && q.queued_turns.len() == 1));
+        turn.abort();
         engine.shutdown().await;
     }
 }

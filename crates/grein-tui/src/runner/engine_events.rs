@@ -1,5 +1,7 @@
 #[path = "engine_events_hydrate.rs"]
 mod hydrate;
+#[path = "engine_events_lifecycle.rs"]
+mod lifecycle;
 #[path = "engine_events_snapshots.rs"]
 mod snapshots;
 #[path = "engine_events_subagent.rs"]
@@ -11,6 +13,8 @@ mod turn;
 
 pub use hydrate::{apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str};
 pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapshot};
+pub(in crate::runner) use lifecycle::apply_thread_metadata;
+use lifecycle::{activate_fallback_thread_after_removal, cleanup_removed_thread_state};
 pub use subagent::apply_subagent_transcript_updated;
 pub(crate) use subagent::merge_entries_into_snapshot;
 
@@ -131,110 +135,6 @@ pub(super) fn apply_user_turn_started(
         }
         rebuild_tree_nodes(app);
     }
-}
-
-fn cleanup_removed_thread_state(app: &mut App, thread_id: &str) {
-    app.thread_store.remove_thread(thread_id);
-    app.clear_thread_subagents_state(thread_id);
-    trace::on_thread_deleted(app, thread_id);
-    snapshots::on_thread_deleted(app, thread_id);
-    app.render_cache.remove_thread(thread_id);
-    app.split.remove_thread(thread_id);
-    app.clear_unread_badge(thread_id);
-    app.dopamine.turn_metrics.clear_thread(thread_id);
-    app.modals.clear_for_deleted_thread(thread_id);
-    if app.interaction.rename_prompt.as_ref().is_some_and(|r| r.thread_id == thread_id) {
-        app.interaction.rename_prompt = None;
-    }
-    if app.interaction.pane_selection.as_ref().is_some_and(|s| s.thread_id.as_deref() == Some(thread_id)) {
-        app.clear_pane_selection();
-    }
-    if app.interaction.frozen_pty_snapshot.as_ref().is_some_and(|(id, _)| id == thread_id) {
-        app.interaction.frozen_pty_snapshot = None;
-    }
-}
-
-fn activate_fallback_thread_after_removal(app: &mut App, preferred: &str) {
-    app.interaction.transcript_search.clear();
-    let target = if !preferred.is_empty() && app.thread_store.contains_thread(preferred) {
-        preferred.to_string()
-    } else {
-        app.thread_store.threads.first().map(|t| t.id.clone()).unwrap_or_default()
-    };
-    app.thread_store.active_thread_id = target.clone();
-    app.clear_unread_badge(&target);
-    app.composer.input_buffer = app.thread_store.thread_drafts.get(&target).cloned().unwrap_or_default();
-    app.composer.cursor_position = app.composer.input_buffer.len();
-    app.composer.pending_attachments = app.thread_store.thread_pending_attachments.remove(&target).unwrap_or_default();
-    app.thread_store.active_transcript_md = app.thread_store.thread_transcripts.get(&target).cloned().unwrap_or_default();
-    app.thread_store.thread_viewports.entry(target).or_default();
-}
-
-pub(in crate::runner) fn apply_thread_metadata(app: &mut App, meta: Vec<ThreadMeta>, prune_missing: bool) {
-    let has_meta = !meta.is_empty();
-    let prev_authoritative_ids = if prune_missing && has_meta {
-        app.thread_store.authoritative_meta_ids.clone()
-    } else {
-        std::collections::HashSet::new()
-    };
-    app.thread_store.rebuild_thread_index();
-    app.thread_store.thread_meta.clear();
-    if has_meta {
-        app.thread_store.authoritative_meta_ids.clear();
-    }
-    for m in meta {
-        if let Some(custom) = normalize_custom_name(m.custom_name.as_deref()) {
-            if let Some(t) = app.thread_store.thread_by_id_mut(&m.thread_id) {
-                t.custom_name = Some(custom);
-            }
-        }
-        if m.kind == grein_core::ThreadKind::Group {
-            if let Some(vp) = app.thread_store.thread_viewports.get_mut(&m.thread_id) {
-                if vp.scroll_offset == 0 && vp.max_scroll == 0 {
-                    vp.auto_scroll = false;
-                }
-            }
-        }
-        app.thread_store.authoritative_meta_ids.insert(m.thread_id.clone());
-        app.thread_store.thread_meta.insert(m.thread_id.clone(), m);
-    }
-    let mut switched_active = false;
-    if prune_missing && has_meta && !app.thread_store.threads.is_empty() {
-        let orphan_ids: Vec<String> = app
-            .thread_store
-            .threads
-            .iter()
-            .filter(|t| {
-                prev_authoritative_ids.contains(&t.id)
-                    && !app.thread_store.thread_meta.contains_key(&t.id)
-            })
-            .map(|t| t.id.clone())
-            .collect();
-        for orphan_id in &orphan_ids {
-            cleanup_removed_thread_state(app, orphan_id);
-        }
-        if !orphan_ids.is_empty()
-            && !app.thread_store.threads.is_empty()
-            && !app.thread_store.contains_thread(&app.thread_store.active_thread_id)
-        {
-            activate_fallback_thread_after_removal(app, "");
-            if !app.thread_store.active_thread_id.is_empty() {
-                app.split.sync_active_selection(app.thread_store.active_thread_id.clone());
-            }
-            switched_active = true;
-        }
-    }
-    let active = app.thread_store.active_thread_id.clone();
-    app.unfold_ancestors_for(&active);
-    rebuild_tree_nodes(app);
-    if switched_active {
-        app.select_active_thread_in_tree();
-    }
-    app.sync_focus_for_active_thread();
-    app.maybe_request_pty_snapshot(&active);
-    app.maybe_queue_terminal_resize();
-    let prev_cwd = app.composer.last_autocomplete_cwd.clone();
-    app.refresh_autocomplete_context_for_active(prev_cwd);
 }
 
 /// Folds a streamed engine event into the app state.
@@ -769,7 +669,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             rebuild_tree_nodes(app);
         }
         TuiEngineEvent::ThreadMetadataUpdated { meta } => {
-            apply_thread_metadata(app, meta, true);
+            let _ = apply_thread_metadata(app, meta, true);
         }
         TuiEngineEvent::ThreadDeleted {
             thread_id,

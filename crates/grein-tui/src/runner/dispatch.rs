@@ -82,9 +82,9 @@ pub(super) fn dispatch_action(
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
     pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
-    is_reconnecting: bool,
+    is_disconnected: bool,
 ) {
-    let skip_metadata_poll = !is_reconnecting && engine.broadcasts_metadata_on_mutations();
+    let skip_metadata_poll = !is_disconnected && engine.broadcasts_metadata_on_mutations();
     let action = match try_dispatch_workspace_action(
         &engine,
         action,
@@ -952,8 +952,13 @@ mod tests {
         app.thread_store.thread_drafts.insert("r1".to_string(), "keep".to_string());
         app.thread_store.thread_transcripts.insert("r1".to_string(), "hello".to_string());
 
+        app.thread_store.thread_meta.insert(
+            "r1".to_string(),
+            ThreadMeta { thread_id: "r1".to_string(), kind: grein_core::ThreadKind::Agent, ..ThreadMeta::default() },
+        );
         apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta: Vec::new() });
         assert_eq!(app.thread_store.threads.len(), 3);
+        assert!(app.thread_store.thread_meta.contains_key("r1"));
 
         apply_engine_event(
             &mut app,
