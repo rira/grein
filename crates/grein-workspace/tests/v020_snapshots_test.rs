@@ -946,7 +946,7 @@ async fn diff_git_snapshots_ignores_inherited_git_env_vars() {
         let handle = SnapshotHandle {
             snapshot_id: "snap-env".to_string(),
             backend_is_git: true,
-            git_ref: Some(git_ref),
+            git_ref: Some(git_ref.clone()),
             commit_oid: None,
             tree_oid: Some(tree_oid),
             shadow_path: None,
@@ -964,7 +964,7 @@ async fn diff_git_snapshots_ignores_inherited_git_env_vars() {
         let handle_ref_only = SnapshotHandle {
             snapshot_id: "snap-env".to_string(),
             backend_is_git: true,
-            git_ref: Some(git_ref),
+            git_ref: Some(git_ref.clone()),
             commit_oid: None,
             tree_oid: None,
             shadow_path: None,
