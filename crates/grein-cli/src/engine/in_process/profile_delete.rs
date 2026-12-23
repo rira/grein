@@ -345,7 +345,7 @@ impl ThreadService {
                 let reparent_target = victim
                     .parent_thread_id
                     .as_ref()
-                    .filter(|pid| **pid != victim.id && known_ids.contains(pid));
+                    .filter(|pid| **pid != victim.id && known_ids.contains(&pid));
                 self.runtime
                     .storage
                     .reparent_child_threads(&victim.id, reparent_target)
