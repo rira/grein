@@ -268,21 +268,19 @@ pub(super) fn render_worktree_delete_modal(
     f.render_widget(widget, popup_area);
 }
 
-fn count_thread_descendants(state: &AppState, root_id: &str) -> usize {
-    let mut visited: HashSet<&str> = HashSet::new();
-    let mut queue: VecDeque<&str> = VecDeque::new();
+fn collect_thread_subtree<'a>(state: &'a AppState, root_id: &'a str) -> HashSet<&'a str> {
+    let mut visited: HashSet<&'a str> = HashSet::new();
+    let mut queue: VecDeque<&'a str> = VecDeque::new();
     visited.insert(root_id);
     queue.push_back(root_id);
-    let mut count = 0usize;
     while let Some(curr) = queue.pop_front() {
         for (tid, meta) in &state.thread_store.thread_meta {
             if meta.parent_thread_id.as_deref() == Some(curr) && visited.insert(tid.as_str()) {
-                count += 1;
                 queue.push_back(tid.as_str());
             }
         }
     }
-    count
+    visited
 }
 
 pub(super) fn render_thread_delete_modal(
@@ -301,22 +299,27 @@ pub(super) fn render_thread_delete_modal(
     } else {
         pending.title.clone()
     };
-    let descendant_count = count_thread_descendants(state, &pending.thread_id);
-    let is_profile_root = state
+    let subtree = collect_thread_subtree(state, &pending.thread_id);
+    let descendant_count = subtree.len().saturating_sub(1);
+    let is_group = state
         .thread_store
         .thread_meta
         .get(&pending.thread_id)
-        .is_some_and(|m| {
-            m.kind == grein_core::ThreadKind::Group && m.parent_thread_id.is_none()
-        });
+        .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
+    let will_reseed_default = is_group
+        && !state
+            .thread_store
+            .threads
+            .iter()
+            .any(|t| !subtree.contains(t.id.as_str()) && !state.is_group_thread(&t.id));
     let impact_msg = if descendant_count == 0 {
         "No child contexts under this thread.".to_string()
-    } else if is_profile_root {
-        format!("{descendant_count} descendant context(s) under this root will also be deleted.")
+    } else if is_group {
+        format!("{descendant_count} descendant context(s) under this group will also be deleted.")
     } else {
         format!("{descendant_count} child context(s) under it will be reparented.")
     };
-    let lines = vec![
+    let mut lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
             format!("Delete context \"{display}\"?"),
@@ -324,12 +327,20 @@ pub(super) fn render_thread_delete_modal(
         )),
         Line::from(Span::styled(
             impact_msg,
-            Style::default().fg(if descendant_count > 0 && is_profile_root {
+            Style::default().fg(if descendant_count > 0 && is_group {
                 theme.warning
             } else {
                 theme.muted
             }),
         )),
+    ];
+    if will_reseed_default {
+        lines.push(Line::from(Span::styled(
+            "A fresh default workspace thread will be created.",
+            Style::default().fg(theme.accent),
+        )));
+    }
+    lines.extend([
         Line::raw(""),
         Line::from(Span::styled(
             "[y] Delete  [n/Esc] Cancel",
@@ -337,7 +348,7 @@ pub(super) fn render_thread_delete_modal(
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )),
-    ];
+    ]);
     let popup_height = (lines.len() as u16 + 3).max(8).min(area.height.max(1));
     let popup_area = centered_popup_rect(area, popup_width, popup_height);
 

@@ -179,11 +179,11 @@ impl App {
         }
     }
     pub(crate) fn confirm_delete_thread(&mut self, thread_id: impl Into<String>) {
-        if self.thread_store.threads.len() <= 1 {
-            self.interaction.status_notice = Some("Cannot delete the only context".to_string());
+        let tid = thread_id.into();
+        if !self.can_delete_thread(&tid) {
+            self.set_error_notice("Cannot delete the only context");
             return;
         }
-        let tid = thread_id.into();
         let title = self.display_title_for(&tid, &tid);
         self.modals
             .set_thread_delete(PendingThreadDelete { thread_id: tid, title });

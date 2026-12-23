@@ -1,5 +1,6 @@
 use crate::engine_port::ThreadMeta;
 
+use super::render_cache::StatusNoticeKind;
 use super::types::{App, AppAction, ThreadDisplayParts, ThreadItem};
 
 pub fn shell_label_from_env(val: Option<&str>) -> String {
@@ -544,15 +545,25 @@ impl App {
         }
     }
 
+    pub fn can_delete_thread(&self, thread_id: &str) -> bool {
+        if self.is_group_thread(thread_id) {
+            return true;
+        }
+        self.thread_store
+            .threads
+            .iter()
+            .any(|t| t.id != thread_id && !self.is_group_thread(&t.id))
+    }
+
     /// Queues thread deletion or records a status notice when only a single context remains.
     pub fn request_delete_thread(&mut self, thread_id: impl Into<String>) {
-        if self.thread_store.threads.len() <= 1 {
-            self.interaction.status_notice = Some("Cannot delete the only context".to_string());
+        let tid = thread_id.into();
+        if !self.can_delete_thread(&tid) {
+            self.set_error_notice("Cannot delete the only context");
             return;
         }
-        self.interaction.status_notice = None;
-        self.pending_actions
-            .push_back(AppAction::DeleteThread(thread_id.into()));
+        self.set_typed_notice(StatusNoticeKind::Info, "Deleting context...", None);
+        self.pending_actions.push_back(AppAction::DeleteThread(tid));
     }
 
     pub(crate) fn request_join_thread(
