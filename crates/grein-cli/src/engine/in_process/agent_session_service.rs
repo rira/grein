@@ -494,6 +494,10 @@ impl AgentSessionService {
             .await?;
 
         let session_cwd = self.runtime.resolve_thread_cwd(thread);
+        let session_options = self
+            .runtime
+            .session_options_for_thread(&provider, thread, &session_cwd)
+            .await;
         let filtered_mcp =
             filter_supported_mcp_servers(&prepared.mcp_servers, caps.mcp_capabilities.as_ref());
         let persist_history = !thread_has_non_system_turns(&self.runtime, thread)?;
@@ -508,7 +512,12 @@ impl AgentSessionService {
                     &driver_scope_key,
                     &driver,
                     driver_gen,
-                    driver.load_session(session_id, &session_cwd, &filtered_mcp),
+                    driver.load_session_with_options(
+                        session_id,
+                        &session_cwd,
+                        &filtered_mcp,
+                        &session_options,
+                    ),
                 )
                 .await?;
             let info = match load_res {
@@ -584,7 +593,12 @@ impl AgentSessionService {
                 &driver_scope_key,
                 &driver,
                 driver_gen,
-                driver.resume_session(session_id, &session_cwd, &filtered_mcp),
+                driver.resume_session_with_options(
+                    session_id,
+                    &session_cwd,
+                    &filtered_mcp,
+                    &session_options,
+                ),
             )
             .await?;
         let info = match resume_res {

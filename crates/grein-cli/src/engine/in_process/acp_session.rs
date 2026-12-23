@@ -659,6 +659,13 @@ impl EngineRuntime {
 
         let mut filtered_mcp =
             filter_supported_mcp_servers(&prepared.mcp_servers, caps.mcp_capabilities.as_ref());
+        let session_options = match thread_opt.as_ref() {
+            Some(thread) => {
+                self.session_options_for_thread(provider, thread, &session_cwd)
+                    .await
+            }
+            None => grein_acp::AcpSessionOptions::default(),
+        };
         let previous_acp_sid = thread_opt
             .as_ref()
             .and_then(|t| t.acp_session_id.as_deref())
@@ -669,7 +676,12 @@ impl EngineRuntime {
             if let Some(prev_sid) = previous_acp_sid {
                 match tokio::time::timeout(
                     self.session_rpc_timeout,
-                    driver.resume_session(prev_sid, &session_cwd, &filtered_mcp),
+                    driver.resume_session_with_options(
+                        prev_sid,
+                        &session_cwd,
+                        &filtered_mcp,
+                        &session_options,
+                    ),
                 )
                 .await
                 {
@@ -759,7 +771,12 @@ impl EngineRuntime {
                         driver_scope_key,
                         &driver,
                         driver_gen,
-                        driver.new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp),
+                        driver.new_session_with_options(
+                            &session_cwd,
+                            append_opt,
+                            &filtered_mcp,
+                            &session_options,
+                        ),
                     )
                     .await?;
                 match new_res {
