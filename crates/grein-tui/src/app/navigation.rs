@@ -263,7 +263,7 @@ impl App {
                 .thread_store.thread_meta
                 .get(&cur)
                 .and_then(|m| m.parent_thread_id.as_deref())
-                .filter(|pid| *pid != cur && self.thread_store.contains_thread(*pid))
+                .filter(|pid| *pid != cur && self.thread_store.contains_thread(pid))
             {
                 cur = parent_id.to_string();
             } else {

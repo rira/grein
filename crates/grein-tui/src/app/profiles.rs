@@ -106,7 +106,7 @@ impl App {
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::trim)
                 .filter(|pid| {
-                    !pid.is_empty() && *pid != cur && self.thread_store.contains_thread(*pid)
+                    !pid.is_empty() && *pid != cur && self.thread_store.contains_thread(pid)
                 })
             {
                 cur = pid.to_string();
