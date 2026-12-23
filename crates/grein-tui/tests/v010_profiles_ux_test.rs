@@ -691,14 +691,14 @@ async fn test_runner_profile_picker_and_new_profile_root_roundtrip() {
     let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // Open ProfilePicker via Ctrl+G then : -> profile, select prod-ro (Down), press n to create new root
+    // Open ProfilePicker via Ctrl+G then : -> profile; active root "a-new" preserves prod-rw (idx 2), so Up selects prod-ro (idx 1)
     let _ = key_tx.send(Event::Key(ctrl('g')));
     let _ = key_tx.send(Event::Key(key(KeyCode::Char(':'))));
     for ch in "profile".chars() {
         let _ = key_tx.send(Event::Key(key(KeyCode::Char(ch))));
     }
     let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
-    let _ = key_tx.send(Event::Key(key(KeyCode::Down)));
+    let _ = key_tx.send(Event::Key(key(KeyCode::Up)));
     let _ = key_tx.send(Event::Key(key(KeyCode::Char('n'))));
     // Set default profile via command palette :profile default prod-ro
     let _ = key_tx.send(Event::Key(key(KeyCode::Char(':'))));
