@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use grein_core::model::{Thread, ThreadId};
 use serde_json::Value;
@@ -7,6 +8,9 @@ use serde_json::Value;
 use super::super::ports::UtcClockPort;
 use super::super::types::ChronoUtcClock;
 use super::EngineRuntime;
+
+const WORKTREE_ROOT_CACHE_TTL: Duration = Duration::from_secs(5);
+const WORKTREE_ROOT_CACHE_MAX_ENTRIES: usize = 256;
 
 pub(super) fn format_utc_timestamp_now() -> String {
     ChronoUtcClock.now_rfc3339()
@@ -45,13 +49,34 @@ fn canonicalize_lossy(path: &Path) -> PathBuf {
 
 impl EngineRuntime {
     pub(super) fn resolve_canonical_workspace_root(&self, path: &Path) -> PathBuf {
-        if let Some(root) = read_shadow_primary_root_from_ancestors(path) {
-            return root;
+        let key = path.to_path_buf();
+        let now = Instant::now();
+        if let Ok(cache) = self.worktree_root_cache.lock() {
+            if let Some((cached_at, root)) = cache.get(&key) {
+                if now.saturating_duration_since(*cached_at) < WORKTREE_ROOT_CACHE_TTL {
+                    return root.clone();
+                }
+            }
         }
-        if let Some(root) = self.git_inspector.resolve_primary_repo_root(path) {
-            return canonicalize_lossy(&root);
+        let resolved = if let Some(root) = read_shadow_primary_root_from_ancestors(path) {
+            root
+        } else if let Some(root) = self.git_inspector.resolve_primary_repo_root(path) {
+            canonicalize_lossy(&root)
+        } else {
+            canonicalize_lossy(path)
+        };
+        if let Ok(mut cache) = self.worktree_root_cache.lock() {
+            if cache.len() >= WORKTREE_ROOT_CACHE_MAX_ENTRIES {
+                cache.retain(|_, (ts, _)| {
+                    now.saturating_duration_since(*ts) < WORKTREE_ROOT_CACHE_TTL
+                });
+                if cache.len() >= WORKTREE_ROOT_CACHE_MAX_ENTRIES {
+                    cache.clear();
+                }
+            }
+            cache.insert(key, (now, resolved.clone()));
         }
-        canonicalize_lossy(path)
+        resolved
     }
 
     pub(super) fn resolve_canonical_workspace_root_str(&self, path: &Path) -> String {

@@ -256,16 +256,19 @@ impl ThreadService {
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let explicit_custom = normalize_custom_name(title);
-        let meta_before = self.runtime.compute_thread_metadata_async().await?;
-        let mut n = meta_before
+        let known_ids: std::collections::HashSet<ThreadId> =
+            existing_threads.iter().map(|t| t.id).collect();
+        let existing_titles: std::collections::HashSet<&str> =
+            existing_threads.iter().map(|t| t.title.as_str()).collect();
+        let mut n = existing_threads
             .iter()
-            .filter(|m| m.parent_thread_id.is_some())
+            .filter(|t| {
+                t.parent_thread_id
+                    .is_some_and(|pid| pid != t.id && known_ids.contains(&pid))
+            })
             .count()
             + 1;
-        while existing_threads
-            .iter()
-            .any(|t| t.title == format!("Agent {n}"))
-        {
+        while existing_titles.contains(format!("Agent {n}").as_str()) {
             n += 1;
         }
         let default_title = format!("Agent {n}");
@@ -505,6 +508,28 @@ impl ThreadService {
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
         self.runtime.load_thread_turns(&thread)
+    }
+
+    pub(super) async fn get_thread_transcripts(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<TranscriptEntry>>, EngineError> {
+        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        let by_id: std::collections::HashMap<ThreadId, &_> =
+            threads.iter().map(|t| (t.id, t)).collect();
+        let mut out = std::collections::HashMap::with_capacity(thread_ids.len());
+        for raw_id in thread_ids {
+            let tid: ThreadId = parse_typed_id(raw_id)
+                .ok_or_else(|| EngineError::NotFound(format!("thread {raw_id}")))?;
+            let thread = by_id
+                .get(&tid)
+                .ok_or_else(|| EngineError::NotFound(format!("thread {raw_id}")))?;
+            let turns = self
+                .runtime
+                .load_thread_turns_with_threads(thread, &threads)?;
+            out.insert(raw_id.clone(), turns);
+        }
+        Ok(out)
     }
 
     pub(super) async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {

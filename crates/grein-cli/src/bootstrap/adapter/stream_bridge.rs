@@ -90,9 +90,24 @@ impl<E: GreinEngine> EngineClientPort<E> {
         summaries: Vec<ThreadSummary>,
     ) -> io::Result<Vec<HydratedThread>> {
         let queue_map = self.fetch_turn_queue_map().await?;
+        let thread_ids: Vec<String> = summaries.iter().map(|s| s.thread_id.clone()).collect();
+        let mut transcripts = self
+            .client
+            .get_thread_transcripts(&thread_ids)
+            .await
+            .map_err(to_io)?;
         let mut threads = Vec::with_capacity(summaries.len());
         for summary in summaries {
-            let turns = self.load_hydrated_turns(&summary.thread_id).await?;
+            let turns = transcripts
+                .remove(&summary.thread_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| HydratedTurn {
+                    id: entry.node_id,
+                    role: entry.role,
+                    content: entry.content,
+                })
+                .collect();
             let queue = queue_map.get(&summary.thread_id);
             threads.push(HydratedThread {
                 id: summary.thread_id,

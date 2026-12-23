@@ -181,6 +181,19 @@ pub trait ThreadUseCasePort: Send + Sync {
         &self,
         thread_id: &str,
     ) -> Result<Vec<TranscriptEntry>, EngineError>;
+    async fn get_thread_transcripts(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<HashMap<String, Vec<TranscriptEntry>>, EngineError> {
+        let mut out = HashMap::with_capacity(thread_ids.len());
+        for thread_id in thread_ids {
+            out.insert(
+                thread_id.clone(),
+                self.get_thread_transcript(thread_id).await?,
+            );
+        }
+        Ok(out)
+    }
     async fn merge_thread(&self, thread_id: &str) -> Result<ThreadSummary, EngineError>;
     async fn merge_thread_with_summary(
         &self,

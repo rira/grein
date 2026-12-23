@@ -156,6 +156,13 @@ impl ThreadUseCasePort for InProcessEngine {
         self.thread_service.get_thread_transcript(thread_id).await
     }
 
+    async fn get_thread_transcripts(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<HashMap<String, Vec<TranscriptEntry>>, EngineError> {
+        self.thread_service.get_thread_transcripts(thread_ids).await
+    }
+
     async fn merge_thread(&self, thread_id: &str) -> Result<ThreadSummary, EngineError> {
         self.thread_service
             .merge_thread_with_summary(thread_id, None, None)
