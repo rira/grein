@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-23
+
+### Changed
+- **Thread Lifecycle & UI Performance (`grein-core`, `grein-workspace`, `grein-cli`, `grein-tui`, #144):** Enabled `PRAGMA synchronous = NORMAL` alongside WAL in `session.db` and `grein.db`, added 7 idempotent SQLite indexes, switched hot reads to `prepare_cached`, added lightweight `list_node_headers()` (avoiding full message content blobs), removed redundant pre-create/pre-delete `compute_thread_metadata` storms, batched `hydrate_summaries` via `get_thread_transcripts`, cached `worktree_root_cache`, reduced `next_child_agent_title` to `O(T)`, deduplicated double skill FS scans, batched snapshot ref deletion via `git update-ref --stdin -z` offloaded to `spawn_blocking`, detached PTY drops, ran `close_session_if_running` concurrently, added `ThreadStore::thread_index` (`O(1)` lookup), replaced global stream flags with `TuiEnginePort::broadcasts_metadata_on_mutations()`, and eliminated `O(T²)`/`O(T³)` tree scans.
+
+### Fixed
+- **Cascading Group Delete & Sole-Root Auto-Seed (`grein-cli`, `grein-tui`, #144):** Cascade-deletes both root and nested groups with dangling-parent consistency and cycle guards, allows deleting the sole root group (auto-seeding a fresh default root and starter agent thread with isolated history) while keeping the sole non-group thread guard intact before any pre-cancellation runs, pre-cancels turns/queues/permissions before acquiring delete turn locks with RAII `DeletePauseGuard` fencing, fixes the `pty_cwd_track` leak, re-validates PTY handles via `std::ptr::addr_eq`, preserves optimistic metadata during orphan pruning via `authoritative_meta_ids`, clears orphan queue tracking, adds `"Deleting context..."` feedback, and renders Group errors visibly in the status bar and Group pane banner.
+
 ## [0.21.0] - 2026-12-23
 
 ### Added
