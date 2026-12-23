@@ -10,7 +10,6 @@ use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::driver::{
     GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
 };
