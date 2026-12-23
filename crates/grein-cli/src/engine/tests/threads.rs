@@ -520,6 +520,7 @@ async fn test_compute_thread_metadata_deduplicates_git_status_per_unique_path() 
 
     total_calls.store(0, Ordering::SeqCst);
     calls_per_path.lock().unwrap().clear();
+    engine.runtime.invalidate_git_status_cache();
 
     let meta = engine
         .thread_metadata()

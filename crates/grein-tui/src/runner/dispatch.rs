@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -13,31 +12,14 @@ use super::dispatch_workspace::try_dispatch_workspace_action;
 
 pub(crate) use super::local_event_types::RunnerLocalEvent;
 
-static LIVE_STREAM_CONNECTED: AtomicBool = AtomicBool::new(true);
-
-pub(super) fn set_live_stream_connected(connected: bool) {
-    LIVE_STREAM_CONNECTED.store(connected, Ordering::Relaxed);
-}
-
-pub(super) fn live_stream_connected() -> bool {
-    LIVE_STREAM_CONNECTED.load(Ordering::Relaxed)
-}
-
 pub(super) async fn poll_metadata_for_stream_state(
     engine: &dyn TuiEnginePort,
     local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
-    stream_connected: bool,
+    skip_poll: bool,
 ) {
-    if !stream_connected {
+    if !skip_poll {
         poll_metadata_to_local(engine, local_ev_tx).await;
     }
-}
-
-pub(super) async fn poll_metadata_if_disconnected(
-    engine: &dyn TuiEnginePort,
-    local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
-) {
-    poll_metadata_for_stream_state(engine, local_ev_tx, live_stream_connected()).await;
 }
 
 pub(super) fn dispatch_enqueue_prompt(
@@ -99,8 +81,16 @@ pub(super) fn dispatch_action(
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
     pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
+    is_reconnecting: bool,
 ) {
-    let action = match try_dispatch_workspace_action(&engine, action, &local_ev_tx, pty_write_tx) {
+    let skip_metadata_poll = !is_reconnecting && engine.broadcasts_metadata_on_mutations();
+    let action = match try_dispatch_workspace_action(
+        &engine,
+        action,
+        &local_ev_tx,
+        pty_write_tx,
+        skip_metadata_poll,
+    ) {
         Ok(()) => return,
         Err(rest) => rest,
     };
@@ -178,7 +168,12 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_for_stream_state(
+                            engine.as_ref(),
+                            &local_ev_tx,
+                            skip_metadata_poll,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((None, err.to_string()));
@@ -198,6 +193,7 @@ pub(super) fn dispatch_action(
                 profile_id,
                 local_ev_tx,
                 err_tx,
+                skip_metadata_poll,
             );
         }
         AppAction::CreateAgentThread {
@@ -241,7 +237,12 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_for_stream_state(
+                            engine.as_ref(),
+                            &local_ev_tx,
+                            skip_metadata_poll,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((None, err.to_string()));
@@ -279,7 +280,12 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_for_stream_state(
+                            engine.as_ref(),
+                            &local_ev_tx,
+                            skip_metadata_poll,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -392,7 +398,12 @@ pub(super) fn dispatch_action(
                                 next_active_thread_id,
                             },
                         ));
-                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_for_stream_state(
+                            engine.as_ref(),
+                            &local_ev_tx,
+                            skip_metadata_poll,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((Some(thread_id), err));

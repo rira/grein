@@ -380,33 +380,31 @@ async fn test_delete_thread_serializes_with_ensure_pty_session_no_pty_leak() {
     .await
     .expect("join drop_started");
 
-    // active_pty_sessions is cleared and delete_thread holds turn lock while dropping old PTY.
-    let eng_snap_b = Arc::clone(&engine_b);
-    let tid_snap_b = term_b.thread_id.clone();
-    let mut snap_task_b =
-        tokio::spawn(async move { eng_snap_b.pty_snapshot(&tid_snap_b, 24, 80).await });
-
-    assert!(
-        timeout(Duration::from_millis(80), &mut snap_task_b)
-            .await
-            .is_err(),
-        "pty_snapshot must wait for delete_thread turn lock"
-    );
-
-    drop_release_tx.send(()).expect("release drop");
+    // active_pty_sessions is cleared and detached PTY drop runs asynchronously without blocking delete_thread.
     timeout(Duration::from_secs(5), del_task_b)
         .await
         .expect("del_b timeout")
         .expect("del_b join")
         .expect("del_b ok");
-    let snap_res_b = timeout(Duration::from_secs(5), snap_task_b)
-        .await
-        .expect("snap_b timeout")
-        .expect("snap_b join");
+
+    let snap_res_b = timeout(
+        Duration::from_secs(5),
+        engine_b.pty_snapshot(&term_b.thread_id, 24, 80),
+    )
+    .await
+    .expect("snap_b timeout");
     assert!(
         matches!(snap_res_b, Err(EngineError::NotFound(_))),
-        "ensure_pty_session must return NotFound after thread deleted under lock, got {snap_res_b:?}"
+        "ensure_pty_session must return NotFound after thread deleted, got {snap_res_b:?}"
     );
+    drop_release_tx.send(()).expect("release drop");
+    timeout(Duration::from_secs(5), async {
+        while dropped_count_b.load(Ordering::SeqCst) < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("detached pty drop must complete");
     assert_eq!(
         spawn_count_b.load(Ordering::SeqCst),
         1,

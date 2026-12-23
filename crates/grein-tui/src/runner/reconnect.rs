@@ -6,10 +6,7 @@ use crate::app::render_cache::{is_reconnect_timed_out, StatusNoticeKind};
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
-use super::dispatch::{
-    poll_metadata_if_disconnected, poll_metadata_to_local, set_live_stream_connected,
-    RunnerLocalEvent,
-};
+use super::dispatch::{poll_metadata_for_stream_state, poll_metadata_to_local, RunnerLocalEvent};
 use super::engine_events::{apply_hydrated_session, apply_thread_metadata};
 use super::transcript_sync::prune_split_for_threads;
 use super::tree_order::rebuild_tree_nodes;
@@ -28,7 +25,6 @@ fn sanitize_disconnect_reason(raw: &str) -> String {
 }
 
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
-    set_live_stream_connected(false);
     let sanitized = sanitize_disconnect_reason(&reason);
     let msg = if is_reconnect_timed_out(&sanitized) {
         format!("Background server disconnected ({sanitized})")
@@ -40,7 +36,6 @@ pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
 }
 
 pub fn handle_daemon_reconnected(app: &mut App) {
-    set_live_stream_connected(true);
     app.daemon_disconnected = None;
     app.pending_actions.push_back(AppAction::HydrateSession);
     app.interaction.status_notice = Some("Reconnected to background server".to_string());
@@ -94,6 +89,7 @@ pub(super) fn dispatch_fork_branch(
     parent_workspace_root: Option<String>,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    skip_metadata_poll: bool,
 ) {
     tokio::spawn(async move {
         match engine.fork_branch(&source_thread_id, title.as_deref()).await {
@@ -117,7 +113,8 @@ pub(super) fn dispatch_fork_branch(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
+                    .await;
             }
             Err(err) => {
                 let _ = err_tx.send((Some(source_thread_id), err.to_string()));
@@ -215,7 +212,6 @@ pub fn apply_reconnected_session(
     let prev_split = app.split.clone();
     let live_runtime = super::engine_events::ReconnectRuntimeSnapshot::capture(app);
 
-    set_live_stream_connected(true);
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
         apply_thread_metadata(app, meta, false);
@@ -331,6 +327,7 @@ pub(super) fn dispatch_create_root_with_profile(
     profile_id: Option<String>,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    skip_metadata_poll: bool,
 ) {
     tokio::spawn(async move {
         match engine
@@ -354,7 +351,8 @@ pub(super) fn dispatch_create_root_with_profile(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
+                    .await;
             }
             Err(err) => {
                 let _ = err_tx.send((None, err.to_string()));
@@ -906,6 +904,7 @@ mod tests {
             Some("/repo-parent".to_string()),
             local_tx,
             err_tx,
+            false,
         );
         let first = local_rx.recv().await.expect("first local event");
         let second = local_rx.recv().await.expect("second local event");

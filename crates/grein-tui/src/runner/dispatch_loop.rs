@@ -168,6 +168,8 @@ pub(super) fn drain_pending_actions(
                 .get(&source_thread_id)
                 .and_then(|m| m.workspace_root.clone())
                 .or_else(|| parent_cwd.clone());
+            let skip_metadata_poll =
+                !app.is_daemon_reconnecting() && ports.engine.broadcasts_metadata_on_mutations();
             super::reconnect::dispatch_fork_branch(
                 Arc::clone(&ports.engine),
                 source_thread_id,
@@ -176,6 +178,7 @@ pub(super) fn drain_pending_actions(
                 parent_workspace_root,
                 ports.local_ev_tx.clone(),
                 ports.err_tx.clone(),
+                skip_metadata_poll,
             );
             continue;
         }
@@ -291,6 +294,7 @@ pub(super) fn drain_pending_actions(
                 ports.local_ev_tx.clone(),
                 ports.err_tx.clone(),
                 &ports.pty_write_tx,
+                app.is_daemon_reconnecting(),
             );
             continue;
         }
@@ -349,6 +353,7 @@ pub(super) fn drain_pending_actions(
             ports.local_ev_tx.clone(),
             ports.err_tx.clone(),
             &ports.pty_write_tx,
+            app.is_daemon_reconnecting(),
         );
     }
 }

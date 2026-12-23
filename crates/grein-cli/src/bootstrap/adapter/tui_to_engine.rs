@@ -762,6 +762,10 @@ where
         Ok(rx)
     }
 
+    fn broadcasts_metadata_on_mutations(&self) -> bool {
+        self.has_live_stream.load(Ordering::SeqCst)
+    }
+
     async fn start_race(&self, req: StartRaceRequest) -> Result<RaceSnapshot, String> {
         self.start_race_impl(req).await
     }
