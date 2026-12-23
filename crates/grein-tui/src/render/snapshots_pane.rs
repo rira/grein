@@ -331,7 +331,8 @@ fn render_diff_box(
             title_spans.push(Span::styled(format!(" ({}f) ", diff.files_changed), Style::default().fg(theme.muted)));
         }
     }
-    let left_title = Line::from(title_spans);
+    let inner_max_w = area.width.saturating_sub(2) as usize;
+    let left_title = truncate_line_spans_to_width(Line::from(title_spans), inner_max_w);
     let hint_text = match diff_mode {
         SnapshotDiffMode::VsLive => " Tab: vs Prev ",
         SnapshotDiffMode::VsPrevious => " Tab: vs Live ",
@@ -339,7 +340,7 @@ fn render_diff_box(
     let right_hint = Line::from(Span::styled(hint_text, Style::default().fg(theme.muted)));
     let mut block = rounded_block_styled(theme, Borders::ALL, Style::default().fg(theme.border_unfocused))
         .title(left_title.clone());
-    if left_title.width() + right_hint.width() + 2 <= area.width.saturating_sub(2) as usize {
+    if left_title.width() + right_hint.width() + 2 <= inner_max_w {
         block = block.title_top(right_hint.right_aligned());
     }
     let inner = block.inner(area);

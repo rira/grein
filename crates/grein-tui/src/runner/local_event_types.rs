@@ -167,9 +167,14 @@ pub(crate) enum RunnerLocalEvent {
         snapshots: Vec<grein_core::WorkspaceSnapshot>,
     },
     SnapshotCreated(Box<grein_core::WorkspaceSnapshot>),
-    SnapshotDiffLoaded(Box<grein_core::SnapshotDiffSummary>),
+    SnapshotDiffLoaded {
+        diff: Box<grein_core::SnapshotDiffSummary>,
+        request_id: u64,
+    },
     SnapshotDiffFailed {
         snapshot_id: grein_core::SnapshotId,
+        compare_to: Option<grein_core::SnapshotId>,
+        request_id: u64,
         err: String,
     },
     SnapshotRewoundAndForked(Box<grein_core::RewindAndForkResult>),

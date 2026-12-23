@@ -481,6 +481,7 @@ pub enum AppAction {
     PreviewSnapshotDiff {
         snapshot_id: grein_core::SnapshotId,
         compare_to: Option<grein_core::SnapshotId>,
+        request_id: u64,
     },
     RewindAndForkSnapshot {
         snapshot_id: grein_core::SnapshotId,

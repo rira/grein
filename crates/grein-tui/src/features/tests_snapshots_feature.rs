@@ -171,11 +171,13 @@ fn navigation_scroll_bounds_and_diff_toggle() {
     assert!(diff_out.handled);
     assert!(feature.state().unwrap().show_diff);
     assert_eq!(feature.state().unwrap().diff_loading, Some(s_new.id));
-    assert!(diff_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_new.id,
+    assert!(diff_out.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s_new.id
     )));
 
     feature.apply_diff_loaded(SnapshotDiffSummary {
@@ -197,11 +199,13 @@ fn navigation_scroll_bounds_and_diff_toggle() {
         feature.state().unwrap().selected_snapshot_id,
         Some(s_mid.id)
     );
-    assert!(next_row_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_mid.id,
+    assert!(next_row_out.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s_mid.id
     )));
 }
 
@@ -384,11 +388,13 @@ fn esc_cascade_mouse_click_and_render() {
         &view_no_sel,
     );
     assert!(feature.state().unwrap().show_diff);
-    assert!(click2.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s1.id,
+    assert!(click2.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s1.id
     )));
 
     // Esc cascade: armed -> disarm -> selection -> show_diff -> CloseSelf
@@ -438,10 +444,14 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
     let snaps = feature.snapshots().to_vec();
     let open_out = toggle_diff(feature.state_mut().unwrap(), &snaps);
     assert_eq!(feature.state().unwrap().selected_snapshot_id, Some(s_new.id));
-    assert!(open_out.contains(&HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
-        snapshot_id: s_new.id,
-        compare_to: None,
-    })));
+    assert!(open_out.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to: None,
+            ..
+        }) if *snapshot_id == s_new.id
+    )));
     feature.apply_diff_loaded(SnapshotDiffSummary {
         snapshot_id: s_new.id,
         compare_to_snapshot_id: None,
@@ -470,11 +480,13 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
     let tab_prev = feature.on_key(key(KeyCode::Tab), &view);
     assert_eq!(feature.state().unwrap().diff_mode, SnapshotDiffMode::VsPrevious);
     assert!(feature.state().unwrap().show_diff);
-    assert!(tab_prev.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_old.id,
-            compare_to: Some(s_new.id),
-        }
+    assert!(tab_prev.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to,
+            ..
+        }) if *snapshot_id == s_old.id && *compare_to == Some(s_new.id)
     )));
     feature.apply_diff_loaded(SnapshotDiffSummary {
         snapshot_id: s_old.id,
@@ -498,10 +510,12 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
     // BackTab toggles back to VsLive and requests (s_new, None)
     let tab_live = feature.on_key(key(KeyCode::BackTab), &view);
     assert_eq!(feature.state().unwrap().diff_mode, SnapshotDiffMode::VsLive);
-    assert!(tab_live.effects.contains(&HostEffect::QueueAction(
-        AppAction::PreviewSnapshotDiff {
-            snapshot_id: s_new.id,
+    assert!(tab_live.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
             compare_to: None,
-        }
+            ..
+        }) if *snapshot_id == s_new.id
     )));
 }

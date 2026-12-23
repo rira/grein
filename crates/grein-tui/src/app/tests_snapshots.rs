@@ -258,6 +258,7 @@ fn snapshots_timeline_nav_diff_arm_confirm_and_dismiss() {
         Some(AppAction::PreviewSnapshotDiff {
             snapshot_id,
             compare_to: None,
+            ..
         }) if snapshot_id == s_mid.id
     ));
 
@@ -924,13 +925,14 @@ fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
         Some(s1.id)
     );
     assert!(app.has_active_animation());
-    assert_eq!(
+    assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::PreviewSnapshotDiff {
-            snapshot_id: s1.id,
+            snapshot_id,
             compare_to: None,
-        })
-    );
+            ..
+        }) if snapshot_id == s1.id
+    ));
 
     app.apply_snapshot_diff_loaded(SnapshotDiffSummary {
         snapshot_id: s1.id,
@@ -952,13 +954,14 @@ fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
         app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
         Some(s2.id)
     );
-    assert_eq!(
+    assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::PreviewSnapshotDiff {
-            snapshot_id: s2.id,
+            snapshot_id,
             compare_to: None,
-        })
-    );
+            ..
+        }) if snapshot_id == s2.id
+    ));
 
     // Failure keeps show_diff=true and sets inline diff_error
     app.apply_snapshot_diff_failed(s2.id, "disk read failed");

@@ -78,18 +78,23 @@ pub(super) fn try_dispatch_snapshot_action(
         AppAction::PreviewSnapshotDiff {
             snapshot_id,
             compare_to,
+            request_id,
         } => {
             let engine = Arc::clone(engine);
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
                 match engine.snapshot_diff(&snapshot_id, compare_to.as_ref()).await {
                     Ok(diff) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::SnapshotDiffLoaded(Box::new(diff)));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotDiffLoaded {
+                            diff: Box::new(diff),
+                            request_id,
+                        });
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotDiffFailed {
                             snapshot_id,
+                            compare_to,
+                            request_id,
                             err: err.to_string(),
                         });
                     }

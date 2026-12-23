@@ -193,13 +193,25 @@ impl SnapshotService {
             None => None,
         };
 
+        if let Some(ref target) = target_snapshot {
+            if target.workspace_root != snapshot.workspace_root {
+                return Err(EngineError::InvalidParams(
+                    "Cannot diff snapshots from different workspaces".to_string(),
+                ));
+            }
+        }
+
         let cwd = if compare_to.is_none() {
             self.runtime
                 .storage
                 .get_thread(&snapshot.thread_id)
                 .map_err(storage_err)?
                 .map(|thread| self.runtime.effective_thread_dir(&thread))
-                .filter(|dir| dir.is_dir())
+                .filter(|dir| {
+                    dir.is_dir()
+                        && self.runtime.resolve_canonical_workspace_root_str(dir)
+                            == snapshot.workspace_root
+                })
                 .unwrap_or_else(|| self.runtime.resolve_snapshot_anchor_dir(&snapshot))
         } else {
             self.runtime.resolve_snapshot_anchor_dir(&snapshot)

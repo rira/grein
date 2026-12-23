@@ -98,6 +98,12 @@ pub static SNAPSHOTS_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
             description: "Toggle diff preview for selected snapshot",
         },
         FeatureKeybindSpec {
+            action_id: "toggle_diff_mode",
+            scope: KeyScope::FeatureView(FeatureId::TimeTravelSnapshots),
+            default_chords: &["tab", "backtab"],
+            description: "Toggle diff mode between live workspace and previous snapshot",
+        },
+        FeatureKeybindSpec {
             action_id: "toggle_pin",
             scope: KeyScope::FeatureView(FeatureId::TimeTravelSnapshots),
             default_chords: &["p"],
@@ -188,10 +194,14 @@ pub struct SnapshotsTimelineState {
     pub diff_mode: SnapshotDiffMode,
     pub diff_from_id: Option<SnapshotId>,
     pub diff_compare_to: Option<SnapshotId>,
+    pub diff_request_seq: u64,
+    pub diff_in_flight_request_id: Option<u64>,
     pub diff_error: Option<String>,
+    pub diff_error_pair: Option<(SnapshotId, Option<SnapshotId>)>,
     pub diff_scroll_y: usize,
     pub diff_max_scroll: usize,
     pub diff_viewport_height: Option<usize>,
+    pub diff_box_collapsed: bool,
     pub show_diff: bool,
     pub armed_action: Option<ArmedSnapshotAction>,
     pub last_clicked_id: Option<(SnapshotId, Instant)>,
@@ -212,10 +222,14 @@ impl SnapshotsTimelineState {
             diff_mode: SnapshotDiffMode::VsLive,
             diff_from_id: None,
             diff_compare_to: None,
+            diff_request_seq: 0,
+            diff_in_flight_request_id: None,
             diff_error: None,
+            diff_error_pair: None,
             diff_scroll_y: 0,
             diff_max_scroll: 0,
             diff_viewport_height: None,
+            diff_box_collapsed: false,
             show_diff: false,
             armed_action: None,
             last_clicked_id: None,
@@ -223,7 +237,7 @@ impl SnapshotsTimelineState {
     }
 
     pub fn scroll_up(&mut self, lines: usize) {
-        if self.show_diff {
+        if self.show_diff && !self.diff_box_collapsed {
             self.diff_scroll_y = self.diff_scroll_y.saturating_sub(lines);
         } else {
             self.scroll_y = self.scroll_y.saturating_sub(lines);
@@ -232,7 +246,7 @@ impl SnapshotsTimelineState {
     }
 
     pub fn scroll_down(&mut self, lines: usize) {
-        if self.show_diff {
+        if self.show_diff && !self.diff_box_collapsed {
             let max_diff_scroll = if self.diff_viewport_height.is_some() {
                 self.diff_max_scroll
             } else {
@@ -251,11 +265,34 @@ impl SnapshotsTimelineState {
         }
     }
 
+    pub fn next_diff_request_id(&mut self) -> u64 {
+        self.diff_request_seq = self.diff_request_seq.wrapping_add(1).max(1);
+        self.diff_request_seq
+    }
+
+    pub fn invalidate_in_flight_diff(&mut self) {
+        let _ = self.next_diff_request_id();
+        self.diff_loading = None;
+        self.diff_from_id = None;
+        self.diff_compare_to = None;
+        self.diff_in_flight_request_id = None;
+    }
+
+    pub fn recompute_diff_max_scroll(&mut self) {
+        if let (Some(vp_h), Some(d)) = (self.diff_viewport_height, self.diff_preview.as_ref()) {
+            let count = d.diff_text.lines().count() + usize::from(d.truncated);
+            self.diff_max_scroll = count.saturating_sub(vp_h);
+        } else {
+            self.diff_max_scroll = 0;
+        }
+    }
+
     pub fn clear_diff_preview(&mut self) {
         self.diff_preview = None;
         self.diff_scroll_y = 0;
         self.diff_max_scroll = 0;
         self.diff_error = None;
+        self.diff_error_pair = None;
     }
 }
 
@@ -290,9 +327,7 @@ pub fn request_diff_for_selection(
     state.selected_snapshot_id = Some(selected_id);
     let Some((from_id, to_id)) = resolve_diff_pair(snapshots, selected_id, state.diff_mode) else {
         state.clear_diff_preview();
-        state.diff_loading = None;
-        state.diff_from_id = None;
-        state.diff_compare_to = None;
+        state.invalidate_in_flight_diff();
         return Vec::new();
     };
     let preview_matches = state
@@ -306,12 +341,15 @@ pub fn request_diff_for_selection(
         return Vec::new();
     }
     state.clear_diff_preview();
+    let request_id = state.next_diff_request_id();
     state.diff_loading = Some(selected_id);
     state.diff_from_id = Some(from_id);
     state.diff_compare_to = to_id;
+    state.diff_in_flight_request_id = Some(request_id);
     vec![HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
         snapshot_id: from_id,
         compare_to: to_id,
+        request_id,
     })]
 }
 
@@ -333,7 +371,7 @@ pub fn selected_snapshot_id(
     state
         .selected_snapshot_id
         .filter(|id| snapshots.iter().any(|s| s.id == *id))
-        .or_else(|| snapshots.get(state.selected_row).map(|s| s.id))
+        .or_else(|| snapshots.get(state.selected_row.min(snapshots.len() - 1)).map(|s| s.id))
 }
 
 pub fn sync_timeline_selection(
@@ -344,10 +382,9 @@ pub fn sync_timeline_selection(
         state.selected_row = 0;
         state.selected_snapshot_id = None;
         state.armed_action = None;
-        state.diff_loading = None;
-        state.diff_from_id = None;
-        state.diff_compare_to = None;
+        state.invalidate_in_flight_diff();
         state.diff_viewport_height = None;
+        state.diff_box_collapsed = false;
         state.clear_diff_preview();
         return;
     }
@@ -371,7 +408,8 @@ pub fn sync_timeline_selection(
         .diff_preview
         .as_ref()
         .is_some_and(|d| expected != Some((d.snapshot_id, d.compare_to_snapshot_id)));
-    if selection_changed || preview_mismatch || expected.is_none() {
+    let error_mismatch = state.diff_error.is_some() && expected != state.diff_error_pair;
+    if selection_changed || preview_mismatch || error_mismatch || expected.is_none() {
         state.clear_diff_preview();
     }
     let loading_matches = match (state.diff_loading, expected) {
@@ -383,9 +421,7 @@ pub fn sync_timeline_selection(
         _ => false,
     };
     if !loading_matches {
-        state.diff_loading = None;
-        state.diff_from_id = None;
-        state.diff_compare_to = None;
+        state.invalidate_in_flight_diff();
     }
 }
 
@@ -398,10 +434,9 @@ pub fn move_row(
         state.selected_row = 0;
         state.selected_snapshot_id = None;
         state.armed_action = None;
-        state.diff_loading = None;
-        state.diff_from_id = None;
-        state.diff_compare_to = None;
+        state.invalidate_in_flight_diff();
         state.diff_viewport_height = None;
+        state.diff_box_collapsed = false;
         state.clear_diff_preview();
         return Vec::new();
     }
@@ -433,9 +468,7 @@ pub fn move_row(
             _ => false,
         };
         if !loading_matches {
-            state.diff_loading = None;
-            state.diff_from_id = None;
-            state.diff_compare_to = None;
+            state.invalidate_in_flight_diff();
         }
         if state.show_diff {
             effects.extend(request_diff_for_selection(state, snapshots));
@@ -452,11 +485,11 @@ pub fn toggle_diff(
         state.show_diff = false;
         state.diff_scroll_y = 0;
         state.diff_max_scroll = 0;
-        state.diff_loading = None;
-        state.diff_from_id = None;
-        state.diff_compare_to = None;
+        state.invalidate_in_flight_diff();
         state.diff_error = None;
+        state.diff_error_pair = None;
         state.diff_viewport_height = None;
+        state.diff_box_collapsed = false;
         return Vec::new();
     }
     if selected_snapshot_id(state, snapshots).is_none() {
@@ -569,11 +602,11 @@ pub fn handle_timeline_key(
             state.show_diff = false;
             state.diff_scroll_y = 0;
             state.diff_max_scroll = 0;
-            state.diff_loading = None;
-            state.diff_from_id = None;
-            state.diff_compare_to = None;
+            state.invalidate_in_flight_diff();
             state.diff_error = None;
+            state.diff_error_pair = None;
             state.diff_viewport_height = None;
+            state.diff_box_collapsed = false;
         } else {
             effects.push(HostEffect::CloseSelf);
         }
@@ -622,16 +655,22 @@ pub fn handle_timeline_key(
             effects.extend(toggle_diff(state, snapshots));
         }
         (KeyCode::Tab, false, false, _) | (KeyCode::BackTab, false, false, _) => {
-            state.diff_mode = match state.diff_mode {
-                SnapshotDiffMode::VsLive => SnapshotDiffMode::VsPrevious,
-                SnapshotDiffMode::VsPrevious => SnapshotDiffMode::VsLive,
-            };
-            state.show_diff = true;
-            state.clear_diff_preview();
-            state.diff_loading = None;
-            state.diff_from_id = None;
-            state.diff_compare_to = None;
-            effects.extend(request_diff_for_selection(state, snapshots));
+            if selected_snapshot_id(state, snapshots).is_none() {
+                effects.push(HostEffect::ShowNotice {
+                    kind: NoticeKind::Info,
+                    message: "No snapshot selected".to_string(),
+                    detail: None,
+                });
+            } else {
+                state.diff_mode = match state.diff_mode {
+                    SnapshotDiffMode::VsLive => SnapshotDiffMode::VsPrevious,
+                    SnapshotDiffMode::VsPrevious => SnapshotDiffMode::VsLive,
+                };
+                state.show_diff = true;
+                state.clear_diff_preview();
+                state.invalidate_in_flight_diff();
+                effects.extend(request_diff_for_selection(state, snapshots));
+            }
         }
         (KeyCode::Char('p'), false, false, false) => {
             let toggle = selected_snapshot_id(state, snapshots).and_then(|sid| {
@@ -780,17 +819,21 @@ impl SnapshotsFeature {
             .and_then(|id| resolve_diff_pair(&self.snapshots, id, state.diff_mode));
         if (state.diff_from_id == Some(diff.snapshot_id)
             && state.diff_compare_to == diff.compare_to_snapshot_id)
-            || state.diff_loading == Some(diff.snapshot_id)
+            || (state.diff_from_id.is_none()
+                && state.diff_loading == Some(diff.snapshot_id)
+                && diff.compare_to_snapshot_id.is_none())
         {
             state.diff_loading = None;
             state.diff_from_id = None;
             state.diff_compare_to = None;
+            state.diff_in_flight_request_id = None;
         }
         if expected == Some((diff.snapshot_id, diff.compare_to_snapshot_id)) {
             state.diff_preview = Some(diff);
             state.diff_error = None;
+            state.diff_error_pair = None;
             state.diff_scroll_y = 0;
-            state.diff_max_scroll = 0;
+            state.recompute_diff_max_scroll();
         }
     }
 
@@ -915,6 +958,7 @@ impl StageFeatureComponent for SnapshotsFeature {
                 state.diff_scroll_y = d_scroll;
             }
             state.diff_viewport_height = res.diff_viewport_height;
+            state.diff_box_collapsed = state.show_diff && res.diff_viewport_height.is_none();
         }
     }
 }

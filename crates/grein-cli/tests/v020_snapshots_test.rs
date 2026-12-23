@@ -1270,3 +1270,62 @@ async fn snapshot_diff_after_switching_to_isolated_worktree_uses_active_worktree
         "v1\n"
     );
 }
+
+#[tokio::test]
+async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _env = isolate_test_env(temp.path()).await;
+    let repo = init_snapshot_test_repo(&temp.path().join("repo"));
+    let other_dir = temp.path().join("other-nongit");
+    std::fs::create_dir_all(&other_dir).expect("mkdir other-nongit");
+    std::fs::write(other_dir.join("unrelated.txt"), "noise\n").expect("write unrelated");
+
+    let (storage, engine) = build_mock_engine(&repo);
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
+
+    let snap = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("repo-snap".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create snap in repo");
+
+    std::fs::write(repo.join("app.txt"), "repo-edit\n").expect("edit repo");
+    let mut thread = storage.get_thread(&main_tid).expect("get thread").expect("thread exists");
+    thread.cwd = other_dir.to_string_lossy().to_string();
+    storage.update_thread(&thread).expect("move thread cwd to non-git dir");
+
+    let diff = engine
+        .snapshot_diff(&snap.id, None)
+        .await
+        .expect("snapshot_diff must fall back to snapshot anchor dir");
+    assert_eq!(diff.files_changed, 1);
+    assert!(diff.diff_text.contains("-v1"));
+    assert!(diff.diff_text.contains("+repo-edit"));
+
+    let (_other_storage, other_engine) = build_mock_engine(&other_dir);
+    let other_main = other_engine.ensure_main_thread().await.expect("ensure other main");
+    let other_tid: ThreadId =
+        serde_json::from_value(json!(&other_main.thread_id)).expect("parse other tid");
+    let other_snap = other_engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: other_tid,
+            label: Some("other-snap".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create other snap");
+    storage.insert_snapshot(&other_snap).expect("insert cross-workspace snap");
+
+    let err = engine
+        .snapshot_diff(&snap.id, Some(&other_snap.id))
+        .await
+        .expect_err("cross-workspace snapshot_diff must fail");
+    assert!(
+        matches!(err, EngineError::InvalidParams(_)),
+        "expected InvalidParams, got {err:?}"
+    );
+}

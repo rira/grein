@@ -961,6 +961,20 @@ async fn diff_git_snapshots_ignores_inherited_git_env_vars() {
         assert_eq!(diff.deletions, 1);
         assert!(diff.diff_text.contains("-initial"));
         assert!(diff.diff_text.contains("+updated-under-env"));
+        let handle_ref_only = SnapshotHandle {
+            snapshot_id: "snap-env".to_string(),
+            backend_is_git: true,
+            git_ref: Some(git_ref),
+            commit_oid: None,
+            tree_oid: None,
+            shadow_path: None,
+        };
+        let diff_via_ref = driver
+            .diff_snapshots(&repo, &handle_ref_only, None, 200)
+            .await
+            .expect("diff_snapshots via git_ref must ignore polluted GIT_* env vars");
+        assert_eq!(diff_via_ref.files_changed, 1);
+        assert!(diff_via_ref.diff_text.contains("+updated-under-env"));
         return;
     }
 

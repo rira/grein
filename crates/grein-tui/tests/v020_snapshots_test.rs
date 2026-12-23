@@ -642,3 +642,130 @@ fn snapshots_pin_snaps_alias_paste_block_and_unbound_key_consumption() {
         Some("Snapshots timeline is read-only — press Esc to return")
     );
 }
+
+#[test]
+fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
+    use grein_tui::app::{AppAction, SnapshotDiffMode};
+
+    let (mut app, t1) = setup_app_with_thread();
+
+    // Tab on empty timeline must not open diff box
+    submit_composer(&mut app, "/:snaps");
+    assert!(app.is_snapshots_visible());
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert!(!app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("No snapshot selected"));
+
+    let s0 = make_snapshot(t1, SnapshotTrigger::TurnStart, Some("s0"), 100);
+    let s1 = make_snapshot(t1, SnapshotTrigger::PreEdit, Some("s1"), 200);
+    let s2 = make_snapshot(t1, SnapshotTrigger::Manual, Some("s2"), 300);
+    app.apply_snapshots_loaded(&t1.to_string(), vec![s2.clone(), s1.clone(), s0.clone()]);
+    app.pending_actions.clear();
+
+    // Move to s1, press 'd' (VsLive request req_a), then press Tab (VsPrevious request req_b)
+    assert!(app.handle_key_event(key(KeyCode::Down)));
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id, Some(s1.id));
+    assert!(app.handle_key_event(key(KeyCode::Char('d'))));
+    let req_a = match app.pending_actions.pop_front() {
+        Some(AppAction::PreviewSnapshotDiff { snapshot_id, compare_to, request_id }) => {
+            assert_eq!(snapshot_id, s1.id);
+            assert_eq!(compare_to, None);
+            request_id
+        }
+        other => panic!("expected PreviewSnapshotDiff req_a, got {other:?}"),
+    };
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_mode, SnapshotDiffMode::VsPrevious);
+    let req_b = match app.pending_actions.pop_front() {
+        Some(AppAction::PreviewSnapshotDiff { snapshot_id, compare_to, request_id }) => {
+            assert_eq!(snapshot_id, s0.id);
+            assert_eq!(compare_to, Some(s1.id));
+            request_id
+        }
+        other => panic!("expected PreviewSnapshotDiff req_b, got {other:?}"),
+    };
+    assert_ne!(req_a, req_b);
+
+    // Stale VsLive response & failure for req_a must be ignored completely (no notice, no wipe)
+    app.interaction.status_notice = None;
+    app.apply_snapshot_diff_loaded_for_request(
+        SnapshotDiffSummary {
+            snapshot_id: s1.id,
+            compare_to_snapshot_id: None,
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            diff_text: "+stale".to_string(),
+            truncated: false,
+        },
+        Some(req_a),
+    );
+    app.apply_snapshot_diff_failed_for_request(s1.id, None, Some(req_a), "stale boom");
+    assert!(app.interaction.status_notice.is_none());
+    {
+        let tl = app.interaction.snapshots_timeline.as_ref().unwrap();
+        assert_eq!(tl.diff_in_flight_request_id, Some(req_b));
+        assert!(tl.diff_preview.is_none());
+        assert!(tl.diff_error.is_none());
+    }
+
+    // Matching failure records diff_error_pair; pruning s0 clears error and shifts cleanly
+    app.apply_snapshot_diff_failed_for_request(s0.id, Some(s1.id), Some(req_b), "io err");
+    assert_eq!(
+        app.interaction.snapshots_timeline.as_ref().unwrap().diff_error_pair,
+        Some((s0.id, Some(s1.id)))
+    );
+    app.pending_actions.clear();
+    app.apply_snapshots_pruned(&t1.to_string(), &[s0.id]);
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_error.is_none());
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_error_pair.is_none());
+
+    // Pre-restore response ignored after invalidate_snapshots_diff_after_restore
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    let req_pre = match app.pending_actions.pop_front() {
+        Some(AppAction::PreviewSnapshotDiff { request_id, .. }) => request_id,
+        other => panic!("expected PreviewSnapshotDiff req_pre, got {other:?}"),
+    };
+    app.invalidate_snapshots_diff_after_restore(&t1.to_string());
+    let req_post = match app.pending_actions.pop_front() {
+        Some(AppAction::PreviewSnapshotDiff { request_id, .. }) => request_id,
+        other => panic!("expected PreviewSnapshotDiff req_post, got {other:?}"),
+    };
+    app.apply_snapshot_diff_loaded_for_request(
+        SnapshotDiffSummary {
+            snapshot_id: s1.id,
+            compare_to_snapshot_id: None,
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            diff_text: "+pre-restore".to_string(),
+            truncated: false,
+        },
+        Some(req_pre),
+    );
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_preview.is_none());
+
+    // Newly loaded longer diff recomputes diff_max_scroll immediately when viewport height is cached
+    app.apply_snapshots_layout(Some(2), 0, Vec::new(), Some(0), Some(0), Some(3));
+    app.apply_snapshot_diff_loaded_for_request(
+        SnapshotDiffSummary {
+            snapshot_id: s1.id,
+            compare_to_snapshot_id: None,
+            files_changed: 1,
+            insertions: 10,
+            deletions: 0,
+            diff_text: (0..10).map(|i| format!("+line{i}")).collect::<Vec<_>>().join("\n"),
+            truncated: false,
+        },
+        Some(req_post),
+    );
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_max_scroll, 7);
+    app.scroll_snapshots_timeline_down(5);
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y, 5);
+
+    // Collapsed diff box routes scroll to list instead of hidden diff buffer
+    app.apply_snapshots_layout(Some(2), 0, Vec::new(), None, None, None);
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_box_collapsed);
+    app.scroll_snapshots_timeline_down(1);
+    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().scroll_y, 1);
+}

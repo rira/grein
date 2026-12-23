@@ -734,7 +734,7 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
         let to_canon = fs::canonicalize(to_path).unwrap_or_else(|_| to_path.to_path_buf());
         let excludes = if to.is_none() {
             let cache_base = self.resolve_cache_base_dir();
-            build_diff_exclude_paths_with_cache_base(&to_canon, &from_canon, &cache_base)
+            build_diff_exclude_paths_with_cache_base(&to_canon, from_path, &cache_base)
         } else {
             Vec::new()
         };

@@ -27,12 +27,22 @@ pub(super) fn try_handle_snapshot_local_event(
             app.set_positive_toast(msg);
             None
         }
-        RunnerLocalEvent::SnapshotDiffLoaded(diff) => {
-            app.apply_snapshot_diff_loaded(*diff);
+        RunnerLocalEvent::SnapshotDiffLoaded { diff, request_id } => {
+            app.apply_snapshot_diff_loaded_for_request(*diff, Some(request_id));
             None
         }
-        RunnerLocalEvent::SnapshotDiffFailed { snapshot_id, err } => {
-            app.apply_snapshot_diff_failed(snapshot_id, &err);
+        RunnerLocalEvent::SnapshotDiffFailed {
+            snapshot_id,
+            compare_to,
+            request_id,
+            err,
+        } => {
+            app.apply_snapshot_diff_failed_for_request(
+                snapshot_id,
+                compare_to,
+                Some(request_id),
+                &err,
+            );
             None
         }
         RunnerLocalEvent::SnapshotRewoundAndForked(result) => {
