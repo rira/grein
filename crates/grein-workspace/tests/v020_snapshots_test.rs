@@ -799,3 +799,206 @@ async fn racy_same_size_overwrite_immediately_after_commit_is_captured_consisten
         "v2\n"
     );
 }
+
+#[tokio::test]
+async fn diff_snapshots_identical_tree_and_binary_file_changes() {
+    let temp = TempDir::new().expect("tempdir");
+    let repo = init_repo_with_user_config(temp.path(), "bin-git-repo");
+    fs::write(repo.join("blob.bin"), b"\x00\x01\x02\xff").expect("write git bin v1");
+
+    let git_driver = GitWorktreeDriver::with_worktrees_base(temp.path().join("worktrees"));
+    let git_snap = git_driver
+        .capture_snapshot(&repo, "git-bin-1")
+        .await
+        .expect("capture git bin snap");
+
+    let git_clean = git_driver
+        .diff_snapshots(&repo, &git_snap.handle, None, 100)
+        .await
+        .expect("diff clean git snapshot");
+    assert_eq!(git_clean.files_changed, 0);
+    assert_eq!(git_clean.insertions, 0);
+    assert_eq!(git_clean.deletions, 0);
+    assert_eq!(git_clean.diff_text, "");
+
+    fs::write(repo.join("blob.bin"), b"\x00\x01\x03\xfe").expect("write git bin v2");
+    let git_bin = git_driver
+        .diff_snapshots(&repo, &git_snap.handle, None, 100)
+        .await
+        .expect("diff binary git snapshot");
+    assert_eq!(git_bin.files_changed, 1);
+    assert!(!git_bin.diff_text.is_empty());
+    assert!(
+        git_bin.diff_text.to_ascii_lowercase().contains("binary"),
+        "expected binary diff note, got:\n{}",
+        git_bin.diff_text
+    );
+
+    let plain = temp.path().join("bin-plain-ws");
+    fs::create_dir_all(&plain).expect("mkdir plain");
+    fs::write(plain.join("blob.bin"), b"\x00\x01\x02\xff").expect("write plain bin v1");
+    let plain = fs::canonicalize(&plain).expect("canon plain");
+
+    let shadow_driver = ShadowCopyIsolator::with_shadow_base(temp.path().join("cache/shadow"));
+    let shadow_snap = shadow_driver
+        .capture_snapshot(&plain, "shadow-bin-1")
+        .await
+        .expect("capture shadow bin snap");
+
+    let shadow_clean = shadow_driver
+        .diff_snapshots(&plain, &shadow_snap.handle, None, 100)
+        .await
+        .expect("diff clean shadow snapshot");
+    assert_eq!(shadow_clean.files_changed, 0);
+    assert_eq!(shadow_clean.insertions, 0);
+    assert_eq!(shadow_clean.deletions, 0);
+    assert_eq!(shadow_clean.diff_text, "");
+
+    fs::write(plain.join("blob.bin"), b"\x00\x01\x03\xfe").expect("write plain bin v2");
+    let shadow_bin = shadow_driver
+        .diff_snapshots(&plain, &shadow_snap.handle, None, 100)
+        .await
+        .expect("diff binary shadow snapshot");
+    assert_eq!(shadow_bin.files_changed, 1);
+    assert!(!shadow_bin.diff_text.is_empty());
+    assert!(
+        shadow_bin.diff_text.to_ascii_lowercase().contains("binary"),
+        "expected binary diff note, got:\n{}",
+        shadow_bin.diff_text
+    );
+}
+
+#[tokio::test]
+async fn shadow_diff_snapshots_excludes_in_workspace_cache_dir_and_compares_stored_snapshots() {
+    let temp = TempDir::new().expect("tempdir");
+    let ws = temp.path().join("plain-ws");
+    let custom_cache = ws.join(".custom-grein-cache");
+    fs::create_dir_all(&ws).expect("mkdir ws");
+    fs::create_dir_all(&custom_cache).expect("mkdir custom cache");
+    fs::write(ws.join("doc.txt"), "v1\n").expect("write doc");
+    fs::write(custom_cache.join("noise.txt"), "cache noise\n").expect("write cache noise");
+    let ws = fs::canonicalize(&ws).expect("canon ws");
+    let custom_cache_str = fs::canonicalize(&custom_cache)
+        .expect("canon cache")
+        .to_string_lossy()
+        .into_owned();
+
+    let isolator = ShadowCopyIsolator::with_env_lookup(Arc::new(move |key| match key {
+        "GREIN_CACHE_DIR" => Some(custom_cache_str.clone()),
+        _ => None,
+    }));
+
+    let snap_1 = isolator
+        .capture_snapshot(&ws, "cache-diff-1")
+        .await
+        .expect("capture snap 1");
+
+    let clean_live = isolator
+        .diff_snapshots(&ws, &snap_1.handle, None, 100)
+        .await
+        .expect("diff clean live");
+    assert_eq!(clean_live.files_changed, 0);
+    assert_eq!(clean_live.insertions, 0);
+    assert_eq!(clean_live.deletions, 0);
+    assert_eq!(clean_live.diff_text, "");
+
+    fs::write(ws.join("doc.txt"), "v2\n").expect("mutate doc");
+    fs::write(custom_cache.join("more-noise.txt"), "extra cache file\n")
+        .expect("write extra cache noise");
+
+    let live_diff = isolator
+        .diff_snapshots(&ws, &snap_1.handle, None, 100)
+        .await
+        .expect("diff live with in-workspace cache");
+    assert_eq!(live_diff.files_changed, 1);
+    assert_eq!(live_diff.insertions, 1);
+    assert_eq!(live_diff.deletions, 1);
+    assert!(live_diff.diff_text.contains("doc.txt"));
+    assert!(!live_diff.diff_text.contains(".custom-grein-cache"));
+
+    let snap_2 = isolator
+        .capture_snapshot(&ws, "cache-diff-2")
+        .await
+        .expect("capture snap 2");
+    let pair_diff = isolator
+        .diff_snapshots(&ws, &snap_1.handle, Some(&snap_2.handle), 100)
+        .await
+        .expect("diff stored snapshots inside workspace cache");
+    assert_eq!(pair_diff.files_changed, 1);
+    assert_eq!(pair_diff.insertions, 1);
+    assert_eq!(pair_diff.deletions, 1);
+    assert!(pair_diff.diff_text.contains("-v1"));
+    assert!(pair_diff.diff_text.contains("+v2"));
+    assert!(!pair_diff.diff_text.contains(".custom-grein-cache"));
+}
+
+#[tokio::test]
+async fn diff_git_snapshots_ignores_inherited_git_env_vars() {
+    const CHILD_MARKER: &str = "GREIN_TEST_DIFF_GIT_ENV_CHILD";
+    const REPO_ENV: &str = "GREIN_TEST_DIFF_GIT_REPO";
+    const REF_ENV: &str = "GREIN_TEST_DIFF_GIT_REF";
+    const TREE_ENV: &str = "GREIN_TEST_DIFF_GIT_TREE";
+
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        let repo = PathBuf::from(std::env::var_os(REPO_ENV).expect("repo env"));
+        let git_ref = std::env::var(REF_ENV).expect("ref env");
+        let tree_oid = std::env::var(TREE_ENV).expect("tree env");
+        let handle = SnapshotHandle {
+            snapshot_id: "snap-env".to_string(),
+            backend_is_git: true,
+            git_ref: Some(git_ref),
+            commit_oid: None,
+            tree_oid: Some(tree_oid),
+            shadow_path: None,
+        };
+        let driver = GitWorktreeDriver::new();
+        let diff = driver
+            .diff_snapshots(&repo, &handle, None, 200)
+            .await
+            .expect("diff_snapshots must ignore polluted GIT_* env vars");
+        assert_eq!(diff.files_changed, 1);
+        assert_eq!(diff.insertions, 1);
+        assert_eq!(diff.deletions, 1);
+        assert!(diff.diff_text.contains("-initial"));
+        assert!(diff.diff_text.contains("+updated-under-env"));
+        return;
+    }
+
+    let temp = TempDir::new().expect("tempdir");
+    let repo = init_repo_with_user_config(temp.path(), "env-git-repo");
+    let driver = GitWorktreeDriver::with_worktrees_base(temp.path().join("worktrees"));
+    let snap = driver
+        .capture_snapshot(&repo, "snap-env")
+        .await
+        .expect("capture snap-env");
+    fs::write(repo.join("README.md"), "updated-under-env\n").expect("mutate readme");
+
+    let bogus_dir = temp.path().join("nonexistent-git-dir");
+    let bogus_wt = temp.path().join("nonexistent-work-tree");
+    let bogus_common = temp.path().join("nonexistent-common-dir");
+    let bogus_index = temp.path().join("nonexistent-index");
+    let output = Command::new(std::env::current_exe().expect("current_exe"))
+        .args([
+            "--exact",
+            "diff_git_snapshots_ignores_inherited_git_env_vars",
+            "--nocapture",
+        ])
+        .env(CHILD_MARKER, "1")
+        .env(REPO_ENV, &repo)
+        .env(REF_ENV, snap.handle.git_ref.as_deref().expect("git_ref"))
+        .env(TREE_ENV, snap.handle.tree_oid.as_deref().expect("tree_oid"))
+        .env("GIT_DIR", &bogus_dir)
+        .env("GIT_WORK_TREE", &bogus_wt)
+        .env("GIT_COMMON_DIR", &bogus_common)
+        .env("GIT_INDEX_FILE", &bogus_index)
+        .output()
+        .expect("spawn child test process");
+
+    assert!(
+        output.status.success(),
+        "child test failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
