@@ -73,6 +73,7 @@ pub(super) async fn poll_metadata_to_local(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_action(
     engine: Arc<dyn TuiEnginePort>,
     preferences: Arc<dyn PreferencesPort>,
@@ -888,7 +889,7 @@ pub(super) fn dispatch_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use crate::app::{App, ThreadItem};
     use crate::engine_port::HydratedSession;
     use crate::runner::apply_engine_event;

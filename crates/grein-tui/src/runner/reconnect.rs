@@ -81,6 +81,7 @@ pub(super) fn dispatch_hydrate_session(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_fork_branch(
     engine: Arc<dyn TuiEnginePort>,
     source_thread_id: String,
