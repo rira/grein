@@ -2,27 +2,48 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grein_core::model::{ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
+use grein_core::model::{NodeHeader, NodeId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, HydratedTurn, ThreadMeta};
 use grein_workspace::git_status::RepoGitStatus;
 
 use super::super::types::{
-    is_internal_root_node, node_to_transcript_entry, normalize_custom_name, path_from_node_map,
-    storage_err, thread_to_summary, EngineError, ThreadSummary, TranscriptEntry,
+    is_internal_root_node, node_to_transcript_entry, normalize_custom_name, storage_err,
+    thread_to_summary, EngineError, ThreadSummary, TranscriptEntry,
 };
 use super::EngineRuntime;
 
+fn header_path_from_map(
+    leaf_id: NodeId,
+    nodes_by_id: &HashMap<NodeId, NodeHeader>,
+) -> Vec<NodeHeader> {
+    let mut path = Vec::new();
+    let mut cur = Some(leaf_id);
+    let mut visited = HashSet::new();
+    while let Some(nid) = cur {
+        if !visited.insert(nid) {
+            break;
+        }
+        let Some(node) = nodes_by_id.get(&nid) else {
+            break;
+        };
+        path.push(*node);
+        cur = node.parent_id;
+    }
+    path.reverse();
+    path
+}
+
 impl EngineRuntime {
-    pub(super) fn load_thread_turns(
+    pub(super) fn load_thread_turns_with_threads(
         &self,
         thread: &Thread,
+        threads: &[Thread],
     ) -> Result<Vec<TranscriptEntry>, EngineError> {
         let path = self
             .storage
             .get_trunk_path(&thread.active_leaf_id)
             .map_err(storage_err)?;
-        let threads = self.storage.list_threads().map_err(storage_err)?;
-        let is_root_agent = self.is_direct_root_agent(&threads, thread);
+        let is_root_agent = self.is_direct_root_agent(threads, thread);
 
         let skip_count = match path.iter().position(|n| n.id == thread.parent_node_id) {
             Some(0) if is_root_agent && !is_internal_root_node(&path[0]) => 0,
@@ -38,20 +59,33 @@ impl EngineRuntime {
             .collect())
     }
 
+    pub(super) fn load_thread_turns(
+        &self,
+        thread: &Thread,
+    ) -> Result<Vec<TranscriptEntry>, EngineError> {
+        let threads = self.storage.list_threads().map_err(storage_err)?;
+        self.load_thread_turns_with_threads(thread, &threads)
+    }
+
     pub(super) fn compute_thread_metadata(&self) -> Result<Vec<ThreadMeta>, EngineError> {
         let threads = self.storage.list_threads().map_err(storage_err)?;
         if threads.is_empty() {
             return Ok(Vec::new());
         }
-        let known_ids: HashSet<ThreadId> = threads.iter().map(|t| t.id).collect();
-        let nodes = self.storage.list_nodes().map_err(storage_err)?;
-        let nodes_by_id: HashMap<NodeId, ConversationNode> =
-            nodes.into_iter().map(|n| (n.id, n)).collect();
+        let threads_by_id: HashMap<ThreadId, &Thread> =
+            threads.iter().map(|t| (t.id, t)).collect();
+        let first_agent_id = threads
+            .iter()
+            .find(|t| t.kind == ThreadKind::Agent)
+            .map(|t| t.id);
+        let headers = self.storage.list_node_headers().map_err(storage_err)?;
+        let nodes_by_id: HashMap<NodeId, NodeHeader> =
+            headers.into_iter().map(|n| (n.id, n)).collect();
 
         let mut node_owner: HashMap<NodeId, ThreadId> = HashMap::new();
 
         for (idx, thread) in threads.iter().enumerate() {
-            let path = path_from_node_map(thread.active_leaf_id, &nodes_by_id);
+            let path = header_path_from_map(thread.active_leaf_id, &nodes_by_id);
             let parent_pos = path.iter().position(|n| n.id == thread.parent_node_id);
 
             if idx == 0 || path.first().is_some_and(|n| n.id == thread.parent_node_id) {
@@ -72,15 +106,23 @@ impl EngineRuntime {
         let mut git_cache: HashMap<PathBuf, Option<RepoGitStatus>> = HashMap::new();
         let mut meta = Vec::with_capacity(threads.len());
         for (idx, thread) in threads.iter().enumerate() {
-            let trunk = path_from_node_map(thread.parent_node_id, &nodes_by_id);
-            let is_offline_root_main = self.is_direct_root_agent(&threads, thread)
+            let trunk = header_path_from_map(thread.parent_node_id, &nodes_by_id);
+            let is_direct_root = thread.kind == ThreadKind::Agent
+                && first_agent_id == Some(thread.id)
+                && match thread.parent_thread_id {
+                    None => true,
+                    Some(pid) => threads_by_id.get(&pid).is_some_and(|p| {
+                        p.kind == ThreadKind::Group && p.parent_thread_id.is_none()
+                    }),
+                };
+            let is_offline_root_main = is_direct_root
                 && trunk.len() == 1
                 && trunk[0].id == thread.parent_node_id
-                && !is_internal_root_node(trunk[0]);
+                && !trunk[0].is_internal_root;
 
             let parent_thread_id = if let Some(explicit_pid) = thread
                 .parent_thread_id
-                .filter(|pid| *pid != thread.id && known_ids.contains(pid))
+                .filter(|pid| *pid != thread.id && threads_by_id.contains_key(pid))
             {
                 Some(explicit_pid.0.to_string())
             } else if idx == 0
@@ -110,10 +152,7 @@ impl EngineRuntime {
             let inherited_turn_count = if is_offline_root_main {
                 0
             } else {
-                trunk
-                    .iter()
-                    .filter(|n| !is_internal_root_node(n))
-                    .count()
+                trunk.iter().filter(|n| !n.is_internal_root).count()
             };
 
             let (git_branch, git_remote, git_dirty, git_added, git_deleted) =

@@ -761,7 +761,7 @@ impl App {
                 }
                 self.thread_store.thread_transcripts.remove(&old_id);
             }
-            self.thread_store.threads.push(ThreadItem {
+            self.thread_store.push_thread(ThreadItem {
                 id: new_id,
                 title,
                 custom_name: None,

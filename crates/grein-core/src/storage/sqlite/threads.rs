@@ -310,7 +310,7 @@ impl SqliteStorage {
     pub fn get_thread<B: Borrow<Uuid>>(&self, thread_id: B) -> Result<Option<Thread>> {
         let t_ref = thread_id.borrow();
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
              FROM threads WHERE id = ?1",
         )?;
@@ -324,7 +324,7 @@ impl SqliteStorage {
 
     pub fn list_threads(&self) -> Result<Vec<Thread>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
              FROM threads ORDER BY created_at ASC, rowid ASC",
         )?;

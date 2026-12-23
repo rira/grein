@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 use crate::app::AppAction;
 use crate::engine_port::{ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
-use super::dispatch::{poll_metadata_to_local, RunnerLocalEvent};
+use super::dispatch::{poll_metadata_for_stream_state, poll_metadata_to_local, RunnerLocalEvent};
 
 async fn refresh_worktrees_and_metadata(
     engine: &dyn TuiEnginePort,
@@ -27,6 +27,7 @@ pub(super) fn try_dispatch_workspace_action(
     action: AppAction,
     local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
     pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
+    skip_metadata_poll: bool,
 ) -> Result<(), AppAction> {
     match action {
         AppAction::CreateTerminal {
@@ -56,13 +57,13 @@ pub(super) fn try_dispatch_workspace_action(
                             inherited_turn_count: 0,
                             merged: false,
                             kind: grein_core::ThreadKind::Terminal,
-                            cwd,
+                            cwd: cwd.clone(),
                             git_branch: None,
                             git_remote: None,
                             git_dirty: 0,
                             custom_name: None,
                             agent_provider: None,
-                            workspace_root: None,
+                            workspace_root: cwd,
                             ..ThreadMeta::default()
                         };
                         let _ =
@@ -70,7 +71,12 @@ pub(super) fn try_dispatch_workspace_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_for_stream_state(
+                            engine.as_ref(),
+                            &local_ev_tx,
+                            skip_metadata_poll,
+                        )
+                        .await;
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(

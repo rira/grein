@@ -115,7 +115,7 @@ impl App {
                 .is_some_and(|s| !s.is_empty())
             || self.thread_store.thread_meta.values().any(|m| {
                 m.parent_thread_id.as_deref() == Some(thread_id)
-                    && self.thread_store.threads.iter().any(|t| t.id == m.thread_id)
+                    && self.thread_store.contains_thread(&m.thread_id)
             })
     }
 
@@ -263,19 +263,34 @@ impl App {
                 .thread_store.thread_meta
                 .get(&cur)
                 .and_then(|m| m.parent_thread_id.as_deref())
-                .filter(|pid| *pid != cur && self.thread_store.threads.iter().any(|t| t.id == *pid))
+                .filter(|pid| *pid != cur && self.thread_store.contains_thread(pid))
             {
                 cur = parent_id.to_string();
             } else {
                 break;
             }
         }
-        let parent_ids: Vec<String> = self
-            .thread_store.threads
+        let mut parent_ids: HashSet<String> = self
+            .thread_store
+            .tree_has_children
             .iter()
-            .filter(|t| self.thread_has_children(&t.id))
-            .map(|t| t.id.clone())
+            .filter(|id| self.thread_store.contains_thread(id.as_str()))
+            .cloned()
             .collect();
+        for (tid, subs) in &self.thread_store.thread_subagents {
+            if !subs.is_empty() && self.thread_store.contains_thread(tid) {
+                parent_ids.insert(tid.clone());
+            }
+        }
+        for m in self.thread_store.thread_meta.values() {
+            if let Some(pid) = m.parent_thread_id.as_deref() {
+                if self.thread_store.contains_thread(&m.thread_id)
+                    && self.thread_store.contains_thread(pid)
+                {
+                    parent_ids.insert(pid.to_string());
+                }
+            }
+        }
         for id in parent_ids {
             self.thread_store.collapsed_threads.insert(id);
         }
@@ -397,7 +412,7 @@ impl App {
                 let id = anchor.id;
                 let thread_id = anchor.thread_id;
                 if thread_id != self.thread_store.active_thread_id
-                    && self.thread_store.threads.iter().any(|t| t.id == thread_id)
+                    && self.thread_store.contains_thread(&thread_id)
                     && !self.request_activate_thread(&thread_id, false)
                 {
                     return None;
@@ -647,7 +662,7 @@ impl App {
     fn navigation_anchor_thread_id(&self) -> String {
         if self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein {
             let (sel_id, _) = self.selected_tree_thread_info();
-            if !sel_id.is_empty() && self.thread_store.threads.iter().any(|t| t.id == sel_id) {
+            if !sel_id.is_empty() && self.thread_store.contains_thread(&sel_id) {
                 return sel_id;
             }
         }
@@ -771,5 +786,80 @@ impl App {
                 .thread_store.pty_screens
                 .get(&self.thread_store.active_thread_id)
                 .is_some_and(|s| s.alternate_screen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus, ThreadMeta};
+
+    fn make_item(id: &str) -> ThreadItem {
+        ThreadItem {
+            id: id.to_string(),
+            title: id.to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn thread_has_children_and_collapse_all_ignore_orphans_and_collapse_parents() {
+        let mut app = App::default();
+        app.thread_store.push_thread(make_item("root"));
+        app.thread_store.push_thread(make_item("child"));
+        app.thread_store.push_thread(make_item("leaf"));
+        app.thread_store.push_thread(make_item("solo"));
+        app.thread_store.active_thread_id = "leaf".to_string();
+        app.thread_store.thread_meta.insert(
+            "child".to_string(),
+            ThreadMeta {
+                thread_id: "child".to_string(),
+                parent_thread_id: Some("root".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "leaf".to_string(),
+            ThreadMeta {
+                thread_id: "leaf".to_string(),
+                parent_thread_id: Some("child".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "deleted-child".to_string(),
+            ThreadMeta {
+                thread_id: "deleted-child".to_string(),
+                parent_thread_id: Some("solo".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_subagents.insert(
+            "leaf".to_string(),
+            vec![SubagentSnapshot {
+                id: "sa-1".to_string(),
+                role: "worker".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Running,
+                started_at_ms: 0,
+                completed_at_ms: None,
+            }],
+        );
+        crate::runner::rebuild_tree_nodes(&mut app);
+
+        assert!(!app.thread_has_children("solo"));
+        assert!(app.thread_has_children("root"));
+        assert!(app.thread_has_children("child"));
+        assert!(app.thread_has_children("leaf"));
+
+        app.collapse_all_in_tree();
+        assert!(app.thread_store.collapsed_threads.contains("root"));
+        assert!(app.thread_store.collapsed_threads.contains("child"));
+        assert!(app.thread_store.collapsed_threads.contains("leaf"));
+        assert!(!app.thread_store.collapsed_threads.contains("solo"));
+        assert_eq!(app.selected_tree_thread_info().0, "root");
     }
 }

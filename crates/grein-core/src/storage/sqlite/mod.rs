@@ -5,6 +5,8 @@ mod races;
 mod snapshots;
 mod spans;
 #[cfg(test)]
+mod tests_perf;
+#[cfg(test)]
 mod tests_races;
 #[cfg(test)]
 mod tests_snapshots;
@@ -24,6 +26,7 @@ use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
     ThreadStatus,
 };
+pub use crate::model::NodeHeader;
 use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 use crate::port::outbound::SessionRepository;
 
@@ -67,7 +70,8 @@ impl SqliteStorage {
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = WAL;",
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;",
         )?;
         Self::apply_migrations(&mut conn)?;
         Ok(Self {
@@ -118,6 +122,7 @@ impl SqliteStorage {
             );
             CREATE INDEX IF NOT EXISTS idx_nodes_parent_id ON nodes(parent_id);
             CREATE INDEX IF NOT EXISTS idx_nodes_role ON nodes(role);
+            CREATE INDEX IF NOT EXISTS idx_nodes_created_at ON nodes(created_at);
 
             CREATE TABLE IF NOT EXISTS threads (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -140,6 +145,8 @@ impl SqliteStorage {
                 FOREIGN KEY (active_leaf_id) REFERENCES nodes(id) ON DELETE RESTRICT
             );
             CREATE INDEX IF NOT EXISTS idx_threads_parent_node ON threads(parent_node_id);
+            CREATE INDEX IF NOT EXISTS idx_threads_created_at ON threads(created_at);
+            CREATE INDEX IF NOT EXISTS idx_threads_active_leaf ON threads(active_leaf_id);
 
             CREATE TABLE IF NOT EXISTS migrated_workspaces (
                 legacy_key TEXT PRIMARY KEY,
@@ -163,6 +170,7 @@ impl SqliteStorage {
                 FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE,
                 FOREIGN KEY (anchor_id) REFERENCES anchors(id) ON DELETE CASCADE
             );
+            CREATE INDEX IF NOT EXISTS idx_node_anchors_anchor ON node_anchors(anchor_id);
 
             CREATE TABLE IF NOT EXISTS blackboard_entries (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -197,6 +205,7 @@ impl SqliteStorage {
             );
             CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_start ON execution_spans(thread_id, started_at_ms, span_id);
             CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_trace_start ON execution_spans(thread_id, trace_id, started_at_ms);
+            CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_parent ON execution_spans(thread_id, parent_span_id);
 
             CREATE TABLE IF NOT EXISTS race_sessions (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -219,6 +228,8 @@ impl SqliteStorage {
             );
             CREATE INDEX IF NOT EXISTS idx_race_sessions_workspace_created ON race_sessions(workspace_root, created_at_ms DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_race_sessions_parent_thread ON race_sessions(parent_thread_id);
+            CREATE INDEX IF NOT EXISTS idx_race_sessions_winner_thread ON race_sessions(winner_thread_id);
+            CREATE INDEX IF NOT EXISTS idx_race_sessions_fork_node ON race_sessions(fork_node_id);
 
             CREATE TABLE IF NOT EXISTS race_racers (
                 race_id TEXT NOT NULL,
@@ -383,6 +394,10 @@ impl SessionRepository for SqliteStorage {
 
     fn list_root_nodes(&self) -> Result<Vec<ConversationNode>> {
         SqliteStorage::list_root_nodes(self)
+    }
+
+    fn list_node_headers(&self) -> Result<Vec<NodeHeader>> {
+        SqliteStorage::list_node_headers(self)
     }
 
     fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>> {

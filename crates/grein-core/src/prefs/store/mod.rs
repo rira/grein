@@ -53,7 +53,9 @@ pub struct UserPrefsStore {
 impl UserPrefsStore {
     fn init_connection(conn: Connection, enable_wal: bool, read_only: bool) -> Result<Self> {
         if enable_wal {
-            conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;")?;
+            conn.execute_batch(
+                "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+            )?;
         } else {
             conn.execute_batch("PRAGMA busy_timeout=5000;")?;
         }
@@ -388,5 +390,34 @@ impl UserPrefsStore {
             MOUSE_CAPTURE_KEY,
             if enabled { "true" } else { "false" },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn user_prefs_store_open_sets_wal_and_normal_synchronous() {
+        let path = std::env::temp_dir().join(format!("grein-prefs-sync-{}.db", Uuid::now_v7()));
+        let store = UserPrefsStore::open(&path).expect("open prefs store");
+        let (journal_mode, sync_mode): (String, i64) = {
+            let conn = store.lock().expect("lock prefs");
+            let jm: String = conn
+                .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
+                .expect("query journal_mode");
+            let sm: i64 = conn
+                .query_row("PRAGMA synchronous;", [], |row| row.get(0))
+                .expect("query synchronous");
+            (jm, sm)
+        };
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+        assert_eq!(sync_mode, 1, "expected PRAGMA synchronous = NORMAL (1)");
     }
 }

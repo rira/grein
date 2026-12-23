@@ -1,5 +1,7 @@
 #[path = "engine_events_hydrate.rs"]
 mod hydrate;
+#[path = "engine_events_lifecycle.rs"]
+mod lifecycle;
 #[path = "engine_events_snapshots.rs"]
 mod snapshots;
 #[path = "engine_events_subagent.rs"]
@@ -11,6 +13,8 @@ mod turn;
 
 pub use hydrate::{apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str};
 pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapshot};
+pub(in crate::runner) use lifecycle::apply_thread_metadata;
+use lifecycle::{activate_fallback_thread_after_removal, cleanup_removed_thread_state};
 pub use subagent::apply_subagent_transcript_updated;
 pub(crate) use subagent::merge_entries_into_snapshot;
 
@@ -126,12 +130,7 @@ pub(super) fn apply_user_turn_started(
             .get(&thread_id)
             .map(|t| parse_anchors_for_transcript(t))
             .unwrap_or_default();
-        if let Some(thread) = app
-            .thread_store
-            .threads
-            .iter_mut()
-            .find(|t| t.id == thread_id)
-        {
+        if let Some(thread) = app.thread_store.thread_by_id_mut(&thread_id) {
             thread.anchors = anchors;
         }
         rebuild_tree_nodes(app);
@@ -198,12 +197,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_store.active_transcript_md = transcript;
                 app.sync_anchors();
             } else {
-                if let Some(thread) = app
-                    .thread_store
-                    .threads
-                    .iter_mut()
-                    .find(|t| t.id == thread_id)
-                {
+                if let Some(thread) = app.thread_store.thread_by_id_mut(&thread_id) {
                     thread.anchors = anchors;
                 }
                 rebuild_tree_nodes(app);
@@ -494,7 +488,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::ThreadCreated { thread } => {
             app.interaction.rename_prompt = None;
             let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
-            if let Some(existing) = app.thread_store.threads.iter_mut().find(|t| t.id == thread.id) {
+            if let Some(existing) = app.thread_store.thread_by_id_mut(&thread.id) {
                 if !thread.title.trim().is_empty() {
                     existing.title = thread.title;
                 }
@@ -503,10 +497,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 }
                 if thread.agent_provider.is_some() {
                     app.thread_store.thread_meta
-                        .entry(thread.id)
+                        .entry(thread.id.clone())
                         .and_modify(|m| m.agent_provider = thread.agent_provider.clone())
                         .or_insert_with(|| ThreadMeta {
-                            thread_id: existing.id.clone(),
+                            thread_id: thread.id,
                             agent_provider: thread.agent_provider.clone(),
                             ..ThreadMeta::default()
                         });
@@ -550,7 +544,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                         ..ThreadMeta::default()
                     });
             }
-            app.thread_store.threads.push(ThreadItem {
+            app.thread_store.push_thread(ThreadItem {
                 id: new_id.clone(),
                 title: thread.title,
                 custom_name: incoming_custom,
@@ -568,7 +562,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ThreadTitleUpdated { thread_id, title } => {
-            if let Some(thread) = app.thread_store.threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(thread) = app.thread_store.thread_by_id_mut(&thread_id) {
                 thread.title = title;
             }
             rebuild_tree_nodes(app);
@@ -578,7 +572,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             custom_name,
         } => {
             let normalized = normalize_custom_name(custom_name.as_deref());
-            if let Some(thread) = app.thread_store.threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(thread) = app.thread_store.thread_by_id_mut(&thread_id) {
                 thread.custom_name = normalized.clone();
             }
             if let Some(meta) = app.thread_store.thread_meta.get_mut(&thread_id) {
@@ -675,110 +669,19 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             rebuild_tree_nodes(app);
         }
         TuiEngineEvent::ThreadMetadataUpdated { meta } => {
-            app.thread_store.thread_meta.clear();
-            for m in meta {
-                if let Some(custom) = normalize_custom_name(m.custom_name.as_deref()) {
-                    if let Some(t) = app.thread_store.threads.iter_mut().find(|t| t.id == m.thread_id) {
-                        t.custom_name = Some(custom);
-                    }
-                }
-                if m.kind == grein_core::ThreadKind::Group {
-                    if let Some(vp) = app.thread_store.thread_viewports.get_mut(&m.thread_id) {
-                        if vp.scroll_offset == 0 && vp.max_scroll == 0 {
-                            vp.auto_scroll = false;
-                        }
-                    }
-                }
-                app.thread_store.thread_meta.insert(m.thread_id.clone(), m);
-            }
-            let active = app.thread_store.active_thread_id.clone();
-            app.unfold_ancestors_for(&active);
-            rebuild_tree_nodes(app);
-            app.sync_focus_for_active_thread();
-            app.maybe_request_pty_snapshot(&active);
-            app.maybe_queue_terminal_resize();
-            let prev_cwd = app.composer.last_autocomplete_cwd.clone();
-            app.refresh_autocomplete_context_for_active(prev_cwd);
+            let _ = apply_thread_metadata(app, meta, true);
         }
         TuiEngineEvent::ThreadDeleted {
             thread_id,
             next_active_thread_id,
         } => {
-            app.thread_store.remove_thread(&thread_id);
-            app.clear_thread_subagents_state(&thread_id);
-            trace::on_thread_deleted(app, &thread_id);
-            snapshots::on_thread_deleted(app, &thread_id);
-            app.render_cache.remove_thread(&thread_id);
-            app.split.remove_thread(&thread_id);
-            app.clear_unread_badge(&thread_id);
-            app.dopamine.turn_metrics.clear_thread(&thread_id);
-            app.modals.clear_for_deleted_thread(&thread_id);
-            if app
-                .interaction
-                .rename_prompt
-                .as_ref()
-                .is_some_and(|r| r.thread_id == thread_id)
-            {
-                app.interaction.rename_prompt = None;
-            }
-            if app
-                .interaction
-                .pane_selection
-                .as_ref()
-                .is_some_and(|s| s.thread_id.as_deref() == Some(thread_id.as_str()))
-            {
-                app.clear_pane_selection();
-            }
-            if app
-                .interaction
-                .frozen_pty_snapshot
-                .as_ref()
-                .is_some_and(|(id, _)| id == &thread_id)
-            {
-                app.interaction.frozen_pty_snapshot = None;
-            }
+            cleanup_removed_thread_state(app, &thread_id);
             app.clear_status_notice();
-
             if app.thread_store.active_thread_id == thread_id
-                || !app.thread_store.threads.iter().any(|t| t.id == app.thread_store.active_thread_id)
+                || !app.thread_store.contains_thread(&app.thread_store.active_thread_id)
             {
-                app.interaction.transcript_search.clear();
-                let target = if !next_active_thread_id.is_empty()
-                    && app.thread_store.threads.iter().any(|t| t.id == next_active_thread_id)
-                {
-                    next_active_thread_id
-                } else {
-                    app.thread_store.threads
-                        .first()
-                        .map(|t| t.id.clone())
-                        .unwrap_or_default()
-                };
-                app.thread_store.active_thread_id = target;
-                let active_after_delete = app.thread_store.active_thread_id.clone();
-                app.clear_unread_badge(&active_after_delete);
-                app.composer.input_buffer = app
-                    .thread_store
-                    .thread_drafts
-                    .get(&app.thread_store.active_thread_id)
-                    .cloned()
-                    .unwrap_or_default();
-                app.composer.cursor_position = app.composer.input_buffer.len();
-                app.composer.pending_attachments = app
-                    .thread_store
-                    .thread_pending_attachments
-                    .remove(&app.thread_store.active_thread_id)
-                    .unwrap_or_default();
-                app.thread_store.active_transcript_md = app
-                    .thread_store
-                    .thread_transcripts
-                    .get(&app.thread_store.active_thread_id)
-                    .cloned()
-                    .unwrap_or_default();
-                app.thread_store.thread_viewports
-                    .entry(app.thread_store.active_thread_id.clone())
-                    .or_default();
+                activate_fallback_thread_after_removal(app, &next_active_thread_id);
             }
-
             let active_for_unfold = app.thread_store.active_thread_id.clone();
             if !active_for_unfold.is_empty() {
                 app.split.sync_active_selection(active_for_unfold.clone());

@@ -133,6 +133,12 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     ) -> Result<Vec<TranscriptEntry>, EngineError> {
         (**self).get_thread_transcript(thread_id).await
     }
+    async fn get_thread_transcripts(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<HashMap<String, Vec<TranscriptEntry>>, EngineError> {
+        (**self).get_thread_transcripts(thread_ids).await
+    }
     async fn merge_thread(&self, thread_id: &str) -> Result<ThreadSummary, EngineError> {
         (**self).merge_thread(thread_id).await
     }

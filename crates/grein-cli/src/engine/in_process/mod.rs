@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use grein_acp::{AgentDriverFactory, PermissionPolicyPort, StdioAgentDriverFactory};
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
@@ -238,6 +238,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) subagent_sweep_guard: Mutex<Option<subagent_ops::SweepTaskGuard>>,
     pub(super) layer1_subagents: Mutex<Layer1SubagentStore>,
     pub(super) repo_remote_cache: Mutex<HashMap<PathBuf, Option<String>>>,
+    pub(super) worktree_root_cache: Mutex<HashMap<PathBuf, (Instant, PathBuf)>>,
     pub(super) active_pty_sessions: Arc<Mutex<HashMap<String, Arc<dyn TerminalPtyHandle>>>>,
     pub(in crate::engine) pending_pty_sizes: Arc<Mutex<HashMap<String, (u16, u16)>>>,
     pub(super) pty_exited_threads: Mutex<HashSet<String>>,
@@ -633,6 +634,7 @@ impl InProcessEngine {
             subagent_sweep_guard: Mutex::new(None),
             layer1_subagents: Mutex::new(Layer1SubagentStore::default()),
             repo_remote_cache: Mutex::new(HashMap::new()),
+            worktree_root_cache: Mutex::new(HashMap::new()),
             active_pty_sessions: Arc::new(Mutex::new(HashMap::new())),
             pending_pty_sizes: Arc::new(Mutex::new(HashMap::new())),
             pty_exited_threads: Mutex::new(HashSet::new()),

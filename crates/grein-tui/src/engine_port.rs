@@ -89,6 +89,10 @@ pub trait TuiEnginePort: Send + Sync {
         Ok(Vec::new())
     }
 
+    fn broadcasts_metadata_on_mutations(&self) -> bool {
+        false
+    }
+
     async fn merge_thread_with_summary(
         &self,
         source_id: &str,

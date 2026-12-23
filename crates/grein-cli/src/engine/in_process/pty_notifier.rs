@@ -119,6 +119,13 @@ impl EngineRuntime {
         }
     }
 
+    fn is_pty_session_current(&self, thread_id: &str, session: &Arc<dyn TerminalPtyHandle>) -> bool {
+        self.active_pty_sessions.lock().ok().is_some_and(|map| {
+            map.get(thread_id)
+                .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(session)))
+        })
+    }
+
     fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
         let mut cwd_updated = false;
         let now = std::time::Instant::now();
@@ -135,33 +142,48 @@ impl EngineRuntime {
                 continue;
             };
             let session_ptr = Arc::as_ptr(&session) as *const () as usize;
-            let (should_poll_os, prev_synced_cwd) = self
-                .pty_cwd_track
-                .lock()
-                .map(|mut track| {
-                    let entry = track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
-                        session_ptr,
-                        last_cwd_poll: None,
-                        last_synced_cwd: None,
-                    });
-                    if entry.session_ptr != session_ptr {
-                        entry.session_ptr = session_ptr;
-                        entry.last_cwd_poll = None;
-                        entry.last_synced_cwd = None;
-                    }
-                    let should_poll = entry
-                        .last_cwd_poll
-                        .is_none_or(|t| now.saturating_duration_since(t) >= PTY_CWD_POLL_INTERVAL);
-                    if should_poll {
-                        entry.last_cwd_poll = Some(now);
-                    }
-                    (should_poll, entry.last_synced_cwd.clone())
-                })
-                .unwrap_or((true, None));
+            let track_state = self.active_pty_sessions.lock().ok().and_then(|map| {
+                let cur = map.get(&thread_id)?;
+                if !std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(&session)) {
+                    return None;
+                }
+                Some(
+                    self.pty_cwd_track
+                        .lock()
+                        .map(|mut track| {
+                            let entry = track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
+                                session_ptr,
+                                last_cwd_poll: None,
+                                last_synced_cwd: None,
+                            });
+                            if entry.session_ptr != session_ptr {
+                                entry.session_ptr = session_ptr;
+                                entry.last_cwd_poll = None;
+                                entry.last_synced_cwd = None;
+                            }
+                            let should_poll = entry.last_cwd_poll.is_none_or(|t| {
+                                now.saturating_duration_since(t) >= PTY_CWD_POLL_INTERVAL
+                            });
+                            if should_poll {
+                                entry.last_cwd_poll = Some(now);
+                            }
+                            (should_poll, entry.last_synced_cwd.clone())
+                        })
+                        .unwrap_or((true, None)),
+                )
+            });
+            let Some((should_poll_os, prev_synced_cwd)) = track_state else {
+                drop(tokio::task::spawn_blocking(move || drop(session)));
+                continue;
+            };
             if should_poll_os {
                 let _ = session.poll_os_cwd();
             }
             let snap = session.snapshot();
+            if !self.is_pty_session_current(&thread_id, &session) {
+                drop(tokio::task::spawn_blocking(move || drop(session)));
+                continue;
+            }
             let raw_cwd = snap.cwd.clone();
             let exited = snap.exited;
             let exit_code = snap.exit_code;
@@ -173,20 +195,38 @@ impl EngineRuntime {
                 if self.sync_pty_cwd_to_storage(&thread_id, &session, raw_cwd.as_deref()) {
                     cwd_updated = true;
                 }
-                if let Ok(mut track) = self.pty_cwd_track.lock() {
-                    if let Some(entry) = track.get_mut(&thread_id) {
-                        if entry.session_ptr == session_ptr {
-                            entry.last_synced_cwd = raw_cwd;
+                if let Ok(map) = self.active_pty_sessions.lock() {
+                    if map
+                        .get(&thread_id)
+                        .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(&session)))
+                    {
+                        if let Ok(mut track) = self.pty_cwd_track.lock() {
+                            if let Some(entry) = track.get_mut(&thread_id) {
+                                if entry.session_ptr == session_ptr {
+                                    entry.last_synced_cwd = raw_cwd;
+                                }
+                            }
                         }
                     }
                 }
             }
             if exited {
-                let newly_exited = self
-                    .pty_exited_threads
-                    .lock()
-                    .map(|mut seen| seen.insert(thread_id.clone()))
-                    .unwrap_or(false);
+                let newly_exited = self.active_pty_sessions.lock().ok().and_then(|map| {
+                    let cur = map.get(&thread_id)?;
+                    if !std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(&session)) {
+                        return None;
+                    }
+                    Some(
+                        self.pty_exited_threads
+                            .lock()
+                            .map(|mut seen| seen.insert(thread_id.clone()))
+                            .unwrap_or(false),
+                    )
+                });
+                let Some(newly_exited) = newly_exited else {
+                    drop(tokio::task::spawn_blocking(move || drop(session)));
+                    continue;
+                };
                 if newly_exited {
                     if let Some(tid) = parse_typed_id::<ThreadId>(&thread_id) {
                         if self.storage.get_thread(&tid).ok().flatten().is_some() {
@@ -198,10 +238,13 @@ impl EngineRuntime {
                         exit_code,
                     });
                     self.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id,
+                        thread_id: thread_id.clone(),
                         status: "idle".to_string(),
                     });
                 }
+            }
+            if !self.is_pty_session_current(&thread_id, &session) {
+                drop(tokio::task::spawn_blocking(move || drop(session)));
             }
         }
         if cwd_updated {
@@ -236,15 +279,7 @@ impl EngineRuntime {
         let Some(canonical_dir) = canonical_path.to_str() else {
             return false;
         };
-        let is_still_current = self
-            .active_pty_sessions
-            .lock()
-            .ok()
-            .is_some_and(|map| {
-                map.get(thread_id)
-                    .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(session)))
-            });
-        if !is_still_current {
+        if !self.is_pty_session_current(thread_id, session) {
             return false;
         }
         if let Ok(Some(thread)) = self.storage.get_thread(&tid) {

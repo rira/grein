@@ -268,21 +268,22 @@ pub(super) fn render_worktree_delete_modal(
     f.render_widget(widget, popup_area);
 }
 
-fn count_thread_descendants(state: &AppState, root_id: &str) -> usize {
-    let mut visited: HashSet<&str> = HashSet::new();
-    let mut queue: VecDeque<&str> = VecDeque::new();
+fn collect_thread_subtree<'a>(state: &'a AppState, root_id: &'a str) -> HashSet<&'a str> {
+    let mut visited: HashSet<&'a str> = HashSet::new();
+    let mut queue: VecDeque<&'a str> = VecDeque::new();
     visited.insert(root_id);
     queue.push_back(root_id);
-    let mut count = 0usize;
     while let Some(curr) = queue.pop_front() {
         for (tid, meta) in &state.thread_store.thread_meta {
-            if meta.parent_thread_id.as_deref() == Some(curr) && visited.insert(tid.as_str()) {
-                count += 1;
+            if meta.parent_thread_id.as_deref() == Some(curr)
+                && state.thread_store.contains_thread(tid.as_str())
+                && visited.insert(tid.as_str())
+            {
                 queue.push_back(tid.as_str());
             }
         }
     }
-    count
+    visited
 }
 
 pub(super) fn render_thread_delete_modal(
@@ -301,22 +302,36 @@ pub(super) fn render_thread_delete_modal(
     } else {
         pending.title.clone()
     };
-    let descendant_count = count_thread_descendants(state, &pending.thread_id);
-    let is_profile_root = state
+    let subtree = collect_thread_subtree(state, &pending.thread_id);
+    let descendant_count = subtree.len().saturating_sub(1);
+    let is_group = state
         .thread_store
         .thread_meta
         .get(&pending.thread_id)
-        .is_some_and(|m| {
-            m.kind == grein_core::ThreadKind::Group && m.parent_thread_id.is_none()
-        });
+        .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
+    let direct_child_count = state
+        .thread_store
+        .thread_meta
+        .values()
+        .filter(|m| {
+            m.parent_thread_id.as_deref() == Some(pending.thread_id.as_str())
+                && state.thread_store.contains_thread(&m.thread_id)
+        })
+        .count();
+    let will_reseed_default = is_group
+        && !state
+            .thread_store
+            .threads
+            .iter()
+            .any(|t| !subtree.contains(t.id.as_str()) && !state.is_group_thread(&t.id));
     let impact_msg = if descendant_count == 0 {
         "No child contexts under this thread.".to_string()
-    } else if is_profile_root {
-        format!("{descendant_count} descendant context(s) under this root will also be deleted.")
+    } else if is_group {
+        format!("{descendant_count} descendant context(s) under this group will also be deleted.")
     } else {
-        format!("{descendant_count} child context(s) under it will be reparented.")
+        format!("{direct_child_count} child context(s) under it will be reparented.")
     };
-    let lines = vec![
+    let mut lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
             format!("Delete context \"{display}\"?"),
@@ -324,12 +339,20 @@ pub(super) fn render_thread_delete_modal(
         )),
         Line::from(Span::styled(
             impact_msg,
-            Style::default().fg(if descendant_count > 0 && is_profile_root {
+            Style::default().fg(if descendant_count > 0 && is_group {
                 theme.warning
             } else {
                 theme.muted
             }),
         )),
+    ];
+    if will_reseed_default {
+        lines.push(Line::from(Span::styled(
+            "A fresh default workspace thread will be created.",
+            Style::default().fg(theme.accent),
+        )));
+    }
+    lines.extend([
         Line::raw(""),
         Line::from(Span::styled(
             "[y] Delete  [n/Esc] Cancel",
@@ -337,7 +360,7 @@ pub(super) fn render_thread_delete_modal(
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )),
-    ];
+    ]);
     let popup_height = (lines.len() as u16 + 3).max(8).min(area.height.max(1));
     let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
@@ -566,4 +589,109 @@ pub(super) fn render_worktree_autocomplete_popup(
 
     f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
     Some(popup_area)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, ThreadItem};
+    use crate::engine_port::ThreadMeta;
+    use grein_core::ThreadKind;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn item(id: &str) -> ThreadItem {
+        ThreadItem {
+            id: id.to_string(),
+            title: id.to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }
+    }
+
+    fn render_delete_text(app: &App, pending: &PendingThreadDelete) -> String {
+        let theme = ThemePalette::default();
+        let mut term = Terminal::new(TestBackend::new(80, 14)).unwrap();
+        term.draw(|f| render_thread_delete_modal(f, f.area(), pending, app, &theme))
+            .unwrap();
+        let buf = term.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn thread_delete_modal_ignores_stale_meta_and_counts_direct_children_for_non_group() {
+        let mut app = App::default();
+        app.thread_store
+            .replace_threads(vec![item("g1"), item("c1"), item("gc1")]);
+        app.thread_store.thread_meta.insert(
+            "g1".to_string(),
+            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+        );
+        app.thread_store.thread_meta.insert(
+            "c1".to_string(),
+            ThreadMeta {
+                thread_id: "c1".to_string(),
+                parent_thread_id: Some("g1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "gc1".to_string(),
+            ThreadMeta {
+                thread_id: "gc1".to_string(),
+                parent_thread_id: Some("c1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "stale-1".to_string(),
+            ThreadMeta {
+                thread_id: "stale-1".to_string(),
+                parent_thread_id: Some("g1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "stale-2".to_string(),
+            ThreadMeta {
+                thread_id: "stale-2".to_string(),
+                parent_thread_id: Some("c1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+
+        assert_eq!(collect_thread_subtree(&app, "g1").len(), 3);
+        let group_text = render_delete_text(
+            &app,
+            &PendingThreadDelete { thread_id: "g1".to_string(), title: "G1".to_string() },
+        );
+        assert!(group_text.contains("2 descendant context(s) under this group will also be deleted."), "{group_text}");
+
+        app.thread_store.thread_meta.insert(
+            "ggc1".to_string(),
+            ThreadMeta {
+                thread_id: "ggc1".to_string(),
+                parent_thread_id: Some("gc1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.push_thread(item("ggc1"));
+        let agent_text = render_delete_text(
+            &app,
+            &PendingThreadDelete { thread_id: "c1".to_string(), title: "C1".to_string() },
+        );
+        assert!(agent_text.contains("1 child context(s) under it will be reparented."), "{agent_text}");
+    }
 }

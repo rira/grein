@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -779,19 +779,28 @@ impl EngineRuntime {
         }
     }
 
-    pub(super) async fn cleanup_thread_snapshots_on_delete(&self, thread: &Thread) {
-        let snapshots = self
-            .storage
-            .list_snapshots_for_thread(&thread.id)
-            .unwrap_or_default();
-        for snap in snapshots {
-            let anchor = self.resolve_snapshot_anchor_dir(&snap);
+    pub(super) async fn cleanup_threads_snapshots_on_delete(&self, threads: &[Thread]) {
+        let mut by_anchor: HashMap<PathBuf, Vec<SnapshotHandle>> = HashMap::new();
+        for thread in threads {
+            for snap in self
+                .storage
+                .list_snapshots_for_thread(&thread.id)
+                .unwrap_or_default()
+            {
+                let anchor = self.resolve_snapshot_anchor_dir(&snap);
+                by_anchor
+                    .entry(anchor)
+                    .or_default()
+                    .push(snapshot_to_handle(&snap));
+            }
+        }
+        for (anchor, handles) in by_anchor {
             if let Err(err) = self
                 .worktree_snapshot
-                .delete_snapshot(&anchor, &snapshot_to_handle(&snap))
+                .delete_snapshots_batch(&anchor, &handles)
                 .await
             {
-                tracing::debug!(error = %err, snapshot_id = %snap.id, thread_id = %thread.id, "failed to delete snapshot backing ref on thread delete");
+                tracing::debug!(error = %err, count = handles.len(), "failed to batch-delete snapshot backing refs on thread delete");
             }
         }
     }
@@ -883,12 +892,19 @@ impl EngineRuntime {
             return;
         }
         let mut pruned_ids = Vec::with_capacity(pruned.len());
+        let mut by_anchor: HashMap<PathBuf, Vec<SnapshotHandle>> = HashMap::new();
         for old in pruned {
             pruned_ids.push(old.id);
             let anchor = self.resolve_snapshot_anchor_dir(&old);
+            by_anchor
+                .entry(anchor)
+                .or_default()
+                .push(snapshot_to_handle(&old));
+        }
+        for (anchor, handles) in by_anchor {
             let _ = self
                 .worktree_snapshot
-                .delete_snapshot(&anchor, &snapshot_to_handle(&old))
+                .delete_snapshots_batch(&anchor, &handles)
                 .await;
         }
         self.emit_tui(EngineStreamEvent::SnapshotPruned {

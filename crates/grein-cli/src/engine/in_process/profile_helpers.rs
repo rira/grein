@@ -388,7 +388,7 @@ impl EngineRuntime {
         while let Some(cur) = stack.pop() {
             if let Some(kids) = children_map.get(&cur) {
                 for &kid in kids {
-                    if result.insert(kid) {
+                    if kid != root_tid && result.insert(kid) {
                         stack.push(kid);
                     }
                 }
@@ -433,19 +433,95 @@ impl EngineRuntime {
         if for_main && !threads.iter().any(|t| t.kind == ThreadKind::Agent) {
             return "Main".to_string();
         }
+        let by_id: HashMap<ThreadId, &Thread> = threads.iter().map(|t| (t.id, t)).collect();
+        let titles: HashSet<&str> = threads.iter().map(|t| t.title.as_str()).collect();
         let mut n = threads
             .iter()
             .filter(|t| {
                 t.kind == ThreadKind::Agent
                     && t.parent_thread_id
-                        .and_then(|pid| threads.iter().find(|p| p.id == pid))
-                        .is_none_or(|p| p.kind == ThreadKind::Group && p.parent_thread_id.is_none())
+                        .and_then(|pid| by_id.get(&pid).copied())
+                        .is_none_or(|p| {
+                            p.kind == ThreadKind::Group && p.parent_thread_id.is_none()
+                        })
             })
             .count()
             + 1;
-        while threads.iter().any(|t| t.title == format!("Root {n}")) {
+        while titles.contains(format!("Root {n}").as_str()) {
             n += 1;
         }
         format!("Root {n}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::in_process::InProcessEngine;
+
+    fn make_thread(
+        id: ThreadId,
+        title: &str,
+        kind: ThreadKind,
+        parent_thread_id: Option<ThreadId>,
+    ) -> Thread {
+        let root = NodeId::new_v7();
+        let mut t = Thread::new(id, root, AnchorId::new_v7(), root, ThreadStatus::Idle)
+            .with_kind(kind)
+            .with_title(title);
+        t.parent_thread_id = parent_thread_id;
+        t
+    }
+
+    #[test]
+    fn next_child_agent_title_handles_sequential_gapped_and_nested_threads() {
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let rt = &engine.runtime;
+
+        assert_eq!(rt.next_child_agent_title(&[], true), "Main");
+        assert_eq!(rt.next_child_agent_title(&[], false), "Root 1");
+
+        let root_group = make_thread(ThreadId::new_v7(), "Workspace", ThreadKind::Group, None);
+        let main = make_thread(
+            ThreadId::new_v7(),
+            "Main",
+            ThreadKind::Agent,
+            Some(root_group.id),
+        );
+        let root2 = make_thread(
+            ThreadId::new_v7(),
+            "Root 2",
+            ThreadKind::Agent,
+            Some(root_group.id),
+        );
+        let nested_child = make_thread(
+            ThreadId::new_v7(),
+            "Root 3",
+            ThreadKind::Agent,
+            Some(main.id),
+        );
+        let sequential = vec![root_group.clone(), main.clone(), root2.clone()];
+        assert_eq!(rt.next_child_agent_title(&sequential, false), "Root 3");
+
+        let with_collision = vec![root_group.clone(), main.clone(), root2, nested_child];
+        assert_eq!(rt.next_child_agent_title(&with_collision, false), "Root 4");
+
+        let root4 = make_thread(
+            ThreadId::new_v7(),
+            "Root 4",
+            ThreadKind::Agent,
+            Some(root_group.id),
+        );
+        let gapped = vec![root_group.clone(), main.clone(), root4];
+        assert_eq!(rt.next_child_agent_title(&gapped, false), "Root 3");
+
+        let root3 = make_thread(
+            ThreadId::new_v7(),
+            "Root 3",
+            ThreadKind::Agent,
+            Some(root_group.id),
+        );
+        let dense_gap = vec![root_group, main, root3];
+        assert_eq!(rt.next_child_agent_title(&dense_gap, false), "Root 4");
     }
 }

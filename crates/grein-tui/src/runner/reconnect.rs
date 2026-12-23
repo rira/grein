@@ -6,8 +6,8 @@ use crate::app::render_cache::{is_reconnect_timed_out, StatusNoticeKind};
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
-use super::dispatch::{poll_metadata_to_local, RunnerLocalEvent};
-use super::engine_events::{apply_engine_event, apply_hydrated_session};
+use super::dispatch::{poll_metadata_for_stream_state, poll_metadata_to_local, RunnerLocalEvent};
+use super::engine_events::{apply_hydrated_session, apply_thread_metadata};
 use super::transcript_sync::prune_split_for_threads;
 use super::tree_order::rebuild_tree_nodes;
 
@@ -81,6 +81,7 @@ pub(super) fn dispatch_hydrate_session(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_fork_branch(
     engine: Arc<dyn TuiEnginePort>,
     source_thread_id: String,
@@ -89,6 +90,7 @@ pub(super) fn dispatch_fork_branch(
     parent_workspace_root: Option<String>,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    skip_metadata_poll: bool,
 ) {
     tokio::spawn(async move {
         match engine.fork_branch(&source_thread_id, title.as_deref()).await {
@@ -112,7 +114,8 @@ pub(super) fn dispatch_fork_branch(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
+                    .await;
             }
             Err(err) => {
                 let _ = err_tx.send((Some(source_thread_id), err.to_string()));
@@ -212,27 +215,29 @@ pub fn apply_reconnected_session(
 
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
-        apply_engine_event(app, TuiEngineEvent::ThreadMetadataUpdated { meta });
+        let _ = apply_thread_metadata(app, meta, false);
+    } else {
+        app.thread_store.rebuild_thread_index();
     }
     live_runtime.restore(app, session);
 
     app.worktree_panel.sidebar_view = prev_sidebar_view;
     app.thread_store.collapsed_threads = prev_collapsed_threads
         .into_iter()
-        .filter(|id| app.thread_store.threads.iter().any(|t| &t.id == id))
+        .filter(|id| app.thread_store.contains_thread(id))
         .collect();
     app.thread_store.last_visited_child = prev_last_visited_child
         .into_iter()
         .filter(|(k, v)| {
-            app.thread_store.threads.iter().any(|t| &t.id == k) && app.thread_store.threads.iter().any(|t| &t.id == v)
+            app.thread_store.contains_thread(k) && app.thread_store.contains_thread(v)
         })
         .collect();
     app.thread_store.thread_pending_attachments = prev_thread_pending_attachments
         .into_iter()
-        .filter(|(id, _)| app.thread_store.threads.iter().any(|t| &t.id == id))
+        .filter(|(id, _)| app.thread_store.contains_thread(id))
         .collect();
 
-    if !prev_active_id.is_empty() && app.thread_store.threads.iter().any(|t| t.id == prev_active_id) {
+    if !prev_active_id.is_empty() && app.thread_store.contains_thread(&prev_active_id) {
         if prev_active_id == app.thread_store.active_thread_id {
             app.composer.input_buffer = prev_input;
             app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
@@ -323,6 +328,7 @@ pub(super) fn dispatch_create_root_with_profile(
     profile_id: Option<String>,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    skip_metadata_poll: bool,
 ) {
     tokio::spawn(async move {
         match engine
@@ -346,7 +352,8 @@ pub(super) fn dispatch_create_root_with_profile(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
+                    .await;
             }
             Err(err) => {
                 let _ = err_tx.send((None, err.to_string()));
@@ -898,6 +905,7 @@ mod tests {
             Some("/repo-parent".to_string()),
             local_tx,
             err_tx,
+            false,
         );
         let first = local_rx.recv().await.expect("first local event");
         let second = local_rx.recv().await.expect("second local event");
@@ -915,5 +923,31 @@ mod tests {
             }
             _ => panic!("expected ThreadCreated second"),
         }
+    }
+
+    #[test]
+    fn apply_hydrated_session_clears_authoritative_meta_ids_and_rebuilds_thread_index() {
+        use crate::runner::engine_events::apply_hydrated_session;
+        let mut app = App::default();
+        app.thread_store
+            .authoritative_meta_ids
+            .insert("stale-id".to_string());
+        app.thread_store.thread_index.insert("stale-id".to_string(), 99);
+
+        apply_hydrated_session(
+            &mut app,
+            &HydratedSession {
+                active_thread_id: "h2".to_string(),
+                threads: vec![
+                    HydratedThread { id: "h1".to_string(), title: "H1".to_string(), ..HydratedThread::default() },
+                    HydratedThread { id: "h2".to_string(), title: "H2".to_string(), ..HydratedThread::default() },
+                ],
+            },
+        );
+
+        assert!(app.thread_store.authoritative_meta_ids.is_empty());
+        assert_eq!(app.thread_store.thread_index.get("stale-id"), None);
+        assert_eq!(app.thread_store.thread_index.get("h1"), Some(&0));
+        assert_eq!(app.thread_store.thread_index.get("h2"), Some(&1));
     }
 }

@@ -167,6 +167,15 @@ impl ConversationNode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeHeader {
+    pub id: NodeId,
+    pub parent_id: Option<NodeId>,
+    pub role: AuthorRole,
+    pub created_at: i64,
+    pub is_internal_root: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadStatus {

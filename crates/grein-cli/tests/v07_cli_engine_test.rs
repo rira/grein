@@ -711,7 +711,7 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
     assert_eq!(hydrated.active_thread_id, child_agent.thread_id);
 
     // 6. Deleting a root Group when another root exists returns non-group next_active_thread_id;
-    // deleting a nested Group reparents its children cleanly.
+    // deleting a nested Group cascades to its children cleanly.
     let nested_group = engine
         .create_group(Some("Nested Group"), Some(&group.thread_id))
         .await
@@ -725,14 +725,18 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
         .await
         .expect("delete nested group");
     assert_ne!(next_nested, rpc_group_id);
-    let reparented_meta = engine.thread_metadata().await.expect("meta after nested delete");
-    let reparented_child = reparented_meta
-        .iter()
-        .find(|m| m.thread_id == nested_child.thread_id)
-        .expect("nested child remains");
-    assert_eq!(
-        reparented_child.parent_thread_id.as_deref(),
-        Some(group.thread_id.as_str())
+    let after_nested_meta = engine.thread_metadata().await.expect("meta after nested delete");
+    assert!(
+        !after_nested_meta
+            .iter()
+            .any(|m| m.thread_id == nested_group.thread_id),
+        "nested group must be deleted"
+    );
+    assert!(
+        !after_nested_meta
+            .iter()
+            .any(|m| m.thread_id == nested_child.thread_id),
+        "nested child must be cascade-deleted with nested group"
     );
 
     let other_root = engine.create_root_thread(None).await.expect("other root");

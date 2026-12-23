@@ -81,7 +81,7 @@ impl App {
             .filter(|pid| !pid.is_empty())
         {
             None => true,
-            Some(pid) => pid == thread_id || !self.thread_store.threads.iter().any(|t| t.id == pid),
+            Some(pid) => pid == thread_id || !self.thread_store.contains_thread(pid),
         }
     }
 
@@ -106,7 +106,7 @@ impl App {
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::trim)
                 .filter(|pid| {
-                    !pid.is_empty() && *pid != cur && self.thread_store.threads.iter().any(|t| t.id == *pid)
+                    !pid.is_empty() && *pid != cur && self.thread_store.contains_thread(pid)
                 })
             {
                 cur = pid.to_string();
@@ -253,7 +253,7 @@ impl App {
         target_id: &str,
         enter_write: bool,
     ) -> bool {
-        if target_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == target_id) {
+        if target_id.is_empty() || !self.thread_store.contains_thread(target_id) {
             return false;
         }
         self.clear_inspected_subagent();
@@ -285,7 +285,7 @@ impl App {
     }
 
     pub fn request_activate_thread(&mut self, target_id: &str, enter_write: bool) -> bool {
-        if target_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == target_id) {
+        if target_id.is_empty() || !self.thread_store.contains_thread(target_id) {
             return false;
         }
         if target_id != self.thread_store.active_thread_id {
@@ -625,5 +625,80 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::ThreadItem;
+    use crate::engine_port::ThreadMeta;
+
+    fn make_item(id: &str) -> ThreadItem {
+        ThreadItem {
+            id: id.to_string(),
+            title: id.to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn root_and_depth_zero_use_indexed_lookup_and_handle_orphans_and_cycles() {
+        let mut app = App::default();
+        app.thread_store.push_thread(make_item("root"));
+        app.thread_store.push_thread(make_item("child"));
+        app.thread_store.push_thread(make_item("grandchild"));
+        app.thread_store.push_thread(make_item("orphan"));
+        app.thread_store.push_thread(make_item("cyc-a"));
+        app.thread_store.push_thread(make_item("cyc-b"));
+
+        app.thread_store.thread_meta.insert(
+            "child".to_string(),
+            ThreadMeta {
+                thread_id: "child".to_string(),
+                parent_thread_id: Some("root".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "grandchild".to_string(),
+            ThreadMeta {
+                thread_id: "grandchild".to_string(),
+                parent_thread_id: Some("child".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "orphan".to_string(),
+            ThreadMeta {
+                thread_id: "orphan".to_string(),
+                parent_thread_id: Some("missing-parent".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "cyc-a".to_string(),
+            ThreadMeta {
+                thread_id: "cyc-a".to_string(),
+                parent_thread_id: Some("cyc-b".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "cyc-b".to_string(),
+            ThreadMeta {
+                thread_id: "cyc-b".to_string(),
+                parent_thread_id: Some("cyc-a".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+
+        assert!(app.is_depth_zero_thread("root"));
+        assert!(app.is_depth_zero_thread("orphan"));
+        assert!(!app.is_depth_zero_thread("child"));
+        assert_eq!(app.root_thread_id_for("grandchild"), "root");
+        assert_eq!(app.root_thread_id_for("orphan"), "orphan");
+        assert_eq!(app.root_thread_id_for("cyc-a"), "cyc-a");
     }
 }

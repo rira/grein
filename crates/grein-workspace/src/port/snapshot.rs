@@ -80,6 +80,17 @@ pub trait WorkspaceSnapshotPort: Send + Sync {
         handle: &SnapshotHandle,
     ) -> Result<(), WorkspaceError>;
 
+    async fn delete_snapshots_batch(
+        &self,
+        primary_root: &Path,
+        handles: &[SnapshotHandle],
+    ) -> Result<(), WorkspaceError> {
+        for handle in handles {
+            self.delete_snapshot(primary_root, handle).await?;
+        }
+        Ok(())
+    }
+
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }

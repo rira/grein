@@ -6,8 +6,8 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
-    ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeHeader, NodeId, RaceId, SnapshotId, Thread, ThreadId,
+    ThreadKind, ThreadStatus,
 };
 use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 
@@ -179,6 +179,21 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     fn list_anchors_for_node(&self, node_id: &Uuid) -> Result<Vec<Anchor>>;
 
     fn list_root_nodes(&self) -> Result<Vec<ConversationNode>>;
+    fn list_node_headers(&self) -> Result<Vec<NodeHeader>> {
+        Ok(self
+            .list_nodes()?
+            .into_iter()
+            .map(|n| NodeHeader {
+                is_internal_root: n.parent_id.is_none()
+                    && n.role == crate::model::AuthorRole::System
+                    && (n.content.is_empty() || n.content == "Session initialized"),
+                id: n.id,
+                parent_id: n.parent_id,
+                role: n.role,
+                created_at: 0,
+            })
+            .collect())
+    }
     fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>>;
 
     fn insert_thread(&self, thread: &Thread) -> Result<()>;

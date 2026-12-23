@@ -615,6 +615,118 @@ pub(crate) fn diff_git_snapshots(
     })
 }
 
+fn validate_snapshot_ref(raw_ref: &str) -> Result<&str, WorkspaceError> {
+    let git_ref = validate_git_ref(raw_ref)?;
+    if !git_ref.starts_with(SNAPSHOT_REF_PREFIX)
+        || git_ref.len() <= SNAPSHOT_REF_PREFIX.len()
+        || git_ref.contains("..")
+    {
+        return Err(WorkspaceError::GitError(format!(
+            "Refusing to delete non-snapshot ref: {git_ref}"
+        )));
+    }
+    Ok(git_ref)
+}
+
+fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Result<(), WorkspaceError> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use wait_timeout::ChildExt;
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(actual_primary)
+        .args(["update-ref", "--stdin", "-z"])
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(WorkspaceError::Io)?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(err_reader) = stderr_pipe {
+            let _ = err_reader.take(64 * 1024).read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stdin_pipe = child.stdin.take();
+    let stdin_handle = std::thread::spawn(move || -> std::io::Result<()> {
+        if let Some(mut stdin) = stdin_pipe {
+            if let Err(err) = stdin.write_all(&stdin_payload) {
+                if err.kind() != ErrorKind::BrokenPipe {
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    });
+
+    let status = match child
+        .wait_timeout(Duration::from_secs(30))
+        .map_err(WorkspaceError::Io)?
+    {
+        Some(status) => status,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdin_handle.join();
+            let _ = stderr_handle.join();
+            return Err(WorkspaceError::GitError(
+                "git update-ref --stdin timed out after 30000ms".to_string(),
+            ));
+        }
+    };
+    let stdin_res = stdin_handle.join().unwrap_or(Ok(()));
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        return Err(WorkspaceError::GitError(if stderr.is_empty() {
+            format!("git update-ref --stdin failed with status {status}")
+        } else {
+            stderr
+        }));
+    }
+    stdin_res.map_err(WorkspaceError::Io)
+}
+
+pub(crate) fn delete_git_snapshots_batch(
+    primary_root: &Path,
+    handles: &[SnapshotHandle],
+) -> Result<(), WorkspaceError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for handle in handles {
+        if !handle.backend_is_git {
+            return Err(WorkspaceError::GitError(
+                "Snapshot handle does not belong to the git backend".to_string(),
+            ));
+        }
+        if let Some(raw_ref) = handle.git_ref.as_deref().filter(|s| !s.is_empty()) {
+            seen.insert(validate_snapshot_ref(raw_ref)?);
+        }
+    }
+    if seen.is_empty() {
+        return Ok(());
+    }
+    let actual_primary = resolve_primary_repo_root(primary_root).ok_or_else(|| {
+        WorkspaceError::GitError(format!("Not a git repository: {}", primary_root.display()))
+    })?;
+    let mut payload = Vec::with_capacity(seen.iter().map(|r| r.len() + 9).sum());
+    for git_ref in seen {
+        payload.extend_from_slice(b"delete ");
+        payload.extend_from_slice(git_ref.as_bytes());
+        payload.extend_from_slice(b"\0\0");
+    }
+    run_git_update_ref_stdin(&actual_primary, payload)
+}
+
 pub(crate) fn delete_git_snapshot(
     primary_root: &Path,
     handle: &SnapshotHandle,
@@ -630,15 +742,7 @@ pub(crate) fn delete_git_snapshot(
     let Some(raw_ref) = handle.git_ref.as_deref().filter(|s| !s.is_empty()) else {
         return Ok(());
     };
-    let git_ref = validate_git_ref(raw_ref)?;
-    if !git_ref.starts_with(SNAPSHOT_REF_PREFIX)
-        || git_ref.len() <= SNAPSHOT_REF_PREFIX.len()
-        || git_ref.contains("..")
-    {
-        return Err(WorkspaceError::GitError(format!(
-            "Refusing to delete non-snapshot ref: {git_ref}"
-        )));
-    }
+    let git_ref = validate_snapshot_ref(raw_ref)?;
 
     let show_out = run_git_capture(
         &actual_primary,
@@ -676,5 +780,114 @@ pub(crate) fn delete_git_snapshot(
             &show_out,
             "git show-ref --verify",
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use tempfile::TempDir;
+
+    fn init_repo(dir: &Path) {
+        fs::create_dir_all(dir).expect("mkdir repo");
+        for args in [
+            &["init"][..],
+            &["config", "user.name", "Test"][..],
+            &["config", "user.email", "test@example.com"][..],
+        ] {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        }
+        fs::write(dir.join("README.md"), "hello\n").expect("write");
+        for args in [&["add", "."][..], &["commit", "-m", "init"][..]] {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        }
+    }
+
+    fn ref_exists(repo: &Path, git_ref: &str) -> bool {
+        run_git_capture(
+            repo,
+            &[
+                OsStr::new("show-ref"),
+                OsStr::new("--verify"),
+                OsStr::new("--quiet"),
+                OsStr::new(git_ref),
+            ],
+            &[],
+            true,
+        )
+        .expect("show-ref")
+        .status
+        .success()
+    }
+
+    #[test]
+    fn delete_git_snapshots_batch_deletes_multiple_refs_in_one_batch() {
+        let temp = TempDir::new().expect("tempdir");
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+
+        let s1 = capture_git_snapshot(&repo, "snap-batch-1").expect("s1");
+        let s2 = capture_git_snapshot(&repo, "snap-batch-2").expect("s2");
+        let keep = capture_git_snapshot(&repo, "snap-batch-keep").expect("keep");
+
+        let r1 = s1.handle.git_ref.clone().expect("r1");
+        let r2 = s2.handle.git_ref.clone().expect("r2");
+        let rk = keep.handle.git_ref.clone().expect("rk");
+        assert!(ref_exists(&repo, &r1));
+        assert!(ref_exists(&repo, &r2));
+        assert!(ref_exists(&repo, &rk));
+
+        let missing = SnapshotHandle {
+            snapshot_id: "missing".to_string(),
+            backend_is_git: true,
+            git_ref: Some("refs/grein/snapshots/does-not-exist".to_string()),
+            commit_oid: None,
+            tree_oid: None,
+            shadow_path: None,
+        };
+        delete_git_snapshots_batch(&repo, &[s1.handle.clone(), s1.handle, s2.handle, missing])
+            .expect("batch delete with duplicate and missing refs");
+
+        assert!(!ref_exists(&repo, &r1));
+        assert!(!ref_exists(&repo, &r2));
+        assert!(ref_exists(&repo, &rk));
+
+        delete_git_snapshots_batch(&repo, &[]).expect("empty batch");
+
+        let bad_ref = SnapshotHandle {
+            snapshot_id: "bad".to_string(),
+            backend_is_git: true,
+            git_ref: Some("refs/heads/main".to_string()),
+            commit_oid: None,
+            tree_oid: None,
+            shadow_path: None,
+        };
+        assert!(delete_git_snapshots_batch(&repo, &[bad_ref, keep.handle.clone()]).is_err());
+        assert!(ref_exists(&repo, &rk), "rejected batch must not delete valid refs");
+
+        let shadow_handle = SnapshotHandle {
+            snapshot_id: "shadow".to_string(),
+            backend_is_git: false,
+            git_ref: None,
+            commit_oid: None,
+            tree_oid: None,
+            shadow_path: None,
+        };
+        assert!(delete_git_snapshots_batch(&repo, &[shadow_handle]).is_err());
     }
 }

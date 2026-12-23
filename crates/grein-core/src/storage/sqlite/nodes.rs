@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 use crate::blackboard::{BlackboardEntry, BlackboardEntryKind};
 use crate::error::{CoreError, Result};
-use crate::model::{Anchor, AnchorId, AuthorRole, BlackboardEntryId, ConversationNode, NodeId};
+use crate::model::{
+    Anchor, AnchorId, AuthorRole, BlackboardEntryId, ConversationNode, NodeHeader, NodeId,
+};
 
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};
 
@@ -28,6 +30,29 @@ fn node_from_row(row: &rusqlite::Row<'_>) -> Result<ConversationNode> {
         parent_id,
         role,
         content,
+    })
+}
+
+fn node_header_from_row(row: &rusqlite::Row<'_>) -> Result<NodeHeader> {
+    let id_str: String = row.get(0)?;
+    let parent_id_str: Option<String> = row.get(1)?;
+    let role_str: String = row.get(2)?;
+    let created_at: i64 = row.get(3)?;
+    let is_internal_root_int: i64 = row.get(4)?;
+
+    let node_id = parse_uuid(0, &id_str)?;
+    let parent_id = match parent_id_str {
+        Some(s) => Some(NodeId(parse_uuid(1, &s)?)),
+        None => None,
+    };
+    let role: AuthorRole = role_str.parse()?;
+
+    Ok(NodeHeader {
+        id: NodeId(node_id),
+        parent_id,
+        role,
+        created_at,
+        is_internal_root: is_internal_root_int != 0,
     })
 }
 
@@ -210,6 +235,22 @@ impl SqliteStorage {
         Ok(nodes)
     }
 
+    pub fn list_node_headers(&self) -> Result<Vec<NodeHeader>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, parent_id, role, created_at,
+                    CASE WHEN parent_id IS NULL AND role = 'system' AND (content = '' OR content = 'Session initialized') THEN 1 ELSE 0 END
+             FROM nodes
+             ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut headers = Vec::new();
+        while let Some(row) = rows.next()? {
+            headers.push(node_header_from_row(row)?);
+        }
+        Ok(headers)
+    }
+
     pub fn list_root_nodes(&self) -> Result<Vec<ConversationNode>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
@@ -255,7 +296,7 @@ impl SqliteStorage {
     pub fn get_trunk_path<B: Borrow<Uuid>>(&self, leaf_id: B) -> Result<Vec<ConversationNode>> {
         let conn = self.lock()?;
         let mut stmt =
-            conn.prepare("SELECT id, parent_id, role, content FROM nodes WHERE id = ?1")?;
+            conn.prepare_cached("SELECT id, parent_id, role, content FROM nodes WHERE id = ?1")?;
         let mut path = Vec::new();
         let mut current_id = *leaf_id.borrow();
         let mut visited = HashSet::new();

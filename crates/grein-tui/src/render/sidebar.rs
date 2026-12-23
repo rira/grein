@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::app::{
     compute_root_agent_sidebar_labels, is_generic_agent_placeholder,
     AppState, PaneFocus, SidebarView, ThreadDisplayParts, ThreadItem,
@@ -25,9 +23,8 @@ pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
         match state.thread_store.tree.nodes.get(idx)? {
             TreeNode::Thread(t) => Some((t.id.as_str(), t.title.as_str())),
             TreeNode::Anchor(a) => state
-                .thread_store.threads
-                .iter()
-                .find(|t| t.id == a.thread_id)
+                .thread_store
+                .thread_by_id(&a.thread_id)
                 .map(|t| (t.id.as_str(), t.title.as_str())),
             TreeNode::Subagent {
                 parent_thread_id, ..
@@ -36,9 +33,7 @@ pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
                 parent_thread_id, ..
             } => state
                 .thread_store
-                .threads
-                .iter()
-                .find(|t| t.id == *parent_thread_id)
+                .thread_by_id(parent_thread_id)
                 .map(|t| (t.id.as_str(), t.title.as_str())),
         }
     } else {
@@ -478,11 +473,6 @@ pub(super) fn render_tree_view_inner_with_theme(
     let selected = state.thread_store.tree.selected_index();
     let mut selected_line_idx: Option<usize> = None;
     let mut selected_full_line: Option<Line<'static>> = None;
-    let thread_by_id: HashMap<&str, &ThreadItem> = state
-        .thread_store.threads
-        .iter()
-        .map(|t| (t.id.as_str(), t))
-        .collect();
 
     if !state.thread_store.tree.nodes.is_empty() {
         let fallback_layout: Option<SidebarTreeLayout> =
@@ -530,7 +520,7 @@ pub(super) fn render_tree_view_inner_with_theme(
                     } else {
                         None
                     };
-                    let item = thread_by_id.get(t.id.as_str()).copied();
+                    let item = state.thread_store.thread_by_id(&t.id);
                     push_thread_row(
                         &mut lines,
                         &mut selected_line_idx,
@@ -632,7 +622,7 @@ pub(super) fn render_tree_view_inner_with_theme(
                     } else {
                         None
                     };
-                    let item = thread_by_id.get(t.id.as_str()).copied();
+                    let item = state.thread_store.thread_by_id(&t.id);
                     push_thread_row(
                         &mut lines,
                         &mut selected_line_idx,

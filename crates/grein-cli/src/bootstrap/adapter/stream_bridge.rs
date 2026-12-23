@@ -1,5 +1,5 @@
 use std::io;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use grein_tui::engine_port::{
@@ -15,6 +15,7 @@ pub(super) fn spawn_event_bridge(
     mut engine_rx: mpsc::UnboundedReceiver<TuiEngineEvent>,
     tx: mpsc::UnboundedSender<TuiEngineEvent>,
     turn_dedup: Arc<TurnErrorDedup>,
+    has_live_stream: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
         let mut saw_disconnected = false;
@@ -49,6 +50,7 @@ pub(super) fn spawn_event_bridge(
                 break;
             }
         }
+        has_live_stream.store(false, Ordering::SeqCst);
         if !receiver_closed && !saw_disconnected && !tx.is_closed() {
             let _ = tx.send(TuiEngineEvent::DaemonDisconnected {
                 reason: "event stream closed".to_string(),
@@ -90,9 +92,24 @@ impl<E: GreinEngine> EngineClientPort<E> {
         summaries: Vec<ThreadSummary>,
     ) -> io::Result<Vec<HydratedThread>> {
         let queue_map = self.fetch_turn_queue_map().await?;
+        let thread_ids: Vec<String> = summaries.iter().map(|s| s.thread_id.clone()).collect();
+        let mut transcripts = self
+            .client
+            .get_thread_transcripts(&thread_ids)
+            .await
+            .map_err(to_io)?;
         let mut threads = Vec::with_capacity(summaries.len());
         for summary in summaries {
-            let turns = self.load_hydrated_turns(&summary.thread_id).await?;
+            let turns = transcripts
+                .remove(&summary.thread_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| HydratedTurn {
+                    id: entry.node_id,
+                    role: entry.role,
+                    content: entry.content,
+                })
+                .collect();
             let queue = queue_map.get(&summary.thread_id);
             threads.push(HydratedThread {
                 id: summary.thread_id,
@@ -337,8 +354,9 @@ mod tests {
         let (engine_tx, engine_rx) = mpsc::unbounded_channel();
         let (tx, rx) = mpsc::unbounded_channel();
         let dedup = Arc::new(TurnErrorDedup::default());
+        let live = Arc::new(AtomicBool::new(true));
 
-        spawn_event_bridge(engine_rx, tx, dedup);
+        spawn_event_bridge(engine_rx, tx, dedup, Arc::clone(&live));
         tokio::time::sleep(Duration::from_millis(20)).await;
         drop(rx);
 

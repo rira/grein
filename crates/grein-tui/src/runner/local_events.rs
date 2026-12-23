@@ -6,7 +6,9 @@ use crate::engine_port::{ProviderQuotaSnapshot, ThreadMeta, TuiEngineEvent};
 
 use super::dispatch_loop::{cache_snapshot_options, handle_streamed_engine_event, RunnerDispatchState};
 use super::dispatch::RunnerLocalEvent;
-use super::engine_events::{apply_engine_event, apply_resumed_thread, apply_user_turn_started};
+use super::engine_events::{
+    apply_engine_event, apply_resumed_thread, apply_thread_metadata, apply_user_turn_started,
+};
 use super::reconnect;
 use super::transcript_sync::{
     ensure_paragraph_break, format_user_display_prompt, parse_anchors_for_transcript,
@@ -164,6 +166,11 @@ pub(super) fn process_streamed_engine_event(
 ) {
     if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
         clear_thread_queue_tracking(dispatch_state, thread_id);
+    } else if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {
+        for orphan_id in apply_thread_metadata(app, meta, true) {
+            clear_thread_queue_tracking(dispatch_state, &orphan_id);
+        }
+        return;
     }
     if let TuiEngineEvent::UserTurnStarted {
         thread_id,
@@ -217,7 +224,11 @@ pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, m
     if target_thread != app.thread_store.active_thread_id {
         app.mark_unread_badge(&target_thread, UnreadBadge::Attention);
     }
-    app.set_persistent_notice(format!("Error: {message}"));
+    if app.is_group_thread(&target_thread) {
+        app.set_typed_notice(StatusNoticeKind::Error, format!("Error: {message}"), None);
+    } else {
+        app.set_persistent_notice(format!("Error: {message}"));
+    }
     with_thread_transcript_mut(app, &target_thread, |buf| {
         ensure_paragraph_break(buf);
         buf.push_str(&format!("Error: {message}\n\n"));
@@ -251,6 +262,11 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::Engine(event) => {
             if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
                 clear_thread_queue_tracking(dispatch_state, thread_id);
+            } else if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {
+                for orphan_id in apply_thread_metadata(app, meta, true) {
+                    clear_thread_queue_tracking(dispatch_state, &orphan_id);
+                }
+                return;
             }
             apply_engine_event(app, event);
         }
