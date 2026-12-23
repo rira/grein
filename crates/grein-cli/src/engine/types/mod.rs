@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use grein_acp::{AcpPermissionOption, AgentDriverFactory};
-use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadKind};
+use grein_core::model::{AuthorRole, ConversationNode, Thread, ThreadKind};
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentProviderInfo,
     EngineControlEvent as EngineEvent, EnqueueTurnResult, ImageAttachment,
