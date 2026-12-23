@@ -1101,7 +1101,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         assert!(!app.should_quit());
         assert_eq!(
             app.interaction.status_notice.as_deref(),
-            Some("Use Ctrl+G then q (or /:quit) to exit")
+            Some("Use /:quit (or :q) to exit")
         );
         feed_wire_to_app(&mut app, b"\x07");
         feed_wire_to_app(&mut app, b"\x03");
@@ -1194,7 +1194,7 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
     assert!(default_screen.contains("Ctrl+Shift+Arrows"), "{default_screen}");
     assert!(default_screen.contains("Ctrl+Shift+P / Alt+P"), "{default_screen}");
     assert!(default_screen.contains("Ctrl+Shift+O / Alt+O"), "{default_screen}");
-    assert!(default_screen.contains("s, p, w, :, /, ?, z, q, o"), "{default_screen}");
+    assert!(default_screen.contains("s, p, w, :, /, ?, z, o"), "{default_screen}");
     assert!(default_screen.contains("/:mouse"), "{default_screen}");
     assert!(default_screen.contains("Fn+drag"), "{default_screen}");
 

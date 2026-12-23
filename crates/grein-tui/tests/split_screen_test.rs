@@ -784,8 +784,8 @@ async fn runner_dispatches_per_pane_pty_resizes_for_pinned_and_active_shells() {
         }
         let _ = tx_clone.send(Event::Key(key(KeyCode::Enter)));
         tokio::time::sleep(Duration::from_millis(60)).await;
-        // Already in MANAGE (Tree); press ':' -> 'quit' or 'q' + 'y' to confirm quit
-        let _ = tx_clone.send(Event::Key(key(KeyCode::Char('q'))));
+        // Already in MANAGE (Tree); press ':' -> 'quit' or Ctrl+C + 'y' to confirm quit
+        let _ = tx_clone.send(Event::Key(ctrl('c')));
         let _ = tx_clone.send(Event::Key(key(KeyCode::Char('y'))));
     });
 

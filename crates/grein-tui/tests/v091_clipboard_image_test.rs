@@ -869,7 +869,7 @@ async fn runner_executes_clipboard_copy_off_main_ui_loop_without_blocking_input(
         .send(Event::Key(ctrl('g')))
         .unwrap();
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)))
+        .send(Event::Key(ctrl('c')))
         .unwrap();
     drop(key_tx);
 

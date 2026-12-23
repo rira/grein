@@ -267,8 +267,8 @@ async fn tui_services_new_with_link_opener_dispatches_multiple_links() {
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )))
         .unwrap();
     drop(key_tx);
@@ -307,8 +307,8 @@ async fn runner_dispatches_open_link_via_injected_port_without_blocking() {
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )))
         .unwrap();
     drop(key_tx);
@@ -343,8 +343,8 @@ async fn runner_reports_open_link_error_as_status_notice_without_corrupting_thre
             KeyModifiers::CONTROL,
         )));
         let _ = key_tx.send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )));
     });
 
@@ -897,8 +897,8 @@ async fn runner_caps_concurrent_in_flight_link_opens() {
             KeyModifiers::CONTROL,
         )));
         let _ = key_tx.send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )));
     });
 

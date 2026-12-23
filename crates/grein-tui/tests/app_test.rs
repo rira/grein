@@ -83,5 +83,7 @@ fn quit_key_stops_app_only_in_manage_and_ctrl_q_does_not_hijack_composer() {
     let mut app2 = App::default();
     app2.set_focused_pane(FocusPane::Sidebar);
     app2.handle_key_event(key(KeyCode::Char('q')));
+    assert!(app2.is_running());
+    app2.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app2.is_running());
 }

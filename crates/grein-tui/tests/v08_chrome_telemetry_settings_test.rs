@@ -570,7 +570,7 @@ async fn runner_loads_and_persists_chrome_keymap_bang_shell_and_commands_complet
     ev_tx.send(Event::Key(key(KeyCode::Down))).unwrap();
     ev_tx.send(Event::Key(key(KeyCode::Char(' ')))).unwrap();
     ev_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
-    ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    ev_tx.send(Event::Key(ctrl('c'))).unwrap();
 
     let term = handle.await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;

@@ -372,8 +372,8 @@ async fn group_runner_error_sets_status_notice_and_renders_group_banner() {
         delete_called.notified().await;
         tokio::time::sleep(Duration::from_millis(120)).await;
         let _ = key_tx.send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )));
     });
 

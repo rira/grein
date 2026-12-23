@@ -1139,7 +1139,7 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let (key_tx, key_rx) = mpsc::unbounded_channel();
 
-    // Ctrl+V pastes "/copy", then Enter copies thread transcript (empty or notice), then Ctrl+G + q quits.
+    // Ctrl+V pastes "/copy", then Enter copies thread transcript (empty or notice), then Ctrl+G + Ctrl+C quits.
     key_tx
         .send(Event::Key(KeyEvent::new(
             KeyCode::Char('v'),
@@ -1157,8 +1157,8 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )))
         .unwrap();
     drop(key_tx);

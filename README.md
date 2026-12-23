@@ -35,7 +35,7 @@ cargo install --path crates/grein-cli --locked
 
 ### Launch Modes
 
-- `grein [-p <PROFILE>]` opens terminal-first in `$SHELL` (`GREIN=1`) and transparently auto-starts or attaches to the single global background server (`$XDG_RUNTIME_DIR/grein/daemon.sock`) backed by `$XDG_STATE_HOME/grein/session.db`. Running agents and shells persist across TUI exits (`q` / `/:quit` cleanly detaches without killing sessions), and the launch directory auto-focuses or creates a depth-0 workspace root.
+- `grein [-p <PROFILE>]` opens terminal-first in `$SHELL` (`GREIN=1`) and transparently auto-starts or attaches to the single global background server (`$XDG_RUNTIME_DIR/grein/daemon.sock`) backed by `$XDG_STATE_HOME/grein/session.db`. Running agents and shells persist across TUI exits (`/:quit` / `:q` cleanly detaches without killing sessions), and the launch directory auto-focuses or creates a depth-0 workspace root.
 - `grein --sandbox [-p <PROFILE>]` runs in an ephemeral single-process sandbox with a read-only overlay of your preferences (`grein.db`), temporary session state removed on exit, and a `SANDBOX` footer pill.
 - `grein --menu` opens an interactive pre-launch picker to choose **Server** vs **Sandbox**, **Shell** vs **Agent**, and your active **Profile** before starting.
 - **Zero-bundling ACP (Claude Code & custom agents):** `grein` does not bundle external agent binaries. Anthropic's standalone `claude` CLI is **not** an ACP server—install the `claude-agent-acp` (or `claude-code-acp`) adapter binary on `$PATH`, or configure a custom `[[agents]]` entry (such as `command = ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]`):

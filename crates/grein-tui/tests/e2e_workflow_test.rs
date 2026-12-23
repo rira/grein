@@ -643,12 +643,12 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 7. Quit cleanly via Ctrl+G then q and inspect rendered terminal buffer
+    // 7. Quit cleanly via Ctrl+G then Ctrl+C and inspect rendered terminal buffer
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal = timeout(Duration::from_secs(3), runner_handle)
         .await
-        .expect("event loop should exit on Ctrl+G then q")
+        .expect("event loop should exit on Ctrl+G then Ctrl+C")
         .unwrap()
         .unwrap();
 
@@ -1129,7 +1129,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal = timeout(Duration::from_secs(3), runner_handle)
         .await
         .expect("runner exit")
@@ -1249,7 +1249,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
         send_key(&key_tx_a, KeyCode::Down, KeyModifiers::NONE);
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    send_key(&key_tx_a, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_a, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal_a = timeout(Duration::from_secs(3), handle_a)
         .await
         .expect("runner A exit")
@@ -1287,7 +1287,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
         send_key(&key_tx_b, KeyCode::Up, KeyModifiers::NONE);
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    send_key(&key_tx_b, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_b, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal_b = timeout(Duration::from_secs(3), handle_b)
         .await
         .expect("runner B exit")
@@ -1485,7 +1485,7 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     send_key(&key_tx_a, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx_a, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_a, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal_branch = timeout(Duration::from_secs(3), handle_a)
         .await
         .expect("runner A exit")
@@ -1520,7 +1520,7 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     send_key(&key_tx_b, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx_b, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_b, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal_root = timeout(Duration::from_secs(3), handle_b)
         .await
         .expect("runner B exit")
@@ -1561,7 +1561,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     });
     tokio::time::sleep(Duration::from_millis(60)).await;
     send_key(&key_tx_a, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx_a, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_a, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal_idle = timeout(Duration::from_secs(3), handle_a)
         .await
         .expect("runner A exit")
@@ -1638,7 +1638,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     }
     tokio::time::sleep(Duration::from_millis(70)).await;
     send_key(&key_tx_b, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx_b, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx_b, KeyCode::Char('c'), KeyModifiers::CONTROL);
     send_key(&key_tx_b, KeyCode::Char('y'), KeyModifiers::NONE);
     let terminal_busy = timeout(Duration::from_secs(3), handle_b)
         .await
@@ -1877,7 +1877,7 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal = timeout(Duration::from_secs(3), handle)
         .await
         .expect("runner exit")
@@ -2137,7 +2137,7 @@ async fn test_e2e_root_create_rename_shortcuts_and_join_workflow() {
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal = timeout(Duration::from_secs(3), handle)
         .await
         .expect("runner exit")

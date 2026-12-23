@@ -991,7 +991,7 @@ async fn test_e2e_runner_worktree_switch_ensure_remove_refresh_list_and_metadata
     })
     .await;
 
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     let terminal = timeout(Duration::from_secs(3), runner)
         .await
         .unwrap()

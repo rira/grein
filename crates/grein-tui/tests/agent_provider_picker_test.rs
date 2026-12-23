@@ -519,7 +519,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
         "/:model",
         "/:agent",
         "a / f / r / d",
-        "s, p, w, :, /, ?, z, q",
+        "s, p, w, :, /, ?, z, o",
         "Esc, q, or ? to close",
     ] {
         assert!(
@@ -763,7 +763,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
 
     let terminal = timeout(Duration::from_secs(3), runner)
         .await

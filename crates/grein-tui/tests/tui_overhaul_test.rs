@@ -165,7 +165,7 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
     assert!(!app.should_quit());
     assert_eq!(
         app.interaction.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /:quit) to exit")
+        Some("Use /:quit (or :q) to exit")
     );
 
     // Switching status_notice clears automatically on next keypress
@@ -244,9 +244,9 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
         ))
     );
 
-    // 2. PendingQuitConfirm triggered by 'q' in MANAGE when terminal hasn't exited or agent is busy
+    // 2. PendingQuitConfirm triggered by Ctrl+C in MANAGE when terminal hasn't exited or agent is busy
     app.set_focus(FocusedPane::Tree);
-    app.handle_key_event(key(KeyCode::Char('q')));
+    app.handle_key_event(ctrl('c'));
     assert!(!app.should_quit());
     let qc = app.modals.quit_confirm().cloned().expect("quit confirm modal");
     assert_eq!(qc.active_terminals, 1);
@@ -264,7 +264,7 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     assert!(app.modals.quit_confirm().is_none());
     assert!(!app.should_quit());
 
-    app.handle_key_event(key(KeyCode::Char('q')));
+    app.handle_key_event(ctrl('c'));
     assert!(app.modals.quit_confirm().is_some());
     app.handle_key_event(key(KeyCode::Char('y')));
     assert!(app.should_quit());
