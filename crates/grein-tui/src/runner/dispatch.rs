@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -11,6 +12,33 @@ use super::dispatch_snapshots::try_dispatch_snapshot_action;
 use super::dispatch_workspace::try_dispatch_workspace_action;
 
 pub(crate) use super::local_event_types::RunnerLocalEvent;
+
+static LIVE_STREAM_CONNECTED: AtomicBool = AtomicBool::new(true);
+
+pub(super) fn set_live_stream_connected(connected: bool) {
+    LIVE_STREAM_CONNECTED.store(connected, Ordering::Relaxed);
+}
+
+pub(super) fn live_stream_connected() -> bool {
+    LIVE_STREAM_CONNECTED.load(Ordering::Relaxed)
+}
+
+pub(super) async fn poll_metadata_for_stream_state(
+    engine: &dyn TuiEnginePort,
+    local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
+    stream_connected: bool,
+) {
+    if !stream_connected {
+        poll_metadata_to_local(engine, local_ev_tx).await;
+    }
+}
+
+pub(super) async fn poll_metadata_if_disconnected(
+    engine: &dyn TuiEnginePort,
+    local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    poll_metadata_for_stream_state(engine, local_ev_tx, live_stream_connected()).await;
+}
 
 pub(super) fn dispatch_enqueue_prompt(
     engine: Arc<dyn TuiEnginePort>,
@@ -150,7 +178,7 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((None, err.to_string()));
@@ -199,13 +227,13 @@ pub(super) fn dispatch_action(
                             inherited_turn_count: 0,
                             merged: false,
                             kind: grein_core::ThreadKind::Agent,
-                            cwd,
+                            cwd: cwd.clone(),
                             git_branch: None,
                             git_remote: None,
                             git_dirty: 0,
                             custom_name: thread.custom_name.clone(),
                             agent_provider: resolved_provider,
-                            workspace_root: None,
+                            workspace_root: cwd,
                             ..ThreadMeta::default()
                         };
                         let _ =
@@ -213,7 +241,7 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((None, err.to_string()));
@@ -251,7 +279,7 @@ pub(super) fn dispatch_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -364,7 +392,7 @@ pub(super) fn dispatch_action(
                                 next_active_thread_id,
                             },
                         ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
                         let _ = err_tx.send((Some(thread_id), err));
@@ -843,6 +871,92 @@ pub(super) fn dispatch_action(
         | AppAction::SetSnapshotPinned { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use crate::app::{App, ThreadItem};
+    use crate::engine_port::HydratedSession;
+    use crate::runner::apply_engine_event;
+
+    struct CountingMetaEngine {
+        calls: Arc<AtomicUsize>,
+        meta: Vec<ThreadMeta>,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for CountingMetaEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> { unimplemented!() }
+        async fn send_turn(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+        async fn fork_thread(&self, _: &str, _: &str) -> std::io::Result<String> { unimplemented!() }
+        async fn merge_thread(&self, _: &str, _: &str) -> std::io::Result<()> { unimplemented!() }
+        async fn resolve_permission(&self, _: &str, _: bool) -> std::io::Result<()> { unimplemented!() }
+        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            Ok(mpsc::unbounded_channel().1)
+        }
+        async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.meta.clone())
+        }
+    }
+
+    fn item(id: &str) -> ThreadItem {
+        ThreadItem { id: id.to_string(), title: id.to_string(), custom_name: None, anchors: Vec::new() }
+    }
+
+    #[tokio::test]
+    async fn poll_metadata_for_stream_state_skips_when_connected_and_polls_when_disconnected() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let engine = CountingMetaEngine {
+            calls: Arc::clone(&calls),
+            meta: vec![ThreadMeta { thread_id: "r1".to_string(), ..ThreadMeta::default() }],
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        poll_metadata_for_stream_state(&engine, &tx, true).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(rx.try_recv().is_err());
+
+        poll_metadata_for_stream_state(&engine, &tx, false).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(RunnerLocalEvent::Engine(TuiEngineEvent::ThreadMetadataUpdated { ref meta }))
+                if meta.len() == 1 && meta[0].thread_id == "r1"
+        ));
+    }
+
+    #[test]
+    fn thread_metadata_updated_prunes_orphans_rebuilds_index_and_ignores_empty_meta() {
+        let mut app = App::default();
+        app.thread_store.replace_threads(vec![item("r1"), item("c1"), item("c2")]);
+        app.thread_store.active_thread_id = "c1".to_string();
+        app.thread_store.thread_drafts.insert("r1".to_string(), "keep".to_string());
+        app.thread_store.thread_transcripts.insert("r1".to_string(), "hello".to_string());
+
+        apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta: Vec::new() });
+        assert_eq!(app.thread_store.threads.len(), 3);
+
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadMetadataUpdated {
+                meta: vec![ThreadMeta {
+                    thread_id: "r1".to_string(),
+                    kind: grein_core::ThreadKind::Agent,
+                    ..ThreadMeta::default()
+                }],
+            },
+        );
+        assert_eq!(app.thread_store.threads.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["r1"]);
+        assert_eq!(app.thread_store.thread_index.get("r1"), Some(&0));
+        assert!(!app.thread_store.contains_thread("c1"));
+        assert!(!app.thread_store.contains_thread("c2"));
+        assert_eq!(app.thread_store.active_thread_id, "r1");
+        assert_eq!(app.composer.input_buffer, "keep");
+        assert_eq!(app.thread_store.active_transcript_md, "hello");
     }
 }
 

@@ -272,6 +272,14 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
     ) -> Result<(), WorkspaceError> {
         crate::snapshot_git::delete_git_snapshot(primary_root, handle)
     }
+
+    async fn delete_snapshots_batch(
+        &self,
+        primary_root: &Path,
+        handles: &[SnapshotHandle],
+    ) -> Result<(), WorkspaceError> {
+        crate::snapshot_git::delete_git_snapshots_batch(primary_root, handles)
+    }
 }
 
 /// CLI `git` implementation of [`GitInspectorPort`].

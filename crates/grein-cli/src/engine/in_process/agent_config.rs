@@ -88,10 +88,7 @@ impl AgentTurnService {
                 let deadline =
                     tokio::time::Instant::now() + std::time::Duration::from_millis(200);
                 self.wait_for_available_commands(thread_id, deadline).await?;
-                return self
-                    .runtime
-                    .agent_options_snapshot_with_discovery(thread_id, provider_hint, thread_cwd)
-                    .await;
+                return self.runtime.agent_options_snapshot(thread_id);
             }
         }
 
@@ -99,6 +96,7 @@ impl AgentTurnService {
             // If a concurrent turn just initialized the session, retry briefly for
             // active_acp_sessions and available_commands without blocking on the turn.
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
+            let mut found_session = false;
             loop {
                 let has_session = {
                     let state = self.runtime.lock()?;
@@ -108,6 +106,7 @@ impl AgentTurnService {
                         .is_some_and(|s| !s.cmd_tx.is_closed())
                 };
                 if has_session {
+                    found_session = true;
                     self.wait_for_available_commands(thread_id, deadline).await?;
                     break;
                 }
@@ -115,6 +114,9 @@ impl AgentTurnService {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            if found_session {
+                return self.runtime.agent_options_snapshot(thread_id);
             }
             return self
                 .runtime
@@ -127,13 +129,13 @@ impl AgentTurnService {
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let fresh_cwd = Some(self.runtime.resolve_thread_cwd(&fresh_thread));
         let Some((fresh_provider, fresh_cfg)) = self
             .runtime
             .driver_registry
             .resolve_runtime_for_thread(&fresh_thread, self.runtime.prefs.as_ref())?
             .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
         else {
+            let fresh_cwd = Some(self.runtime.resolve_thread_cwd(&fresh_thread));
             let hint = fresh_thread
                 .agent_provider
                 .clone()
@@ -143,8 +145,6 @@ impl AgentTurnService {
                 .agent_options_snapshot_with_discovery(thread_id, hint, fresh_cwd)
                 .await;
         };
-        let fresh_hint = (!fresh_provider.id.eq_ignore_ascii_case("default"))
-            .then(|| fresh_provider.id.clone());
         let (fresh_scope_key, prepared) = self
             .runtime
             .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
@@ -167,9 +167,7 @@ impl AgentTurnService {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
         self.wait_for_available_commands(thread_id, deadline).await?;
 
-        self.runtime
-            .agent_options_snapshot_with_discovery(thread_id, fresh_hint, fresh_cwd)
-            .await
+        self.runtime.agent_options_snapshot(thread_id)
     }
 
     async fn wait_for_available_commands(

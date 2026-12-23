@@ -373,7 +373,41 @@ pub(super) fn render_group_pane_with_borders(
         summary_text.push_str(&format!(" · {child_groups} {group_word}"));
     }
 
-    let mut lines = vec![
+    let mut lines = Vec::new();
+    if state
+        .thread_store
+        .thread_statuses
+        .get(group_id)
+        .map(String::as_str)
+        == Some("error")
+    {
+        let raw_err = state
+            .thread_store
+            .thread_transcripts
+            .get(group_id)
+            .and_then(|t| t.lines().rev().map(str::trim).find(|l| !l.is_empty()));
+        let banner_text = match raw_err {
+            Some(line) => {
+                let stripped = line.strip_prefix("Error:").map(str::trim).unwrap_or(line);
+                if stripped.is_empty() {
+                    "An error occurred"
+                } else {
+                    stripped
+                }
+            }
+            None => "An error occurred",
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                " ⚠ Error: ",
+                Style::default()
+                    .fg(theme.error)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(banner_text.to_string(), Style::default().fg(theme.error)),
+        ]));
+    }
+    lines.extend([
         Line::from(vec![
             Span::styled(" Group: ", Style::default().fg(theme.muted)),
             Span::styled(
@@ -387,7 +421,7 @@ pub(super) fn render_group_pane_with_borders(
             Span::styled(" Contains: ", Style::default().fg(theme.muted)),
             Span::styled(summary_text, theme_text_style(theme)),
         ]),
-    ];
+    ]);
     if state.is_depth_zero_thread(group_id)
         && (state.has_named_profiles() || state.effective_thread_profile(group_id) != "default")
     {
