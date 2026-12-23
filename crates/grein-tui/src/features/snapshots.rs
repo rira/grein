@@ -167,6 +167,13 @@ pub struct ArmedSnapshotAction {
     pub kind: ArmedSnapshotActionKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SnapshotDiffMode {
+    #[default]
+    VsLive,
+    VsPrevious,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotsTimelineState {
     pub thread_id: String,
@@ -178,7 +185,13 @@ pub struct SnapshotsTimelineState {
     pub hit_map: Vec<SnapshotHitRow>,
     pub diff_preview: Option<SnapshotDiffSummary>,
     pub diff_loading: Option<SnapshotId>,
+    pub diff_mode: SnapshotDiffMode,
+    pub diff_from_id: Option<SnapshotId>,
+    pub diff_compare_to: Option<SnapshotId>,
+    pub diff_error: Option<String>,
     pub diff_scroll_y: usize,
+    pub diff_max_scroll: usize,
+    pub diff_viewport_height: Option<usize>,
     pub show_diff: bool,
     pub armed_action: Option<ArmedSnapshotAction>,
     pub last_clicked_id: Option<(SnapshotId, Instant)>,
@@ -196,7 +209,13 @@ impl SnapshotsTimelineState {
             hit_map: Vec::new(),
             diff_preview: None,
             diff_loading: None,
+            diff_mode: SnapshotDiffMode::VsLive,
+            diff_from_id: None,
+            diff_compare_to: None,
+            diff_error: None,
             diff_scroll_y: 0,
+            diff_max_scroll: 0,
+            diff_viewport_height: None,
             show_diff: false,
             armed_action: None,
             last_clicked_id: None,
@@ -214,14 +233,17 @@ impl SnapshotsTimelineState {
 
     pub fn scroll_down(&mut self, lines: usize) {
         if self.show_diff {
-            let max_diff_scroll = self
-                .diff_preview
-                .as_ref()
-                .map(|d| {
-                    let count = d.diff_text.lines().count() + usize::from(d.truncated);
-                    count.saturating_sub(1)
-                })
-                .unwrap_or(0);
+            let max_diff_scroll = if self.diff_viewport_height.is_some() {
+                self.diff_max_scroll
+            } else {
+                self.diff_preview
+                    .as_ref()
+                    .map(|d| {
+                        let count = d.diff_text.lines().count() + usize::from(d.truncated);
+                        count.saturating_sub(1)
+                    })
+                    .unwrap_or(0)
+            };
             self.diff_scroll_y = self.diff_scroll_y.saturating_add(lines).min(max_diff_scroll);
         } else {
             self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
@@ -232,7 +254,65 @@ impl SnapshotsTimelineState {
     pub fn clear_diff_preview(&mut self) {
         self.diff_preview = None;
         self.diff_scroll_y = 0;
+        self.diff_max_scroll = 0;
+        self.diff_error = None;
     }
+}
+
+pub fn previous_snapshot_id(
+    snapshots: &[WorkspaceSnapshot],
+    selected_id: SnapshotId,
+) -> Option<SnapshotId> {
+    let idx = snapshots.iter().position(|s| s.id == selected_id)?;
+    snapshots.get(idx + 1).map(|s| s.id)
+}
+
+pub fn resolve_diff_pair(
+    snapshots: &[WorkspaceSnapshot],
+    selected_id: SnapshotId,
+    mode: SnapshotDiffMode,
+) -> Option<(SnapshotId, Option<SnapshotId>)> {
+    match mode {
+        SnapshotDiffMode::VsLive => Some((selected_id, None)),
+        SnapshotDiffMode::VsPrevious => {
+            previous_snapshot_id(snapshots, selected_id).map(|prev| (prev, Some(selected_id)))
+        }
+    }
+}
+
+pub fn request_diff_for_selection(
+    state: &mut SnapshotsTimelineState,
+    snapshots: &[WorkspaceSnapshot],
+) -> Vec<HostEffect> {
+    let Some(selected_id) = selected_snapshot_id(state, snapshots) else {
+        return Vec::new();
+    };
+    state.selected_snapshot_id = Some(selected_id);
+    let Some((from_id, to_id)) = resolve_diff_pair(snapshots, selected_id, state.diff_mode) else {
+        state.clear_diff_preview();
+        state.diff_loading = None;
+        state.diff_from_id = None;
+        state.diff_compare_to = None;
+        return Vec::new();
+    };
+    let preview_matches = state
+        .diff_preview
+        .as_ref()
+        .is_some_and(|d| d.snapshot_id == from_id && d.compare_to_snapshot_id == to_id);
+    let loading_matches = state.diff_loading == Some(selected_id)
+        && state.diff_from_id == Some(from_id)
+        && state.diff_compare_to == to_id;
+    if preview_matches || loading_matches {
+        return Vec::new();
+    }
+    state.clear_diff_preview();
+    state.diff_loading = Some(selected_id);
+    state.diff_from_id = Some(from_id);
+    state.diff_compare_to = to_id;
+    vec![HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
+        snapshot_id: from_id,
+        compare_to: to_id,
+    })]
 }
 
 pub fn sort_snapshots_newest_first(snapshots: &mut [WorkspaceSnapshot]) {
@@ -265,6 +345,9 @@ pub fn sync_timeline_selection(
         state.selected_snapshot_id = None;
         state.armed_action = None;
         state.diff_loading = None;
+        state.diff_from_id = None;
+        state.diff_compare_to = None;
+        state.diff_viewport_height = None;
         state.clear_diff_preview();
         return;
     }
@@ -273,6 +356,7 @@ pub fn sync_timeline_selection(
         .and_then(|id| snapshots.iter().position(|s| s.id == id));
     let new_idx = matched.unwrap_or_else(|| state.selected_row.min(snapshots.len() - 1));
     let new_id = snapshots[new_idx].id;
+    let selection_changed = state.selected_snapshot_id != Some(new_id);
     state.selected_row = new_idx;
     state.selected_snapshot_id = Some(new_id);
     if state
@@ -282,15 +366,26 @@ pub fn sync_timeline_selection(
     {
         state.armed_action = None;
     }
-    if state
+    let expected = resolve_diff_pair(snapshots, new_id, state.diff_mode);
+    let preview_mismatch = state
         .diff_preview
         .as_ref()
-        .is_some_and(|d| d.snapshot_id != new_id)
-    {
+        .is_some_and(|d| expected != Some((d.snapshot_id, d.compare_to_snapshot_id)));
+    if selection_changed || preview_mismatch || expected.is_none() {
         state.clear_diff_preview();
     }
-    if state.diff_loading.is_some_and(|id| id != new_id) {
+    let loading_matches = match (state.diff_loading, expected) {
+        (Some(load_id), Some((from_id, to_id))) => {
+            load_id == new_id
+                && state.diff_from_id == Some(from_id)
+                && state.diff_compare_to == to_id
+        }
+        _ => false,
+    };
+    if !loading_matches {
         state.diff_loading = None;
+        state.diff_from_id = None;
+        state.diff_compare_to = None;
     }
 }
 
@@ -304,6 +399,9 @@ pub fn move_row(
         state.selected_snapshot_id = None;
         state.armed_action = None;
         state.diff_loading = None;
+        state.diff_from_id = None;
+        state.diff_compare_to = None;
+        state.diff_viewport_height = None;
         state.clear_diff_preview();
         return Vec::new();
     }
@@ -316,24 +414,31 @@ pub fn move_row(
     let mut effects = Vec::new();
     if changed {
         state.armed_action = None;
-        if state.diff_preview.as_ref().map(|d| d.snapshot_id) != new_id {
+        let expected = new_id.and_then(|id| resolve_diff_pair(snapshots, id, state.diff_mode));
+        let preview_matches = match (state.diff_preview.as_ref(), expected) {
+            (Some(d), Some((from_id, to_id))) => {
+                d.snapshot_id == from_id && d.compare_to_snapshot_id == to_id
+            }
+            _ => false,
+        };
+        if !preview_matches {
             state.clear_diff_preview();
         }
-        if state.show_diff {
-            if let Some(id) = new_id {
-                if state
-                    .diff_preview
-                    .as_ref()
-                    .is_none_or(|d| d.snapshot_id != id)
-                    && state.diff_loading != Some(id)
-                {
-                    state.diff_loading = Some(id);
-                    effects.push(HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
-                        snapshot_id: id,
-                        compare_to: None,
-                    }));
-                }
+        let loading_matches = match (state.diff_loading, new_id, expected) {
+            (Some(load_id), Some(sel_id), Some((from_id, to_id))) => {
+                load_id == sel_id
+                    && state.diff_from_id == Some(from_id)
+                    && state.diff_compare_to == to_id
             }
+            _ => false,
+        };
+        if !loading_matches {
+            state.diff_loading = None;
+            state.diff_from_id = None;
+            state.diff_compare_to = None;
+        }
+        if state.show_diff {
+            effects.extend(request_diff_for_selection(state, snapshots));
         }
     }
     effects
@@ -343,33 +448,27 @@ pub fn toggle_diff(
     state: &mut SnapshotsTimelineState,
     snapshots: &[WorkspaceSnapshot],
 ) -> Vec<HostEffect> {
-    let Some(selected_id) = selected_snapshot_id(state, snapshots) else {
+    if state.show_diff {
+        state.show_diff = false;
+        state.diff_scroll_y = 0;
+        state.diff_max_scroll = 0;
+        state.diff_loading = None;
+        state.diff_from_id = None;
+        state.diff_compare_to = None;
+        state.diff_error = None;
+        state.diff_viewport_height = None;
+        return Vec::new();
+    }
+    if selected_snapshot_id(state, snapshots).is_none() {
         return vec![HostEffect::ShowNotice {
             kind: NoticeKind::Info,
             message: "No snapshot selected".to_string(),
             detail: None,
         }];
-    };
-    if state.show_diff {
-        state.show_diff = false;
-        state.diff_scroll_y = 0;
-        return Vec::new();
     }
     state.show_diff = true;
     state.diff_scroll_y = 0;
-    if !state
-        .diff_preview
-        .as_ref()
-        .is_some_and(|d| d.snapshot_id == selected_id)
-    {
-        state.diff_preview = None;
-        state.diff_loading = Some(selected_id);
-        return vec![HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
-            snapshot_id: selected_id,
-            compare_to: None,
-        })];
-    }
-    Vec::new()
+    request_diff_for_selection(state, snapshots)
 }
 
 pub fn arm_action(
@@ -469,6 +568,12 @@ pub fn handle_timeline_key(
         } else if state.show_diff {
             state.show_diff = false;
             state.diff_scroll_y = 0;
+            state.diff_max_scroll = 0;
+            state.diff_loading = None;
+            state.diff_from_id = None;
+            state.diff_compare_to = None;
+            state.diff_error = None;
+            state.diff_viewport_height = None;
         } else {
             effects.push(HostEffect::CloseSelf);
         }
@@ -515,6 +620,18 @@ pub fn handle_timeline_key(
         }
         (KeyCode::Char('d'), false, false, false) => {
             effects.extend(toggle_diff(state, snapshots));
+        }
+        (KeyCode::Tab, false, false, _) | (KeyCode::BackTab, false, false, _) => {
+            state.diff_mode = match state.diff_mode {
+                SnapshotDiffMode::VsLive => SnapshotDiffMode::VsPrevious,
+                SnapshotDiffMode::VsPrevious => SnapshotDiffMode::VsLive,
+            };
+            state.show_diff = true;
+            state.clear_diff_preview();
+            state.diff_loading = None;
+            state.diff_from_id = None;
+            state.diff_compare_to = None;
+            effects.extend(request_diff_for_selection(state, snapshots));
         }
         (KeyCode::Char('p'), false, false, false) => {
             let toggle = selected_snapshot_id(state, snapshots).and_then(|sid| {
@@ -659,12 +776,21 @@ impl SnapshotsFeature {
         let Some(ref mut state) = self.state else {
             return;
         };
-        if state.diff_loading == Some(diff.snapshot_id) {
+        let expected = selected_snapshot_id(state, &self.snapshots)
+            .and_then(|id| resolve_diff_pair(&self.snapshots, id, state.diff_mode));
+        if (state.diff_from_id == Some(diff.snapshot_id)
+            && state.diff_compare_to == diff.compare_to_snapshot_id)
+            || state.diff_loading == Some(diff.snapshot_id)
+        {
             state.diff_loading = None;
+            state.diff_from_id = None;
+            state.diff_compare_to = None;
         }
-        if state.selected_snapshot_id == Some(diff.snapshot_id) {
+        if expected == Some((diff.snapshot_id, diff.compare_to_snapshot_id)) {
             state.diff_preview = Some(diff);
+            state.diff_error = None;
             state.diff_scroll_y = 0;
+            state.diff_max_scroll = 0;
         }
     }
 
@@ -782,6 +908,13 @@ impl StageFeatureComponent for SnapshotsFeature {
             state.scroll_y = res.scroll_y.min(res.max_scroll);
             state.hit_map = res.hit_map;
             state.ensure_selected_visible = false;
+            if let Some(d_max) = res.diff_max_scroll {
+                state.diff_max_scroll = d_max;
+            }
+            if let Some(d_scroll) = res.diff_scroll_y {
+                state.diff_scroll_y = d_scroll;
+            }
+            state.diff_viewport_height = res.diff_viewport_height;
         }
     }
 }

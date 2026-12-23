@@ -316,7 +316,7 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
         });
     }
     term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
-    assert!(buffer_text(&term).contains("No changes vs snapshot"));
+    assert!(buffer_text(&term).contains("Identical to live workspace (no changes since this snapshot)"));
 
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
         tl.diff_preview = Some(SnapshotDiffSummary {

@@ -11,7 +11,9 @@ use unicode_width::UnicodeWidthStr;
 
 use super::snapshots_pane::{render_snapshots_timeline_with_list, SnapshotsPaneRenderResult};
 use super::trace_pane::{render_trace_pane, TracePaneRenderInput, TracePaneRenderResult};
-use crate::app::{ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotsTimelineState};
+use crate::app::{
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotsTimelineState,
+};
 use crate::theme::{ThemePalette, ThemePreset};
 
 fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
@@ -75,7 +77,13 @@ fn empty_timeline(thread_id: &str) -> SnapshotsTimelineState {
         hit_map: Vec::new(),
         diff_preview: None,
         diff_loading: None,
+        diff_mode: SnapshotDiffMode::VsLive,
+        diff_from_id: None,
+        diff_compare_to: None,
+        diff_error: None,
         diff_scroll_y: 0,
+        diff_max_scroll: 0,
+        diff_viewport_height: None,
         show_diff: false,
         armed_action: None,
         last_clicked_id: None,
@@ -103,6 +111,9 @@ fn renders_all_triggers_pins_utf8_stats_and_responsive_breakpoints() {
         max_scroll: 0,
         inner_rect: None,
         hit_map: Vec::new(),
+        diff_scroll_y: None,
+        diff_max_scroll: None,
+        diff_viewport_height: None,
     };
     term.draw(|f| {
         res = render_snapshots_timeline_with_list(
@@ -242,7 +253,10 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     })
     .unwrap();
     let no_diff_screen = buffer_text(&term);
-    assert!(no_diff_screen.contains("No changes vs snapshot"), "{no_diff_screen}");
+    assert!(
+        no_diff_screen.contains("Identical to live workspace (no changes since this snapshot)"),
+        "{no_diff_screen}"
+    );
 
     // Colorized diff + scroll
     tl.diff_preview = Some(SnapshotDiffSummary {
@@ -439,4 +453,192 @@ fn trace_pane_renders_checkpoint_badges_and_drilldown_card_safely() {
     let narrow_screen = buffer_text(&narrow);
     assert!(narrow_screen.contains("⟲"), "{narrow_screen}");
     assert!(!narrow_screen.contains('\u{2716}'));
+}
+
+#[test]
+fn renders_diff_mode_hints_errors_and_height_thresholds() {
+    let tid = ThreadId::new_v7();
+    let s_new = make_snapshot(tid, SnapshotTrigger::Manual, Some("New"), None, false, 2_000);
+    let s_old = make_snapshot(tid, SnapshotTrigger::TurnStart, Some("Old"), None, false, 1_000);
+    let snaps = vec![s_new.clone(), s_old.clone()];
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+
+    // Earliest snapshot in VsPrevious mode shows earliest-snapshot hint
+    let mut tl = empty_timeline(&tid.to_string());
+    tl.show_diff = true;
+    tl.diff_mode = SnapshotDiffMode::VsPrevious;
+    tl.selected_snapshot_id = Some(s_old.id);
+    tl.selected_row = 1;
+    let mut term = Terminal::new(TestBackend::new(96, 18)).unwrap();
+    term.draw(|f| {
+        let _ = render_snapshots_timeline_with_list(
+            f,
+            f.area(),
+            "Main",
+            &snaps,
+            &tl,
+            Borders::ALL,
+            true,
+            None,
+            0,
+            3_000,
+            &theme,
+        );
+    })
+    .unwrap();
+    let earliest = buffer_text(&term);
+    assert!(earliest.contains("Diff vs Previous Snapshot"), "{earliest}");
+    assert!(earliest.contains("Earliest snapshot"), "{earliest}");
+
+    // Inline error renders inside diff box
+    tl.diff_mode = SnapshotDiffMode::VsLive;
+    tl.diff_error = Some("git exploded".to_string());
+    term.draw(|f| {
+        let _ = render_snapshots_timeline_with_list(
+            f,
+            f.area(),
+            "Main",
+            &snaps,
+            &tl,
+            Borders::ALL,
+            true,
+            None,
+            0,
+            3_000,
+            &theme,
+        );
+    })
+    .unwrap();
+    let err_screen = buffer_text(&term);
+    assert!(err_screen.contains("Diff error: git exploded"), "{err_screen}");
+
+    // VsLive empty diff with has_previous=true hints to press Tab
+    tl.diff_error = None;
+    tl.selected_snapshot_id = Some(s_new.id);
+    tl.selected_row = 0;
+    tl.diff_preview = Some(SnapshotDiffSummary {
+        snapshot_id: s_new.id,
+        compare_to_snapshot_id: None,
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        diff_text: String::new(),
+        truncated: false,
+    });
+    term.draw(|f| {
+        let _ = render_snapshots_timeline_with_list(
+            f,
+            f.area(),
+            "Main",
+            &snaps,
+            &tl,
+            Borders::ALL,
+            true,
+            None,
+            0,
+            3_000,
+            &theme,
+        );
+    })
+    .unwrap();
+    let vs_live_empty = buffer_text(&term);
+    assert!(
+        vs_live_empty.contains("Identical to live workspace — press Tab"),
+        "{vs_live_empty}"
+    );
+
+    // Non-zero stats with empty diff text shows binary/mode-only message
+    tl.diff_preview = Some(SnapshotDiffSummary {
+        snapshot_id: s_new.id,
+        compare_to_snapshot_id: None,
+        files_changed: 3,
+        insertions: 0,
+        deletions: 0,
+        diff_text: String::new(),
+        truncated: false,
+    });
+    term.draw(|f| {
+        let _ = render_snapshots_timeline_with_list(
+            f,
+            f.area(),
+            "Main",
+            &snaps,
+            &tl,
+            Borders::ALL,
+            true,
+            None,
+            0,
+            3_000,
+            &theme,
+        );
+    })
+    .unwrap();
+    let bin_screen = buffer_text(&term);
+    assert!(bin_screen.contains("Binary or mode-only changes (3 files)"), "{bin_screen}");
+
+    // Total height 14 (inner.height == 12) renders a non-blank diff box
+    tl.diff_preview = Some(SnapshotDiffSummary {
+        snapshot_id: s_new.id,
+        compare_to_snapshot_id: None,
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        diff_text: "+visible line".to_string(),
+        truncated: false,
+    });
+    let mut term_14 = Terminal::new(TestBackend::new(96, 14)).unwrap();
+    let mut res_14 = SnapshotsPaneRenderResult {
+        scroll_y: 0,
+        max_scroll: 0,
+        inner_rect: None,
+        hit_map: Vec::new(),
+        diff_scroll_y: None,
+        diff_max_scroll: None,
+        diff_viewport_height: None,
+    };
+    term_14
+        .draw(|f| {
+            res_14 = render_snapshots_timeline_with_list(
+                f,
+                f.area(),
+                "Main",
+                &snaps,
+                &tl,
+                Borders::ALL,
+                true,
+                None,
+                0,
+                3_000,
+                &theme,
+            );
+        })
+        .unwrap();
+    let screen_14 = buffer_text(&term_14);
+    assert!(res_14.diff_viewport_height.is_some_and(|h| h > 0), "{screen_14}");
+    assert!(screen_14.contains("+visible line"), "{screen_14}");
+
+    // Total height 12 (inner.height == 10) renders the height hint
+    let mut term_12 = Terminal::new(TestBackend::new(96, 12)).unwrap();
+    term_12
+        .draw(|f| {
+            let _ = render_snapshots_timeline_with_list(
+                f,
+                f.area(),
+                "Main",
+                &snaps,
+                &tl,
+                Borders::ALL,
+                true,
+                None,
+                0,
+                3_000,
+                &theme,
+            );
+        })
+        .unwrap();
+    let screen_12 = buffer_text(&term_12);
+    assert!(
+        screen_12.contains("Diff preview needs >=12 rows"),
+        "{screen_12}"
+    );
 }

@@ -133,6 +133,9 @@ impl App {
             output.snapshots_max_scroll,
             output.snapshots_scroll_y,
             output.snapshots_hit_map,
+            output.snapshots_diff_max_scroll,
+            output.snapshots_diff_scroll_y,
+            output.snapshots_diff_viewport_height,
         );
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;

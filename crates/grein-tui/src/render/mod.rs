@@ -134,6 +134,9 @@ pub struct FrameLayoutOutput {
     pub snapshots_max_scroll: Option<usize>,
     pub snapshots_scroll_y: usize,
     pub snapshots_hit_map: Vec<SnapshotHitRow>,
+    pub snapshots_diff_max_scroll: Option<usize>,
+    pub snapshots_diff_scroll_y: Option<usize>,
+    pub snapshots_diff_viewport_height: Option<usize>,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -408,6 +411,9 @@ fn render_app_inner(
             snapshots_max_scroll: split_out.snapshots_max_scroll,
             snapshots_scroll_y: split_out.snapshots_scroll_y,
             snapshots_hit_map: split_out.snapshots_hit_map,
+            snapshots_diff_max_scroll: split_out.snapshots_diff_max_scroll,
+            snapshots_diff_scroll_y: split_out.snapshots_diff_scroll_y,
+            snapshots_diff_viewport_height: split_out.snapshots_diff_viewport_height,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -533,6 +539,9 @@ fn render_app_inner(
     let snapshots_max_scroll = right_out.snapshots_max_scroll;
     let snapshots_scroll_y = right_out.snapshots_scroll_y;
     let snapshots_hit_map = right_out.snapshots_hit_map;
+    let snapshots_diff_max_scroll = right_out.snapshots_diff_max_scroll;
+    let snapshots_diff_scroll_y = right_out.snapshots_diff_scroll_y;
+    let snapshots_diff_viewport_height = right_out.snapshots_diff_viewport_height;
     let right_inner = right_out.right_inner;
     let transcript_scroll_y_usize = right_out.transcript_scroll_y;
     let rendered_lines = right_out.rendered_lines;
@@ -632,6 +641,9 @@ fn render_app_inner(
         snapshots_max_scroll,
         snapshots_scroll_y,
         snapshots_hit_map,
+        snapshots_diff_max_scroll,
+        snapshots_diff_scroll_y,
+        snapshots_diff_viewport_height,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,

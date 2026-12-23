@@ -6,9 +6,11 @@ use ratatui::Frame;
 
 use grein_core::{SnapshotBackend, SnapshotDiffSummary, SnapshotTrigger, WorkspaceSnapshot};
 
-use crate::app::{
-    AppState, ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsTimelineState,
+use crate::app::snapshots::{
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
+    SnapshotsTimelineState,
 };
+use crate::app::AppState;
 use crate::stage_views::StageViewId;
 use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
@@ -28,6 +30,9 @@ pub struct SnapshotsPaneRenderResult {
     pub max_scroll: usize,
     pub inner_rect: Option<Rect>,
     pub hit_map: Vec<SnapshotHitRow>,
+    pub diff_scroll_y: Option<usize>,
+    pub diff_max_scroll: Option<usize>,
+    pub diff_viewport_height: Option<usize>,
 }
 
 struct SnapshotColumnLayout {
@@ -296,31 +301,51 @@ fn format_snapshot_row_line(
     line
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_diff_box(
     f: &mut Frame,
     area: Rect,
     diff_preview: Option<&SnapshotDiffSummary>,
     diff_loading: bool,
+    diff_error: Option<&str>,
+    diff_mode: SnapshotDiffMode,
+    has_previous: bool,
     diff_scroll_y: usize,
     tick_count: u64,
     theme: &ThemePalette,
-) {
+) -> (Option<usize>, Option<usize>, Option<usize>) {
     if area.width == 0 || area.height == 0 {
-        return;
+        return (None, None, None);
     }
-    let mut title_spans = vec![Span::styled(" Diff vs Snapshot ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))];
+    let title_label = match diff_mode {
+        SnapshotDiffMode::VsLive => " Diff vs Live Workspace ",
+        SnapshotDiffMode::VsPrevious => " Diff vs Previous Snapshot ",
+    };
+    let mut title_spans = vec![Span::styled(
+        title_label,
+        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+    )];
     if let Some(diff) = diff_preview {
         if diff.insertions > 0 || diff.deletions > 0 || diff.files_changed > 0 {
             push_diff_stat_spans(&mut title_spans, "· ", diff.insertions, diff.deletions, None, true, theme);
             title_spans.push(Span::styled(format!(" ({}f) ", diff.files_changed), Style::default().fg(theme.muted)));
         }
     }
-    let block = rounded_block_styled(theme, Borders::ALL, Style::default().fg(theme.border_unfocused))
-        .title(Line::from(title_spans));
+    let left_title = Line::from(title_spans);
+    let hint_text = match diff_mode {
+        SnapshotDiffMode::VsLive => " Tab: vs Prev ",
+        SnapshotDiffMode::VsPrevious => " Tab: vs Live ",
+    };
+    let right_hint = Line::from(Span::styled(hint_text, Style::default().fg(theme.muted)));
+    let mut block = rounded_block_styled(theme, Borders::ALL, Style::default().fg(theme.border_unfocused))
+        .title(left_title.clone());
+    if left_title.width() + right_hint.width() + 2 <= area.width.saturating_sub(2) as usize {
+        block = block.title_top(right_hint.right_aligned());
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return (None, None, None);
     }
 
     let (width, viewport_h) = (inner.width as usize, inner.height as usize);
@@ -328,13 +353,37 @@ fn render_diff_box(
         let spin = SPINNER_FRAMES[(tick_count as usize) % SPINNER_FRAMES.len()];
         let msg = truncate_single_line(&format!(" {spin} Loading snapshot diff..."), width);
         f.render_widget(Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.accent)))), inner);
-        return;
+        return (Some(0), Some(0), Some(viewport_h));
     }
-    let Some(diff) = diff_preview.filter(|d| !d.diff_text.trim().is_empty()) else {
-        let msg = truncate_single_line(" No changes vs snapshot", width);
+    if let Some(err) = diff_error {
+        let msg = truncate_single_line(&format!(" Diff error: {err}"), width);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.warning)))), inner);
+        return (Some(0), Some(0), Some(viewport_h));
+    }
+    if diff_mode == SnapshotDiffMode::VsPrevious && !has_previous {
+        let msg = truncate_single_line(" Earliest snapshot — no previous snapshot (press Tab for vs Live)", width);
         f.render_widget(Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted)))), inner);
-        return;
+        return (Some(0), Some(0), Some(viewport_h));
+    }
+    let Some(diff) = diff_preview else {
+        let msg = truncate_single_line(" Diff not loaded — press d to retry", width);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted)))), inner);
+        return (Some(0), Some(0), Some(viewport_h));
     };
+    if diff.diff_text.trim().is_empty() {
+        let text = if diff.files_changed > 0 || diff.insertions > 0 || diff.deletions > 0 {
+            format!(" Binary or mode-only changes ({} files)", diff.files_changed)
+        } else if diff_mode == SnapshotDiffMode::VsLive && has_previous {
+            " Identical to live workspace — press Tab to compare vs previous snapshot".to_string()
+        } else if diff_mode == SnapshotDiffMode::VsLive {
+            " Identical to live workspace (no changes since this snapshot)".to_string()
+        } else {
+            " No file changes vs previous snapshot".to_string()
+        };
+        let msg = truncate_single_line(&text, width);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(theme.muted)))), inner);
+        return (Some(0), Some(0), Some(viewport_h));
+    }
 
     let mut lines: Vec<Line<'static>> = diff.diff_text.lines().map(|raw| {
         let style = if raw.starts_with("diff ") || raw.starts_with("index ") || raw.starts_with("+++") || raw.starts_with("---") {
@@ -348,15 +397,17 @@ fn render_diff_box(
         } else {
             theme_text_style(theme)
         };
-        let sanitized = raw.replace('\t', "  ");
+        let sanitized = raw.replace('\t', "  ").replace('\r', "");
         Line::from(Span::styled(UnicodeTextDisplayMetrics.truncate_with_ellipsis(&sanitized, width), style))
     }).collect();
     if diff.truncated {
         lines.push(Line::from(Span::styled(truncate_single_line("… (diff truncated)", width), Style::default().fg(theme.muted))));
     }
-    let scroll = diff_scroll_y.min(lines.len().saturating_sub(viewport_h));
+    let diff_max_scroll = lines.len().saturating_sub(viewport_h);
+    let scroll = diff_scroll_y.min(diff_max_scroll);
     let end = scroll.saturating_add(viewport_h).min(lines.len());
     f.render_widget(Paragraph::new(lines[scroll..end].to_vec()), inner);
+    (Some(scroll), Some(diff_max_scroll), Some(viewport_h))
 }
 
 fn render_bottom_strip(
@@ -450,7 +501,15 @@ pub(crate) fn render_snapshots_timeline_with_list(
     now_ms: u64,
     theme: &ThemePalette,
 ) -> SnapshotsPaneRenderResult {
-    let empty_res = |inner_rect| SnapshotsPaneRenderResult { scroll_y: 0, max_scroll: 0, inner_rect, hit_map: Vec::new() };
+    let empty_res = |inner_rect| SnapshotsPaneRenderResult {
+        scroll_y: 0,
+        max_scroll: 0,
+        inner_rect,
+        hit_map: Vec::new(),
+        diff_scroll_y: None,
+        diff_max_scroll: None,
+        diff_viewport_height: None,
+    };
     if area.width == 0 || area.height == 0 {
         return empty_res(None);
     }
@@ -472,22 +531,30 @@ pub(crate) fn render_snapshots_timeline_with_list(
             .unwrap_or_else(|| timeline.selected_row.min(snapshots.len() - 1))
     });
     let selected_snap = selected_idx.and_then(|idx| snapshots.get(idx));
+    let has_previous = selected_idx.is_some_and(|idx| idx + 1 < snapshots.len());
 
     let (show_summary, show_col_header) = (inner.height >= 4, inner.height >= 6);
     let bottom_h: u16 = if inner.height >= 6 { 2 } else if inner.height >= 5 { 1 } else { 0 };
     let top_h: u16 = u16::from(show_summary) + u16::from(show_col_header);
     let show_diff_box = timeline.show_diff && inner.height >= 12;
+    let diff_too_short = timeline.show_diff && inner.height < 12;
+    let hint_h: u16 = u16::from(diff_too_short && inner.height >= 4);
 
-    let (top_area, list_area, diff_area, bottom_area) = if show_diff_box {
+    let (top_area, list_area, diff_area, hint_area, bottom_area) = if show_diff_box {
         let chunks = Layout::default().direction(Direction::Vertical)
-            .constraints([Constraint::Length(top_h), Constraint::Percentage(45), Constraint::Percentage(55), Constraint::Length(bottom_h)])
+            .constraints([Constraint::Length(top_h), Constraint::Fill(45), Constraint::Fill(55), Constraint::Length(bottom_h)])
             .split(inner);
-        (chunks[0], chunks[1], Some(chunks[2]), chunks[3])
+        (chunks[0], chunks[1], Some(chunks[2]), None, chunks[3])
+    } else if hint_h > 0 {
+        let chunks = Layout::default().direction(Direction::Vertical)
+            .constraints([Constraint::Length(top_h), Constraint::Min(1), Constraint::Length(hint_h), Constraint::Length(bottom_h)])
+            .split(inner);
+        (chunks[0], chunks[1], None, Some(chunks[2]), chunks[3])
     } else {
         let chunks = Layout::default().direction(Direction::Vertical)
             .constraints([Constraint::Length(top_h), Constraint::Min(1), Constraint::Length(bottom_h)])
             .split(inner);
-        (chunks[0], chunks[1], None, chunks[2])
+        (chunks[0], chunks[1], None, None, chunks[2])
     };
 
     let viewport_h = list_area.height as usize;
@@ -536,12 +603,37 @@ pub(crate) fn render_snapshots_timeline_with_list(
         f.render_widget(Paragraph::new(rows), list_area);
     }
 
-    if let Some(d_area) = diff_area {
-        render_diff_box(f, d_area, timeline.diff_preview.as_ref(), timeline.diff_loading.is_some(), timeline.diff_scroll_y, tick_count, theme);
+    let (diff_scroll_y, diff_max_scroll, diff_viewport_height) = if let Some(d_area) = diff_area {
+        render_diff_box(
+            f,
+            d_area,
+            timeline.diff_preview.as_ref(),
+            timeline.diff_loading.is_some(),
+            timeline.diff_error.as_deref(),
+            timeline.diff_mode,
+            has_previous,
+            timeline.diff_scroll_y,
+            tick_count,
+            theme,
+        )
+    } else {
+        (None, None, None)
+    };
+    if let Some(h_area) = hint_area {
+        let hint = truncate_single_line(" Diff preview needs >=12 rows — expand pane to view", width);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(hint, Style::default().fg(theme.muted)))), h_area);
     }
     if bottom_area.height > 0 {
         render_bottom_strip(f, bottom_area, selected_snap, timeline.armed_action.as_ref(), theme);
     }
 
-    SnapshotsPaneRenderResult { scroll_y, max_scroll, inner_rect: Some(inner), hit_map }
+    SnapshotsPaneRenderResult {
+        scroll_y,
+        max_scroll,
+        inner_rect: Some(inner),
+        hit_map,
+        diff_scroll_y,
+        diff_max_scroll,
+        diff_viewport_height,
+    }
 }
