@@ -945,6 +945,9 @@ mod tests {
     fn thread_metadata_updated_prunes_orphans_rebuilds_index_and_ignores_empty_meta() {
         let mut app = App::default();
         app.thread_store.replace_threads(vec![item("r1"), item("c1"), item("c2")]);
+        app.thread_store
+            .authoritative_meta_ids
+            .extend(["r1", "c1", "c2"].into_iter().map(str::to_string));
         app.thread_store.active_thread_id = "c1".to_string();
         app.thread_store.thread_drafts.insert("r1".to_string(), "keep".to_string());
         app.thread_store.thread_transcripts.insert("r1".to_string(), "hello".to_string());

@@ -73,6 +73,7 @@ pub struct ThreadStore {
     pub thread_drafts: BTreeMap<String, String>,
     pub thread_pending_attachments: HashMap<String, Vec<grein_core::ImageAttachment>>,
     pub thread_meta: HashMap<String, ThreadMeta>,
+    pub authoritative_meta_ids: HashSet<String>,
     pub thread_subagents: HashMap<String, Vec<SubagentSnapshot>>,
     pub thread_agent_meta: HashMap<String, ThreadAgentMetaTuple>,
     pub thread_context_usage: HashMap<String, grein_core::port::dto::ContextUsage>,
@@ -115,6 +116,7 @@ impl Default for ThreadStore {
             thread_drafts: BTreeMap::new(),
             thread_pending_attachments: HashMap::new(),
             thread_meta: HashMap::new(),
+            authoritative_meta_ids: HashSet::new(),
             thread_subagents: HashMap::new(),
             thread_agent_meta: HashMap::new(),
             thread_context_usage: HashMap::new(),
@@ -179,12 +181,14 @@ impl ThreadStore {
 
     pub fn replace_threads(&mut self, items: Vec<ThreadItem>) {
         self.threads = items;
+        self.authoritative_meta_ids.clear();
         self.rebuild_thread_index();
     }
 
     pub fn remove_thread(&mut self, thread_id: &str) {
         self.threads.retain(|t| t.id != thread_id);
         self.rebuild_thread_index();
+        self.authoritative_meta_ids.remove(thread_id);
         self.thread_transcripts.remove(thread_id);
         self.thread_blocks.remove(thread_id);
         self.thread_blocks_synced_md.remove(thread_id);

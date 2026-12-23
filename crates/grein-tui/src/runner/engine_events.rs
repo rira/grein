@@ -172,8 +172,16 @@ fn activate_fallback_thread_after_removal(app: &mut App, preferred: &str) {
 
 pub(in crate::runner) fn apply_thread_metadata(app: &mut App, meta: Vec<ThreadMeta>, prune_missing: bool) {
     let has_meta = !meta.is_empty();
+    let prev_authoritative_ids = if prune_missing && has_meta {
+        app.thread_store.authoritative_meta_ids.clone()
+    } else {
+        std::collections::HashSet::new()
+    };
     app.thread_store.rebuild_thread_index();
     app.thread_store.thread_meta.clear();
+    if has_meta {
+        app.thread_store.authoritative_meta_ids.clear();
+    }
     for m in meta {
         if let Some(custom) = normalize_custom_name(m.custom_name.as_deref()) {
             if let Some(t) = app.thread_store.thread_by_id_mut(&m.thread_id) {
@@ -187,15 +195,28 @@ pub(in crate::runner) fn apply_thread_metadata(app: &mut App, meta: Vec<ThreadMe
                 }
             }
         }
+        app.thread_store.authoritative_meta_ids.insert(m.thread_id.clone());
         app.thread_store.thread_meta.insert(m.thread_id.clone(), m);
     }
     let mut switched_active = false;
     if prune_missing && has_meta && !app.thread_store.threads.is_empty() {
-        let orphan_ids: Vec<String> = app.thread_store.threads.iter().filter(|t| !app.thread_store.thread_meta.contains_key(&t.id)).map(|t| t.id.clone()).collect();
+        let orphan_ids: Vec<String> = app
+            .thread_store
+            .threads
+            .iter()
+            .filter(|t| {
+                prev_authoritative_ids.contains(&t.id)
+                    && !app.thread_store.thread_meta.contains_key(&t.id)
+            })
+            .map(|t| t.id.clone())
+            .collect();
         for orphan_id in &orphan_ids {
             cleanup_removed_thread_state(app, orphan_id);
         }
-        if !orphan_ids.is_empty() && !app.thread_store.threads.is_empty() && !app.thread_store.contains_thread(&app.thread_store.active_thread_id) {
+        if !orphan_ids.is_empty()
+            && !app.thread_store.threads.is_empty()
+            && !app.thread_store.contains_thread(&app.thread_store.active_thread_id)
+        {
             activate_fallback_thread_after_removal(app, "");
             if !app.thread_store.active_thread_id.is_empty() {
                 app.split.sync_active_selection(app.thread_store.active_thread_id.clone());

@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use grein_core::model::{NodeHeader, NodeId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, HydratedTurn, ThreadMeta};
@@ -12,9 +11,6 @@ use super::super::types::{
     thread_to_summary, EngineError, ThreadSummary, TranscriptEntry,
 };
 use super::EngineRuntime;
-
-const GIT_STATUS_CACHE_TTL: Duration = Duration::from_millis(500);
-const GIT_STATUS_CACHE_MAX_ENTRIES: usize = 256;
 
 fn header_path_from_map(
     leaf_id: NodeId,
@@ -180,7 +176,7 @@ impl EngineRuntime {
                     let git_remote = self.cached_git_remote(&target_path);
                     let git_status = git_cache
                         .entry(target_path)
-                        .or_insert_with_key(|path| self.cached_git_status(path))
+                        .or_insert_with_key(|path| self.git_inspector.inspect_git_status(path))
                         .as_ref();
                     (
                         git_status.and_then(|s| s.branch.clone()),
@@ -269,36 +265,5 @@ impl EngineRuntime {
             cache.insert(target_path.clone(), computed.clone());
         }
         computed
-    }
-
-    fn cached_git_status(&self, target_path: &PathBuf) -> Option<RepoGitStatus> {
-        let now = Instant::now();
-        if let Ok(cache) = self.git_status_cache.lock() {
-            if let Some((fetched_at, status)) = cache.get(target_path) {
-                if now.saturating_duration_since(*fetched_at) < GIT_STATUS_CACHE_TTL {
-                    return status.clone();
-                }
-            }
-        }
-        let computed = self.git_inspector.inspect_git_status(target_path);
-        if let Ok(mut cache) = self.git_status_cache.lock() {
-            if cache.len() >= GIT_STATUS_CACHE_MAX_ENTRIES {
-                cache.retain(|_, (ts, _)| {
-                    now.saturating_duration_since(*ts) < GIT_STATUS_CACHE_TTL
-                });
-                if cache.len() >= GIT_STATUS_CACHE_MAX_ENTRIES {
-                    cache.clear();
-                }
-            }
-            cache.insert(target_path.clone(), (now, computed.clone()));
-        }
-        computed
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn invalidate_git_status_cache(&self) {
-        if let Ok(mut cache) = self.git_status_cache.lock() {
-            cache.clear();
-        }
     }
 }
