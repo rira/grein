@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+static NEXT_DIFF_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::{SnapshotDiffSummary, SnapshotId, WorkspaceSnapshot};
@@ -266,8 +269,9 @@ impl SnapshotsTimelineState {
     }
 
     pub fn next_diff_request_id(&mut self) -> u64 {
-        self.diff_request_seq = self.diff_request_seq.wrapping_add(1).max(1);
-        self.diff_request_seq
+        let id = NEXT_DIFF_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        self.diff_request_seq = id;
+        id
     }
 
     pub fn invalidate_in_flight_diff(&mut self) {
@@ -655,7 +659,7 @@ pub fn handle_timeline_key(
             effects.extend(toggle_diff(state, snapshots));
         }
         (KeyCode::Tab, false, false, _) | (KeyCode::BackTab, false, false, _) => {
-            if selected_snapshot_id(state, snapshots).is_none() {
+            if snapshots.is_empty() || selected_snapshot_id(state, snapshots).is_none() {
                 effects.push(HostEffect::ShowNotice {
                     kind: NoticeKind::Info,
                     message: "No snapshot selected".to_string(),

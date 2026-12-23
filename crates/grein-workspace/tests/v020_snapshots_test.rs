@@ -974,6 +974,9 @@ async fn diff_git_snapshots_ignores_inherited_git_env_vars() {
             .await
             .expect("diff_snapshots via git_ref must ignore polluted GIT_* env vars");
         assert_eq!(diff_via_ref.files_changed, 1);
+        assert_eq!(diff_via_ref.insertions, 1);
+        assert_eq!(diff_via_ref.deletions, 1);
+        assert!(diff_via_ref.diff_text.contains("-initial"));
         assert!(diff_via_ref.diff_text.contains("+updated-under-env"));
         return;
     }

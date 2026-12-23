@@ -768,4 +768,33 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_box_collapsed);
     app.scroll_snapshots_timeline_down(1);
     assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().scroll_y, 1);
+
+    // Close and reopen timeline: request_id remains globally monotonic and rejects stale responses
+    app.exit_snapshots_timeline();
+    submit_composer(&mut app, "/:snaps");
+    assert!(app.handle_key_event(key(KeyCode::Char('d'))));
+    let req_reopen = match app.pending_actions.pop_front() {
+        Some(AppAction::PreviewSnapshotDiff { request_id, .. }) => request_id,
+        other => panic!("expected PreviewSnapshotDiff req_reopen, got {other:?}"),
+    };
+    assert!(req_reopen > req_post);
+    app.interaction.status_notice = None;
+    app.apply_snapshot_diff_loaded_for_request(
+        SnapshotDiffSummary {
+            snapshot_id: s1.id,
+            compare_to_snapshot_id: None,
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            diff_text: "+stale-session".to_string(),
+            truncated: false,
+        },
+        Some(req_post),
+    );
+    app.apply_snapshot_diff_failed_for_request(s1.id, None, Some(req_post), "stale-err");
+    assert!(app.interaction.status_notice.is_none());
+    let tl = app.interaction.snapshots_timeline.as_ref().unwrap();
+    assert_eq!(tl.diff_in_flight_request_id, Some(req_reopen));
+    assert!(tl.diff_preview.is_none());
+    assert!(tl.diff_error.is_none());
 }

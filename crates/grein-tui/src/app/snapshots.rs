@@ -232,7 +232,10 @@ impl App {
             return;
         };
         if let Some(req_id) = request_id {
-            if tl.diff_in_flight_request_id != Some(req_id) {
+            if tl.diff_in_flight_request_id != Some(req_id)
+                || tl.diff_from_id != Some(diff.snapshot_id)
+                || tl.diff_compare_to != diff.compare_to_snapshot_id
+            {
                 return;
             }
         }
@@ -286,9 +289,10 @@ impl App {
         let matched = if let Some(ref mut tl) = self.interaction.snapshots_timeline {
             let is_match = if let Some(req_id) = request_id {
                 tl.diff_in_flight_request_id == Some(req_id)
+                    && tl.diff_from_id == Some(snapshot_id)
+                    && tl.diff_compare_to == compare_to
             } else if tl.diff_from_id.is_some() {
-                tl.diff_from_id == Some(snapshot_id)
-                    && (compare_to.is_none() || tl.diff_compare_to == compare_to)
+                tl.diff_from_id == Some(snapshot_id) && tl.diff_compare_to == compare_to
             } else {
                 tl.diff_loading == Some(snapshot_id)
             };
