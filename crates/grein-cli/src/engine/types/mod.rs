@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -372,25 +371,4 @@ pub(super) fn now_epoch_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
-}
-
-pub(super) fn path_from_node_map(
-    leaf_id: NodeId,
-    nodes_by_id: &HashMap<NodeId, ConversationNode>,
-) -> Vec<&ConversationNode> {
-    let mut path = Vec::new();
-    let mut cur = Some(leaf_id);
-    let mut visited = HashSet::new();
-    while let Some(nid) = cur {
-        if !visited.insert(nid) {
-            break;
-        }
-        let Some(node) = nodes_by_id.get(&nid) else {
-            break;
-        };
-        path.push(node);
-        cur = node.parent_id;
-    }
-    path.reverse();
-    path
 }
