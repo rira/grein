@@ -296,7 +296,7 @@ impl EngineRuntime {
     }
 
     #[allow(dead_code)]
-    pub(super) fn invalidate_git_status_cache(&self) {
+    pub(crate) fn invalidate_git_status_cache(&self) {
         if let Ok(mut cache) = self.git_status_cache.lock() {
             cache.clear();
         }
