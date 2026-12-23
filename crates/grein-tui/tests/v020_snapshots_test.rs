@@ -772,6 +772,7 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     // Close and reopen timeline: request_id remains globally monotonic and rejects stale responses
     app.exit_snapshots_timeline();
     submit_composer(&mut app, "/:snaps");
+    app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
     let req_reopen = match app.pending_actions.pop_front() {
         Some(AppAction::PreviewSnapshotDiff { request_id, .. }) => request_id,
