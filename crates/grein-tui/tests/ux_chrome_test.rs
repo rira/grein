@@ -509,8 +509,8 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::NONE,
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
         )))
         .unwrap();
 

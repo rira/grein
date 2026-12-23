@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::driver::{
-    AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
+    AcpImageAttachment, AcpSessionOptions, AcpSpawnConfig, AgentDriver, AgentDriverError,
+    AgentDriverFactory,
 };
 pub use crate::protocol::{
     AcpConfigChoice, AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpModeOption,

@@ -31,7 +31,6 @@ const MANAGE_RESERVED_CHORDS: &[(&str, &str)] = &[
     ("w", "core:manage:cycle_split_pane"),
     ("t", "core:manage:toggle_trace"),
     ("c", "core:manage:toggle_tower"),
-    ("q", "core:manage:quit"),
     ("1", "core:manage:select_root_1"),
     ("2", "core:manage:select_root_2"),
     ("3", "core:manage:select_root_3"),

@@ -569,7 +569,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
     }
     tokio::time::sleep(Duration::from_millis(40)).await;
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
 
     let terminal = timeout(Duration::from_secs(3), runner)
@@ -1348,7 +1348,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     for expected in [
         "a / f / r / d",
         "Sibling agent / child fork / rename / delete",
-        "s, p, w, :, /, ?, z, q",
+        "s, p, w, :, /, ?, z, o",
         "Esc, q, or ? to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");

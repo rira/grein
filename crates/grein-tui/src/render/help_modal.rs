@@ -406,9 +406,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "s, p, w, :, /, ?, z, q, o, m".to_string(),
-            description: "Shell, pin, pane, cmd, /, ?, zoom, q, switch, mouse".to_string(),
-            keywords: "keybind shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
+            keys: "s, p, w, :, /, ?, z, o, m".to_string(),
+            description: "Shell, pin, pane, cmd, /, ?, zoom, switch, mouse".to_string(),
+            keywords: "keybind shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quick switcher mouse capture",
         },
         HelpEntry {
             section: WT_SEC,

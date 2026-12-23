@@ -685,7 +685,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
-    // Ctrl+Q passes straight to PTY (\x11) in WRITE mode; Ctrl+G then 'q' opens quit confirm, 'y' quits cleanly
+    // Ctrl+Q passes straight to PTY (\x11) in WRITE mode; Ctrl+G then Ctrl+C opens quit confirm, 'y' quits cleanly
     app.set_focus(FocusedPane::Terminal);
     app.pending_actions.clear();
     app.handle_key_event(ctrl('q'));
@@ -698,7 +698,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
         })
     );
     app.handle_key_event(ctrl('g'));
-    app.handle_key_event(key(KeyCode::Char('q')));
+    app.handle_key_event(ctrl('c'));
     assert!(app.modals.quit_confirm().is_some());
     assert!(!app.should_quit());
     app.handle_key_event(key(KeyCode::Char('y')));
@@ -1123,7 +1123,7 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
     })
     .await;
 
-    // 4. Ctrl+G back to Tree, press 's' to spawn new child terminal, then q+y quits
+    // 4. Ctrl+G back to Tree, press 's' to spawn new child terminal, then Ctrl+C+y quits
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('s')))).unwrap();
     wait_for("create_terminal called", || {
@@ -1132,7 +1132,7 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
 
     let terminal = timeout(Duration::from_secs(3), runner)
@@ -1211,7 +1211,7 @@ async fn test_e2e_startup_on_persisted_terminal_loads_snapshot_and_focuses_termi
     .await;
 
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
     let terminal = timeout(Duration::from_secs(3), runner)
         .await
@@ -1877,7 +1877,7 @@ async fn test_pty_write_serialization_fifo_order() {
     .await;
 
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
     let _terminal = timeout(Duration::from_secs(3), runner)
         .await

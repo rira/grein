@@ -37,6 +37,7 @@ mod acp_session;
 mod agent_config;
 mod agent_session_service;
 mod agent_turn_service;
+mod claude_chrome;
 mod diff_stat_refresh;
 mod event_bus;
 mod listener;

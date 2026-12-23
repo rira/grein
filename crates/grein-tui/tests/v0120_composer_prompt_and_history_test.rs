@@ -339,9 +339,9 @@ async fn fetch_autocomplete_context_seeds_history_without_clobbering_active_reca
     key_tx.send(Event::Key(key(KeyCode::Up))).unwrap(); // -> "db recent newest"
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // Quit cleanly via Ctrl+G then q
+    // Quit cleanly via Ctrl+G then Ctrl+C
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     let terminal = timeout(Duration::from_secs(3), runner)
         .await
         .expect("runner timeout")

@@ -856,7 +856,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::CONTROL);
     let terminal = timeout(Duration::from_secs(3), runner)
         .await
         .unwrap()
@@ -1103,13 +1103,13 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     }
     assert_eq!(app.composer.input_buffer, "héllo");
 
-    // Ctrl+C in empty Composer guides to Ctrl+G then q instead of quitting; Ctrl+C in MANAGE quits when idle
+    // Ctrl+C in empty Composer guides to /:quit instead of quitting; Ctrl+C in MANAGE quits when idle
     let mut safe_ctrl_c = App::new();
     safe_ctrl_c.handle_key_event(ctrl('C'));
     assert!(!safe_ctrl_c.should_quit());
     assert_eq!(
         safe_ctrl_c.interaction.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /:quit) to exit")
+        Some("Use /:quit (or :q) to exit")
     );
     safe_ctrl_c.handle_key_event(ctrl('g'));
     safe_ctrl_c.handle_key_event(ctrl('C'));

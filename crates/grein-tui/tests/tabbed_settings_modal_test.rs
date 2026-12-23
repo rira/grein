@@ -707,8 +707,8 @@ async fn runner_dispatches_save_theme_color_override_to_engine() {
     ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
     ev_tx.send(Event::Key(key(KeyCode::Char('r')))).unwrap();
     ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    // 'q' exits runner
-    ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    // Ctrl+C exits runner
+    ev_tx.send(Event::Key(ctrl('c'))).unwrap();
 
     run_with_engine_events_and_services(
         &mut terminal,
@@ -1016,7 +1016,7 @@ async fn runner_dispatches_preferences_through_preferences_port() {
 
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     ev_tx.send(Event::Key(ctrl('g'))).unwrap();
-    ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    ev_tx.send(Event::Key(ctrl('c'))).unwrap();
 
     run_with_engine_events_and_services(&mut terminal, app, engine, services, ev_rx)
         .await

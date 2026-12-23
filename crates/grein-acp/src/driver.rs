@@ -16,6 +16,52 @@ pub struct AcpImageAttachment {
     pub data_base64: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpSessionOptions {
+    pub extra_meta: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl AcpSessionOptions {
+    pub fn is_empty(&self) -> bool {
+        self.extra_meta.as_ref().is_none_or(|m| m.is_empty())
+    }
+
+    pub fn with_claude_extra_arg(
+        mut self,
+        key: impl Into<String>,
+        value: serde_json::Value,
+    ) -> Self {
+        let meta = self.extra_meta.get_or_insert_with(serde_json::Map::new);
+        let claude = meta
+            .entry("claudeCode".to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !claude.is_object() {
+            *claude = serde_json::Value::Object(serde_json::Map::new());
+        }
+        let options = claude
+            .as_object_mut()
+            .expect("claudeCode must be object")
+            .entry("options".to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !options.is_object() {
+            *options = serde_json::Value::Object(serde_json::Map::new());
+        }
+        let extra_args = options
+            .as_object_mut()
+            .expect("options must be object")
+            .entry("extraArgs".to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !extra_args.is_object() {
+            *extra_args = serde_json::Value::Object(serde_json::Map::new());
+        }
+        extra_args
+            .as_object_mut()
+            .expect("extraArgs must be object")
+            .insert(key.into(), value);
+        self
+    }
+}
+
 /// Transport-agnostic error returned by [`AgentDriver`] and [`AgentDriverFactory`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentDriverError {
@@ -111,6 +157,18 @@ pub trait AgentDriver: Send + Sync {
         self.new_session(cwd, system_prompt_append).await
     }
 
+    async fn new_session_with_options(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let _ = options;
+        self.new_session_with_mcp(cwd, system_prompt_append, mcp_servers)
+            .await
+    }
+
     async fn list_sessions(
         &self,
         _cwd: Option<&Path>,
@@ -131,6 +189,17 @@ pub trait AgentDriver: Send + Sync {
         ))
     }
 
+    async fn load_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let _ = options;
+        self.load_session(session_id, cwd, mcp_servers).await
+    }
+
     async fn resume_session(
         &self,
         _session_id: &str,
@@ -142,6 +211,17 @@ pub trait AgentDriver: Send + Sync {
         ))
     }
 
+    async fn resume_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let _ = options;
+        self.resume_session(session_id, cwd, mcp_servers).await
+    }
+
     async fn fork_session(
         &self,
         _session_id: &str,
@@ -151,6 +231,17 @@ pub trait AgentDriver: Send + Sync {
         Err(AgentDriverError::Unsupported(
             "fork_session not supported by this driver".into(),
         ))
+    }
+
+    async fn fork_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let _ = options;
+        self.fork_session(session_id, cwd, mcp_servers).await
     }
 
     async fn send_prompt(

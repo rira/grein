@@ -318,9 +318,7 @@ impl App {
                     });
                     self.promote_eligible_deferred_permissions();
                 } else {
-                    let manage_hint = self.ui_prefs.keymap.display_for(BindableAction::EnterManageMode);
-                    self.interaction.status_notice =
-                        Some(format!("Use {manage_hint} then q (or /:quit) to exit"));
+                    self.interaction.status_notice = Some("Use /:quit (or :q) to exit".to_string());
                 }
                 self.sync_focus_out();
                 return true;
@@ -518,9 +516,7 @@ impl App {
             }
 
             // Quit (with confirm if busy agents or live PTYs)
-            if (no_ctrl_alt && !shift && key.code == KeyCode::Char('q'))
-                || (ctrl && !alt && matches!(key.code, KeyCode::Char('c' | 'C')))
-            {
+            if ctrl && !alt && matches!(key.code, KeyCode::Char('c' | 'C')) {
                 self.ui_prefs.sidebar_unhidden_by_manage = false;
                 self.request_quit_with_confirm();
                 self.sync_focus_out();
@@ -774,7 +770,7 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
-            (KeyCode::Char('q'), false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
+            (KeyCode::Char('c' | 'C'), true, false) => {
                 self.request_quit_with_confirm();
                 self.sync_focus_out();
                 return true;

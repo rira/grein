@@ -167,7 +167,7 @@ Sleep 1.2s
 Hide
 Ctrl+G
 Sleep 250ms
-Type "q"
+Ctrl+C
 Sleep 400ms
 Ctrl+U
 Type 'grein daemon stop >/dev/null 2>&1 || true; cd / && rm -rf "$DEMO_TMP"'

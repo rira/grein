@@ -617,7 +617,7 @@ async fn guard3_e2e_clear_provider_switch_and_resume_clear_subagents_and_inspect
 
         tokio::time::sleep(Duration::from_millis(30)).await;
         let _ = key_tx.send(Event::Key(ctrl('g')));
-        let _ = key_tx.send(Event::Key(key(KeyCode::Char('q'))));
+        let _ = key_tx.send(Event::Key(ctrl('c')));
     };
 
     let (run_res, _) = tokio::join!(

@@ -76,6 +76,16 @@ struct AgyUsageBucket {
     description: Option<String>,
 }
 
+#[cfg(unix)]
+fn is_etxtbsy(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(26)
+}
+
+#[cfg(not(unix))]
+fn is_etxtbsy(_err: &std::io::Error) -> bool {
+    false
+}
+
 fn non_empty_opt(raw: Option<String>) -> Option<String> {
     raw.filter(|s| !s.trim().is_empty())
 }
@@ -163,9 +173,21 @@ impl ProviderQuotaPort for AgyCliQuotaProvider {
             cmd.current_dir(cwd);
         }
 
-        let child = cmd.spawn().map_err(|e| {
-            EngineError::Transport(format!("failed to spawn `{executable} usage --json`: {e}"))
-        })?;
+        let mut attempt = 0u8;
+        let child = loop {
+            match cmd.spawn() {
+                Ok(child) => break child,
+                Err(e) if is_etxtbsy(&e) && attempt < 8 => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => {
+                    return Err(EngineError::Transport(format!(
+                        "failed to spawn `{executable} usage --json`: {e}"
+                    )));
+                }
+            }
+        };
         let output = tokio::time::timeout(self.timeout, child.wait_with_output())
             .await
             .map_err(|_| {

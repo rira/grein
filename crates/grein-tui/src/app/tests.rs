@@ -369,7 +369,7 @@ fn test_composer_typing_immunity_for_q_and_brackets() {
 }
 
 #[test]
-fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_q_quits_in_manage() {
+fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_only_ctrl_c_quits_in_manage() {
     let mut app1 = App::new();
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
@@ -385,13 +385,35 @@ fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_q_quits_in_manage() {
     assert!(!app1.should_quit());
     assert_eq!(
         app1.interaction.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /:quit) to exit")
+        Some("Use /:quit (or :q) to exit")
     );
 
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
     assert_eq!(app1.focused_pane(), FocusedPane::Tree);
+    app1.worktree_panel.sidebar_view = SidebarView::Grein;
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    assert!(!app1.should_quit());
+    assert!(app1.top_modal().is_none());
+    assert!(app1.modals.quit_confirm().is_none());
+
+    app1.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app1.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    assert!(!app1.should_quit());
+    assert!(app1.top_modal().is_none());
+    assert!(app1.modals.quit_confirm().is_none());
+
+    app1.worktree_panel.sidebar_view = SidebarView::Grein;
+    app1.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app1.should_quit());
+
+    let mut app_transcript = App::new();
+    app_transcript.set_focus(FocusedPane::Transcript);
+    app_transcript.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    assert!(!app_transcript.should_quit());
+    assert!(app_transcript.top_modal().is_none());
+    assert!(app_transcript.modals.quit_confirm().is_none());
+    app_transcript.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(app_transcript.should_quit());
 }
 
 #[test]

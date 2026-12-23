@@ -31,9 +31,9 @@ pub use process::{StdioProcessConfig, StdioProcessRunner};
 pub use protocol::{
     AcpConfigChoice, AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpMcpCapabilities,
     AcpModeOption, AcpModelOption, AcpPermissionOption, AcpPlanEntry, AcpSessionCapabilities,
-    AcpSessionInfo, AcpSessionSummary, AcpSlashCommand, AcpSpawnConfig, AcpUsage, AgentDriver,
-    AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError, JsonRpcMessage,
-    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
+    AcpSessionInfo, AcpSessionOptions, AcpSessionSummary, AcpSlashCommand, AcpSpawnConfig,
+    AcpUsage, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError,
+    JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
 };
 pub use rpc_client::JsonRpcTransport;
 

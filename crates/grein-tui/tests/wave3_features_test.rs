@@ -800,7 +800,7 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     let _terminal = timeout(Duration::from_secs(3), runner)
         .await
         .unwrap()

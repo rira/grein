@@ -16,7 +16,7 @@ fn test_terminal_guard_raii_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_runner_event_loop_quits_on_q_key_in_manage_and_leaves_ctrl_q_unbound_in_composer() {
+async fn test_runner_event_loop_ignores_q_and_quits_on_ctrl_c_in_manage() {
     let backend = TestBackend::new(80, 24);
     let _terminal = Terminal::new(backend).expect("failed to create test terminal");
     let mut app_state = grein_tui::state::AppState::new();
@@ -42,15 +42,24 @@ async fn test_runner_event_loop_quits_on_q_key_in_manage_and_leaves_ctrl_q_unbou
 
     let mut tree_app = grein_tui::state::AppState::new();
     tree_app.set_focus(FocusedPane::Tree);
-    let quit_event =
+    let q_in_manage =
         crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    let exit_q_in_manage = grein_tui::runner::handle_event(&mut tree_app, q_in_manage)
+        .expect("handling event should succeed");
+    assert!(
+        !exit_q_in_manage,
+        "'q' key in MANAGE mode must not quit"
+    );
+
+    let quit_event =
+        crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
 
     let exit_requested = grein_tui::runner::handle_event(&mut tree_app, quit_event)
         .expect("handling event should succeed");
 
     assert!(
         exit_requested,
-        "'q' key in MANAGE mode must signal event loop termination when idle"
+        "Ctrl+C in MANAGE mode must signal event loop termination when idle"
     );
 }
 
@@ -70,7 +79,7 @@ async fn test_runner_event_loop_ctrl_c_in_composer_does_not_quit() {
     );
     assert_eq!(
         app_state.interaction.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /:quit) to exit")
+        Some("Use /:quit (or :q) to exit")
     );
 }
 

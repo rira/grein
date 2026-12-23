@@ -83,6 +83,25 @@ async fn default_agent_driver_trait_methods_covered() {
         driver.fork_session("s1", Path::new("/tmp"), &[]).await,
         Err(AgentDriverError::Unsupported(msg)) if msg.contains("fork_session")
     ));
+    let opts = AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
+    assert!(matches!(
+        driver
+            .load_session_with_options("s1", Path::new("/tmp"), &[], &opts)
+            .await,
+        Err(AgentDriverError::Unsupported(msg)) if msg.contains("load_session")
+    ));
+    assert!(matches!(
+        driver
+            .resume_session_with_options("s1", Path::new("/tmp"), &[], &opts)
+            .await,
+        Err(AgentDriverError::Unsupported(msg)) if msg.contains("resume_session")
+    ));
+    assert!(matches!(
+        driver
+            .fork_session_with_options("s1", Path::new("/tmp"), &[], &opts)
+            .await,
+        Err(AgentDriverError::Unsupported(msg)) if msg.contains("fork_session")
+    ));
 }
 
 #[test]
@@ -223,6 +242,235 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
     let logged = std::fs::read_to_string(&capture).expect("read capture");
     assert!(logged.contains("\"method\":\"session/fork\"") && logged.contains("\"sessionId\":\"sess-parent\""));
     assert!(!logged.contains("remote"), "unsupported MCP must be filtered");
+
+    driver.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&dir_path);
+}
+
+#[test]
+fn session_options_claude_extra_arg_and_is_empty() {
+    let empty = AcpSessionOptions::default();
+    assert!(empty.is_empty());
+
+    let with_empty_map = AcpSessionOptions {
+        extra_meta: Some(serde_json::Map::new()),
+    };
+    assert!(with_empty_map.is_empty());
+
+    let opts = AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
+    assert!(!opts.is_empty());
+    assert_eq!(
+        serde_json::Value::Object(opts.extra_meta.clone().expect("extra_meta present")),
+        serde_json::json!({
+            "claudeCode": {
+                "options": {
+                    "extraArgs": {
+                        "chrome": null
+                    }
+                }
+            }
+        })
+    );
+
+    let mut non_object_meta = serde_json::Map::new();
+    non_object_meta.insert("claudeCode".into(), serde_json::Value::Bool(true));
+    let repaired = AcpSessionOptions {
+        extra_meta: Some(non_object_meta),
+    }
+    .with_claude_extra_arg("chrome", serde_json::Value::Null)
+    .with_claude_extra_arg("verbose", serde_json::Value::Bool(true));
+    assert_eq!(
+        serde_json::Value::Object(repaired.extra_meta.expect("extra_meta present")),
+        serde_json::json!({
+            "claudeCode": {
+                "options": {
+                    "extraArgs": {
+                        "chrome": null,
+                        "verbose": true
+                    }
+                }
+            }
+        })
+    );
+}
+
+#[test]
+fn merge_session_meta_preserves_existing_nested_keys_and_handles_empty() {
+    use super::provider_ext::{default_provider_extension, merge_session_meta};
+
+    let mut params = serde_json::json!({ "cwd": "/tmp" });
+    merge_session_meta(&mut params, &serde_json::Map::new());
+    assert!(params.get("_meta").is_none());
+
+    let claude = AcpSessionOptions::default()
+        .with_claude_extra_arg("chrome", serde_json::Value::Null)
+        .extra_meta
+        .expect("claude meta");
+    merge_session_meta(&mut params, &claude);
+    default_provider_extension().attach_system_prompt_append(&mut params, "append me");
+
+    let mut extra_claude = serde_json::Map::new();
+    extra_claude.insert(
+        "claudeCode".into(),
+        serde_json::json!({
+            "options": {
+                "extraArgs": {
+                    "debug": true
+                }
+            }
+        }),
+    );
+    merge_session_meta(&mut params, &extra_claude);
+
+    assert_eq!(
+        params.get("_meta"),
+        Some(&serde_json::json!({
+            "antigravity": {
+                "systemPrompt": {
+                    "append": "append me"
+                }
+            },
+            "claudeCode": {
+                "options": {
+                    "extraArgs": {
+                        "chrome": null,
+                        "debug": true
+                    }
+                }
+            }
+        }))
+    );
+
+    let mut overwritten = serde_json::json!({ "cwd": "/tmp", "_meta": "not-an-object" });
+    merge_session_meta(&mut overwritten, &claude);
+    assert_eq!(
+        overwritten.pointer("/_meta/claudeCode/options/extraArgs/chrome"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stdio_driver_session_options_emit_claude_meta_merge_antigravity_and_omit_when_empty() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir_path =
+        std::env::temp_dir().join(format!("grein-acp-opts-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir_path).expect("create temp test dir");
+    let capture = dir_path.join("capture.jsonl");
+    let script = dir_path.join("acp_session_options.sh");
+    let body = r##"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "__CAPTURE__"
+  rest=${line#*\"id\":}
+  id=${rest%%,*}
+  id=${id%%\}*}
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"fork":{},"resume":{}}}}}\n' "$id" ;;
+    *'"method":"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-new-1"}}\n' "$id" ;;
+    *'"method":"session/load"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"session/resume"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"session/fork"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-fork-1"}}\n' "$id" ;;
+  esac
+done
+"##
+    .replace("__CAPTURE__", &capture.to_string_lossy());
+    std::fs::write(&script, body).expect("write script");
+
+    let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
+    let driver = StdioAgentDriverFactory::new().spawn(&cfg).await.expect("spawn");
+    driver.initialize().await.expect("init");
+
+    let chrome_opts =
+        AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
+    let empty_opts = AcpSessionOptions::default();
+
+    driver
+        .new_session_with_options(&dir_path, Some("sys append"), &[], &chrome_opts)
+        .await
+        .expect("new with options");
+    driver
+        .load_session_with_options("sess-load", &dir_path, &[], &chrome_opts)
+        .await
+        .expect("load with options");
+    driver
+        .resume_session_with_options("sess-resume", &dir_path, &[], &chrome_opts)
+        .await
+        .expect("resume with options");
+    driver
+        .fork_session_with_options("sess-fork", &dir_path, &[], &chrome_opts)
+        .await
+        .expect("fork with options");
+
+    driver
+        .new_session_with_options(&dir_path, None, &[], &empty_opts)
+        .await
+        .expect("new empty options");
+    driver
+        .load_session_with_options("sess-load-empty", &dir_path, &[], &empty_opts)
+        .await
+        .expect("load empty options");
+    driver
+        .resume_session_with_options("sess-resume-empty", &dir_path, &[], &empty_opts)
+        .await
+        .expect("resume empty options");
+    driver
+        .fork_session_with_options("sess-fork-empty", &dir_path, &[], &empty_opts)
+        .await
+        .expect("fork empty options");
+
+    let logged = std::fs::read_to_string(&capture).expect("read capture");
+    let requests: Vec<serde_json::Value> = logged
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid json-rpc line"))
+        .filter(|v: &serde_json::Value| v.get("method").and_then(|m| m.as_str()) != Some("initialize"))
+        .collect();
+    assert_eq!(requests.len(), 8);
+
+    let expected_chrome = serde_json::json!({
+        "options": {
+            "extraArgs": {
+                "chrome": null
+            }
+        }
+    });
+
+    assert_eq!(requests[0]["method"], "session/new");
+    assert_eq!(
+        requests[0].pointer("/params/_meta/antigravity/systemPrompt/append"),
+        Some(&serde_json::json!("sys append"))
+    );
+    assert_eq!(
+        requests[0].pointer("/params/_meta/claudeCode"),
+        Some(&expected_chrome)
+    );
+
+    for (idx, method) in [
+        (1, "session/load"),
+        (2, "session/resume"),
+        (3, "session/fork"),
+    ] {
+        assert_eq!(requests[idx]["method"], method);
+        assert_eq!(
+            requests[idx].pointer("/params/_meta/claudeCode/options/extraArgs/chrome"),
+            Some(&serde_json::Value::Null)
+        );
+    }
+
+    for (idx, method) in [
+        (4, "session/new"),
+        (5, "session/load"),
+        (6, "session/resume"),
+        (7, "session/fork"),
+    ] {
+        assert_eq!(requests[idx]["method"], method);
+        assert!(
+            requests[idx]["params"].get("_meta").is_none(),
+            "expected _meta omitted for empty {method}, got {}",
+            requests[idx]["params"]
+        );
+    }
 
     driver.shutdown().await.expect("shutdown");
     let _ = std::fs::remove_dir_all(&dir_path);

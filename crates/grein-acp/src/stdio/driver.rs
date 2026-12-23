@@ -17,11 +17,11 @@ use super::parser::{
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
-    AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpSessionInfo, AcpSessionSummary,
-    AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcMessage,
-    JsonRpcRequest, StdioRunnerError, JSONRPC_VERSION,
+    AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpSessionInfo, AcpSessionOptions,
+    AcpSessionSummary, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
+    DriverEvent, JsonRpcMessage, JsonRpcRequest, StdioRunnerError, JSONRPC_VERSION,
 };
-use super::provider_ext::default_provider_extension;
+use super::provider_ext::{default_provider_extension, merge_session_meta};
 use super::rpc_client::{JsonRpcTransport, RpcClient};
 #[cfg(test)]
 pub(super) use super::rpc_client::{format_stderr_snippet, format_terminated_detail};
@@ -122,6 +122,22 @@ impl AcpStdioDriver {
         system_prompt_append: Option<&str>,
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        self.new_session_with_options(
+            cwd,
+            system_prompt_append,
+            mcp_servers,
+            &AcpSessionOptions::default(),
+        )
+        .await
+    }
+
+    pub async fn new_session_with_options(
+        &self,
+        cwd: impl AsRef<Path>,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
         let cwd_str = cwd.as_ref().to_string_lossy().into_owned();
         let filtered_mcp = self.filter_mcp_servers(mcp_servers);
         let mut params = serde_json::json!({
@@ -130,6 +146,9 @@ impl AcpStdioDriver {
         });
         if let Some(append) = system_prompt_append.filter(|s| !s.is_empty()) {
             default_provider_extension().attach_system_prompt_append(&mut params, append);
+        }
+        if let Some(meta) = options.extra_meta.as_ref().filter(|m| !m.is_empty()) {
+            merge_session_meta(&mut params, meta);
         }
         let result = self.rpc.call("session/new", Some(params)).await?;
         parse_session_info(&result)
@@ -153,13 +172,27 @@ impl AcpStdioDriver {
         cwd: impl AsRef<Path>,
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        self.load_session_with_options(session_id, cwd, mcp_servers, &AcpSessionOptions::default())
+            .await
+    }
+
+    pub async fn load_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
         let temp_rx = self.router.register_temp_load_sink(session_id);
         let filtered_mcp = self.filter_mcp_servers(mcp_servers);
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "sessionId": session_id,
             "cwd": cwd.as_ref().to_string_lossy(),
             "mcpServers": filtered_mcp,
         });
+        if let Some(meta) = options.extra_meta.as_ref().filter(|m| !m.is_empty()) {
+            merge_session_meta(&mut params, meta);
+        }
         let rpc_res = self.rpc.call("session/load", Some(params)).await;
         match rpc_res {
             Ok(result) => {
@@ -179,12 +212,31 @@ impl AcpStdioDriver {
         cwd: impl AsRef<Path>,
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        self.resume_session_with_options(
+            session_id,
+            cwd,
+            mcp_servers,
+            &AcpSessionOptions::default(),
+        )
+        .await
+    }
+
+    pub async fn resume_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
         let filtered_mcp = self.filter_mcp_servers(mcp_servers);
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "sessionId": session_id,
             "cwd": cwd.as_ref().to_string_lossy(),
             "mcpServers": filtered_mcp,
         });
+        if let Some(meta) = options.extra_meta.as_ref().filter(|m| !m.is_empty()) {
+            merge_session_meta(&mut params, meta);
+        }
         let result = self.rpc.call("session/resume", Some(params)).await?;
         parse_session_info_with_fallback(&result, Some(session_id))
     }
@@ -195,12 +247,26 @@ impl AcpStdioDriver {
         cwd: impl AsRef<Path>,
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        self.fork_session_with_options(session_id, cwd, mcp_servers, &AcpSessionOptions::default())
+            .await
+    }
+
+    pub async fn fork_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
         let filtered_mcp = self.filter_mcp_servers(mcp_servers);
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "sessionId": session_id,
             "cwd": cwd.as_ref().to_string_lossy(),
             "mcpServers": filtered_mcp,
         });
+        if let Some(meta) = options.extra_meta.as_ref().filter(|m| !m.is_empty()) {
+            merge_session_meta(&mut params, meta);
+        }
         let result = self.rpc.call("session/fork", Some(params)).await?;
         parse_session_info(&result)
     }
@@ -449,6 +515,23 @@ impl AgentDriver for AcpStdioDriver {
         )
     }
 
+    async fn new_session_with_options(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(AcpStdioDriver::new_session_with_options(
+            self,
+            cwd,
+            system_prompt_append,
+            mcp_servers,
+            options,
+        )
+        .await?)
+    }
+
     async fn list_sessions(
         &self,
         cwd: Option<&Path>,
@@ -465,6 +548,19 @@ impl AgentDriver for AcpStdioDriver {
         Ok(AcpStdioDriver::load_session(self, session_id, cwd, mcp_servers).await?)
     }
 
+    async fn load_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(
+            AcpStdioDriver::load_session_with_options(self, session_id, cwd, mcp_servers, options)
+                .await?,
+        )
+    }
+
     async fn resume_session(
         &self,
         session_id: &str,
@@ -474,6 +570,19 @@ impl AgentDriver for AcpStdioDriver {
         Ok(AcpStdioDriver::resume_session(self, session_id, cwd, mcp_servers).await?)
     }
 
+    async fn resume_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(
+            AcpStdioDriver::resume_session_with_options(self, session_id, cwd, mcp_servers, options)
+                .await?,
+        )
+    }
+
     async fn fork_session(
         &self,
         session_id: &str,
@@ -481,6 +590,19 @@ impl AgentDriver for AcpStdioDriver {
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         Ok(AcpStdioDriver::fork_session(self, session_id, cwd, mcp_servers).await?)
+    }
+
+    async fn fork_session_with_options(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+        options: &AcpSessionOptions,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(
+            AcpStdioDriver::fork_session_with_options(self, session_id, cwd, mcp_servers, options)
+                .await?,
+        )
     }
 
     async fn send_prompt(

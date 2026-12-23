@@ -738,7 +738,9 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     assert!(app.handle_key_event(plain(KeyCode::Enter)));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     app.set_focus(FocusedPane::Transcript);
-    assert!(app.handle_key_event(plain(KeyCode::Char('q'))));
+    app.handle_key_event(plain(KeyCode::Char('q')));
+    assert!(!app.should_quit());
+    assert!(app.handle_key_event(ctrl('c')));
     assert!(app.should_quit());
 }
 
