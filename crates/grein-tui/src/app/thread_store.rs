@@ -60,6 +60,7 @@ pub struct ThreadStore {
     pub active_thread_id: String,
     pub active_transcript_md: String,
     pub threads: Vec<ThreadItem>,
+    pub thread_index: HashMap<String, usize>,
     pub tree: crate::ui::tree::TreeState,
     pub thread_transcripts: BTreeMap<String, String>,
     pub thread_blocks: BTreeMap<String, ThreadTranscript>,
@@ -101,6 +102,7 @@ impl Default for ThreadStore {
             active_thread_id: "trunk".to_string(),
             active_transcript_md: String::new(),
             threads: Vec::new(),
+            thread_index: HashMap::new(),
             tree: crate::ui::tree::TreeState::default(),
             thread_transcripts: BTreeMap::new(),
             thread_blocks: BTreeMap::new(),
@@ -139,8 +141,50 @@ impl Default for ThreadStore {
 }
 
 impl ThreadStore {
+    pub fn rebuild_thread_index(&mut self) {
+        self.thread_index.clear();
+        self.thread_index.reserve(self.threads.len());
+        for (idx, item) in self.threads.iter().enumerate() {
+            self.thread_index.insert(item.id.clone(), idx);
+        }
+    }
+
+    fn thread_index_of(&self, id: &str) -> Option<usize> {
+        if let Some(&idx) = self.thread_index.get(id) {
+            if self.threads.get(idx).is_some_and(|t| t.id == id) {
+                return Some(idx);
+            }
+        }
+        self.threads.iter().position(|t| t.id == id)
+    }
+
+    pub fn thread_by_id(&self, id: &str) -> Option<&ThreadItem> {
+        self.thread_index_of(id).and_then(|idx| self.threads.get(idx))
+    }
+
+    pub fn thread_by_id_mut(&mut self, id: &str) -> Option<&mut ThreadItem> {
+        let idx = self.thread_index_of(id)?;
+        self.threads.get_mut(idx)
+    }
+
+    pub fn contains_thread(&self, id: &str) -> bool {
+        self.thread_index_of(id).is_some()
+    }
+
+    pub fn push_thread(&mut self, item: ThreadItem) {
+        let idx = self.threads.len();
+        self.thread_index.insert(item.id.clone(), idx);
+        self.threads.push(item);
+    }
+
+    pub fn replace_threads(&mut self, items: Vec<ThreadItem>) {
+        self.threads = items;
+        self.rebuild_thread_index();
+    }
+
     pub fn remove_thread(&mut self, thread_id: &str) {
         self.threads.retain(|t| t.id != thread_id);
+        self.rebuild_thread_index();
         self.thread_transcripts.remove(thread_id);
         self.thread_blocks.remove(thread_id);
         self.thread_blocks_synced_md.remove(thread_id);
@@ -187,5 +231,72 @@ impl ThreadStore {
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, title: &str) -> ThreadItem {
+        ThreadItem {
+            id: id.to_string(),
+            title: title.to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn thread_index_tracks_push_replace_and_remove() {
+        let mut store = ThreadStore::default();
+        store.push_thread(item("t1", "One"));
+        store.push_thread(item("t2", "Two"));
+        assert_eq!(store.thread_index.get("t1"), Some(&0));
+        assert_eq!(store.thread_index.get("t2"), Some(&1));
+        assert!(store.contains_thread("t1"));
+        assert!(!store.contains_thread("missing"));
+        assert_eq!(store.thread_by_id("t2").map(|t| t.title.as_str()), Some("Two"));
+
+        store.thread_by_id_mut("t1").unwrap().title = "One Updated".to_string();
+        assert_eq!(store.thread_by_id("t1").map(|t| t.title.as_str()), Some("One Updated"));
+
+        store.remove_thread("t1");
+        assert!(!store.contains_thread("t1"));
+        assert_eq!(store.thread_index.get("t1"), None);
+        assert_eq!(store.thread_index.get("t2"), Some(&0));
+        assert_eq!(store.thread_by_id("t2").map(|t| t.title.as_str()), Some("Two"));
+
+        store.replace_threads(vec![item("a", "A"), item("b", "B"), item("c", "C")]);
+        assert!(!store.contains_thread("t2"));
+        assert_eq!(store.thread_index.len(), 3);
+        assert_eq!(store.thread_index.get("c"), Some(&2));
+        assert_eq!(store.thread_by_id("c").map(|t| t.title.as_str()), Some("C"));
+    }
+
+    #[test]
+    fn stale_thread_index_falls_back_to_linear_scan_without_panicking() {
+        let mut store = ThreadStore::default();
+        store.push_thread(item("t1", "One"));
+        store.push_thread(item("t2", "Two"));
+        store.push_thread(item("t3", "Three"));
+
+        store.threads.remove(0);
+        store.threads.push(item("t4", "Four"));
+        store.thread_index.insert("ghost".to_string(), 99);
+
+        assert!(!store.contains_thread("t1"));
+        assert!(!store.contains_thread("ghost"));
+        assert!(store.contains_thread("t2"));
+        assert!(store.contains_thread("t4"));
+        assert_eq!(store.thread_by_id("t3").map(|t| t.title.as_str()), Some("Three"));
+        store.thread_by_id_mut("t4").unwrap().title = "Four Edited".to_string();
+        assert_eq!(store.thread_by_id("t4").map(|t| t.title.as_str()), Some("Four Edited"));
+
+        store.rebuild_thread_index();
+        assert_eq!(store.thread_index.len(), 3);
+        assert_eq!(store.thread_index.get("ghost"), None);
+        assert_eq!(store.thread_index.get("t2"), Some(&0));
+        assert_eq!(store.thread_index.get("t4"), Some(&2));
     }
 }

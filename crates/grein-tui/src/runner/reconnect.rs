@@ -6,8 +6,11 @@ use crate::app::render_cache::{is_reconnect_timed_out, StatusNoticeKind};
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
-use super::dispatch::{poll_metadata_to_local, RunnerLocalEvent};
-use super::engine_events::{apply_engine_event, apply_hydrated_session};
+use super::dispatch::{
+    poll_metadata_if_disconnected, poll_metadata_to_local, set_live_stream_connected,
+    RunnerLocalEvent,
+};
+use super::engine_events::{apply_hydrated_session, apply_thread_metadata};
 use super::transcript_sync::prune_split_for_threads;
 use super::tree_order::rebuild_tree_nodes;
 
@@ -25,6 +28,7 @@ fn sanitize_disconnect_reason(raw: &str) -> String {
 }
 
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
+    set_live_stream_connected(false);
     let sanitized = sanitize_disconnect_reason(&reason);
     let msg = if is_reconnect_timed_out(&sanitized) {
         format!("Background server disconnected ({sanitized})")
@@ -36,6 +40,7 @@ pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
 }
 
 pub fn handle_daemon_reconnected(app: &mut App) {
+    set_live_stream_connected(true);
     app.daemon_disconnected = None;
     app.pending_actions.push_back(AppAction::HydrateSession);
     app.interaction.status_notice = Some("Reconnected to background server".to_string());
@@ -112,7 +117,7 @@ pub(super) fn dispatch_fork_branch(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
             }
             Err(err) => {
                 let _ = err_tx.send((Some(source_thread_id), err.to_string()));
@@ -210,29 +215,32 @@ pub fn apply_reconnected_session(
     let prev_split = app.split.clone();
     let live_runtime = super::engine_events::ReconnectRuntimeSnapshot::capture(app);
 
+    set_live_stream_connected(true);
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
-        apply_engine_event(app, TuiEngineEvent::ThreadMetadataUpdated { meta });
+        apply_thread_metadata(app, meta, false);
+    } else {
+        app.thread_store.rebuild_thread_index();
     }
     live_runtime.restore(app, session);
 
     app.worktree_panel.sidebar_view = prev_sidebar_view;
     app.thread_store.collapsed_threads = prev_collapsed_threads
         .into_iter()
-        .filter(|id| app.thread_store.threads.iter().any(|t| &t.id == id))
+        .filter(|id| app.thread_store.contains_thread(id))
         .collect();
     app.thread_store.last_visited_child = prev_last_visited_child
         .into_iter()
         .filter(|(k, v)| {
-            app.thread_store.threads.iter().any(|t| &t.id == k) && app.thread_store.threads.iter().any(|t| &t.id == v)
+            app.thread_store.contains_thread(k) && app.thread_store.contains_thread(v)
         })
         .collect();
     app.thread_store.thread_pending_attachments = prev_thread_pending_attachments
         .into_iter()
-        .filter(|(id, _)| app.thread_store.threads.iter().any(|t| &t.id == id))
+        .filter(|(id, _)| app.thread_store.contains_thread(id))
         .collect();
 
-    if !prev_active_id.is_empty() && app.thread_store.threads.iter().any(|t| t.id == prev_active_id) {
+    if !prev_active_id.is_empty() && app.thread_store.contains_thread(&prev_active_id) {
         if prev_active_id == app.thread_store.active_thread_id {
             app.composer.input_buffer = prev_input;
             app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
@@ -346,7 +354,7 @@ pub(super) fn dispatch_create_root_with_profile(
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                     TuiEngineEvent::ThreadCreated { thread },
                 ));
-                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                poll_metadata_if_disconnected(engine.as_ref(), &local_ev_tx).await;
             }
             Err(err) => {
                 let _ = err_tx.send((None, err.to_string()));

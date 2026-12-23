@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 
 use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
@@ -300,11 +299,6 @@ fn sidebar_row_badges_width(
 
 fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usize {
     let mut max_w = 26usize;
-    let thread_by_id: HashMap<&str, &ThreadItem> = state
-        .thread_store.threads
-        .iter()
-        .map(|t| (t.id.as_str(), t))
-        .collect();
     if !state.thread_store.tree.nodes.is_empty() {
         let mut root_count = 0usize;
         for (node_idx, node) in state.thread_store.tree.nodes.iter().enumerate() {
@@ -318,7 +312,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                         0
                     };
                     let prefix_w = display_width(state.thread_store.tree.node_prefix_at(node_idx));
-                    let item_opt = thread_by_id.get(t.id.as_str()).copied();
+                    let item_opt = state.thread_store.thread_by_id(&t.id);
                     let title_w = if let Some(item) = item_opt {
                         state.sidebar_row_label_width_with_home(item, depth, home_dir)
                     } else {
@@ -356,7 +350,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                         0
                     };
                     let prefix_w = display_width(prefix);
-                    let item_opt = thread_by_id.get(t.id.as_str()).copied();
+                    let item_opt = state.thread_store.thread_by_id(&t.id);
                     let title_w = if let Some(item) = item_opt {
                         state.sidebar_row_label_width_with_home(item, depth, home_dir)
                     } else {
