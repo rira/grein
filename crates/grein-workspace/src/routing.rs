@@ -407,6 +407,33 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
                 .await
         }
     }
+
+    async fn delete_snapshots_batch(
+        &self,
+        primary_root: &Path,
+        handles: &[SnapshotHandle],
+    ) -> Result<(), WorkspaceError> {
+        let mut git_handles = Vec::new();
+        let mut shadow_handles = Vec::new();
+        for handle in handles {
+            if handle.backend_is_git {
+                git_handles.push(handle.clone());
+            } else {
+                shadow_handles.push(handle.clone());
+            }
+        }
+        if !git_handles.is_empty() {
+            self.git_snapshot
+                .delete_snapshots_batch(primary_root, &git_handles)
+                .await?;
+        }
+        if !shadow_handles.is_empty() {
+            self.shadow_snapshot
+                .delete_snapshots_batch(primary_root, &shadow_handles)
+                .await?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
