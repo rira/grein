@@ -435,7 +435,8 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
     feature.open(tid.to_string(), "Main", None);
     feature.state_mut().unwrap().selected_snapshot_id = None;
 
-    let open_out = toggle_diff(feature.state_mut().unwrap(), feature.snapshots());
+    let snaps = feature.snapshots().to_vec();
+    let open_out = toggle_diff(feature.state_mut().unwrap(), &snaps);
     assert_eq!(feature.state().unwrap().selected_snapshot_id, Some(s_new.id));
     assert!(open_out.contains(&HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
         snapshot_id: s_new.id,

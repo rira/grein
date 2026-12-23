@@ -107,7 +107,8 @@ pub use session_picker::SessionPickerModal;
 pub use side_question::{SideQuestionExchange, SideQuestionModal};
 pub use slash_popup::SlashPopupCandidate;
 pub use snapshots::{
-    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsTimelineState,
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
+    SnapshotsTimelineState,
 };
 pub use crate::split::{
     PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
