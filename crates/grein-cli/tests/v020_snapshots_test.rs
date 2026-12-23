@@ -17,7 +17,7 @@ use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
     dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
     GreinEngine, InProcessEngine, SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use grein_core::model::{SnapshotId, ThreadId};
 use grein_core::port::dto::{
@@ -1139,4 +1139,134 @@ async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
 
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn snapshot_diff_live_unix_socket_and_tui_port_roundtrip() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _env = isolate_test_env(temp.path()).await;
+    let repo = init_snapshot_test_repo(&temp.path().join("repo"));
+    let (_storage, engine) = build_mock_engine(&repo);
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
+
+    let snap_a = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("v1".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create snap_a");
+    std::fs::write(repo.join("app.txt"), "v2\n").expect("write v2");
+    let snap_b = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("v2".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create snap_b");
+    std::fs::write(repo.join("app.txt"), "v3\n").expect("write v3");
+    std::fs::write(repo.join("live.txt"), "live-only\n").expect("write live.txt");
+
+    let sock_path = temp.path().join("diff-daemon.sock");
+    let daemon_engine: Arc<dyn GreinEngine> = Arc::new(engine);
+    let sock_clone = sock_path.clone();
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, daemon_engine).await;
+    });
+    for _ in 0..50 {
+        if sock_path.exists() && tokio::net::UnixStream::connect(&sock_path).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let client = UnixSocketEngineClient::connect(&sock_path)
+        .await
+        .expect("connect socket client");
+    let sock_pair = client
+        .snapshot_diff(&snap_a.id, Some(&snap_b.id))
+        .await
+        .expect("socket snapshot_diff pair");
+    assert_eq!(sock_pair.snapshot_id, snap_a.id);
+    assert_eq!(sock_pair.compare_to_snapshot_id, Some(snap_b.id));
+    assert_eq!(sock_pair.files_changed, 1);
+    assert!(sock_pair.diff_text.contains("-v1"));
+    assert!(sock_pair.diff_text.contains("+v2"));
+
+    let sock_live = client
+        .snapshot_diff(&snap_b.id, None)
+        .await
+        .expect("socket snapshot_diff live");
+    assert_eq!(sock_live.snapshot_id, snap_b.id);
+    assert_eq!(sock_live.compare_to_snapshot_id, None);
+    assert_eq!(sock_live.files_changed, 2);
+    assert!(sock_live.diff_text.contains("-v2"));
+    assert!(sock_live.diff_text.contains("+v3"));
+    assert!(sock_live.diff_text.contains("live.txt"));
+
+    let tui_port = EngineClientPort::new_with_mode(client, InitialSessionMode::Agent);
+    let tui_pair = tui_port
+        .snapshot_diff(&snap_a.id, Some(&snap_b.id))
+        .await
+        .expect("EngineClientPort snapshot_diff pair");
+    assert_eq!(tui_pair.files_changed, 1);
+    assert!(tui_pair.diff_text.contains("-v1"));
+    assert!(tui_pair.diff_text.contains("+v2"));
+
+    let tui_live = tui_port
+        .snapshot_diff(&snap_b.id, None)
+        .await
+        .expect("EngineClientPort snapshot_diff live");
+    assert_eq!(tui_live.files_changed, 2);
+    assert!(tui_live.diff_text.contains("-v2"));
+    assert!(tui_live.diff_text.contains("+v3"));
+    assert!(tui_live.diff_text.contains("live.txt"));
+
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn snapshot_diff_after_switching_to_isolated_worktree_uses_active_worktree() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _env = isolate_test_env(temp.path()).await;
+    let repo = init_snapshot_test_repo(&temp.path().join("repo"));
+    let (_storage, engine) = build_mock_engine(&repo);
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
+
+    let snap_on_primary = engine
+        .create_snapshot(CreateSnapshotRequest {
+            thread_id: main_tid,
+            label: Some("primary-baseline".to_string()),
+            pinned: false,
+        })
+        .await
+        .expect("create snapshot on primary");
+
+    let wt_str = engine
+        .ensure_thread_worktree(&main.thread_id)
+        .await
+        .expect("switch thread to isolated worktree");
+    let wt_path = PathBuf::from(&wt_str);
+    assert_ne!(wt_path, repo);
+
+    std::fs::write(wt_path.join("app.txt"), "worktree-edit\n").expect("edit isolated worktree");
+
+    let diff = engine
+        .snapshot_diff(&snap_on_primary.id, None)
+        .await
+        .expect("snapshot_diff against active isolated worktree");
+    assert_eq!(diff.files_changed, 1);
+    assert!(diff.diff_text.contains("-v1"));
+    assert!(diff.diff_text.contains("+worktree-edit"));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("app.txt")).expect("read primary app.txt"),
+        "v1\n"
+    );
 }
