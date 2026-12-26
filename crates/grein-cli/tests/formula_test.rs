@@ -50,28 +50,37 @@ fn test_duplicate_in_repo_formula_is_absent() {
     );
 }
 
-#[test]
-fn test_release_workflow_hardening_and_tap_formula() {
-    let content = read_repo_file(".github/workflows/release.yml");
-
+fn assert_workflow_hygiene(workflow_name: &str, content: &str) {
     assert!(
         content.contains("shell: \"bash -euo pipefail {0}\""),
-        "release.yml must enforce bash -euo pipefail via defaults.run.shell"
+        "{workflow_name} must enforce bash -euo pipefail via defaults.run.shell"
     );
 
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(uses_val) = trimmed.strip_prefix("uses:") {
             let action_ref = uses_val.trim().split('#').next().unwrap_or("").trim();
-            let (_repo, rev) = action_ref
-                .split_once('@')
-                .unwrap_or_else(|| panic!("uses reference must be pinned with @SHA: {action_ref}"));
+            let (_repo, rev) = action_ref.split_once('@').unwrap_or_else(|| {
+                panic!("{workflow_name}: uses reference must be pinned with @SHA: {action_ref}")
+            });
             assert!(
                 rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
-                "uses reference must be pinned to a 40-char commit SHA: {action_ref}"
+                "{workflow_name}: uses reference must be pinned to a 40-char commit SHA: {action_ref}"
             );
         }
     }
+}
+
+#[test]
+fn test_ci_workflow_hygiene() {
+    let content = read_repo_file(".github/workflows/ci.yml");
+    assert_workflow_hygiene("ci.yml", &content);
+}
+
+#[test]
+fn test_release_workflow_hardening_and_tap_formula() {
+    let content = read_repo_file(".github/workflows/release.yml");
+    assert_workflow_hygiene("release.yml", &content);
 
     assert!(
         content.contains("Verify tag matches Cargo.toml version"),

@@ -157,14 +157,14 @@ done
         .expect("initialize must survive prior non-UTF-8 stdout and stderr bytes");
     assert_eq!(init.agent_name.as_deref(), Some("utf8-resilient"));
 
-    let stderr = timeout(Duration::from_secs(2), async {
+    timeout(Duration::from_secs(2), async {
         loop {
-            let lines = driver.recent_stderr();
-            if lines
+            if driver
+                .recent_stderr()
                 .iter()
                 .any(|line| line.contains("valid-stderr-after-binary"))
             {
-                return lines;
+                return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -176,9 +176,6 @@ done
             driver.recent_stderr()
         )
     });
-    assert!(stderr
-        .iter()
-        .any(|line| line.contains("valid-stderr-after-binary")));
 
     driver.shutdown().await.expect("shutdown");
 }

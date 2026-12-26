@@ -522,7 +522,9 @@ async fn stdio_driver_broadcasts_unmatched_errors_and_fails_pending_rpcs_on_shut
         "IFS= read -r _line;",
         "printf '{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32099,\"message\":\"global overload\"}}\\n';",
         "printf '{\"jsonrpc\":\"2.0\",\"id\":999999,\"error\":{\"message\":\"unmatched stringless\"}}\\n';",
-        "sleep 5"
+        "while IFS= read -r line; do ",
+        "case \"$line\" in *'\"method\":\"initialize\"'*) printf 'init-received\\n' >&2 ;; esac; ",
+        "done"
     );
     let runner = StdioProcessRunner::spawn(StdioProcessConfig::new("sh", ["-c", script]))
         .await
@@ -570,14 +572,22 @@ async fn stdio_driver_broadcasts_unmatched_errors_and_fails_pending_rpcs_on_shut
     assert_eq!(t_ev1, p_ev1);
     assert_eq!(t_ev2, p_ev2);
 
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let driver_clone = Arc::clone(&driver);
-    let pending_init = tokio::spawn(async move {
-        let _ = started_tx.send(());
-        driver_clone.initialize().await
-    });
-    started_rx.await.expect("pending_init started");
-    tokio::task::yield_now().await;
+    let pending_init = tokio::spawn(async move { driver_clone.initialize().await });
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if driver
+                .recent_stderr()
+                .iter()
+                .any(|line| line.contains("init-received"))
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("mock subprocess must receive initialize request before shutdown");
     assert!(!pending_init.is_finished());
 
     driver.shutdown().await.expect("first shutdown");

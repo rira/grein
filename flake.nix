@@ -28,6 +28,7 @@
                 ./crates
                 ./flake.nix
                 ./SPECIFICATION.md
+                ./.github/workflows/ci.yml
                 ./.github/workflows/release.yml
               ];
             };
@@ -62,6 +63,10 @@
         };
       });
 
+      checks = forAllSystems (system: {
+        default = self.packages.${system}.default;
+      });
+
       devShells = forAllSystems (system:
         let
           pkgs = pkgsFor system;
@@ -73,6 +78,8 @@
               pkgs.cargo
               pkgs.rustfmt
               pkgs.clippy
+              pkgs.pkg-config
+              pkgs.sqlite
             ];
           };
         }

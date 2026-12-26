@@ -43,12 +43,24 @@ fn test_dev_shells_default_exists_and_contains_required_packages() {
         "devShells.default must be constructed using `mkShell`"
     );
 
-    // Required Rust toolchain packages
-    let required_packages = ["rustc", "cargo", "rustfmt", "clippy"];
+    // nixpkgs `buildRustPackage` dynamically links `-lsqlite3`, so devShells.default mirrors
+    // packages.default by providing `pkg-config` and `sqlite` alongside the Rust toolchain.
+    let dev_shells = content
+        .split("devShells =")
+        .nth(1)
+        .expect("flake.nix must define `devShells =`");
+    let required_packages = [
+        "pkgs.rustc",
+        "pkgs.cargo",
+        "pkgs.rustfmt",
+        "pkgs.clippy",
+        "pkgs.pkg-config",
+        "pkgs.sqlite",
+    ];
 
     for pkg in &required_packages {
         assert!(
-            content.contains(pkg),
+            dev_shells.contains(pkg),
             "devShells.default must provide `{}` in its dependencies, but it was not found in flake.nix",
             pkg
         );
