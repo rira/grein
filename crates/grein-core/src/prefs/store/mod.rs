@@ -105,7 +105,9 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let Some(parent_dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        let Some(parent_dir) = path.parent().filter(|p| {
+            matches!(p.components().next_back(), Some(std::path::Component::Normal(_)))
+        }) else {
             return Err(CoreError::Storage(
                 "prefs database path must include a private parent directory".to_string(),
             ));
@@ -658,9 +660,22 @@ mod tests {
                 & 0o777
         };
 
-        let err = UserPrefsStore::open(Path::new("grein.db"))
-            .expect_err("bare relative path must fail");
-        assert!(matches!(err, CoreError::Storage(_)));
+        for raw in [
+            "grein.db",
+            "./grein.db",
+            "././grein.db",
+            "../grein.db",
+            "sub/../grein.db",
+            "/grein.db",
+            "/",
+        ] {
+            let err = UserPrefsStore::open(Path::new(raw))
+                .expect_err("non-explicit parent path must fail");
+            assert!(
+                matches!(err, CoreError::Storage(_)),
+                "expected CoreError::Storage for {raw}, got {err:?}"
+            );
+        }
 
         #[cfg(unix)]
         {
