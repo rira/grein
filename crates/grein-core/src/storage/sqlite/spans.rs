@@ -90,7 +90,10 @@ fn delete_spans_in_batches(
 ) -> Result<usize> {
     let mut deleted = 0usize;
     for chunk in span_ids.chunks(SPAN_DELETE_BATCH_SIZE) {
-        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let placeholders = (0..chunk.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
         let sql = format!(
             "DELETE FROM execution_spans
              WHERE thread_id = ?1
@@ -137,6 +140,7 @@ fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usiz
 
     let mut deleted_flags = vec![false; nodes.len()];
     let mut non_turn_remaining = nodes.iter().filter(|n| !n.is_turn).count();
+    let mut fallback_cursor = 0usize;
     let mut ids_to_delete = Vec::with_capacity(to_delete.min(nodes.len()));
     while to_delete > 0 {
         let next_idx = if leaf_heap
@@ -148,14 +152,18 @@ fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usiz
                 break;
             };
             idx
-        } else if let Some((idx, _)) = nodes
-            .iter()
-            .enumerate()
-            .find(|(idx, node)| !deleted_flags[*idx] && !node.is_turn)
-        {
-            idx
         } else {
-            break;
+            while fallback_cursor < nodes.len()
+                && (deleted_flags[fallback_cursor] || nodes[fallback_cursor].is_turn)
+            {
+                fallback_cursor += 1;
+            }
+            if fallback_cursor >= nodes.len() {
+                break;
+            }
+            let idx = fallback_cursor;
+            fallback_cursor += 1;
+            idx
         };
         if deleted_flags[next_idx] {
             continue;

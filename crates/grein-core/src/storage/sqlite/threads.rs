@@ -110,6 +110,15 @@ impl SqliteStorage {
     ) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old_id_str = old_thread_id.0.to_string();
+        let exists: i64 = tx.query_row(
+            "SELECT count(*) FROM threads WHERE id = ?1",
+            params![old_id_str],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
         insert_node_with_conn(&tx, new_root)?;
         if replacement_thread.id == *old_thread_id {
             ensure_node_exists(&tx, &replacement_thread.parent_node_id.0)?;
@@ -151,25 +160,29 @@ impl SqliteStorage {
                     replacement_thread.agent_provider,
                     replacement_thread.workspace_root,
                     replacement_thread.profile_id,
-                    old_thread_id.0.to_string(),
+                    old_id_str,
                 ],
             )?;
             if updated == 0 {
                 return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
             }
         } else {
-            let deleted = tx.execute(
-                "DELETE FROM threads WHERE id = ?1",
-                params![old_thread_id.0.to_string()],
-            )?;
+            insert_thread_with_conn(&tx, replacement_thread)?;
+            let new_id_str = replacement_thread.id.0.to_string();
+            for sql in [
+                "UPDATE threads SET parent_thread_id = ?2 WHERE parent_thread_id = ?1",
+                "UPDATE execution_spans SET thread_id = ?2 WHERE thread_id = ?1",
+                "UPDATE workspace_snapshots SET thread_id = ?2 WHERE thread_id = ?1",
+                "UPDATE race_sessions SET parent_thread_id = ?2 WHERE parent_thread_id = ?1",
+                "UPDATE race_sessions SET winner_thread_id = ?2 WHERE winner_thread_id = ?1",
+                "UPDATE race_racers SET thread_id = ?2 WHERE thread_id = ?1",
+            ] {
+                tx.execute(sql, params![old_id_str, new_id_str])?;
+            }
+            let deleted = tx.execute("DELETE FROM threads WHERE id = ?1", params![old_id_str])?;
             if deleted == 0 {
                 return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
             }
-            insert_thread_with_conn(&tx, replacement_thread)?;
-            tx.execute(
-                "UPDATE threads SET parent_thread_id = ?1 WHERE parent_thread_id = ?2",
-                params![replacement_thread.id.0.to_string(), old_thread_id.0.to_string()],
-            )?;
         }
         tx.commit()?;
         Ok(())

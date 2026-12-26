@@ -61,9 +61,63 @@ fn make_span(thread_id: ThreadId, span_id: &str) -> ExecutionSpan {
     }
 }
 
-#[test]
-fn replace_thread_root_in_place_preserves_snapshots_races_spans_and_children() {
-    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+fn make_race(
+    race_id: RaceId,
+    parent_thread_id: ThreadId,
+    fork_node_id: NodeId,
+    racer_thread_id: ThreadId,
+) -> RaceSnapshot {
+    RaceSnapshot {
+        id: race_id,
+        parent_thread_id,
+        fork_node_id,
+        prompt: "race prompt".to_string(),
+        workspace_root: "/ws/clear".to_string(),
+        base_cwd: "/ws/clear".to_string(),
+        base_ref: None,
+        base_branch: Some("main".to_string()),
+        base_dirty: false,
+        status: RaceStatus::Resolved,
+        winner_thread_id: Some(racer_thread_id),
+        resolution_mode: None,
+        created_at_ms: 1_000,
+        resolved_at_ms: Some(2_000),
+        racers: vec![RacerSnapshot {
+            slot: 0,
+            thread_id: racer_thread_id,
+            provider_id: Some("claude".to_string()),
+            model_override: None,
+            effort_override: None,
+            label: Some("R0".to_string()),
+            worktree_path: None,
+            branch_name: None,
+            status: RacerStatus::Applied,
+            live_phase: None,
+            started_at_ms: Some(1_000),
+            ended_at_ms: Some(1_500),
+            elapsed_ms: Some(500),
+            files_changed: 0,
+            insertions: 0,
+            deletions: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            preflight: None,
+            error: None,
+        }],
+    }
+}
+
+struct ParentFixture {
+    anchor_id: AnchorId,
+    parent_tid: ThreadId,
+    child_tid: ThreadId,
+    pinned_snap: WorkspaceSnapshot,
+    unpinned_snap: WorkspaceSnapshot,
+    span: ExecutionSpan,
+    race_id: RaceId,
+}
+
+fn setup_parent_with_references(storage: &SqliteStorage) -> ParentFixture {
     let old_root = ConversationNode::new_root(AuthorRole::System, "old root");
     storage.insert_node(&old_root).expect("insert old root");
 
@@ -97,49 +151,28 @@ fn replace_thread_root_in_place_preserves_snapshots_races_spans_and_children() {
         .expect("upsert execution span");
 
     let race_id = RaceId::new_v7();
-    let race = RaceSnapshot {
-        id: race_id,
-        parent_thread_id: parent_tid,
-        fork_node_id: old_root.id,
-        prompt: "race prompt".to_string(),
-        workspace_root: "/ws/clear".to_string(),
-        base_cwd: "/ws/clear".to_string(),
-        base_ref: None,
-        base_branch: Some("main".to_string()),
-        base_dirty: false,
-        status: RaceStatus::Resolved,
-        winner_thread_id: Some(child_tid),
-        resolution_mode: None,
-        created_at_ms: 1_000,
-        resolved_at_ms: Some(2_000),
-        racers: vec![RacerSnapshot {
-            slot: 0,
-            thread_id: child_tid,
-            provider_id: Some("claude".to_string()),
-            model_override: None,
-            effort_override: None,
-            label: Some("R0".to_string()),
-            worktree_path: None,
-            branch_name: None,
-            status: RacerStatus::Applied,
-            live_phase: None,
-            started_at_ms: Some(1_000),
-            ended_at_ms: Some(1_500),
-            elapsed_ms: Some(500),
-            files_changed: 0,
-            insertions: 0,
-            deletions: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            preflight: None,
-            error: None,
-        }],
-    };
+    let race = make_race(race_id, parent_tid, old_root.id, child_tid);
     storage.upsert_race(&race).expect("upsert race");
+
+    ParentFixture {
+        anchor_id,
+        parent_tid,
+        child_tid,
+        pinned_snap,
+        unpinned_snap,
+        span,
+        race_id,
+    }
+}
+
+#[test]
+fn replace_thread_root_in_place_preserves_parent_state_and_references() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let fx = setup_parent_with_references(&storage);
 
     let new_root = ConversationNode::new_root(AuthorRole::System, "new root");
     let mut replacement = storage
-        .get_thread(parent_tid)
+        .get_thread(fx.parent_tid)
         .expect("get parent")
         .expect("parent exists");
     replacement.set_root_node(new_root.id);
@@ -148,11 +181,11 @@ fn replace_thread_root_in_place_preserves_snapshots_races_spans_and_children() {
     replacement.set_status(ThreadStatus::Idle);
 
     storage
-        .replace_thread_root(&parent_tid, &new_root, &replacement)
+        .replace_thread_root(&fx.parent_tid, &new_root, &replacement)
         .expect("in-place replace_thread_root");
 
     let updated = storage
-        .get_thread(parent_tid)
+        .get_thread(fx.parent_tid)
         .expect("get updated parent")
         .expect("parent still exists");
     assert_eq!(updated.parent_node_id, new_root.id);
@@ -161,46 +194,60 @@ fn replace_thread_root_in_place_preserves_snapshots_races_spans_and_children() {
     assert_eq!(updated.status, ThreadStatus::Idle);
 
     let snapshots = storage
-        .list_snapshots_for_thread(&parent_tid)
+        .list_snapshots_for_thread(&fx.parent_tid)
         .expect("list snapshots");
     assert_eq!(snapshots.len(), 2);
-    assert!(snapshots.iter().any(|s| s.id == pinned_snap.id && s.pinned));
-    assert!(snapshots.iter().any(|s| s.id == unpinned_snap.id && !s.pinned));
+    assert!(snapshots
+        .iter()
+        .any(|s| s.id == fx.pinned_snap.id && s.pinned));
+    assert!(snapshots
+        .iter()
+        .any(|s| s.id == fx.unpinned_snap.id && !s.pinned));
 
     let persisted_race = storage
-        .get_race(&race_id)
+        .get_race(&fx.race_id)
         .expect("get race")
         .expect("race survives in-place replace_thread_root");
-    assert_eq!(persisted_race.winner_thread_id, Some(child_tid));
+    assert_eq!(persisted_race.winner_thread_id, Some(fx.child_tid));
     assert_eq!(persisted_race.racers.len(), 1);
-    assert_eq!(persisted_race.racers[0].thread_id, child_tid);
+    assert_eq!(persisted_race.racers[0].thread_id, fx.child_tid);
 
     let spans = storage
-        .list_execution_spans(&parent_tid.to_string(), 10)
+        .list_execution_spans(&fx.parent_tid.to_string(), 10)
         .expect("list spans");
-    assert_eq!(spans, vec![span]);
+    assert_eq!(spans, vec![fx.span]);
 
     let child_after = storage
-        .get_thread(child_tid)
+        .get_thread(fx.child_tid)
         .expect("get child")
         .expect("child survives");
-    assert_eq!(child_after.parent_thread_id, Some(parent_tid));
+    assert_eq!(child_after.parent_thread_id, Some(fx.parent_tid));
+}
 
-    // Also verify in-place replacement of winner/racer thread does not trigger SET NULL / CASCADE.
+#[test]
+fn replace_thread_root_in_place_preserves_racer_and_winner_links() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let fx = setup_parent_with_references(&storage);
+
     let child_new_root = ConversationNode::new_root(AuthorRole::System, "child new root");
-    let mut child_replacement = child_after;
+    let mut child_replacement = storage
+        .get_thread(fx.child_tid)
+        .expect("get child")
+        .expect("child exists");
     child_replacement.set_root_node(child_new_root.id);
     child_replacement.set_active_leaf(child_new_root.id);
+
     storage
-        .replace_thread_root(&child_tid, &child_new_root, &child_replacement)
+        .replace_thread_root(&fx.child_tid, &child_new_root, &child_replacement)
         .expect("in-place replace on racer thread");
 
     let race_after_child = storage
-        .get_race(&race_id)
+        .get_race(&fx.race_id)
         .expect("get race after child replace")
         .expect("race survives");
-    assert_eq!(race_after_child.winner_thread_id, Some(child_tid));
+    assert_eq!(race_after_child.winner_thread_id, Some(fx.child_tid));
     assert_eq!(race_after_child.racers.len(), 1);
+    assert_eq!(race_after_child.racers[0].thread_id, fx.child_tid);
 }
 
 #[test]
@@ -219,6 +266,30 @@ fn replace_thread_root_missing_thread_rolls_back_new_root() {
     let err = storage
         .replace_thread_root(&missing_tid, &new_root, &replacement)
         .expect_err("missing thread must error");
+    assert!(matches!(err, CoreError::ThreadNotFound(_)));
+    assert!(storage
+        .get_node(&new_root.id.0)
+        .expect("get node")
+        .is_none());
+}
+
+#[test]
+fn replace_thread_root_missing_thread_returns_thread_not_found_before_parent_node_check() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let missing_tid = ThreadId::new_v7();
+    let new_root = ConversationNode::new_root(AuthorRole::System, "orphan root");
+    let missing_parent_node = NodeId::new_v7();
+    let replacement = Thread::new(
+        missing_tid,
+        missing_parent_node,
+        AnchorId::new_v7(),
+        missing_parent_node,
+        ThreadStatus::Idle,
+    );
+
+    let err = storage
+        .replace_thread_root(&missing_tid, &new_root, &replacement)
+        .expect_err("missing thread must return ThreadNotFound");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
     assert!(storage
         .get_node(&new_root.id.0)
@@ -258,6 +329,86 @@ fn replace_thread_root_with_new_id_reparents_children() {
             .parent_thread_id,
         Some(new_tid)
     );
+}
+
+#[test]
+fn replace_thread_root_with_new_id_reparents_snapshots_races_spans_winner_and_children() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let fx = setup_parent_with_references(&storage);
+
+    let new_parent_root = ConversationNode::new_root(AuthorRole::System, "new parent root");
+    let new_parent_tid = ThreadId::new_v7();
+    let parent_replacement = Thread::new(
+        new_parent_tid,
+        new_parent_root.id,
+        fx.anchor_id,
+        new_parent_root.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("New Main");
+
+    storage
+        .replace_thread_root(&fx.parent_tid, &new_parent_root, &parent_replacement)
+        .expect("cross-id replace parent");
+
+    assert!(storage.get_thread(fx.parent_tid).expect("get old").is_none());
+    assert_eq!(
+        storage
+            .get_thread(fx.child_tid)
+            .expect("get child")
+            .expect("child exists")
+            .parent_thread_id,
+        Some(new_parent_tid)
+    );
+
+    let snapshots = storage
+        .list_snapshots_for_thread(&new_parent_tid)
+        .expect("list reparented snapshots");
+    assert_eq!(snapshots.len(), 2);
+    assert!(snapshots
+        .iter()
+        .any(|s| s.id == fx.pinned_snap.id && s.pinned));
+    assert!(snapshots
+        .iter()
+        .any(|s| s.id == fx.unpinned_snap.id && !s.pinned));
+
+    let spans = storage
+        .list_execution_spans(&new_parent_tid.to_string(), 10)
+        .expect("list reparented spans");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].span_id, fx.span.span_id);
+    assert_eq!(spans[0].thread_id, new_parent_tid.to_string());
+
+    let race_after_parent = storage
+        .get_race(&fx.race_id)
+        .expect("get race")
+        .expect("race reparented");
+    assert_eq!(race_after_parent.parent_thread_id, new_parent_tid);
+    assert_eq!(race_after_parent.winner_thread_id, Some(fx.child_tid));
+
+    let new_child_root = ConversationNode::new_root(AuthorRole::System, "new child root");
+    let new_child_tid = ThreadId::new_v7();
+    let mut child_replacement = Thread::new(
+        new_child_tid,
+        new_child_root.id,
+        fx.anchor_id,
+        new_child_root.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("New Child");
+    child_replacement.parent_thread_id = Some(new_parent_tid);
+
+    storage
+        .replace_thread_root(&fx.child_tid, &new_child_root, &child_replacement)
+        .expect("cross-id replace racer");
+
+    let race_after_child = storage
+        .get_race(&fx.race_id)
+        .expect("get race after racer reparent")
+        .expect("race survives");
+    assert_eq!(race_after_child.winner_thread_id, Some(new_child_tid));
+    assert_eq!(race_after_child.racers.len(), 1);
+    assert_eq!(race_after_child.racers[0].thread_id, new_child_tid);
 }
 
 #[cfg(target_pointer_width = "64")]

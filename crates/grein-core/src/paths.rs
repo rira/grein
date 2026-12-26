@@ -180,7 +180,7 @@ pub fn runtime_base_dir() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn current_effective_uid() -> u32 {
+pub(crate) fn current_effective_uid() -> u32 {
     // SAFETY: `libc::geteuid()` is a thread-safe POSIX call returning the effective UID (`u32` on Unix targets).
     unsafe { libc::geteuid() }
 }

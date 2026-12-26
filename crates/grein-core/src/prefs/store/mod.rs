@@ -105,25 +105,27 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                ensure_private_dir(parent).map_err(|e| {
-                    CoreError::SyncError(format!(
-                        "failed to create preferences directory '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-            }
-        }
+        let parent_dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        ensure_private_dir(parent_dir).map_err(|e| {
+            CoreError::SyncError(format!(
+                "failed to create preferences directory '{}': {e}",
+                parent_dir.display()
+            ))
+        })?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            use std::os::unix::fs::OpenOptionsExt;
+
+            let expected_uid = crate::paths::current_effective_uid();
             let file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .create(true)
                 .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(path)
                 .map_err(|e| {
                     CoreError::Storage(format!(
@@ -131,29 +133,17 @@ impl UserPrefsStore {
                         path.display()
                     ))
                 })?;
-            let meta = file.metadata().map_err(|e| {
-                CoreError::Storage(format!(
-                    "failed to stat preferences database '{}': {e}",
-                    path.display()
-                ))
-            })?;
-            if !meta.is_file() {
-                return Err(CoreError::Storage(format!(
-                    "preferences database path '{}' is not a regular file",
-                    path.display()
-                )));
-            }
-            if (meta.permissions().mode() & 0o777) != 0o600 {
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| {
-                        CoreError::Storage(format!(
-                            "failed to set 0600 permissions on '{}': {e}",
-                            path.display()
-                        ))
-                    })?;
+            verify_and_tighten_file(&file, path, "preferences database", expected_uid)?;
+            drop(file);
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = sidecar_path(path, suffix);
+                tighten_existing_sidecar(&sidecar, expected_uid)?;
             }
         }
-        let conn = Connection::open(path)?;
+        let open_flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(path, open_flags)?;
         Self::init_connection(conn, true, false)
     }
 
@@ -437,6 +427,73 @@ impl UserPrefsStore {
     }
 }
 
+#[cfg(unix)]
+fn sidecar_path(base: &Path, suffix: &str) -> PathBuf {
+    let mut os = base.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+#[cfg(unix)]
+fn verify_and_tighten_file(
+    file: &std::fs::File,
+    path: &Path,
+    label: &str,
+    expected_uid: u32,
+) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let meta = file.metadata().map_err(|e| {
+        CoreError::Storage(format!("failed to stat {label} '{}': {e}", path.display()))
+    })?;
+    if !meta.is_file() {
+        return Err(CoreError::Storage(format!(
+            "{label} path '{}' is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.uid() != expected_uid {
+        return Err(CoreError::Storage(format!(
+            "{label} '{}' is owned by uid {}, expected {}",
+            path.display(),
+            meta.uid(),
+            expected_uid
+        )));
+    }
+    if (meta.permissions().mode() & 0o777) != 0o600 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| {
+                CoreError::Storage(format!(
+                    "failed to set 0600 permissions on '{}': {e}",
+                    path.display()
+                ))
+            })?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn tighten_existing_sidecar(path: &Path, expected_uid: u32) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => {
+            return Err(CoreError::Storage(format!(
+                "failed to open preferences sidecar '{}': {err}",
+                path.display()
+            )));
+        }
+    };
+    verify_and_tighten_file(&file, path, "preferences sidecar", expected_uid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,17 +522,22 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn make_temp_prefs_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn user_prefs_store_open_enforces_private_dir_and_0600_db_permissions() {
+    fn user_prefs_store_open_sets_private_dir_and_0600_db_on_create() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = std::env::temp_dir().join(format!("grein-prefs-perms-{}", Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).expect("create test dir");
+        let dir = make_temp_prefs_dir("grein-prefs-create");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
             .expect("chmod 0755 dir");
         let db_path = dir.join("grein.db");
 
-        // Verify fresh creation sets 0700 on parent dir and 0600 on grein.db.
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
         drop(store);
         let dir_mode = std::fs::metadata(&dir).expect("dir meta").permissions().mode() & 0o777;
@@ -484,10 +546,22 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
+        let _ = std::fs::remove_dir_all(&dir);
+
         assert_eq!(dir_mode, 0o700);
         assert_eq!(db_mode, 0o600);
+    }
 
-        // Verify reopening tightens a loose 0644 database file back to 0600.
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_tightens_loose_db_permissions_on_reopen() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = make_temp_prefs_dir("grein-prefs-reopen");
+        let db_path = dir.join("grein.db");
+        let store = UserPrefsStore::open(&db_path).expect("open prefs store");
+        drop(store);
+
         std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644))
             .expect("chmod 0644 db");
         let reopened = UserPrefsStore::open(&db_path).expect("reopen prefs store");
@@ -497,15 +571,72 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(tightened_mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
 
-        // Verify symlinked database file is rejected.
+        assert_eq!(tightened_mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_rejects_symlink_db() {
+        let dir = make_temp_prefs_dir("grein-prefs-symlink");
         let target_db = dir.join("target.db");
         std::fs::write(&target_db, b"").expect("write target");
         let symlink_db = dir.join("link.db");
         std::os::unix::fs::symlink(&target_db, &symlink_db).expect("symlink db");
-        assert!(UserPrefsStore::open(&symlink_db).is_err());
 
+        let res = UserPrefsStore::open(&symlink_db);
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(res.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_tightens_existing_wal_and_shm_sidecars() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = make_temp_prefs_dir("grein-prefs-sidecars");
+        let db_path = dir.join("grein.db");
+        let store = UserPrefsStore::open(&db_path).expect("open prefs store");
+        store.set_theme("dracula").expect("write pref to create wal/shm");
+        let wal_path = sidecar_path(&db_path, "-wal");
+        let shm_path = sidecar_path(&db_path, "-shm");
+        std::fs::set_permissions(&wal_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644 wal");
+        std::fs::set_permissions(&shm_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644 shm");
+
+        let reopened = UserPrefsStore::open(&db_path).expect("reopen prefs store");
+        let wal_mode = std::fs::metadata(&wal_path)
+            .expect("wal meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        let shm_mode = std::fs::metadata(&shm_path)
+            .expect("shm meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        drop(reopened);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(wal_mode, 0o600);
+        assert_eq!(shm_mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_rejects_symlink_wal_sidecar() {
+        let dir = make_temp_prefs_dir("grein-prefs-wal-symlink");
+        let db_path = dir.join("grein.db");
+        let target = dir.join("target.wal");
+        std::fs::write(&target, b"").expect("write target");
+        let wal_path = sidecar_path(&db_path, "-wal");
+        std::os::unix::fs::symlink(&target, &wal_path).expect("symlink wal");
+
+        let res = UserPrefsStore::open(&db_path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(res.is_err());
     }
 }
