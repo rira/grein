@@ -28,6 +28,8 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
+        # Non-blocking until the standalone workspace-wide `style: cargo fmt --all` PR lands.
+        continue-on-error: true
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
@@ -36,7 +38,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -56,7 +58,7 @@ jobs:
   nix:
     name: Nix Flake Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

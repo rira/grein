@@ -15,6 +15,11 @@ use crate::transcript::TranscriptBlock;
 use super::types::App;
 
 pub type CachedTranscriptPair = (Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>);
+pub type CachedTranscriptPrefix = (
+    TranscriptPrefixKey,
+    Arc<Vec<Line<'static>>>,
+    Arc<Vec<LineMeta>>,
+);
 
 pub const DEFAULT_TOAST_TTL: Duration = Duration::from_secs(2);
 
@@ -217,11 +222,7 @@ impl TranscriptRenderCache {
         key: TranscriptCacheKey,
         lines: Vec<Line<'static>>,
         meta: Vec<LineMeta>,
-        prefix: Option<(
-            TranscriptPrefixKey,
-            Arc<Vec<Line<'static>>>,
-            Arc<Vec<LineMeta>>,
-        )>,
+        prefix: Option<CachedTranscriptPrefix>,
     ) -> CachedTranscriptPair {
         self.misses = self.misses.saturating_add(1);
         let tid = key.thread_id.clone();

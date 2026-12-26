@@ -713,14 +713,12 @@ impl App {
             (KeyCode::Up, false, false) if !shift => {
                 if self.move_composer_cursor_vertical(-1) {
                     true
-                } else if self.composer.input_buffer.is_empty()
+                } else if (self.composer.input_buffer.is_empty()
                     && self.composer.pending_attachments.is_empty()
                     && self.composer.editing_queued.is_none()
-                    && self.begin_edit_latest_queued_prompt_for_active()
+                    && self.begin_edit_latest_queued_prompt_for_active())
+                    || self.recall_composer_history(true)
                 {
-                    history_recalled = true;
-                    true
-                } else if self.recall_composer_history(true) {
                     history_recalled = true;
                     true
                 } else {

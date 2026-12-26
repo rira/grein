@@ -1149,25 +1149,27 @@ fn has_safety_comment(lines: &[&str], unsafe_line: usize) -> bool {
                 }
                 block_text.clear();
             } else {
-                block_text.insert_str(0, " ");
+                block_text.insert(0, ' ');
                 block_text.insert_str(0, trimmed);
             }
             continue;
         }
-        if trimmed.starts_with("//") {
-            if comment_body_has_non_empty_safety(&trimmed[2..]) {
+        if let Some(comment) = trimmed.strip_prefix("//") {
+            if comment_body_has_non_empty_safety(comment) {
                 return true;
             }
             continue;
         }
-        if trimmed.starts_with("/*") && trimmed.ends_with("*/") && trimmed.len() >= 4 {
-            if comment_body_has_non_empty_safety(&trimmed[2..trimmed.len() - 2]) {
+        if let Some(comment) = trimmed
+            .strip_prefix("/*")
+            .and_then(|s| s.strip_suffix("*/"))
+        {
+            if comment_body_has_non_empty_safety(comment) {
                 return true;
             }
             continue;
         }
-        if trimmed.ends_with("*/") {
-            let without_end = &trimmed[..trimmed.len() - 2];
+        if let Some(without_end) = trimmed.strip_suffix("*/") {
             if let Some(start) = without_end.find("/*") {
                 let prefix = without_end[..start].trim();
                 if prefix.is_empty()

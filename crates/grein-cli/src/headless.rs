@@ -572,7 +572,7 @@ mod tests {
 
         let verify = SqliteStorage::open_read_only(&db_path).expect("open ro");
         assert_eq!(
-            verify.get_thread(&tid.0).expect("get thread").expect("exists").status,
+            verify.get_thread(tid.0).expect("get thread").expect("exists").status,
             ThreadStatus::Streaming
         );
         assert_eq!(

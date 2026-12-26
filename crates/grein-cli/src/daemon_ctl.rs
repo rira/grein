@@ -319,7 +319,7 @@ pub(crate) fn verify_peer_euid_std(stream: &UnixStream) -> io::Result<()> {
     }
     // SAFETY: `getsockopt(SO_PEERCRED)` succeeded and returned the full `libc::ucred` struct size.
     let cred = unsafe { cred.assume_init() };
-    check_peer_euid(cred.uid as u32)
+    check_peer_euid(cred.uid)
 }
 
 #[cfg(any(
