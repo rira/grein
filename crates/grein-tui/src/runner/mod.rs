@@ -357,6 +357,17 @@ pub async fn run_with_engine_events_exit<B: Backend>(
     run_with_engine_events_with_mouse_exit(terminal, app, engine, key_rx, None).await
 }
 
+const STREAM_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+fn is_high_frequency_stream_event(ev: &TuiEngineEvent) -> bool {
+    matches!(
+        ev,
+        TuiEngineEvent::StreamChunk { .. }
+            | TuiEngineEvent::ThoughtChunk { .. }
+            | TuiEngineEvent::SubagentUpdated { .. }
+    )
+}
+
 pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     terminal: &mut Terminal<B>,
     mut app: App,
@@ -560,6 +571,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         app.queue_autocomplete_context_fetch(initial_cwd);
     }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let dispatch_ports = RunnerDispatchPorts {
         engine: Arc::clone(&engine),
         preferences: Arc::clone(&prefs_port),
@@ -572,10 +584,16 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
 
     let mut needs_redraw = true;
+    let mut last_draw_at: Option<tokio::time::Instant> = None;
+    let mut pending_stream_redraw = false;
+    let mut stream_redraw_deadline: Option<tokio::time::Instant> = None;
     loop {
         if needs_redraw {
             draw_frame_mut(terminal, &mut app)?;
             needs_redraw = false;
+            pending_stream_redraw = false;
+            stream_redraw_deadline = None;
+            last_draw_at = Some(tokio::time::Instant::now());
         }
         maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
         drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
@@ -622,16 +640,42 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 dispatch_state.paste_deadline = None;
             }
             Some(event) = engine_events.recv() => {
+                let mut only_stream_deltas = is_high_frequency_stream_event(&event);
                 process_streamed_engine_event(&mut app, event, &mut dispatch_state);
                 for _ in 0..128 {
                     match engine_events.try_recv() {
-                        Ok(next_ev) => process_streamed_engine_event(&mut app, next_ev, &mut dispatch_state),
+                        Ok(next_ev) => {
+                            only_stream_deltas &= is_high_frequency_stream_event(&next_ev);
+                            process_streamed_engine_event(&mut app, next_ev, &mut dispatch_state);
+                        }
                         Err(_) => break,
                     }
                 }
-                needs_redraw = true;
+                if only_stream_deltas {
+                    let now = tokio::time::Instant::now();
+                    match last_draw_at {
+                        Some(prev) if now.saturating_duration_since(prev) < STREAM_FRAME_INTERVAL => {
+                            pending_stream_redraw = true;
+                            stream_redraw_deadline = Some(prev + STREAM_FRAME_INTERVAL);
+                        }
+                        _ => {
+                            needs_redraw = true;
+                        }
+                    }
+                } else {
+                    needs_redraw = true;
+                }
                 maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
                 drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
+            }
+            _ = async {
+                if let Some(deadline) = stream_redraw_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if stream_redraw_deadline.is_some() => {
+                stream_redraw_deadline = None;
+                pending_stream_redraw = false;
+                needs_redraw = true;
             }
             Some(local_event) = local_ev_rx.recv() => {
                 process_runner_local_event(&mut app, local_event, &mut engine_events, &mut dispatch_state);
@@ -674,6 +718,10 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
             }
         }
+    }
+
+    if pending_stream_redraw || needs_redraw {
+        draw_frame_mut(terminal, &mut app)?;
     }
 
     drop(dispatch_ports);

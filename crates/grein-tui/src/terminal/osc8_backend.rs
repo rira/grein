@@ -9,6 +9,8 @@ use unicode_width::UnicodeWidthStr;
 
 const MAX_OSC8_URL_BYTES: usize = 4096;
 const OSC8_CLOSE_SEQ: &[u8] = b"\x1b]8;;\x1b\\";
+const SYNC_OUTPUT_START_SEQ: &[u8] = b"\x1b[?2026h";
+const SYNC_OUTPUT_END_SEQ: &[u8] = b"\x1b[?2026l";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenLinkRun {
@@ -157,6 +159,9 @@ impl ScreenLinkOverlay {
     }
 
     pub fn snapshot(&self) -> Vec<ScreenLinkRun> {
+        if !self.has_runs() {
+            return Vec::new();
+        }
         self.runs
             .lock()
             .map(|guard| guard.clone())
@@ -199,6 +204,25 @@ pub struct Osc8Backend<B> {
     inner: B,
     overlay: ScreenLinkOverlay,
     enabled: bool,
+    sync_output: bool,
+    sync_frame_open: bool,
+    sync_close: Option<fn(&mut B)>,
+}
+
+fn close_sync_frame<B: Backend + RawOscWriter>(inner: &mut B) {
+    let _ = inner.write_osc_bytes(SYNC_OUTPUT_END_SEQ);
+    let _ = inner.flush();
+}
+
+impl<B> Drop for Osc8Backend<B> {
+    fn drop(&mut self) {
+        if self.sync_frame_open {
+            self.sync_frame_open = false;
+            if let Some(close) = self.sync_close {
+                close(&mut self.inner);
+            }
+        }
+    }
 }
 
 impl<B> Osc8Backend<B> {
@@ -207,6 +231,9 @@ impl<B> Osc8Backend<B> {
             inner,
             overlay,
             enabled,
+            sync_output: false,
+            sync_frame_open: false,
+            sync_close: None,
         }
     }
 
@@ -247,6 +274,20 @@ impl<B> Osc8Backend<B>
 where
     B: Backend + RawOscWriter,
 {
+    pub fn with_sync_output(mut self, enabled: bool) -> Self {
+        self.sync_output = enabled;
+        self.sync_close = enabled.then_some(close_sync_frame::<B> as fn(&mut B));
+        self
+    }
+
+    fn begin_sync_frame(&mut self) -> io::Result<()> {
+        if self.sync_output && !self.sync_frame_open {
+            self.inner.write_osc_bytes(SYNC_OUTPUT_START_SEQ)?;
+            self.sync_frame_open = true;
+        }
+        Ok(())
+    }
+
     fn flush_batch(
         &mut self,
         batch: &mut Vec<(u16, u16, &Cell)>,
@@ -274,7 +315,7 @@ where
         let res: io::Result<()> = (|| {
             for (x, y, cell) in content {
                 let cell_w = UnicodeWidthStr::width(cell.symbol()).max(1) as u16;
-                let link_url = find_run_url(runs, x, y).and_then(|u| sanitize_osc8_url(u));
+                let link_url: Option<&str> = find_run_url(runs, x, y).map(|u| &**u);
                 let is_contiguous = matches!(
                     last_cell,
                     Some((lx, ly, lw)) if y == ly && x == lx.saturating_add(lw)
@@ -316,6 +357,7 @@ where
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
+        self.begin_sync_frame()?;
         if !self.enabled || !self.overlay.has_runs() {
             return self.inner.draw(content);
         }
@@ -363,6 +405,10 @@ where
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        if self.sync_frame_open {
+            self.inner.write_osc_bytes(SYNC_OUTPUT_END_SEQ)?;
+            self.sync_frame_open = false;
+        }
         self.inner.flush()
     }
 }
@@ -600,5 +646,78 @@ mod tests {
         let link_pos = out[open_pos..].find("link").unwrap() + open_pos;
         let close_pos = out[link_pos..].find("\x1b]8;;\x1b\\").unwrap() + link_pos;
         assert!(open_pos < link_pos && link_pos < close_pos, "{out:?}");
+    }
+
+    #[test]
+    fn sync_output_wraps_split_osc8_frame_once_start_to_flush() {
+        let overlay = ScreenLinkOverlay::new();
+        overlay.push(ScreenLinkRun::new(0, 0, 3, "https://one.example"));
+        overlay.push(ScreenLinkRun::new(0, 6, 9, "https://two.example"));
+
+        let backend = Osc8Backend::new(RecordingOscBackend::new(16, 1), overlay, true)
+            .with_sync_output(true);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                f.render_widget(Paragraph::new("link  docs  !"), f.area());
+            })
+            .unwrap();
+
+        let rec = terminal.backend().inner();
+        let stream = rec.stream_str();
+        assert!(rec.draw_calls > 1, "expected split draw calls, got {}", rec.draw_calls);
+        assert_eq!(stream.matches("\x1b[?2026h").count(), 1, "{stream:?}");
+        assert_eq!(stream.matches("\x1b[?2026l").count(), 1, "{stream:?}");
+        assert!(stream.starts_with("\x1b[?2026h"), "{stream:?}");
+        assert!(stream.ends_with("\x1b[?2026l"), "{stream:?}");
+        assert!(stream.contains("\x1b]8;;https://one.example\x1b\\"), "{stream:?}");
+        assert!(stream.contains("\x1b]8;;https://two.example\x1b\\"), "{stream:?}");
+    }
+
+    #[test]
+    fn default_sync_output_disabled_emits_no_dec2026_sequences() {
+        let overlay = ScreenLinkOverlay::new();
+        overlay.push(ScreenLinkRun::new(0, 0, 3, "https://example.com"));
+
+        let backend = Osc8Backend::new(RecordingOscBackend::new(12, 1), overlay, true);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                f.render_widget(Paragraph::new("link text"), f.area());
+            })
+            .unwrap();
+
+        let stream = terminal.backend().inner().stream_str();
+        assert!(!stream.contains("\x1b[?2026h"), "{stream:?}");
+        assert!(!stream.contains("\x1b[?2026l"), "{stream:?}");
+    }
+
+    #[test]
+    fn sync_output_drop_closes_open_frame_without_flush() {
+        #[derive(Clone, Default)]
+        struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+        impl Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let buf = SharedBuf::default();
+        let overlay = ScreenLinkOverlay::new();
+        {
+            let mut backend = Osc8Backend::new(CrosstermBackend::new(buf.clone()), overlay, false)
+                .with_sync_output(true);
+            let cell = Cell::new("a");
+            backend.draw([(0u16, 0u16, &cell)].into_iter()).unwrap();
+        }
+        let out = String::from_utf8_lossy(&buf.0.lock().unwrap()).to_string();
+        assert_eq!(out.matches("\x1b[?2026h").count(), 1, "{out:?}");
+        assert_eq!(out.matches("\x1b[?2026l").count(), 1, "{out:?}");
+        assert!(out.starts_with("\x1b[?2026h"), "{out:?}");
+        assert!(out.ends_with("\x1b[?2026l"), "{out:?}");
     }
 }
