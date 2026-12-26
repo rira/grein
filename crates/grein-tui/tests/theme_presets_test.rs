@@ -34,7 +34,7 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
 #[test]
 fn all_18_presets_have_unique_ids_and_display_names() {
     let presets = ThemePreset::all();
-    assert_eq!(presets.len(), 18);
+    assert_eq!(presets.len(), 19);
 
     let mut ids = BTreeSet::new();
     let mut display_names = BTreeSet::new();
@@ -50,8 +50,8 @@ fn all_18_presets_have_unique_ids_and_display_names() {
             preset.display_name()
         );
     }
-    assert_eq!(ids.len(), 18);
-    assert_eq!(display_names.len(), 18);
+    assert_eq!(ids.len(), 19);
+    assert_eq!(display_names.len(), 19);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn preset_tones_and_labels_match_classification() {
         }
     }
 
-    assert_eq!(dark_count, 14);
+    assert_eq!(dark_count, 15);
     assert_eq!(light_count, 3);
     assert_eq!(term_count, 1);
 

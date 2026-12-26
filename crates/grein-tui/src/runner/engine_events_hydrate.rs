@@ -242,9 +242,13 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_queued_turns.clear();
     app.thread_store.thread_queue_paused.clear();
     app.thread_store.cancelling_threads.clear();
+    app.interaction.thread_last_activity_ms.clear();
+    app.composer.pending_edit_originals.clear();
     app.thread_store.pty_screens.clear();
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();
+    let _ = app.ui_prefs.stream_reveal.flush_all();
+    app.composer.editing_queued = None;
     app.close_settings_modal_reverting();
     app.modals.clear_all_permissions_and_modals();
     app.interaction.settings_modal_hit_map = None;
@@ -477,6 +481,13 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
         });
     }
 
+    let _ = app.ui_prefs.stream_reveal.flush_thread(&tid);
+    if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == tid) {
+        app.composer.editing_queued = None;
+        if app.thread_store.active_thread_id == tid {
+            app.restore_stashed_thread_draft(&tid);
+        }
+    }
     if app.thread_store.active_thread_id != tid {
         app.switch_thread(&tid);
     } else {

@@ -4,6 +4,8 @@ use crate::engine_port::{AgentProviderInfo, ProfileSummary};
 use crate::keymap::Keymap;
 use crate::theme::{ThemePalette, ThemePreset};
 
+use super::stream_reveal::{StreamRevealQueue, StreamStyle};
+
 pub const SIDEBAR_MIN_PCT_RANGE: std::ops::RangeInclusive<u16> = 10..=50;
 pub const SIDEBAR_MAX_PCT_RANGE: std::ops::RangeInclusive<u16> = 10..=60;
 pub const SIDEBAR_FIXED_PCT_RANGE: std::ops::RangeInclusive<u16> = 10..=60;
@@ -214,6 +216,8 @@ pub struct UiPrefsState {
     pub sidebar_hidden: bool,
     pub(crate) sidebar_unhidden_by_manage: bool,
     pub sidebar_layout: SidebarLayoutConfig,
+    pub stream_style: StreamStyle,
+    pub stream_reveal: StreamRevealQueue,
     pub async_clipboard: bool,
     pub(crate) cached_home_dir: Option<String>,
     pub(crate) cached_shell_label: String,
@@ -240,6 +244,8 @@ impl Default for UiPrefsState {
             sidebar_hidden: false,
             sidebar_unhidden_by_manage: false,
             sidebar_layout: SidebarLayoutConfig::default(),
+            stream_style: StreamStyle::default(),
+            stream_reveal: StreamRevealQueue::default(),
             async_clipboard: false,
             cached_home_dir: std::env::var_os("HOME")
                 .filter(|v| !v.is_empty())
@@ -248,6 +254,16 @@ impl Default for UiPrefsState {
             cached_initial_cwd: std::env::current_dir()
                 .ok()
                 .map(|p| p.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+impl UiPrefsState {
+    pub fn apply_stream_style_ui_prefs(&mut self, ui: &BTreeMap<String, String>) {
+        if let Some(raw) = ui.get("stream_style") {
+            if let Some(style) = StreamStyle::from_str_lossy(raw) {
+                self.stream_style = style;
+            }
         }
     }
 }

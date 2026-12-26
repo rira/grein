@@ -31,6 +31,7 @@ pub enum BindableAction {
     ToggleTrace,
     ToggleTower,
     CopyReply,
+    Steer,
     Quit,
     FocusNextPane,
     FocusPrevPane,
@@ -76,6 +77,7 @@ impl BindableAction {
             Self::ToggleTrace,
             Self::ToggleTower,
             Self::CopyReply,
+            Self::Steer,
             Self::Quit,
             Self::FocusNextPane,
             Self::FocusPrevPane,
@@ -135,6 +137,7 @@ impl BindableAction {
             Self::ToggleTrace => "toggle_trace",
             Self::ToggleTower => "toggle_tower",
             Self::CopyReply => "copy_reply",
+            Self::Steer => "steer",
             Self::Quit => "quit",
             Self::FocusNextPane => "focus_next_pane",
             Self::FocusPrevPane => "focus_prev_pane",
@@ -180,6 +183,7 @@ impl BindableAction {
             Self::ToggleTrace => "Toggle execution trace waterfall",
             Self::ToggleTower => "Toggle fleet Control Tower dashboard",
             Self::CopyReply => "Copy last reply or terminal screen",
+            Self::Steer => "Steer active turn immediately",
             Self::Quit => "Quit Grein",
             Self::FocusNextPane => "Cycle focus to next split pane",
             Self::FocusPrevPane => "Cycle focus to previous split pane",
@@ -232,6 +236,7 @@ impl BindableAction {
             "toggle_trace" | "trace" | "waterfall" => Some(Self::ToggleTrace),
             "toggle_tower" | "tower" | "control_tower" | "dashboard" => Some(Self::ToggleTower),
             "copy_reply" | "copy" => Some(Self::CopyReply),
+            "steer" | "steer_turn" => Some(Self::Steer),
             "quit" | "exit" => Some(Self::Quit),
             "focus_next_pane" | "next_pane" | "split_next" => Some(Self::FocusNextPane),
             "focus_prev_pane" | "focus_previous_pane" | "prev_pane" | "split_prev" => {
@@ -259,6 +264,7 @@ impl BindableAction {
     pub fn default_chords(&self) -> Vec<KeyChord> {
         match self {
             Self::EnterManageMode => vec![KeyChord::new(KeyCode::Char('g'), KeyModifiers::CONTROL)],
+            Self::Steer => vec![KeyChord::new(KeyCode::Enter, KeyModifiers::CONTROL)],
             Self::TreeUp => vec![KeyChord::new(KeyCode::Up, KeyModifiers::SHIFT)],
             Self::TreeDown => vec![KeyChord::new(KeyCode::Down, KeyModifiers::SHIFT)],
             Self::TreeParent => vec![KeyChord::new(KeyCode::Left, KeyModifiers::SHIFT)],

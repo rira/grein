@@ -37,6 +37,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             billed_tokens,
         } => {
+            app.touch_thread_activity(&thread_id);
             let had_thoughts = app
                 .thread_store
                 .thread_thoughts
@@ -154,6 +155,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             stop_reason,
             billed_tokens,
         } => {
+            app.touch_thread_activity(&thread_id);
             if let Some(tokens) = billed_tokens {
                 if tokens > 0 {
                     *app.thread_store
@@ -268,6 +270,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
+                super::flush_thread_stream_reveal(app, &thread_id);
                 let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
                 app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
                 app.thread_store.streaming_assistant_threads.remove(&thread_id);
@@ -295,6 +298,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_statuses.insert(thread_id, status);
         }
         TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot } => {
+            if !snapshot.exited {
+                app.touch_thread_activity(&thread_id);
+            }
             if snapshot.exited {
                 app.thread_store.pty_exit_codes
                     .insert(thread_id.clone(), snapshot.exit_code);

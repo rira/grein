@@ -688,6 +688,7 @@ impl App {
 
     pub fn has_active_animation(&self) -> bool {
         self.is_daemon_reconnecting()
+            || self.ui_prefs.stream_reveal.has_pending()
             || !self.thread_store.cancelling_threads.is_empty()
             || !self.thread_store.streaming_assistant_threads.is_empty()
             || self

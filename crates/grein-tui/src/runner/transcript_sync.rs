@@ -549,6 +549,69 @@ impl App {
         self.composer.composer_history.reset_navigation();
         let prompt = prompt.into();
         let trimmed = prompt.trim();
+        if let Some(edit) = self
+            .composer
+            .editing_queued
+            .clone()
+            .filter(|e| e.thread_id == self.thread_store.active_thread_id)
+        {
+            if self.daemon_disconnected.is_some() {
+                if self.composer.input_buffer.is_empty() {
+                    self.composer.input_buffer = prompt;
+                    self.composer.cursor_position = self.composer.input_buffer.len();
+                }
+                self.set_error_notice(
+                    "Cannot edit queued prompt while disconnected from background server",
+                );
+                return;
+            }
+            if trimmed.is_empty() && edit.attachment_count == 0 {
+                self.set_persistent_notice(
+                    "Prompt cannot be empty — press Esc to cancel or /:unqueue to remove",
+                );
+                return;
+            }
+            self.composer.editing_queued = None;
+            let mut prev_content = None;
+            let updated = self
+                .thread_store
+                .thread_queued_turns
+                .get_mut(&edit.thread_id)
+                .and_then(|items| items.iter_mut().find(|i| i.queue_id == edit.queue_id))
+                .map(|item| {
+                    prev_content = Some(item.content.clone());
+                    item.content = trimmed.to_string();
+                })
+                .is_some();
+            if let Some(orig) = prev_content {
+                self.composer
+                    .pending_edit_originals
+                    .entry((edit.thread_id.clone(), edit.queue_id.clone()))
+                    .or_insert(orig);
+            }
+            if !updated {
+                self.composer.input_buffer = prompt;
+                self.composer.cursor_position = self.composer.input_buffer.len();
+                self.restore_stashed_thread_draft(&edit.thread_id);
+                self.set_persistent_notice("Queued turn already started — kept edits as draft");
+                return;
+            }
+            if !trimmed.is_empty() {
+                self.composer.composer_history.record(trimmed);
+                self.record_autocomplete_recent_prompt(trimmed);
+            }
+            self.composer.input_buffer.clear();
+            self.composer.cursor_position = 0;
+            self.composer.composer_scroll_y = 0;
+            self.restore_stashed_thread_draft(&edit.thread_id);
+            self.clear_status_notice();
+            self.pending_actions.push_back(AppAction::EditQueuedPrompt {
+                thread_id: edit.thread_id,
+                queue_id: edit.queue_id,
+                prompt: trimmed.to_string(),
+            });
+            return;
+        }
         if trimmed.is_empty() && self.composer.pending_attachments.is_empty() {
             return;
         }
@@ -652,8 +715,8 @@ impl App {
         }
 
         let pre_sync_id = self.thread_store.active_thread_id.clone();
-        let should_queue =
-            self.active_thread_is_busy() || self.thread_has_queued_or_paused(&pre_sync_id);
+        let should_queue = self.active_thread_is_busy_or_permission()
+            || self.thread_has_queued_or_paused(&pre_sync_id);
         if should_queue {
             let local_queue_id = self.next_local_queue_id();
             self.thread_store
@@ -766,6 +829,12 @@ impl App {
         if trimmed.is_empty() && self.composer.pending_attachments.is_empty() {
             if self.thread_store.thread_queue_paused.contains(&active_id) {
                 self.resume_turn_queue_for(&active_id);
+            } else if self.is_thread_busy(&active_id) {
+                self.set_persistent_notice(
+                    "Type a message to steer, or press Esc / Ctrl+C to cancel",
+                );
+            } else if self.is_thread_busy_or_permission(&active_id) {
+                self.set_persistent_notice("Type a message to steer");
             }
             return;
         }
@@ -779,7 +848,18 @@ impl App {
             );
             return;
         }
+        let was_editing_queued = self
+            .composer
+            .editing_queued
+            .as_ref()
+            .is_some_and(|e| e.thread_id == active_id);
+        if was_editing_queued {
+            self.composer.editing_queued = None;
+        }
         let attachments = std::mem::take(&mut self.composer.pending_attachments);
+        if was_editing_queued {
+            self.restore_stashed_thread_draft(&active_id);
+        }
         if !trimmed.is_empty() {
             self.composer.composer_history.record(trimmed);
             self.composer.last_submitted_prompt = Some(trimmed.to_string());

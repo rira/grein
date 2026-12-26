@@ -158,6 +158,16 @@ pub(crate) enum RunnerLocalEvent {
         queue_id: String,
         err: String,
     },
+    QueuedPromptEditSucceeded {
+        thread_id: String,
+        queue_id: String,
+    },
+    QueuedPromptEditFailed {
+        thread_id: String,
+        queue_id: String,
+        prompt: String,
+        err: String,
+    },
     RacesListed(Vec<grein_core::RaceSnapshot>),
     RaceStarted(Box<grein_core::RaceSnapshot>),
     RaceUpdated(Box<grein_core::RaceSnapshot>),

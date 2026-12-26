@@ -117,6 +117,12 @@ pub fn restore_with_writer<W: Write>(
     }
 }
 
+pub(crate) fn apply_kitty_probe_fallback(plan: &mut TerminalProtocolPlan) {
+    plan.enter_bytes = std::mem::take(&mut plan.fallback_enter_bytes);
+    plan.leave_bytes = std::mem::take(&mut plan.fallback_leave_bytes);
+    plan.expects_kitty_pop = false;
+}
+
 pub struct TerminalSessionHost {
     adapter: Arc<dyn TerminalAdapter>,
     env: TerminalEnv,
@@ -163,14 +169,10 @@ impl TerminalSessionHost {
             {
                 pending_input_bytes = probe.buffered_bytes;
                 if !probe.supported {
-                    plan.enter_bytes.clear();
-                    plan.leave_bytes.clear();
-                    plan.expects_kitty_pop = false;
+                    apply_kitty_probe_fallback(&mut plan);
                 }
             } else {
-                plan.enter_bytes.clear();
-                plan.leave_bytes.clear();
-                plan.expects_kitty_pop = false;
+                apply_kitty_probe_fallback(&mut plan);
             }
         }
         let mut active_modes = ActiveTerminalModes {
@@ -394,5 +396,38 @@ impl Drop for TerminalSessionHost {
                 disable_raw_mode,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kitty_probe_fallback_swaps_provider_declared_fallback_bytes() {
+        let mut with_fallback = TerminalProtocolPlan {
+            enter_bytes: b"\x1b[>1u".to_vec(),
+            probe_kitty_timeout_ms: Some(120),
+            expects_kitty_pop: true,
+            leave_bytes: b"\x1b[<u".to_vec(),
+            fallback_enter_bytes: b"\x1b[>4;2m".to_vec(),
+            fallback_leave_bytes: b"\x1b[>4m".to_vec(),
+        };
+        apply_kitty_probe_fallback(&mut with_fallback);
+        assert_eq!(with_fallback.enter_bytes, b"\x1b[>4;2m");
+        assert_eq!(with_fallback.leave_bytes, b"\x1b[>4m");
+        assert!(!with_fallback.expects_kitty_pop);
+
+        let mut without_fallback = TerminalProtocolPlan {
+            enter_bytes: b"\x1b[>1u".to_vec(),
+            probe_kitty_timeout_ms: Some(120),
+            expects_kitty_pop: true,
+            leave_bytes: b"\x1b[<u".to_vec(),
+            ..TerminalProtocolPlan::default()
+        };
+        apply_kitty_probe_fallback(&mut without_fallback);
+        assert!(without_fallback.enter_bytes.is_empty());
+        assert!(without_fallback.leave_bytes.is_empty());
+        assert!(!without_fallback.expects_kitty_pop);
     }
 }

@@ -16,7 +16,7 @@ pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
 
-pub(crate) use engine_events::merge_entries_into_snapshot;
+pub(crate) use engine_events::{flush_all_stream_reveal, merge_entries_into_snapshot};
 pub use engine_events::{
     apply_engine_event, apply_hydrated_session, apply_subagent_transcript_updated,
     hydration_thread_is_active, hydration_thread_status_str,
@@ -432,15 +432,26 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
         if loaded_prefs
             .as_ref()
-            .is_none_or(|p| !p.ui.contains_key("mouse_capture"))
+            .is_none_or(|p| !p.ui.contains_key("mouse_capture") || !p.ui.contains_key("stream_style"))
         {
             if let Ok(ui) = repo.ui_prefs() {
-                if let Some(val) = ui.get("mouse_capture") {
-                    match val.trim().to_ascii_lowercase().as_str() {
-                        "true" | "1" | "yes" | "on" => app.ui_prefs.mouse_capture = true,
-                        "false" | "0" | "no" | "off" => app.ui_prefs.mouse_capture = false,
-                        _ => {}
+                if loaded_prefs
+                    .as_ref()
+                    .is_none_or(|p| !p.ui.contains_key("mouse_capture"))
+                {
+                    if let Some(val) = ui.get("mouse_capture") {
+                        match val.trim().to_ascii_lowercase().as_str() {
+                            "true" | "1" | "yes" | "on" => app.ui_prefs.mouse_capture = true,
+                            "false" | "0" | "no" | "off" => app.ui_prefs.mouse_capture = false,
+                            _ => {}
+                        }
                     }
+                }
+                if loaded_prefs
+                    .as_ref()
+                    .is_none_or(|p| !p.ui.contains_key("stream_style"))
+                {
+                    app.ui_prefs.apply_stream_style_ui_prefs(&ui);
                 }
             }
         }
@@ -585,11 +596,31 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     let mut needs_redraw = true;
     let mut last_draw_at: Option<tokio::time::Instant> = None;
+    let mut last_reveal_at: Option<tokio::time::Instant> = None;
+    let mut reveal_deadline: Option<tokio::time::Instant> = None;
     let mut pending_stream_redraw = false;
     let mut stream_redraw_deadline: Option<tokio::time::Instant> = None;
     loop {
         if needs_redraw {
+            let now = tokio::time::Instant::now();
+            if app.ui_prefs.stream_reveal.has_pending()
+                && last_reveal_at
+                    .is_none_or(|t| now.saturating_duration_since(t) >= STREAM_FRAME_INTERVAL)
+            {
+                let drained = app
+                    .ui_prefs
+                    .stream_reveal
+                    .drain_frame(app.ui_prefs.stream_style);
+                for (thread_id, chunk) in drained {
+                    engine_events::apply_stream_chunk_immediate(&mut app, thread_id, chunk);
+                }
+                last_reveal_at = Some(now);
+                reveal_deadline = None;
+            }
             draw_frame_mut(terminal, &mut app)?;
+            if !app.ui_prefs.stream_reveal.has_pending() {
+                reveal_deadline = None;
+            }
             needs_redraw = false;
             pending_stream_redraw = false;
             stream_redraw_deadline = None;
@@ -599,6 +630,10 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
         if app.should_quit() {
             break;
+        }
+        if app.ui_prefs.stream_reveal.has_pending() && reveal_deadline.is_none() {
+            let base = last_reveal_at.unwrap_or_else(tokio::time::Instant::now);
+            reveal_deadline = Some(base + STREAM_FRAME_INTERVAL);
         }
 
         let paste_gated = dispatch_state.paste_deadline.is_some();
@@ -653,13 +688,20 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
                 if only_stream_deltas {
                     let now = tokio::time::Instant::now();
-                    match last_draw_at {
-                        Some(prev) if now.saturating_duration_since(prev) < STREAM_FRAME_INTERVAL => {
-                            pending_stream_redraw = true;
-                            stream_redraw_deadline = Some(prev + STREAM_FRAME_INTERVAL);
+                    if app.ui_prefs.stream_reveal.has_pending() {
+                        if reveal_deadline.is_none() {
+                            let base = last_reveal_at.unwrap_or(now);
+                            reveal_deadline = Some(base + STREAM_FRAME_INTERVAL);
                         }
-                        _ => {
-                            needs_redraw = true;
+                    } else {
+                        match last_draw_at {
+                            Some(prev) if now.saturating_duration_since(prev) < STREAM_FRAME_INTERVAL => {
+                                pending_stream_redraw = true;
+                                stream_redraw_deadline = Some(prev + STREAM_FRAME_INTERVAL);
+                            }
+                            _ => {
+                                needs_redraw = true;
+                            }
                         }
                     }
                 } else {
@@ -667,6 +709,14 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
                 maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
                 drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
+            }
+            _ = async {
+                if let Some(deadline) = reveal_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if reveal_deadline.is_some() => {
+                reveal_deadline = None;
+                needs_redraw = true;
             }
             _ = async {
                 if let Some(deadline) = stream_redraw_deadline {
@@ -720,7 +770,11 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
     }
 
-    if pending_stream_redraw || needs_redraw {
+    let flushed_on_exit = app.ui_prefs.stream_reveal.has_pending();
+    if flushed_on_exit {
+        flush_all_stream_reveal(&mut app);
+    }
+    if flushed_on_exit || pending_stream_redraw || needs_redraw {
         draw_frame_mut(terminal, &mut app)?;
     }
 
@@ -892,4 +946,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests_local_events_queue_edit;
 

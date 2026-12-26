@@ -9,6 +9,17 @@ use crate::runner::tree_order::rebuild_tree_nodes;
 
 pub(super) fn cleanup_removed_thread_state(app: &mut App, thread_id: &str) {
     app.thread_store.remove_thread(thread_id);
+    app.interaction.thread_last_activity_ms.remove(thread_id);
+    app.composer.pending_edit_originals.retain(|(tid, _), _| tid != thread_id);
+    let _ = app.ui_prefs.stream_reveal.flush_thread(thread_id);
+    if app
+        .composer
+        .editing_queued
+        .as_ref()
+        .is_some_and(|e| e.thread_id == thread_id)
+    {
+        app.composer.editing_queued = None;
+    }
     app.clear_thread_subagents_state(thread_id);
     trace::on_thread_deleted(app, thread_id);
     snapshots::on_thread_deleted(app, thread_id);
@@ -69,8 +80,7 @@ pub(super) fn activate_fallback_thread_after_removal(app: &mut App, preferred: &
     app.composer.input_buffer = app
         .thread_store
         .thread_drafts
-        .get(&target)
-        .cloned()
+        .remove(&target)
         .unwrap_or_default();
     app.composer.cursor_position = app.composer.input_buffer.len();
     app.composer.pending_attachments = app

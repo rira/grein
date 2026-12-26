@@ -472,7 +472,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
     assert!(screen.contains("[ ] Desktop notifications"), "{screen}");
     assert!(screen.contains("[x] Mouse capture"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");
-    assert_eq!(single_agent_app.interaction.settings_modal_hit_map.unwrap().item_count, 24);
+    assert_eq!(single_agent_app.interaction.settings_modal_hit_map.unwrap().item_count, 25);
 
     // Colors tab renders top 3 tokens visibly
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);

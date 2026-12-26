@@ -144,6 +144,7 @@ fn build_queued_item_line(
     index_one_based: usize,
     item: &QueuedTurnSummary,
     max_width: usize,
+    is_editing: bool,
     theme: &ThemePalette,
 ) -> Line<'static> {
     let idx_str = format!("  [{index_one_based}] ");
@@ -154,7 +155,7 @@ fn build_queued_item_line(
     } else {
         String::new()
     };
-    let cue = "  ✎";
+    let cue = if is_editing { "  ✎ editing" } else { "  ✎" };
     let fixed_w = display_width(&idx_str) + display_width(&att_str) + display_width(cue);
     let show_cue = max_width > fixed_w + 6;
     let body_budget = if show_cue {
@@ -171,16 +172,36 @@ fn build_queued_item_line(
     };
     let preview = truncate_single_line(raw_body, body_budget);
 
-    let mut spans = vec![Span::styled(idx_str, Style::default().fg(theme.accent))];
+    let idx_style = if is_editing {
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.accent)
+    };
+    let body_style = if is_editing {
+        Style::default().fg(theme.accent)
+    } else {
+        theme_text_style(theme)
+    };
+    let cue_style = if is_editing {
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+
+    let mut spans = vec![Span::styled(idx_str, idx_style)];
     if !att_str.is_empty() {
         spans.push(Span::styled(
             att_str,
             Style::default().fg(theme.accent_secondary),
         ));
     }
-    spans.push(Span::styled(preview, theme_text_style(theme)));
+    spans.push(Span::styled(preview, body_style));
     if show_cue {
-        spans.push(Span::styled(cue, Style::default().fg(theme.muted)));
+        spans.push(Span::styled(cue, cue_style));
     }
     Line::from(spans)
 }
@@ -231,7 +252,18 @@ pub(super) fn render_queued_strip_with_theme(
     let mut hit_items = Vec::with_capacity(visible_cap);
     for (idx, item) in items.iter().take(visible_cap).enumerate() {
         let row_y = inner.y + 1 + idx as u16;
-        lines.push(build_queued_item_line(idx + 1, item, max_width, theme));
+        let is_editing = state
+            .composer
+            .editing_queued
+            .as_ref()
+            .is_some_and(|e| e.thread_id == thread_id && e.queue_id == item.queue_id);
+        lines.push(build_queued_item_line(
+            idx + 1,
+            item,
+            max_width,
+            is_editing,
+            theme,
+        ));
         hit_items.push(QueuedStripItemHit {
             queue_id: item.queue_id.clone(),
             rect: Rect::new(area.x, row_y, area.width, 1),

@@ -143,6 +143,7 @@ fn permission_mode_label(mode: TowerPermissionMode) -> &'static str {
 
 fn filter_pill_label(filter: TowerFilter) -> &'static str {
     match filter {
+        TowerFilter::Recent => "[Filter: Recent]",
         TowerFilter::All => "[Filter: All]",
         TowerFilter::Attention => "[Filter: Attention]",
         TowerFilter::Active => "[Filter: Active]",
@@ -224,6 +225,13 @@ fn format_summary_line(
         spans.push(Span::styled(format!("◈ {} sub", snapshot.subagent_count), sub_style));
         spans.push(Span::styled(" · ", muted));
         spans.push(Span::styled(format!("{} queued", snapshot.queued_count), muted));
+    }
+    if snapshot.hidden_quiet_count > 0 {
+        spans.push(Span::styled(" · ", muted));
+        spans.push(Span::styled(
+            format!("+{} quiet (f: All)", snapshot.hidden_quiet_count),
+            muted,
+        ));
     }
     if let Some(scope) = scope_label {
         if width >= 72 {
@@ -812,6 +820,7 @@ pub(crate) fn render_control_tower_with_snapshot(
     let mut hit_map = Vec::new();
     if snapshot.rows.is_empty() {
         let empty_msg = match input.filter {
+            TowerFilter::Recent => "  No recent activity in the last 30m (press f for All).",
             TowerFilter::All => "  No threads in current scope.",
             TowerFilter::Attention => "  No threads require attention.",
             TowerFilter::Active => "  No active threads running.",

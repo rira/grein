@@ -254,13 +254,13 @@ fn test_release_workflow_hardening_and_tap_formula() {
     );
 
     assert_eq!(
-        content.matches("runner: macos-14").count(),
+        content.matches("runner: macos-15").count(),
         1,
-        "release.yml must use a single macos-14 runner to avoid simultaneous runner contention"
+        "release.yml must use a single macos-15 runner to avoid simultaneous runner contention"
     );
     assert!(
         content.contains("extra_target: x86_64-apple-darwin"),
-        "release.yml must cross-compile x86_64-apple-darwin via extra_target on the macos-14 runner"
+        "release.yml must cross-compile x86_64-apple-darwin via extra_target on the macos-15 runner"
     );
     assert!(
         content.contains("dist-${{ matrix.extra_target }}"),

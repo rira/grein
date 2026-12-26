@@ -656,7 +656,7 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.apply_preferences(&prefs);
     app.open_theme_picker();
     app.handle_key_event(plain(KeyCode::End));
-    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::RosePineDawn);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Matrix);
     app.handle_key_event(plain(KeyCode::Home));
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::TokyoNight);
     app.handle_key_event(plain(KeyCode::Char('q')));

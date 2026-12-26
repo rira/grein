@@ -1,4 +1,11 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditingQueuedTurn {
+    pub thread_id: String,
+    pub queue_id: String,
+    pub attachment_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerState {
     pub input_buffer: String,
     pub cursor_position: usize,
@@ -19,6 +26,8 @@ pub struct ComposerState {
     pub slash_popup_idx: usize,
     pub slash_popup_dismissed: bool,
     pub pending_attachments: Vec<grein_core::ImageAttachment>,
+    pub editing_queued: Option<EditingQueuedTurn>,
+    pub pending_edit_originals: std::collections::HashMap<(String, String), String>,
 }
 
 impl Default for ComposerState {
@@ -43,6 +52,8 @@ impl Default for ComposerState {
             slash_popup_idx: 0,
             slash_popup_dismissed: false,
             pending_attachments: Vec::new(),
+            editing_queued: None,
+            pending_edit_originals: std::collections::HashMap::new(),
         }
     }
 }

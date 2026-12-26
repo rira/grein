@@ -512,8 +512,8 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
     assert_eq!(app.ui_prefs.tool_approval_policy, "ask");
 
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
-    // Navigate to last row (Tool approvals when <= 1 agent provider)
     app.handle_key_event(key(KeyCode::End));
+    app.handle_key_event(key(KeyCode::Up));
     let screen = render_screen(&mut app, 90, 26);
     assert!(screen.contains("Tool approvals"), "{screen}");
     assert!(screen.contains("Ask always"), "{screen}");

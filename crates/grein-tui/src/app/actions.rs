@@ -399,6 +399,11 @@ pub enum AppAction {
         thread_id: String,
         queue_id: String,
     },
+    EditQueuedPrompt {
+        thread_id: String,
+        queue_id: String,
+        prompt: String,
+    },
     ResumeTurnQueue {
         thread_id: String,
     },

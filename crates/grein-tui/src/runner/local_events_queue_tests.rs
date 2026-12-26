@@ -778,3 +778,130 @@ fn identical_back_to_back_enqueue_actions_claim_distinct_local_ids() {
         .clone();
     assert_ne!(first_claim, second_claim);
 }
+
+#[tokio::test]
+async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found() {
+    struct StubEditPort {
+        edits: Arc<Mutex<Vec<(String, String, String)>>>,
+        not_found: Arc<Mutex<bool>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for StubEditPort {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "t1".to_string(),
+                threads: Vec::new(),
+            })
+        }
+        async fn send_turn(&self, _tid: &str, _p: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _tid: &str, _a: &str) -> std::io::Result<String> {
+            Ok(String::new())
+        }
+        async fn merge_thread(&self, _s: &str, _t: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn enqueue_thread_turn(
+            &self,
+            _thread_id: &str,
+            _prompt: &str,
+            _attachments: &[grein_core::ImageAttachment],
+        ) -> std::io::Result<EnqueueTurnResult> {
+            Ok(EnqueueTurnResult {
+                queue_id: "q-srv-edit".to_string(),
+                started: false,
+            })
+        }
+        async fn edit_queued_turn(
+            &self,
+            thread_id: &str,
+            queue_id: &str,
+            prompt: &str,
+        ) -> std::io::Result<()> {
+            self.edits
+                .lock()
+                .unwrap()
+                .push((thread_id.to_string(), queue_id.to_string(), prompt.to_string()));
+            if *self.not_found.lock().unwrap() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "queued turn not found",
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let not_found = Arc::new(Mutex::new(false));
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubEditPort {
+        edits: Arc::clone(&edits),
+        not_found: Arc::clone(&not_found),
+    });
+    let mut app = build_queue_test_app("t1");
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "streaming".to_string());
+    let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
+    let (err_tx, _err_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+    let ports = super::super::dispatch_loop::RunnerDispatchPorts {
+        engine,
+        preferences: Arc::clone(&app.services.preferences),
+        local_ev_tx,
+        err_tx,
+        pty_write_tx,
+        mouse_capture: None,
+    };
+    let mut state = RunnerDispatchState::default();
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+
+    app.submit_composer_prompt("original");
+    let lid = app.thread_store.thread_queued_turns["t1"][0].queue_id.clone();
+    assert!(app.begin_edit_queued_prompt("t1", &lid));
+    app.composer.input_buffer = "edited".to_string();
+    app.submit_composer_prompt("edited");
+    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "edited");
+
+    super::super::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(edits.lock().unwrap().is_empty(), "must defer edit until server queue_id arrives");
+
+    while let Ok(ev) = local_ev_rx.try_recv() {
+        process_runner_local_event(&mut app, ev, &mut e_rx, &mut state);
+    }
+    super::super::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert_eq!(
+        *edits.lock().unwrap(),
+        vec![("t1".to_string(), "q-srv-edit".to_string(), "edited".to_string())]
+    );
+
+    *not_found.lock().unwrap() = true;
+    app.pending_actions.push_back(AppAction::EditQueuedPrompt {
+        thread_id: "t1".to_string(),
+        queue_id: "q-srv-edit".to_string(),
+        prompt: "edited again".to_string(),
+    });
+    super::super::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    while let Ok(ev) = local_ev_rx.try_recv() {
+        process_runner_local_event(&mut app, ev, &mut e_rx, &mut state);
+    }
+    assert_eq!(app.composer.input_buffer, "edited again");
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Queued turn already started — kept edits as draft")
+    );
+}

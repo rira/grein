@@ -274,6 +274,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "steer",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "<prompt>",
+        description: "Steer active turn immediately",
+        bindable_action: Some(BindableAction::Steer),
+    },
+    CommandSpec {
         name: "unqueue",
         aliases: &[],
         category: "Session",

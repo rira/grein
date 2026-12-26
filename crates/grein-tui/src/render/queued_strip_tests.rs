@@ -50,7 +50,7 @@ fn queued_strip_height_and_rendering_handles_overflow_attachments_and_pause() {
         })
         .unwrap();
 
-    let hit_map = hit_map_out.expect("hit map present");
+    let hit_map = hit_map_out.as_ref().expect("hit map present");
     assert_eq!(hit_map.items.len(), 3);
     assert_eq!(hit_map.items[0].queue_id, "q-1");
     assert_eq!(hit_map.items[2].queue_id, "q-3");
@@ -65,4 +65,13 @@ fn queued_strip_height_and_rendering_handles_overflow_attachments_and_pause() {
     assert_eq!(resume_rect.y, 0);
     assert!(r1.contains("[1] [2 imgs] prompt number 1"), "r1: {r1}");
     assert!(r4.contains("+2 more queued"), "r4: {r4}");
+
+    assert!(app.begin_edit_queued_prompt("t-1", "q-2"));
+    terminal
+        .draw(|f| {
+            hit_map_out = render_queued_strip_with_theme(f, area, &app, "t-1", &theme);
+        })
+        .unwrap();
+    let r2 = row_text(terminal.backend().buffer(), 2, 80);
+    assert!(r2.contains("editing"), "editing row should show indicator: {r2}");
 }

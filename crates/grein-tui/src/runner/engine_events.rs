@@ -44,6 +44,9 @@ pub(super) fn apply_user_turn_started(
     matched_local: bool,
 ) {
     if let Some(ref qid) = queue_id {
+        app.composer
+            .pending_edit_originals
+            .remove(&(thread_id.clone(), qid.clone()));
         let mut remove_key = false;
         if let Some(queued) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
             queued.retain(|item| item.queue_id != *qid);
@@ -52,6 +55,7 @@ pub(super) fn apply_user_turn_started(
         if remove_key {
             app.thread_store.thread_queued_turns.remove(&thread_id);
         }
+        super::dispatch_loop::clear_stale_editing_queued(app, &thread_id, Some(qid.as_str()), None);
     }
     let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
     app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
@@ -67,6 +71,8 @@ pub(super) fn apply_user_turn_started(
                 blocks.bind_pending_local_user_turn(&user_node_id, &content, &display_prompt)
             });
         if bound {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
             app.thread_store
                 .thread_statuses
                 .entry(thread_id)
@@ -81,12 +87,15 @@ pub(super) fn apply_user_turn_started(
         .get(&thread_id)
         .is_some_and(|blocks| blocks.has_user_turn_node_id(&user_node_id))
     {
+        let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
+        app.thread_store.streaming_assistant_threads.remove(&thread_id);
         if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
             blocks.activate_user_turn_by_node_id(&user_node_id);
         }
         return;
     }
 
+    flush_thread_stream_reveal(app, &thread_id);
     with_thread_transcript_mut(app, &thread_id, |buf| {
         ensure_paragraph_break(buf);
         buf.push_str(&render_node(&AuthorRole::User, &display_prompt));
@@ -137,6 +146,67 @@ pub(super) fn apply_user_turn_started(
     }
 }
 
+pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
+    app.thread_store.thread_thoughts.remove(&thread_id);
+    if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
+        app.thread_store
+            .thread_turn_started_ms
+            .insert(thread_id.clone(), now_epoch_ms());
+    }
+    let base_ctx = app
+        .thread_store
+        .thread_context_usage
+        .get(&thread_id)
+        .map_or(0, |u| u.used_tokens);
+    app.dopamine
+        .turn_metrics
+        .record_turn_start_ctx(&thread_id, base_ctx);
+    if !content.is_empty() {
+        app.dopamine.turn_metrics.record_assistant_output(&thread_id);
+    }
+    if app
+        .thread_store
+        .thread_statuses
+        .get(&thread_id)
+        .map(String::as_str)
+        != Some("streaming")
+    {
+        app.thread_store
+            .thread_statuses
+            .insert(thread_id.clone(), "streaming".to_string());
+    }
+    let is_first = !app
+        .thread_store
+        .streaming_assistant_threads
+        .contains(&thread_id)
+        && app
+            .thread_store
+            .streaming_assistant_threads
+            .insert(thread_id.clone());
+    append_stream_chunk_md(app, &thread_id, is_first, &content);
+    if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+        blocks.append_assistant_chunk(&content);
+    } else {
+        let mut blocks = crate::transcript::ThreadTranscript::new();
+        blocks.append_assistant_chunk(&content);
+        app.thread_store
+            .thread_blocks
+            .insert(thread_id.clone(), blocks);
+    }
+}
+
+pub(crate) fn flush_thread_stream_reveal(app: &mut App, thread_id: &str) {
+    if let Some(remaining) = app.ui_prefs.stream_reveal.flush_thread(thread_id) {
+        apply_stream_chunk_immediate(app, thread_id.to_string(), remaining);
+    }
+}
+
+pub(crate) fn flush_all_stream_reveal(app: &mut App) {
+    for (thread_id, remaining) in app.ui_prefs.stream_reveal.flush_all() {
+        apply_stream_chunk_immediate(app, thread_id, remaining);
+    }
+}
+
 /// Folds a streamed engine event into the app state.
 pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
     match event {
@@ -147,6 +217,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             content,
             attachment_count,
         } => {
+            app.touch_thread_activity(&thread_id);
             apply_user_turn_started(
                 app,
                 thread_id,
@@ -162,6 +233,12 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             queued,
             paused,
         } => {
+            super::dispatch_loop::clear_stale_editing_queued(app, &thread_id, None, Some(&queued));
+            app.composer.pending_edit_originals.retain(|(tid, qid), _| {
+                tid != &thread_id
+                    || qid.starts_with("local-pending-")
+                    || queued.iter().any(|i| &i.queue_id == qid)
+            });
             if queued.is_empty() {
                 app.thread_store.thread_queued_turns.remove(&thread_id);
             } else {
@@ -176,6 +253,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ThreadTranscriptUpdated { thread_id, turns } => {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
             let active_node_id = app
                 .thread_store
                 .thread_blocks
@@ -207,54 +285,27 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
-            app.thread_store.thread_thoughts.remove(&thread_id);
-            if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
-                app.thread_store
-                    .thread_turn_started_ms
-                    .insert(thread_id.clone(), now_epoch_ms());
-            }
-            let base_ctx = app
-                .thread_store
-                .thread_context_usage
-                .get(&thread_id)
-                .map_or(0, |u| u.used_tokens);
-            app.dopamine
-                .turn_metrics
-                .record_turn_start_ctx(&thread_id, base_ctx);
-            if !content.is_empty() {
-                app.dopamine.turn_metrics.record_assistant_output(&thread_id);
-            }
-            if app
-                .thread_store
-                .thread_statuses
-                .get(&thread_id)
-                .map(String::as_str)
-                != Some("streaming")
-            {
-                app.thread_store
-                    .thread_statuses
-                    .insert(thread_id.clone(), "streaming".to_string());
-            }
-            let is_first = !app
-                .thread_store
-                .streaming_assistant_threads
-                .contains(&thread_id)
-                && app
-                    .thread_store
-                    .streaming_assistant_threads
-                    .insert(thread_id.clone());
-            append_stream_chunk_md(app, &thread_id, is_first, &content);
-            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
-                blocks.append_assistant_chunk(&content);
+            app.touch_thread_activity(&thread_id);
+            if app.ui_prefs.stream_style == crate::app::StreamStyle::Instant {
+                apply_stream_chunk_immediate(app, thread_id, content);
             } else {
-                let mut blocks = crate::transcript::ThreadTranscript::new();
-                blocks.append_assistant_chunk(&content);
-                app.thread_store
-                    .thread_blocks
-                    .insert(thread_id.clone(), blocks);
+                app.thread_store.thread_thoughts.remove(&thread_id);
+                if app
+                    .thread_store
+                    .thread_statuses
+                    .get(&thread_id)
+                    .map(String::as_str)
+                    != Some("streaming")
+                {
+                    app.thread_store
+                        .thread_statuses
+                        .insert(thread_id.clone(), "streaming".to_string());
+                }
+                app.ui_prefs.stream_reveal.push(&thread_id, &content);
             }
         }
         TuiEngineEvent::ThoughtChunk { thread_id, content } => {
+            app.touch_thread_activity(&thread_id);
             app.thread_store.thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
@@ -279,6 +330,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             summary,
             started_at_ms,
         } => {
+            app.touch_thread_activity(&thread_id);
+            flush_thread_stream_reveal(app, &thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_turn_started_ms
                 .entry(thread_id.clone())
@@ -465,6 +518,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             stderr,
             exit_code,
         } => {
+            app.touch_thread_activity(&thread_id);
+            flush_thread_stream_reveal(app, &thread_id);
             let mut body = String::new();
             if !stdout.is_empty() {
                 body.push_str(stdout.trim_end_matches(['\r', '\n']));
@@ -496,12 +551,15 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             sync_thread_blocks_md(app, &thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.dopamine.turn_metrics.clear_thread(&thread_id);
             app.thread_store.thread_statuses.insert(thread_id.clone(), "idle".to_string());
             if thread_id == app.thread_store.active_thread_id {
                 app.sync_anchors();
             }
         }
         TuiEngineEvent::ThreadCreated { thread } => {
+            app.touch_thread_activity(&thread.id);
             app.interaction.rename_prompt = None;
             let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
             if let Some(existing) = app.thread_store.thread_by_id_mut(&thread.id) {
@@ -691,6 +749,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             next_active_thread_id,
         } => {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
             cleanup_removed_thread_state(app, &thread_id);
             app.clear_status_notice();
             if app.thread_store.active_thread_id == thread_id
@@ -898,7 +957,21 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::WorktreeDiffStatsUpdated { stats } => app.apply_worktree_diff_stats(stats),
-        other => turn::apply_turn_or_status_event(app, other),
+        other => {
+            match &other {
+                TuiEngineEvent::TurnCompleted { thread_id, .. }
+                | TuiEngineEvent::TurnCancelled { thread_id, .. }
+                | TuiEngineEvent::ThreadError { thread_id, .. } => {
+                    flush_thread_stream_reveal(app, thread_id);
+                }
+                TuiEngineEvent::Error { .. } => {
+                    let active = app.thread_store.active_thread_id.clone();
+                    flush_thread_stream_reveal(app, &active);
+                }
+                _ => {}
+            }
+            turn::apply_turn_or_status_event(app, other);
+        }
     }
 }
 

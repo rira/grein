@@ -39,6 +39,10 @@ const ITERM2_DYNAMIC_PROFILE: &str = r#"{
         "0xd-0x20000": {
           "Action": 10,
           "Text": "[13;2u"
+        },
+        "0xd-0x40000": {
+          "Action": 10,
+          "Text": "[13;5u"
         }
       }
     }
@@ -64,6 +68,7 @@ fn has_expected_profile(content: &str) -> bool {
         && profile["Keyboard Map"]["0xf702-0x220000"]["Text"] == "[1;2D"
         && profile["Keyboard Map"]["0xf703-0x220000"]["Text"] == "[1;2C"
         && profile["Keyboard Map"]["0xd-0x20000"]["Text"] == "[13;2u"
+        && profile["Keyboard Map"]["0xd-0x40000"]["Text"] == "[13;5u"
 }
 
 impl TerminalSetupProvider for ITerm2SetupProvider {
@@ -146,7 +151,7 @@ impl TerminalSetupProvider for ITerm2SetupProvider {
                 } else {
                     ChangeAction::Update
                 },
-                summary: "Write iTerm2 Dynamic Profile with Option=Esc+, Shift+Arrows, and Shift+Return".to_string(),
+                summary: "Write iTerm2 Dynamic Profile with Option=Esc+, Shift+Arrows, Shift+Return, and Ctrl+Return".to_string(),
                 snippet: ITERM2_DYNAMIC_PROFILE.to_string(),
             });
         }
@@ -250,5 +255,22 @@ impl TerminalSetupProvider for ITerm2SetupProvider {
             removed_paths,
             warnings: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iterm2_profile_maps_ctrl_return_and_validates_it() {
+        assert!(has_expected_profile(ITERM2_DYNAMIC_PROFILE));
+        let json: serde_json::Value = serde_json::from_str(ITERM2_DYNAMIC_PROFILE).unwrap();
+        assert_eq!(
+            json["Profiles"][0]["Keyboard Map"]["0xd-0x40000"]["Text"],
+            "[13;5u"
+        );
+        let without_ctrl_enter = ITERM2_DYNAMIC_PROFILE.replace("\"0xd-0x40000\"", "\"0xd-0x99999\"");
+        assert!(!has_expected_profile(&without_ctrl_enter));
     }
 }

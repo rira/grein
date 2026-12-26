@@ -481,15 +481,20 @@ impl App {
         if target_thread != self.thread_store.active_thread_id {
             self.interaction.transcript_search.clear();
         }
-        self.thread_store.thread_drafts
-            .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
-        let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
-        if current_attachments.is_empty() {
-            self.thread_store.thread_pending_attachments
-                .remove(&self.thread_store.active_thread_id);
+        let was_editing_queued = self.composer.editing_queued.take().is_some();
+        if !was_editing_queued {
+            self.thread_store.thread_drafts
+                .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
+            let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
+            if current_attachments.is_empty() {
+                self.thread_store.thread_pending_attachments
+                    .remove(&self.thread_store.active_thread_id);
+            } else {
+                self.thread_store.thread_pending_attachments
+                    .insert(self.thread_store.active_thread_id.clone(), current_attachments);
+            }
         } else {
-            self.thread_store.thread_pending_attachments
-                .insert(self.thread_store.active_thread_id.clone(), current_attachments);
+            self.composer.pending_attachments.clear();
         }
         self.thread_store.thread_transcripts.insert(
             self.thread_store.active_thread_id.clone(),
@@ -500,8 +505,7 @@ impl App {
         self.record_last_visited_child_for_switch(&prev_thread_id, &next_thread_id);
         let restored = self
             .thread_store.thread_drafts
-            .get(&self.thread_store.active_thread_id)
-            .cloned()
+            .remove(&self.thread_store.active_thread_id)
             .unwrap_or_default();
         self.composer.input_buffer = restored;
         self.composer.cursor_position = self.composer.input_buffer.len();
@@ -831,8 +835,23 @@ impl App {
             )
     }
 
+    pub fn is_thread_busy_or_permission(&self, thread_id: &str) -> bool {
+        self.is_thread_busy(thread_id)
+            || matches!(
+                self.thread_store
+                    .thread_statuses
+                    .get(thread_id)
+                    .map(String::as_str),
+                Some("permission_required")
+            )
+    }
+
     pub fn active_thread_is_busy(&self) -> bool {
         self.is_thread_busy(&self.thread_store.active_thread_id)
+    }
+
+    pub fn active_thread_is_busy_or_permission(&self) -> bool {
+        self.is_thread_busy_or_permission(&self.thread_store.active_thread_id)
     }
 
     pub fn thread_has_queued_or_paused(&self, thread_id: &str) -> bool {
@@ -897,6 +916,7 @@ impl App {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn pop_latest_queued_prompt_for_active(&mut self) -> bool {
         let active_id = self.thread_store.active_thread_id.clone();
         let Some(queue_id) = self

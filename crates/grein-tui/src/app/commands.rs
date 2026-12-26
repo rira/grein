@@ -474,6 +474,14 @@ impl App {
                 }
                 true
             }
+            "/steer" => {
+                if rest.is_empty() {
+                    self.interaction.status_notice = Some("Usage: /:steer <prompt>".to_string());
+                } else {
+                    self.submit_steer_prompt(rest);
+                }
+                true
+            }
             "/unqueue" => {
                 let target_id = if from_palette {
                     self.selected_or_active_thread_id()

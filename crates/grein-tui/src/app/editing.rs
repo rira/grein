@@ -323,6 +323,10 @@ impl App {
                         }
                     };
                 }
+                if self.composer.editing_queued.is_some() {
+                    self.interaction.status_notice =
+                        Some("Finish or cancel queued edit before attaching images".to_string());
+                }
                 return false;
             }
             if self.can_attach_image_in_composer() {
@@ -423,6 +427,95 @@ impl App {
         true
     }
 
+    pub fn begin_edit_queued_prompt(&mut self, thread_id: &str, queue_id: &str) -> bool {
+        if thread_id != self.thread_store.active_thread_id {
+            return false;
+        }
+        let already_editing_thread = self
+            .composer
+            .editing_queued
+            .as_ref()
+            .is_some_and(|e| e.thread_id == thread_id);
+        if !already_editing_thread && self.has_composer_draft_for(thread_id) {
+            self.set_persistent_notice(
+                "Clear or send current draft before editing a queued prompt",
+            );
+            return false;
+        }
+        let Some((content, attachment_count)) = self
+            .thread_store
+            .thread_queued_turns
+            .get(thread_id)
+            .and_then(|items| items.iter().find(|i| i.queue_id == queue_id))
+            .map(|item| (item.content.clone(), item.attachment_count))
+        else {
+            return false;
+        };
+        self.composer.input_buffer = content;
+        self.composer.cursor_position = self.composer.input_buffer.len();
+        self.composer.composer_scroll_y = 0;
+        self.composer.composer_desired_col = None;
+        self.composer.composer_history.reset_navigation();
+        self.composer.composer_completion = None;
+        self.composer.composer_completion_dismissed = true;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.slash_popup_idx = 0;
+        self.worktree_panel.worktree_autocomplete_open = false;
+        self.worktree_panel.worktree_autocomplete_idx = 0;
+        self.composer.editing_queued = Some(super::composer_state::EditingQueuedTurn {
+            thread_id: thread_id.to_string(),
+            queue_id: queue_id.to_string(),
+            attachment_count,
+        });
+        self.sync_worktree_autocomplete(true);
+        if !self.active_is_terminal() && !self.active_is_group() {
+            self.set_focus(FocusedPane::Composer);
+        }
+        self.clear_status_notice();
+        true
+    }
+
+    pub(crate) fn restore_stashed_thread_draft(&mut self, thread_id: &str) {
+        if thread_id != self.thread_store.active_thread_id {
+            return;
+        }
+        if let Some(stashed) = self
+            .thread_store
+            .thread_drafts
+            .remove(thread_id)
+            .filter(|d| !d.is_empty())
+        {
+            self.composer.input_buffer = if self.composer.input_buffer.is_empty() {
+                stashed
+            } else {
+                format!("{stashed}\n\n{}", self.composer.input_buffer)
+            };
+            self.composer.cursor_position = self.composer.input_buffer.len();
+        }
+        if let Some(atts) = self
+            .thread_store
+            .thread_pending_attachments
+            .remove(thread_id)
+            .filter(|a| !a.is_empty())
+        {
+            self.composer.pending_attachments.extend(atts);
+        }
+    }
+
+    pub fn begin_edit_latest_queued_prompt_for_active(&mut self) -> bool {
+        let active_id = self.thread_store.active_thread_id.clone();
+        let Some(queue_id) = self
+            .thread_store
+            .thread_queued_turns
+            .get(&active_id)
+            .and_then(|q| q.last())
+            .map(|item| item.queue_id.clone())
+        else {
+            return false;
+        };
+        self.begin_edit_queued_prompt(&active_id, &queue_id)
+    }
+
     pub(super) fn handle_key_composer(&mut self, key: KeyEvent) -> bool {
         let prev_buf = self.composer.input_buffer.clone();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -434,18 +527,7 @@ impl App {
 
         let handled = match (key.code, ctrl, alt) {
             (KeyCode::Enter, _, _) => {
-                let can_steer_or_resume = self.active_thread_is_busy()
-                    || (self.composer.input_buffer.is_empty()
-                        && self.composer.pending_attachments.is_empty()
-                        && self
-                            .thread_store
-                            .thread_queue_paused
-                            .contains(&self.thread_store.active_thread_id));
-                if ctrl && !alt && !shift && can_steer_or_resume {
-                    let prompt = std::mem::take(&mut self.composer.input_buffer);
-                    self.composer.cursor_position = 0;
-                    self.submit_steer_prompt(prompt);
-                } else if key
+                if key
                     .modifiers
                     .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT)
                 {
@@ -615,11 +697,14 @@ impl App {
                 }
             }
             (KeyCode::Up, false, false) if !shift => {
-                if self.move_composer_cursor_vertical(-1)
-                    || (self.composer.input_buffer.is_empty()
-                        && self.composer.pending_attachments.is_empty()
-                        && self.pop_latest_queued_prompt_for_active())
+                if self.move_composer_cursor_vertical(-1) {
+                    true
+                } else if self.composer.input_buffer.is_empty()
+                    && self.composer.pending_attachments.is_empty()
+                    && self.composer.editing_queued.is_none()
+                    && self.begin_edit_latest_queued_prompt_for_active()
                 {
+                    history_recalled = true;
                     true
                 } else if self.recall_composer_history(true) {
                     history_recalled = true;

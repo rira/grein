@@ -184,6 +184,9 @@ impl App {
             perm.selected_idx = perm.selected_idx.min(perm.options.len() - 1);
         }
 
+        if let Some(ref tid) = perm.thread_id {
+            self.touch_thread_activity(tid);
+        }
         let is_background = perm
             .thread_id
             .as_deref()
@@ -338,6 +341,7 @@ impl App {
             self.pending_actions
                 .push_back(AppAction::ResolvePermissionDecision(payload));
             if let Some(ref tid) = resolved.thread_id {
+                self.touch_thread_activity(tid);
                 if !self.thread_has_pending_permission(tid) {
                     self.clear_unread_badge(tid);
                 }
@@ -375,6 +379,7 @@ impl App {
         self.pending_actions
             .push_back(AppAction::ResolvePermissionDecision(payload));
         if let Some(ref tid) = resolved.thread_id {
+            self.touch_thread_activity(tid);
             if !self.modals.has_permission_for_thread(tid)
                 && self.dopamine.unread_badges.get(tid).copied() == Some(UnreadBadge::Attention)
             {

@@ -466,6 +466,7 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
     app.handle_key_event(key(KeyCode::End));
     app.handle_key_event(key(KeyCode::Up));
     app.handle_key_event(key(KeyCode::Up));
+    app.handle_key_event(key(KeyCode::Up));
     let short_bottom = render_screen(&mut app, 80, 14);
     assert!(short_bottom.contains("[ ] Model / mode"), "{short_bottom}");
     assert!(!app.ui_prefs.chrome_visibility.header_show_model_mode);

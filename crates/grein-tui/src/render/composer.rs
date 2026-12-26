@@ -757,35 +757,58 @@ pub(super) fn render_composer_pane(
         .and_then(|ac| ac.active())
         .map(|s| s.insert_suffix.as_str());
     let mut composer_block = super::layout::rounded_block(theme, composer_focused);
-    if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
-        composer_block = composer_block.title_top(
-            Line::from(Span::styled(
-                " ! shell ",
-                Style::default()
-                    .fg(theme.warning)
-                    .add_modifier(Modifier::BOLD),
-            ))
-            .left_aligned(),
-        );
-    }
-    if let Some(ac) = active_completion {
+    let completion_hint = active_completion.map(|ac| {
         let counter = format!("{}/{}", ac.selected_idx + 1, ac.matches.len());
-        let accept_key = state
-            .ui_prefs
-            .keymap
-            .display_for(crate::keymap::BindableAction::AcceptCompletion);
-        let hint = if composer_inner_width >= 34 {
-            format!(" {accept_key} accept · {counter} ")
-        } else {
-            format!(" {counter} ")
-        };
+        let accept_key = state.ui_prefs.keymap.display_for(crate::keymap::BindableAction::AcceptCompletion);
+        if composer_inner_width >= 34 { format!(" {accept_key} accept · {counter} ") } else { format!(" {counter} ") }
+    });
+    let is_editing_queued = state
+        .composer
+        .editing_queued
+        .as_ref()
+        .is_some_and(|e| e.thread_id == thread_id);
+    let visible_completion_hint = completion_hint
+        .as_deref()
+        .filter(|h| composer_inner_width as usize >= str_display_width(h));
+    if let Some(edit) = state.composer.editing_queued.as_ref().filter(|e| e.thread_id == thread_id) {
+        let pos = state.thread_store.thread_queued_turns.get(thread_id)
+            .and_then(|q| q.iter().position(|i| i.queue_id == edit.queue_id)).map_or(1, |i| i + 1);
+        let full = format!(" ✎ Editing queued [{pos}] — Enter save · Esc cancel ");
+        let short = format!(" ✎ [{pos}] ");
+        let label = if composer_inner_width as usize >= str_display_width(&full) { full } else { format!(" ✎ Editing [{pos}] ") };
+        let reserve = visible_completion_hint.map_or(0, |h| str_display_width(h) + 1);
+        let budget = (composer_inner_width as usize).saturating_sub(reserve);
+        let style = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+        if budget >= str_display_width(&label) {
+            composer_block = composer_block.title_top(Line::from(Span::styled(label, style)).left_aligned());
+        } else if budget >= str_display_width(&short) {
+            composer_block = composer_block.title_top(Line::from(Span::styled(short, style)).left_aligned());
+        }
+    } else if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
+        let reserve = visible_completion_hint.map_or(0, |h| str_display_width(h) + 1);
+        if (composer_inner_width as usize).saturating_sub(reserve) >= 9 {
+            composer_block = composer_block.title_top(
+                Line::from(Span::styled(
+                    " ! shell ",
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ))
+                .left_aligned(),
+            );
+        }
+    }
+    if let Some(hint) = completion_hint {
         if composer_inner_width as usize >= str_display_width(&hint) {
             composer_block = composer_block.title_top(
                 Line::from(Span::styled(hint, Style::default().fg(theme.muted))).right_aligned(),
             );
         }
-    } else if state.is_thread_busy(thread_id) && composer_inner_width >= 18 {
-        let busy_hint = if composer_inner_width >= 48 {
+    } else if !is_editing_queued
+        && state.is_thread_busy_or_permission(thread_id)
+        && composer_inner_width >= 18
+    {
+        let busy_hint = if composer_inner_width >= 48 && state.is_thread_busy(thread_id) {
             " Enter queue · Ctrl+Enter steer · Ctrl+C cancel "
         } else if composer_inner_width >= 32 {
             " Enter queue · Ctrl+Enter steer "
@@ -801,7 +824,13 @@ pub(super) fn render_composer_pane(
         } else {
             0
         };
-        if !state.composer.input_buffer.trim_start().starts_with('!') {
+        if !state.composer.input_buffer.trim_start().starts_with('!')
+            && !state
+                .composer
+                .editing_queued
+                .as_ref()
+                .is_some_and(|e| e.thread_id == thread_id)
+        {
             let left_budget = (composer_inner_width as usize).saturating_sub(right_hint_w + 1);
             if left_budget >= 14 {
                 if let Some(cancel_preview) = state.thread_store.cancelling_threads.get(thread_id) {

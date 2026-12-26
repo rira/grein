@@ -20,9 +20,11 @@ use crate::ui::tree::TreeNode;
 
 use super::render_cache::StatusNoticeKind;
 use super::tower_rows::{
-    build_tower_snapshot, TowerFilter, TowerHitRow, TowerPendingPermissionPreview,
+    build_tower_snapshot_with_recency, TowerFilter, TowerHitRow, TowerPendingPermissionPreview,
     TowerPhaseTone, TowerProjectionInput, TowerRow, TowerScope, TowerSnapshot,
+    DEFAULT_TOWER_RECENT_WINDOW_MS,
 };
+
 use super::types::{App, AppAction, FocusedPane, SidebarView};
 
 impl App {
@@ -39,6 +41,24 @@ impl App {
             .then_some(self.interaction.last_frame_area)
             .flatten()
             .map(crate::render::tower_pane::compute_tower_modal_rect)
+    }
+
+    pub fn touch_thread_activity_at(&mut self, thread_id: &str, now_ms: u64) {
+        if thread_id.is_empty() {
+            return;
+        }
+        let entry = self
+            .interaction
+            .thread_last_activity_ms
+            .entry(thread_id.to_string())
+            .or_insert(0);
+        if now_ms >= *entry {
+            *entry = now_ms;
+        }
+    }
+
+    pub fn touch_thread_activity(&mut self, thread_id: &str) {
+        self.touch_thread_activity_at(thread_id, crate::status::now_epoch_ms());
     }
 
     pub fn reset_control_tower_state(&mut self) {
@@ -99,6 +119,7 @@ impl App {
                 }
             }
             "all" => self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::All),
+            "recent" => self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Recent),
             "attention" => {
                 self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Attention)
             }
@@ -113,7 +134,7 @@ impl App {
                 }
             }
             _ => {
-                self.set_persistent_notice("Usage: :tower [all|attention|busy|group|close]");
+                self.set_persistent_notice("Usage: :tower [recent|all|attention|busy|group|close]");
             }
         }
     }
@@ -259,7 +280,14 @@ impl App {
             profile_overrides: &profile_overrides,
         };
 
-        build_tower_snapshot(&input, scope, filter)
+        build_tower_snapshot_with_recency(
+            &input,
+            scope,
+            filter,
+            &self.interaction.thread_last_activity_ms,
+            crate::status::now_epoch_ms(),
+            DEFAULT_TOWER_RECENT_WINDOW_MS,
+        )
     }
 
     pub fn sync_control_tower_selection(&mut self) -> Option<TowerSnapshot> {

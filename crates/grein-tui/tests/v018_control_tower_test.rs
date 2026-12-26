@@ -189,15 +189,25 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     assert!(frame.contains("◈ Control Tower · Workspace"), "{frame}");
     assert!(!frame.contains("Stage · ◈ Control Tower"), "{frame}");
     assert!(frame.contains("TOWER · LIVE"), "{frame}");
-    assert_eq!(frame.matches("[Filter: All]").count(), 1, "{frame}");
-    assert!(frame.contains("Deploy Worker"), "{frame}");
+    assert_eq!(frame.matches("[Filter: Recent]").count(), 1, "{frame}");
+    assert!(frame.contains("+1 quiet (f: All)"), "{frame}");
+    let modal_rect = app.control_tower_modal_rect().expect("modal rect");
+    let recent_modal_frame = render_rect(&term, modal_rect);
+    assert!(recent_modal_frame.contains("Deploy Worker"), "{recent_modal_frame}");
+    assert!(!recent_modal_frame.contains("Primary Idle"), "{recent_modal_frame}");
     assert!(frame.contains("+48 -7"), "{frame}");
     assert!(frame.contains("4.2k"), "{frame}");
     assert!(frame.contains("[PROD]"), "{frame}");
     assert!(frame.contains("kubectl apply -f k8s/"), "{frame}");
     assert!(!frame.contains('\u{2716}'));
 
-    let modal_rect = app.control_tower_modal_rect().expect("modal rect");
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
+    draw_frame_mut(&mut term, &mut app).expect("draw tower all");
+    let all_frame = render_text(&term);
+    assert_eq!(all_frame.matches("[Filter: All]").count(), 1, "{all_frame}");
+    assert!(!all_frame.contains("quiet (f: All)"), "{all_frame}");
+
     let modal_frame = render_rect(&term, modal_rect);
     let pos_prod = modal_frame.find("Deploy Worker").expect("prod row");
     let pos_idle = modal_frame.find("Primary Idle").expect("idle row");
@@ -280,6 +290,7 @@ fn control_tower_render_syncs_selected_thread_id_and_preserves_scroll_and_tokens
 
     let mut app = seed_fleet_app();
     app.switch_thread("t3");
+    app.touch_thread_activity("t1");
     let mut term = Terminal::new(TestBackend::new(128, 12)).expect("terminal");
 
     assert!(app.handle_key_event(KeyEvent::new(
@@ -399,7 +410,8 @@ fn control_tower_renders_as_wide_modal_over_split_panes_and_handles_outside_clic
     let frame = render_text(&term);
     assert!(frame.contains("◈ Control Tower · Workspace"), "{frame}");
     assert!(!frame.contains("Stage · ◈ Control Tower"), "{frame}");
-    assert_eq!(frame.matches("[Filter: All]").count(), 1, "{frame}");
+    assert_eq!(frame.matches("[Filter: Recent]").count(), 1, "{frame}");
+    assert!(frame.contains("+1 quiet (f: All)"), "{frame}");
 
     app.interaction.last_frame_area = Some(out.frame_area);
     app.apply_control_tower_layout(out.tower_max_scroll, out.tower_scroll_y, out.tower_hit_map);

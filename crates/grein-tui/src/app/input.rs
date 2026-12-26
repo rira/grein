@@ -222,7 +222,15 @@ impl App {
             }
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                 let pty_passthrough = (self.interaction.focused_pane == FocusedPane::Terminal
-                    && action == BindableAction::ToggleCards)
+                    && matches!(action, BindableAction::ToggleCards | BindableAction::Steer))
+                    || (self.interaction.focused_pane == FocusedPane::Composer
+                        && action == BindableAction::Steer
+                        && key.code == KeyCode::Enter
+                        && !(self.active_thread_is_busy_or_permission()
+                            || self
+                                .thread_store
+                                .thread_queue_paused
+                                .contains(&self.thread_store.active_thread_id)))
                     || (self.active_pty_is_alt_screen()
                         && matches!(
                             action,
@@ -328,9 +336,13 @@ impl App {
                     self.initiate_active_turn_cancel();
                 } else if !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty() {
                     let had_text = !self.composer.input_buffer.is_empty();
+                    let cleared_edit = self.composer.editing_queued.take();
                     self.composer.input_buffer.clear();
                     self.composer.pending_attachments.clear();
                     self.composer.cursor_position = 0;
+                    if let Some(edit) = cleared_edit {
+                        self.restore_stashed_thread_draft(&edit.thread_id);
+                    }
                     self.composer.composer_history.reset_navigation();
                     self.composer.composer_desired_col = None;
                     self.worktree_panel.worktree_autocomplete_open = false;
@@ -367,6 +379,20 @@ impl App {
                 {
                     self.composer.composer_completion = None;
                     self.composer.composer_completion_dismissed = true;
+                } else if let Some(edit) = self.composer.editing_queued.take() {
+                    self.composer.input_buffer.clear();
+                    self.composer.pending_attachments.clear();
+                    self.composer.cursor_position = 0;
+                    self.composer.composer_scroll_y = 0;
+                    self.composer.composer_desired_col = None;
+                    self.composer.composer_history.reset_navigation();
+                    self.restore_stashed_thread_draft(&edit.thread_id);
+                    self.set_typed_notice(
+                        super::render_cache::StatusNoticeKind::Info,
+                        "Cancelled queued edit",
+                        None,
+                    );
+                    self.promote_eligible_deferred_permissions();
                 } else if self.active_thread_is_busy() {
                     self.initiate_active_turn_cancel();
                 } else {

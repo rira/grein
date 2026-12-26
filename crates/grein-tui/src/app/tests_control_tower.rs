@@ -10,7 +10,9 @@ use ratatui::layout::{Position, Rect};
 use super::control_tower::format_tower_permission_preview;
 use super::dopamine::UnreadBadge;
 use super::permissions::{PendingPermission, PermissionUiMeta};
-use super::tower_rows::{TowerFilter, TowerHitRow, TowerScope};
+use super::tower_rows::{
+    TowerFilter, TowerHitRow, TowerScope, DEFAULT_TOWER_RECENT_WINDOW_MS,
+};
 use super::*;
 use crate::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, PermissionDecisionScope, PermissionOption,
@@ -378,6 +380,8 @@ fn command_keybind_and_mouse_double_click_integrate_cleanly() {
         KeyModifiers::CONTROL | KeyModifiers::SHIFT
     )));
     assert!(app.is_control_tower_visible());
+    app.touch_thread_activity("t1");
+    app.touch_thread_activity("t2");
 
     app.apply_control_tower_layout(
         Some(0),
@@ -448,6 +452,7 @@ fn deny_hits_grace_window_after_vanishing_row_rebinds_selection() {
     );
 
     app.open_control_tower(TowerScope::Workspace);
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert_eq!(
         app.interaction
@@ -557,6 +562,8 @@ fn diff_shortcut_aligns_tree_cursor_and_preserves_target_thread() {
     app.thread_store.tree.select_index(0);
     assert_eq!(app.selected_tree_thread_info().0, "t1");
 
+    app.touch_thread_activity("t1");
+    app.touch_thread_activity("t2");
     app.open_control_tower(TowerScope::Workspace);
     app.pending_actions.clear();
 
@@ -708,4 +715,117 @@ fn cancel_key_in_tower_records_cancelling_pauses_queue_and_notifies() {
         a,
         AppAction::CancelTurn { thread_id } if thread_id == "t2"
     )));
+}
+
+#[test]
+fn recent_filter_is_default_cycles_and_tracks_monotonic_activity() {
+    let mut app = App::new();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("unix epoch")
+        .as_millis() as u64;
+
+    app.touch_thread_activity_at("", now_ms);
+    assert!(!app.interaction.thread_last_activity_ms.contains_key(""));
+
+    app.touch_thread_activity_at("t-recent", now_ms);
+    app.touch_thread_activity_at("t-recent", now_ms.saturating_sub(60_000));
+    assert_eq!(
+        app.interaction.thread_last_activity_ms.get("t-recent"),
+        Some(&now_ms)
+    );
+
+    app.thread_store.threads = vec![
+        make_thread("t-never", "Never Touched"),
+        make_thread("t-old", "Old Idle"),
+        make_thread("t-recent", "Recent Idle"),
+        make_thread("t-active", "Active Worker"),
+        make_thread("t-err", "Error Worker"),
+        make_thread("t-attn", "Attn Worker"),
+        make_thread("t-queued", "Queued Worker"),
+    ];
+    for id in [
+        "t-never",
+        "t-old",
+        "t-recent",
+        "t-active",
+        "t-err",
+        "t-attn",
+        "t-queued",
+    ] {
+        app.thread_store
+            .thread_meta
+            .insert(id.to_string(), make_meta(id, ThreadKind::Agent, None));
+    }
+    app.thread_store.active_thread_id = "t-never".to_string();
+    app.touch_thread_activity_at(
+        "t-old",
+        now_ms.saturating_sub(DEFAULT_TOWER_RECENT_WINDOW_MS + 10_000),
+    );
+    app.touch_thread_activity_at("t-recent", now_ms.saturating_sub(10_000));
+    app.thread_store
+        .thread_statuses
+        .insert("t-active".to_string(), "streaming".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("t-err".to_string(), "error".to_string());
+    app.push_permission_with_meta(
+        make_bg_permission("req-attn", "t-attn", "cargo test"),
+        PermissionUiMeta::default(),
+    );
+    app.thread_store.thread_queued_turns.insert(
+        "t-queued".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "q-1".to_string(),
+            content: "next".to_string(),
+            ..QueuedTurnSummary::default()
+        }],
+    );
+
+    app.open_control_tower(TowerScope::Workspace);
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::Recent)
+    );
+
+    let recent_snap = app.build_current_tower_snapshot(&TowerScope::Workspace, TowerFilter::Recent);
+    let ids: Vec<&str> = recent_snap
+        .rows
+        .iter()
+        .map(|r| r.thread_id.as_str())
+        .collect();
+    assert!(ids.contains(&"t-recent"));
+    assert!(ids.contains(&"t-active"));
+    assert!(ids.contains(&"t-err"));
+    assert!(ids.contains(&"t-attn"));
+    assert!(ids.contains(&"t-queued"));
+    assert!(!ids.contains(&"t-old"));
+    assert!(!ids.contains(&"t-never"));
+    assert_eq!(recent_snap.hidden_quiet_count, 2);
+
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::All)
+    );
+    let all_snap = app.build_current_tower_snapshot(&TowerScope::Workspace, TowerFilter::All);
+    assert_eq!(all_snap.rows.len(), 7);
+    assert_eq!(all_snap.hidden_quiet_count, 0);
+
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::Attention)
+    );
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::Active)
+    );
+
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::Recent)
+    );
 }
