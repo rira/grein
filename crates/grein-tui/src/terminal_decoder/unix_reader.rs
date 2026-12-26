@@ -39,11 +39,14 @@ mod imp {
     }
 
     fn install_sigwinch_handler() {
+        // SAFETY: `std::mem::zeroed()` is a valid initial representation for `libc::sigaction`
+        // before setting fields; `handle_sigwinch` is an `extern "C"` handler performing only a
+        // lock-free `AtomicBool::store` (async-signal-safe); `sa_mask` is initialized via
+        // `sigemptyset`; and `libc::sigaction` receives a valid pointer with null `oldact`.
         SIGWINCH_INIT.call_once(|| unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = handle_sigwinch as *const () as usize;
-            // Omit SA_RESTART so blocking libc::poll wakes promptly on SIGWINCH.
-            action.sa_flags = 0;
+            action.sa_flags = 0; // Omit SA_RESTART so blocking libc::poll wakes promptly on SIGWINCH.
             libc::sigemptyset(&mut action.sa_mask);
             let _ = libc::sigaction(libc::SIGWINCH, &action, std::ptr::null_mut());
         });
@@ -123,11 +126,16 @@ mod imp {
                 };
                 let timeout_ms = wait_dur.as_millis().min(i32::MAX as u128) as i32;
 
+                if self.fd < 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EBADF));
+                }
                 let mut pfd = libc::pollfd {
                     fd: self.fd,
                     events: libc::POLLIN,
                     revents: 0,
                 };
+                // SAFETY: `self.fd >= 0` was validated above and `&mut pfd` points to a single
+                // initialized `libc::pollfd` matching `nfds = 1`.
                 let poll_ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
                 if poll_ret < 0 {
                     let err = io::Error::last_os_error();
@@ -157,6 +165,9 @@ mod imp {
                 }
 
                 if (pfd.revents & libc::POLLIN) != 0 {
+                    // SAFETY: `self.fd >= 0` was validated before polling and `buf` is a live
+                    // writable stack buffer of length `buf.len()`; returned `n > 0` is sliced
+                    // strictly within `..n as usize`.
                     let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
                     if n < 0 {
                         let err = io::Error::last_os_error();
@@ -218,6 +229,9 @@ mod imp {
             writer: &mut W,
             timeout_ms: u64,
         ) -> io::Result<KittyProbeResult> {
+            if fd < 0 {
+                return Err(io::Error::from_raw_os_error(libc::EBADF));
+            }
             writer.write_all(KITTY_AND_DA1_PROBE)?;
             writer.flush()?;
 
@@ -239,6 +253,8 @@ mod imp {
                     events: libc::POLLIN,
                     revents: 0,
                 };
+                // SAFETY: `fd >= 0` was validated above and `&mut pfd` points to a single
+                // initialized `libc::pollfd` matching `nfds = 1`.
                 let poll_ret = unsafe { libc::poll(&mut pfd, 1, remaining_ms) };
                 if poll_ret < 0 {
                     let err = io::Error::last_os_error();
@@ -251,6 +267,9 @@ mod imp {
                     break;
                 }
                 if (pfd.revents & libc::POLLIN) != 0 {
+                    // SAFETY: `fd >= 0` was validated above and `buf` is a live writable stack
+                    // buffer of length `buf.len()`; returned `n > 0` is sliced strictly within
+                    // `..n as usize`.
                     let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
                     if n < 0 {
                         let err = io::Error::last_os_error();

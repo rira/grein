@@ -518,6 +518,8 @@ fn test_snapshot_tracks_row_wrapped_and_mouse_protocol() {
 fn test_open_pty_pair_clears_ixon_flow_control() {
     let (_master, slave) = open_pty_pair(24, 80).expect("open pty pair");
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: `slave` is a live owned PTY slave FD and `termios.as_mut_ptr()` points to writable
+    // properly aligned storage for `tcgetattr`.
     let rc = unsafe { libc::tcgetattr(slave.as_raw_fd(), termios.as_mut_ptr()) };
     assert_eq!(
         rc,
@@ -525,6 +527,7 @@ fn test_open_pty_pair_clears_ixon_flow_control() {
         "tcgetattr on slave PTY fd failed: {}",
         io::Error::last_os_error()
     );
+    // SAFETY: `tcgetattr` returned 0 above, so `termios` is fully initialized.
     let termios = unsafe { termios.assume_init() };
     assert_eq!(
         termios.c_iflag & libc::IXON,

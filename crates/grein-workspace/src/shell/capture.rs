@@ -219,6 +219,9 @@ impl PipeReader {
                         revents: 0,
                     },
                 ];
+                // SAFETY: `fds` holds 2 initialized `libc::pollfd` entries matching `fds.len()`,
+                // `master_fd` is a live `OwnedFd`, and `fds[1].fd` is either a live `wake_read`
+                // `OwnedFd` or `-1` (ignored by `poll`).
                 let prc = unsafe {
                     libc::poll(
                         fds.as_mut_ptr(),
@@ -235,6 +238,8 @@ impl PipeReader {
 
                 let mut hit_eof = false;
                 loop {
+                    // SAFETY: `master_fd` is a live `OwnedFd` and `buf` is a writable stack buffer
+                    // of length `buf.len()`; returned `n > 0` is sliced strictly within `..n as usize`.
                     let n = unsafe {
                         libc::read(master_fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len())
                     };
@@ -295,6 +300,8 @@ impl PipeReader {
         #[cfg(unix)]
         if let Some(wake_write) = self.wake_write.take() {
             let byte = [1u8; 1];
+            // SAFETY: `wake_write` is a live owned pipe write-end FD and `byte` is a valid 1-byte
+            // readable buffer.
             let _ = unsafe {
                 libc::write(wake_write.as_raw_fd(), byte.as_ptr().cast(), byte.len())
             };

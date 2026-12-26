@@ -179,42 +179,46 @@ impl TerminalScanner {
         }
     }
 
+    fn feed_ground_byte(&mut self, byte: u8) -> Option<ScannerEvent> {
+        match byte {
+            0x1b => {
+                self.state = ScanState::Esc;
+                None
+            }
+            0xc2..=0xdf => {
+                self.state = ScanState::Utf8 { remaining: 1 };
+                None
+            }
+            0xe0..=0xef => {
+                self.state = ScanState::Utf8 { remaining: 2 };
+                None
+            }
+            0xf0..=0xf4 => {
+                self.state = ScanState::Utf8 { remaining: 3 };
+                None
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn feed_byte(&mut self, byte: u8) -> Option<ScannerEvent> {
-        if let ScanState::Utf8 { remaining } = self.state {
-            if (0x80..=0xbf).contains(&byte) {
-                if remaining > 1 {
-                    self.state = ScanState::Utf8 {
-                        remaining: remaining - 1,
-                    };
+        match self.state {
+            ScanState::Ground => self.feed_ground_byte(byte),
+            ScanState::Utf8 { remaining } => {
+                if (0x80..=0xbf).contains(&byte) {
+                    if remaining > 1 {
+                        self.state = ScanState::Utf8 {
+                            remaining: remaining - 1,
+                        };
+                    } else {
+                        self.state = ScanState::Ground;
+                    }
+                    None
                 } else {
                     self.state = ScanState::Ground;
+                    self.feed_ground_byte(byte)
                 }
-                return None;
             }
-            self.state = ScanState::Ground;
-        }
-
-        match self.state {
-            ScanState::Ground => match byte {
-                0x1b => {
-                    self.state = ScanState::Esc;
-                    None
-                }
-                0xc2..=0xdf => {
-                    self.state = ScanState::Utf8 { remaining: 1 };
-                    None
-                }
-                0xe0..=0xef => {
-                    self.state = ScanState::Utf8 { remaining: 2 };
-                    None
-                }
-                0xf0..=0xf4 => {
-                    self.state = ScanState::Utf8 { remaining: 3 };
-                    None
-                }
-                _ => None,
-            },
-            ScanState::Utf8 { .. } => unreachable!(),
             ScanState::Esc => self.handle_esc_byte(byte),
             ScanState::EscIntermediate => match byte {
                 0x1b => {

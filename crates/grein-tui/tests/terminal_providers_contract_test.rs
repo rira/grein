@@ -389,7 +389,11 @@ fn enter_and_leave_symmetry_through_session_host_writer() {
         host.leave_with_writer(&mut buf, || Ok(()))
             .expect("leave_with_writer succeeds");
         if !case.expected_leave.is_empty() {
-            assert!(buf.starts_with(case.expected_leave));
+            let expected = [b"\x1b[?2026l\x1b]8;;\x1b\\".as_slice(), case.expected_leave].concat();
+            assert!(
+                buf.starts_with(&expected),
+                "expected leave prefix {expected:?}, got {buf:?}"
+            );
         }
         buf.flush().unwrap();
     }

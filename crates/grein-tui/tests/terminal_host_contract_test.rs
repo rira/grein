@@ -238,7 +238,7 @@ fn protocol_plan_enter_and_leave_bytes_flush_before_disable_raw_mode() {
     assert!(!host.active_modes().raw_mode);
 
     let leave_written = String::from_utf8_lossy(&writer.bytes).to_string();
-    assert!(leave_written.starts_with("<LEAVE>"));
+    assert!(leave_written.starts_with("\x1b[?2026l\x1b]8;;\x1b\\<LEAVE>"));
     assert!(leave_written.contains("\x1b[?1004l"));
 
     let recorded = events.borrow().clone();

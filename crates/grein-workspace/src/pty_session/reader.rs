@@ -1,4 +1,6 @@
 #[cfg(unix)]
+use std::collections::VecDeque;
+#[cfg(unix)]
 use std::io;
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -12,16 +14,16 @@ use std::time::{Duration, Instant};
 use super::scanner::{ScannerEvent, TerminalScanner};
 use super::state::PtyState;
 #[cfg(unix)]
-use super::unix::{write_all_to_fd, ChildProcess, POLL_TIMEOUT_MS};
+use super::unix::{try_write_to_fd, ChildProcess, POLL_TIMEOUT_MS};
 
 const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
-#[cfg(unix)]
-const READER_REPLY_TIMEOUT: Duration = Duration::from_millis(150);
 
 #[cfg(unix)]
 const READ_CHUNK_SIZE: usize = 4096;
 #[cfg(unix)]
 const MAX_BATCH_BYTES: usize = 65536;
+#[cfg(unix)]
+const MAX_PENDING_REPLY_BYTES: usize = 4096;
 pub(super) const DA1_REPLY: &[u8] = b"\x1b[?62;c";
 pub(super) const DA2_REPLY: &[u8] = b"\x1b[>0;10;1c";
 pub(super) const OSC10_FG_REPLY: &[u8] = b"\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\";
@@ -137,6 +139,7 @@ pub(super) fn spawn_reader_thread(
         .spawn(move || {
             let mut scanner = TerminalScanner::default();
             let mut sync = SyncOutputState::default();
+            let mut pending_replies = VecDeque::new();
             let mut read_buf = [0u8; READ_CHUNK_SIZE];
             let mut batch = Vec::with_capacity(READ_CHUNK_SIZE);
 
@@ -159,6 +162,8 @@ pub(super) fn spawn_reader_thread(
                 ];
 
                 let poll_timeout = sync.poll_timeout_ms(POLL_TIMEOUT_MS, Instant::now());
+                // SAFETY: `fds` contains 2 initialized `libc::pollfd` entries matching `nfds = 2`
+                // and both `ctx.master` and `wake_read` are live `OwnedFd`s.
                 let prc = unsafe { libc::poll(fds.as_mut_ptr(), 2, poll_timeout) };
                 if prc < 0 {
                     let err = io::Error::last_os_error();
@@ -180,6 +185,9 @@ pub(super) fn spawn_reader_thread(
                 if (fds[0].revents & libc::POLLIN) != 0 {
                     batch.clear();
                     while batch.len() < MAX_BATCH_BYTES {
+                        // SAFETY: `ctx.master` is a live `OwnedFd` and `read_buf` is a writable
+                        // stack buffer of length `read_buf.len()`; returned `n > 0` is sliced
+                        // strictly within `..n as usize`.
                         let n = unsafe {
                             libc::read(
                                 ctx.master.as_raw_fd(),
@@ -207,10 +215,11 @@ pub(super) fn spawn_reader_thread(
                     }
 
                     if !batch.is_empty() {
-                        process_pty_chunk(&ctx, &batch, &mut scanner, &mut sync);
+                        process_pty_chunk(&ctx, &batch, &mut scanner, &mut sync, &mut pending_replies);
                     }
                 }
 
+                drain_pending_replies(&ctx, &mut pending_replies);
                 sync.flush_if_timed_out(&ctx.on_update, Instant::now());
 
                 if (fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
@@ -227,16 +236,17 @@ pub(super) fn spawn_reader_thread(
                 }
 
                 if prc == 0 {
+                    if ctx.shutdown.load(Ordering::Acquire) {
+                        break;
+                    }
                     let maybe_exit = {
                         let mut child_guard =
                             ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-                        child_guard.try_wait().map(|code| (true, Some(code)))
+                        child_guard.exited_status_nowait()
                     };
-                    if let Some((is_exited, exit_code)) = maybe_exit {
-                        if is_exited {
-                            ctx.exited.store(true, Ordering::Release);
-                        }
-                        mark_exited(&ctx.state, is_exited, exit_code, &ctx.on_update);
+                    if let Some(exit_code) = maybe_exit {
+                        ctx.exited.store(true, Ordering::Release);
+                        mark_exited(&ctx.state, true, exit_code, &ctx.on_update);
                     }
                 }
             }
@@ -329,11 +339,41 @@ pub(super) fn process_pty_batch_with_sync(
 }
 
 #[cfg(unix)]
-fn process_pty_chunk(
+fn enqueue_reply_bytes(pending_replies: &mut VecDeque<u8>, bytes: &[u8]) {
+    if bytes.is_empty() || pending_replies.len().saturating_add(bytes.len()) > MAX_PENDING_REPLY_BYTES {
+        return;
+    }
+    pending_replies.extend(bytes.iter().copied());
+}
+
+#[cfg(unix)]
+pub(super) fn drain_pending_replies(ctx: &PtyReaderContext, pending_replies: &mut VecDeque<u8>) {
+    if pending_replies.is_empty() {
+        return;
+    }
+    let slice = pending_replies.make_contiguous();
+    match try_write_to_fd(
+        ctx.master.as_raw_fd(),
+        &ctx.write_lock,
+        &ctx.shutdown,
+        &ctx.exited,
+        slice,
+    ) {
+        Ok(written) => {
+            pending_replies.drain(..written.min(pending_replies.len()));
+        }
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+        Err(_) => pending_replies.clear(),
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn process_pty_chunk(
     ctx: &PtyReaderContext,
     data: &[u8],
     scanner: &mut TerminalScanner,
     sync: &mut SyncOutputState,
+    pending_replies: &mut VecDeque<u8>,
 ) {
     let mut responses: Vec<Vec<u8>> = Vec::new();
     let now = Instant::now();
@@ -343,19 +383,9 @@ fn process_pty_chunk(
     };
 
     for reply in responses {
-        if write_all_to_fd(
-            ctx.master.as_raw_fd(),
-            &ctx.write_lock,
-            &ctx.shutdown,
-            &ctx.exited,
-            &reply,
-            READER_REPLY_TIMEOUT,
-        )
-        .is_err()
-        {
-            break;
-        }
+        enqueue_reply_bytes(pending_replies, &reply);
     }
+    drain_pending_replies(ctx, pending_replies);
     if sync.finish_batch(saw_sync_end, now) {
         (ctx.on_update)();
     }
@@ -364,20 +394,56 @@ fn process_pty_chunk(
 #[cfg(unix)]
 fn reap_child_on_eof(ctx: &PtyReaderContext) {
     let mut exit_code = None;
+    let mut confirmed_unreaped = false;
     for _ in 0..50 {
         if ctx.shutdown.load(Ordering::Acquire) {
             return;
         }
-        let (reaped, code) = {
-            let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-            let code = guard.try_wait();
-            (guard.reaped, code)
-        };
-        if reaped {
-            exit_code = code;
+        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.reaped {
+            exit_code = guard.exit_code;
             break;
         }
+        if let Some(code) = guard.exited_status_nowait() {
+            if guard.reaped {
+                exit_code = code;
+                break;
+            }
+            if guard.pid > 1 {
+                if super::process_group_alive(guard.pid) {
+                    super::signal_process_group_only(guard.pid, libc::SIGHUP);
+                    confirmed_unreaped = true;
+                } else {
+                    exit_code = guard.try_wait().or(code);
+                }
+            } else {
+                exit_code = guard.try_wait().or(code);
+            }
+            break;
+        }
+        drop(guard);
         thread::sleep(Duration::from_millis(2));
+    }
+
+    if confirmed_unreaped {
+        for _ in 0..10 {
+            if ctx.shutdown.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if ctx.shutdown.load(Ordering::Acquire) {
+            return;
+        }
+        if guard.reaped {
+            exit_code = guard.exit_code;
+        } else {
+            if guard.pid > 1 && super::process_group_alive(guard.pid) {
+                super::signal_process_group_only(guard.pid, libc::SIGKILL);
+            }
+            exit_code = guard.try_wait();
+        }
     }
 
     if !ctx.shutdown.load(Ordering::Acquire) {

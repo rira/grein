@@ -1041,9 +1041,9 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
         .expect("GC_PID printed in PTY output");
     assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
     assert_eq!(
-        unsafe { libc::kill(gc_pid, 0) },
-        0,
-        "expected SIGHUP-immune grandchild {gc_pid} alive before Drop"
+        snap.exit_code,
+        Some(0),
+        "pre-reap orphan cleanup must preserve the shell leader exit code"
     );
 
     drop(session);
@@ -1059,6 +1059,64 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
                 libc::kill(gc_pid, libc::SIGKILL);
             }
             panic!("orphaned grandchild {gc_pid} survived Drop after shell exit");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_drop_kills_sighup_immune_grandchild_holding_slave_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let signal = UpdateSignal::new();
+    let session =
+        InteractivePtySession::spawn(dir.path(), 24, 120, Some("/bin/sh"), signal.callback())
+            .expect("spawn pty session");
+
+    session
+        .write_bytes(
+            b"set +m; trap '' HUP; sleep 30 & pid=$! ; printf '\\nGC_PID=%s\\n' \"$pid\"; exit 0\n",
+        )
+        .expect("spawn grandchild keeping slave fd open and exit shell");
+
+    let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
+        s.exited
+            && s.plain_text().lines().any(|line| {
+                line.trim()
+                    .strip_prefix("GC_PID=")
+                    .is_some_and(|rest| !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit()))
+            })
+    });
+    let gc_pid: libc::pid_t = snap
+        .plain_text()
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("GC_PID=")
+                .and_then(|rest| rest.trim().parse().ok())
+        })
+        .expect("GC_PID printed in PTY output");
+    assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
+    assert_eq!(snap.exit_code, Some(0), "exited_status_nowait must surface exit code 0 before Drop");
+    assert_eq!(
+        unsafe { libc::kill(gc_pid, 0) },
+        0,
+        "grandchild holding slave fd open must stay alive before Drop"
+    );
+
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let rc = unsafe { libc::kill(gc_pid, 0) };
+        if rc == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            unsafe {
+                libc::kill(gc_pid, libc::SIGKILL);
+            }
+            panic!("SIGHUP-immune grandchild {gc_pid} holding slave open survived Drop");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
