@@ -289,6 +289,60 @@ fn mount_source_rejects_symlink_targeting_sensitive_host_path() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn mount_source_rejects_symlink_targeting_path_with_colon() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let colon_dir = temp.path().join("dir:with:colon");
+    std::fs::create_dir(&colon_dir).expect("create colon_dir");
+    let link_to_colon = temp.path().join("colon-link");
+    symlink(&colon_dir, &link_to_colon).expect("symlink colon_dir");
+
+    let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));
+    let mut spec = base_run_spec();
+    spec.mounts = vec![ContainerMount {
+        source: link_to_colon,
+        target: "/workspace".to_string(),
+        read_only: true,
+    }];
+    assert!(
+        rt.build_stdio_command(&spec).is_err(),
+        "expected symlink mount source with colon target to be rejected"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn mount_source_benign_symlink_emits_canonical_target_in_run_args() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let real_dir = temp.path().join("real-workspace");
+    std::fs::create_dir(&real_dir).expect("create real-workspace");
+    let canonical_target =
+        std::fs::canonicalize(&real_dir).expect("canonicalize real-workspace");
+    let link_path = temp.path().join("ws-link");
+    symlink(&real_dir, &link_path).expect("symlink real-workspace");
+
+    let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));
+    let mut spec = base_run_spec();
+    spec.mounts = vec![ContainerMount {
+        source: link_path,
+        target: "/workspace".to_string(),
+        read_only: true,
+    }];
+    let (_prog, args) = rt
+        .build_stdio_command(&spec)
+        .expect("expected benign symlink mount to succeed");
+    let expected = format!("{}:/workspace:ro", canonical_target.display());
+    assert!(
+        args.windows(2).any(|w| w[0] == "-v" && w[1] == expected),
+        "expected args to contain `-v {expected}`, got {args:?}"
+    );
+}
+
 #[test]
 fn validate_workdir_requires_leading_slash_and_rejects_control_chars() {
     let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));

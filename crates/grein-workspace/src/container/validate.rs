@@ -234,7 +234,7 @@ fn normalize_mount_source(source: &std::path::Path, source_str: &str) -> Result<
 fn canonicalize_mount_source_or_ancestor(
     source: &std::path::Path,
     source_str: &str,
-) -> Result<String, ContainerError> {
+) -> Result<std::path::PathBuf, ContainerError> {
     let mut current = source;
     let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
     loop {
@@ -243,7 +243,7 @@ fn canonicalize_mount_source_or_ancestor(
                 for segment in tail.iter().rev() {
                     resolved.push(segment);
                 }
-                return normalize_mount_source(&resolved, source_str);
+                return Ok(resolved);
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 if std::fs::symlink_metadata(current)
@@ -363,7 +363,18 @@ fn validate_mount(mount: &ContainerMount) -> Result<(String, String), ContainerE
             "mount source `{source_str}` targets a sensitive host path"
         )));
     }
-    let canonical_source = canonicalize_mount_source_or_ancestor(&mount.source, &source_str)?;
+    let canonical_path = canonicalize_mount_source_or_ancestor(&mount.source, &source_str)?;
+    let Some(canonical_raw) = canonical_path.to_str() else {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` resolves to a non-UTF-8 path"
+        )));
+    };
+    if canonical_raw.starts_with('-') || canonical_raw.contains([':', '\0', '\n', '\r']) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` resolves to an invalid path `{canonical_raw}`"
+        )));
+    }
+    let canonical_source = normalize_mount_source(&canonical_path, &source_str)?;
     if is_sensitive_mount_source(&canonical_source) {
         return Err(ContainerError::InvalidSpec(format!(
             "mount source `{source_str}` targets a sensitive host path"

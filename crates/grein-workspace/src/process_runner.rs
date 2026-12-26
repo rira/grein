@@ -380,8 +380,33 @@ mod tests {
 
     #[test]
     fn scrub_git_env_removes_static_and_dynamic_config_vars() {
-        use super::{scrub_git_env_from, GIT_SCRUB_ENV_VARS};
+        use super::scrub_git_env_from;
         use std::ffi::{OsStr, OsString};
+
+        const REQUIRED_STATIC_VARS: &[&str] = &[
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_EXEC_PATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_PAGER",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_TEMPLATE_DIR",
+            "GIT_NAMESPACE",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_NO_REPLACE_OBJECTS",
+        ];
 
         let mut cmd = Command::new("git");
         cmd.env("GIT_EXEC_PATH", "/evil")
@@ -397,7 +422,7 @@ mod tests {
             ],
         );
         let envs: std::collections::HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
-        for var in GIT_SCRUB_ENV_VARS {
+        for var in REQUIRED_STATIC_VARS {
             assert_eq!(envs.get(OsStr::new(var)), Some(&None), "missing removal for {var}");
         }
         assert_eq!(envs.get(OsStr::new("GIT_CONFIG_KEY_0")), Some(&None));
@@ -442,6 +467,27 @@ mod tests {
         )
         .expect("disconnect should not error");
         assert_eq!(bytes, b"eof");
+        assert!(truncated);
+    }
+
+    #[test]
+    fn collect_pipe_reports_truncated_on_unbounded_disconnect() {
+        use super::{collect_pipe, PipeReaderHandle};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+
+        let (drop_tx, drop_rx) = mpsc::sync_channel(1);
+        drop(drop_tx);
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle: thread::spawn(|| {}),
+                rx: drop_rx,
+                captured: Arc::new(Mutex::new(b"eof-unbounded".to_vec())),
+            }),
+            None,
+        )
+        .expect("unbounded disconnect should not error");
+        assert_eq!(bytes, b"eof-unbounded");
         assert!(truncated);
     }
 }
