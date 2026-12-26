@@ -250,19 +250,13 @@ impl App {
         let show_trace_on_stage = !self.is_worktree_diff_preview()
             && !show_subagent_on_stage
             && self.interaction.trace_inspector.is_some();
-        let show_tower_on_stage = !self.is_worktree_diff_preview()
-            && !show_subagent_on_stage
-            && !show_trace_on_stage
-            && self.interaction.control_tower.is_some();
         let show_race_on_stage = !self.is_worktree_diff_preview()
             && !show_subagent_on_stage
             && !show_trace_on_stage
-            && !show_tower_on_stage
             && self.interaction.race_scorecard.is_some();
         let show_snapshots_on_stage = !self.is_worktree_diff_preview()
             && !show_subagent_on_stage
             && !show_trace_on_stage
-            && !show_tower_on_stage
             && !show_race_on_stage
             && self.interaction.snapshots_timeline.is_some();
         slots
@@ -270,12 +264,10 @@ impl App {
             .map(|slot| {
                 let is_subagent_stage = show_subagent_on_stage && slot.slot_id == stage_slot_id;
                 let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
-                let is_tower_stage = show_tower_on_stage && slot.slot_id == stage_slot_id;
                 let is_race_stage = show_race_on_stage && slot.slot_id == stage_slot_id;
                 let is_snapshots_stage = show_snapshots_on_stage && slot.slot_id == stage_slot_id;
                 let tid = if is_subagent_stage
                     || is_trace_stage
-                    || is_tower_stage
                     || is_race_stage
                     || is_snapshots_stage
                 {
@@ -287,8 +279,6 @@ impl App {
                     SplitPaneKind::SubagentInspector
                 } else if is_trace_stage {
                     SplitPaneKind::TraceInspector
-                } else if is_tower_stage {
-                    SplitPaneKind::StageView(crate::stage_views::StageViewId::ControlTower)
                 } else if is_race_stage {
                     SplitPaneKind::StageView(crate::stage_views::StageViewId::RaceScorecard)
                 } else if is_snapshots_stage {
@@ -311,11 +301,6 @@ impl App {
                 } else if is_trace_stage {
                     self.interaction
                         .trace_inspector
-                        .as_ref()
-                        .map_or(0, |t| t.scroll_y)
-                } else if is_tower_stage {
-                    self.interaction
-                        .control_tower
                         .as_ref()
                         .map_or(0, |t| t.scroll_y)
                 } else if is_race_stage {
@@ -714,6 +699,9 @@ impl App {
     }
 
     pub(super) fn handle_split_mouse_event(&mut self, mouse: MouseEvent) -> bool {
+        if let Some(handled) = self.handle_control_tower_modal_mouse(mouse) {
+            return handled;
+        }
         let pos = Position::new(mouse.column, mouse.row);
         if let Some(handled) = self.handle_active_divider_drag(mouse, pos) {
             return handled;

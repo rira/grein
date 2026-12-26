@@ -1,7 +1,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::control_tower::{ArmedProtectedApproval, ControlTowerState};
@@ -20,6 +20,22 @@ use super::profile_modal::badge_tone_color;
 
 const TOWER_KEY_LEGEND: &str =
     "↑/↓ select · Enter jump · t trace · d diff · p pin · x cancel · f filter · g scope · r refresh · Esc back";
+
+pub(crate) fn compute_tower_modal_rect(frame_area: Rect) -> Rect {
+    let max_w = frame_area.width.saturating_sub(2).max(1);
+    let max_h = frame_area.height.saturating_sub(2).max(1);
+    let min_w = frame_area.width.min(48).min(max_w);
+    let min_h = frame_area.height.min(14).min(max_h);
+    let width = (frame_area.width.saturating_mul(92) / 100)
+        .clamp(min_w, max_w)
+        .min(frame_area.width);
+    let height = (frame_area.height.saturating_mul(84) / 100)
+        .clamp(min_h, max_h)
+        .min(frame_area.height);
+    let x = frame_area.x + frame_area.width.saturating_sub(width) / 2;
+    let y = frame_area.y + frame_area.height.saturating_sub(height) / 2;
+    Rect::new(x, y, width, height)
+}
 
 pub struct TowerPaneRenderResult {
     pub scroll_y: usize,
@@ -466,8 +482,6 @@ fn format_header_title(
     let mut left_spans = vec![Span::raw(" ")];
     if let Some(slot) = slot_badge.map(str::trim).filter(|s| !s.is_empty()) {
         left_spans.push(Span::styled(format!("{slot} · "), accent_bold));
-    } else {
-        left_spans.push(Span::styled("Stage · ", accent_bold));
     }
     left_spans.push(Span::styled("◈ Control Tower", bold_text));
     left_spans.push(Span::styled(format!(" · {scope_label} "), muted));
@@ -684,6 +698,11 @@ pub(crate) fn render_control_tower_with_snapshot(
         };
     }
 
+    f.render_widget(Clear, area);
+    if theme.panel_bg != Color::Reset {
+        f.render_widget(Block::default().style(Style::default().bg(theme.panel_bg)), area);
+    }
+
     let (title, right_badge) = format_header_title(
         input.scope_label,
         input.filter,
@@ -779,7 +798,7 @@ pub(crate) fn render_control_tower_with_snapshot(
             top_lines.push(format_summary_line(
                 snapshot,
                 Some(input.scope_label),
-                Some(input.filter),
+                None,
                 width,
                 theme,
             ));

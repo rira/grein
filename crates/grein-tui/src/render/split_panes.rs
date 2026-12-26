@@ -7,7 +7,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
     AppState, FocusedPane, RaceHitRow, SidebarView, SnapshotHitRow, TranscriptRenderCache,
 };
@@ -63,11 +62,13 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
             total += running_count(tid);
         }
     }
+    let showing_non_tower_stage_view = state
+        .active_stage_view()
+        .is_some_and(|view| view != StageViewId::ControlTower);
     if stage_visible
         && !showing_worktrees_diff
         && !state.is_trace_inspector_visible()
-        && !state.is_control_tower_visible()
-        && state.active_stage_view().is_none()
+        && !showing_non_tower_stage_view
     {
         if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
             if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
@@ -99,9 +100,6 @@ pub(super) struct SplitRenderOutput {
     pub(super) subagent_max_scroll: Option<usize>,
     pub(super) trace_max_scroll: Option<usize>,
     pub(super) trace_scroll_y: usize,
-    pub(super) tower_max_scroll: Option<usize>,
-    pub(super) tower_scroll_y: usize,
-    pub(super) tower_hit_map: Vec<TowerHitRow>,
     pub(super) race_max_scroll: Option<usize>,
     pub(super) race_scroll_y: usize,
     pub(super) race_hit_map: Vec<RaceHitRow>,
@@ -162,10 +160,12 @@ fn effective_focused_slot(state: &AppState, tree_focused: bool) -> Option<SlotId
     if tree_focused {
         return None;
     }
+    let non_tower_stage_view = state
+        .active_stage_view()
+        .is_some_and(|view| view != StageViewId::ControlTower);
     if (state.interaction.inspected_subagent.is_some()
         || state.is_trace_inspector_visible()
-        || state.is_control_tower_visible()
-        || state.active_stage_view().is_some())
+        || non_tower_stage_view)
         && !state.is_worktree_diff_preview()
         && state.split.is_stage_focused()
     {
@@ -229,9 +229,6 @@ pub(super) fn render_split_workspace(
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
     let mut trace_scroll_y = 0usize;
-    let mut tower_max_scroll: Option<usize> = None;
-    let mut tower_scroll_y = 0usize;
-    let mut tower_hit_map = Vec::new();
     let mut race_max_scroll: Option<usize> = None;
     let mut race_scroll_y = 0usize;
     let mut race_hit_map = Vec::new();
@@ -282,11 +279,6 @@ pub(super) fn render_split_workspace(
                     SplitPaneKind::TraceInspector => {
                         trace_max_scroll = Some(overlay.max_scroll);
                         trace_scroll_y = overlay.scroll_y;
-                    }
-                    SplitPaneKind::StageView(StageViewId::ControlTower) => {
-                        tower_max_scroll = Some(overlay.max_scroll);
-                        tower_scroll_y = overlay.scroll_y;
-                        tower_hit_map = overlay.tower_hit_map;
                     }
                     SplitPaneKind::StageView(StageViewId::RaceScorecard) => {
                         race_max_scroll = Some(overlay.max_scroll);
@@ -693,9 +685,6 @@ pub(super) fn render_split_workspace(
         subagent_max_scroll,
         trace_max_scroll,
         trace_scroll_y,
-        tower_max_scroll,
-        tower_scroll_y,
-        tower_hit_map,
         race_max_scroll,
         race_scroll_y,
         race_hit_map,

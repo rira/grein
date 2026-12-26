@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::{ThreadKind, WorktreeDiffStat};
-use ratatui::layout::Position;
+use ratatui::layout::{Position, Rect};
 
 #[allow(unused_imports)]
 pub(crate) use crate::features::control_tower::format_tower_permission_preview;
@@ -32,7 +32,13 @@ impl App {
 
     pub fn is_focused_control_tower_active(&self) -> bool {
         self.is_control_tower_visible()
-            && (!self.split.is_split() || self.split.is_stage_focused())
+    }
+
+    pub fn control_tower_modal_rect(&self) -> Option<Rect> {
+        self.is_control_tower_visible()
+            .then_some(self.interaction.last_frame_area)
+            .flatten()
+            .map(crate::render::tower_pane::compute_tower_modal_rect)
     }
 
     pub fn reset_control_tower_state(&mut self) {
@@ -67,12 +73,6 @@ impl App {
         tower.ensure_selected_visible = true;
         self.interaction.control_tower = Some(tower);
         self.sync_control_tower_selection();
-
-        if self.split.is_split() {
-            let stage_slot = self.split.stage_slot_id();
-            let _ = self.split.focus_slot(stage_slot);
-        }
-        self.interaction.focused_pane = FocusedPane::Transcript;
 
         self.sync_focus_out();
         self.pending_actions
@@ -528,6 +528,36 @@ impl App {
         self.apply_tower_intent(dispatch.intent);
         self.apply_host_effects_for(Some(FeatureId::ControlTower), dispatch.outcome.effects);
         dispatch.outcome.handled
+    }
+
+    pub(super) fn handle_control_tower_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
+        if !self.is_control_tower_visible() || self.has_active_modal() || self.is_palette_active() {
+            return None;
+        }
+        let pos = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                self.scroll_control_tower_up(3);
+                Some(true)
+            }
+            MouseEventKind::ScrollDown => {
+                self.scroll_control_tower_down(3);
+                Some(true)
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let inside = match self.control_tower_modal_rect() {
+                    Some(rect) => rect.contains(pos),
+                    None => true,
+                };
+                if inside {
+                    Some(self.handle_control_tower_press(pos))
+                } else {
+                    self.exit_control_tower();
+                    Some(true)
+                }
+            }
+            _ => Some(true),
+        }
     }
 
     pub(super) fn handle_control_tower_press(&mut self, pos: Position) -> bool {
