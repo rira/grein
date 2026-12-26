@@ -270,7 +270,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
-                super::engine_events::flush_thread_stream_reveal(app, &thread_id);
+                super::flush_thread_stream_reveal(app, &thread_id);
                 let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
                 app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
                 app.thread_store.streaming_assistant_threads.remove(&thread_id);
