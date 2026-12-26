@@ -160,7 +160,7 @@ fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
             return Ok(ReadFileOutcome::Skipped);
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Ok(ReadFileOutcome::Bytes(Vec::new()));
+            return Ok(ReadFileOutcome::Skipped);
         }
         Err(err) => return Err(err),
     };
@@ -420,7 +420,8 @@ pub fn compute_directory_diff_with_differ(
             None
         };
         let rel_str = rel_path.to_string_lossy();
-        let append_omitted = |out: &mut String, count: &mut usize| -> bool {
+        let mut append_omitted = |out: &mut String, count: &mut usize| -> bool {
+            truncated = true;
             let line = format!(
                 "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
             );
@@ -443,7 +444,6 @@ pub fn compute_directory_diff_with_differ(
                 continue;
             }
             if append_omitted(&mut diff_output, &mut emitted_files) {
-                truncated = true;
                 break;
             }
             continue;
@@ -454,7 +454,6 @@ pub fn compute_directory_diff_with_differ(
                 ReadFileOutcome::Bytes(b) => b,
                 ReadFileOutcome::TooLarge => {
                     if append_omitted(&mut diff_output, &mut emitted_files) {
-                        truncated = true;
                         break;
                     }
                     continue;
@@ -469,7 +468,6 @@ pub fn compute_directory_diff_with_differ(
                 ReadFileOutcome::Bytes(b) => b,
                 ReadFileOutcome::TooLarge => {
                     if append_omitted(&mut diff_output, &mut emitted_files) {
-                        truncated = true;
                         break;
                     }
                     continue;

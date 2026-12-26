@@ -390,6 +390,22 @@ impl WorktreeSession {
             &["diff", "--name-only", "--diff-filter=U", "--"],
         )?;
         if diff_output.stdout_truncated {
+            if merge_head_exists {
+                match Self::git_output(self.repo.root(), &["merge", "--abort"]) {
+                    Ok(abort_out) if abort_out.status.success() => {}
+                    Ok(abort_out) => {
+                        return Err(WorkspaceError::GitError(format!(
+                            "git diff --name-only --diff-filter=U output truncated; {}",
+                            git_stderr_or_status(&abort_out, "git merge --abort")
+                        )));
+                    }
+                    Err(err) => {
+                        return Err(WorkspaceError::GitError(format!(
+                            "git diff --name-only --diff-filter=U output truncated; git merge --abort failed: {err}"
+                        )));
+                    }
+                }
+            }
             return Err(WorkspaceError::GitError(
                 "git diff --name-only --diff-filter=U output truncated".to_string(),
             ));

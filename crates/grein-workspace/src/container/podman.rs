@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -6,7 +7,8 @@ use serde_json::Value;
 use super::format_mount_arg;
 use super::port::{
     ContainerCommandOutput, ContainerCommandRunner, ContainerError, ContainerExecSpec,
-    ContainerRunSpec, ContainerRuntimePort, ContainerRuntimeStatus, PodInfo, PodSpec,
+    ContainerMount, ContainerRunSpec, ContainerRuntimePort, ContainerRuntimeStatus, PodInfo,
+    PodSpec,
 };
 pub use super::runner::SystemContainerCommandRunner;
 pub use super::validate::sanitize_pod_name;
@@ -166,7 +168,7 @@ impl PodmanCliRuntime {
         if let Some(wd) = spec.workdir.as_deref() {
             validate_workdir(wd)?;
         }
-        validate_mounts(&spec.mounts)?;
+        let canonical_sources = validate_mounts(&spec.mounts)?;
         for (k, v) in &spec.env {
             validate_env_pair(k, v)?;
         }
@@ -205,9 +207,14 @@ impl PodmanCliRuntime {
             args.push("-w".to_string());
             args.push(wd.clone());
         }
-        for mount in &spec.mounts {
+        for (mount, canonical_source) in spec.mounts.iter().zip(canonical_sources) {
             args.push("-v".to_string());
-            args.push(format_mount_arg(mount));
+            let canonical_mount = ContainerMount {
+                source: PathBuf::from(canonical_source),
+                target: mount.target.clone(),
+                read_only: mount.read_only,
+            };
+            args.push(format_mount_arg(&canonical_mount));
         }
         for (k, _) in &spec.env {
             args.push("-e".to_string());

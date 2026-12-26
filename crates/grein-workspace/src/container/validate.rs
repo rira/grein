@@ -340,7 +340,7 @@ fn validate_tmpfs_value(val: &str) -> Result<(), ContainerError> {
     Ok(())
 }
 
-fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
+fn validate_mount(mount: &ContainerMount) -> Result<(String, String), ContainerError> {
     if mount.source.as_os_str().is_empty() {
         return Err(ContainerError::InvalidSpec(
             "mount source must not be empty".to_string(),
@@ -381,21 +381,23 @@ fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
             "mount target `/etc/grein/mcp.json` must be read-only".to_string(),
         ));
     }
-    Ok(normalized)
+    Ok((canonical_source, normalized))
 }
 
-pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<(), ContainerError> {
+pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<Vec<String>, ContainerError> {
     let mut seen_targets = HashSet::with_capacity(mounts.len());
+    let mut canonical_sources = Vec::with_capacity(mounts.len());
     for mount in mounts {
-        let normalized = validate_mount(mount)?;
+        let (canonical_source, normalized) = validate_mount(mount)?;
         if !seen_targets.insert(normalized) {
             return Err(ContainerError::InvalidSpec(format!(
                 "mount target `{}` collides with an existing mount",
                 mount.target
             )));
         }
+        canonical_sources.push(canonical_source);
     }
-    Ok(())
+    Ok(canonical_sources)
 }
 
 fn redact_if_kv(token: &str) -> &str {

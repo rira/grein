@@ -111,6 +111,9 @@ fn validate_command(command: &str) -> io::Result<()> {
 
 #[cfg(unix)]
 fn attach_session_isolation(cmd: &mut Command) {
+    // SAFETY: The closure runs post-fork in the child and calls only async-signal-safe
+    // operations (`libc::setsid()` and `reset_child_signals()`, which invokes `sigemptyset`,
+    // `sigprocmask`, and `signal`), with no heap allocation, locks, or unwinding.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {

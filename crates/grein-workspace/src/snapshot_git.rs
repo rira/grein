@@ -725,8 +725,8 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
             return Err(WorkspaceError::Io(err));
         }
     };
-    let drain_timeout = Duration::from_millis(250);
-    let stdin_res = match stdin_rx.recv_timeout(drain_timeout) {
+    let drain_deadline = std::time::Instant::now() + Duration::from_millis(250);
+    let stdin_res = match stdin_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
         Ok(res) => res,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
             ErrorKind::TimedOut,
@@ -737,18 +737,26 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
             "git update-ref stdin writer thread exited unexpectedly",
         )),
     };
-    let stderr_bytes = match stderr_rx.recv_timeout(drain_timeout) {
-        Ok(Ok(bytes)) => bytes,
+    let (stderr_bytes, stderr_drain_note) = match stderr_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
+        Ok(Ok(bytes)) => (bytes, None),
         Ok(Err(err)) => return Err(WorkspaceError::Io(err)),
-        Err(_) => Vec::new(),
+        Err(mpsc::RecvTimeoutError::Timeout) => (Vec::new(), Some("stderr drain timed out")),
+        Err(mpsc::RecvTimeoutError::Disconnected) => (Vec::new(), Some("stderr drain disconnected")),
     };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
-        return Err(WorkspaceError::GitError(if stderr.is_empty() {
+        let mut msg = if stderr.is_empty() {
             format!("git update-ref --stdin failed with status {status}")
         } else {
             stderr
-        }));
+        };
+        if let Err(err) = &stdin_res {
+            msg.push_str(&format!("; stdin: {err}"));
+        }
+        if let Some(note) = stderr_drain_note {
+            msg.push_str(&format!("; {note}"));
+        }
+        return Err(WorkspaceError::GitError(msg));
     }
     stdin_res.map_err(WorkspaceError::Io)
 }

@@ -192,19 +192,24 @@ impl ShadowCopyIsolator {
         if fs::symlink_metadata(&expected_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return Err(WorkspaceError::InvalidPath);
         }
+        let canon_anc = |path: &Path| -> Option<PathBuf> {
+            let (mut cur, mut tail) = (path, Vec::new());
+            loop { match fs::canonicalize(cur) {
+                Ok(mut c) => { c.extend(tail.into_iter().rev()); return Some(c); }
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+                    && !fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) => {
+                    let (p, n) = (cur.parent()?, cur.file_name()?);
+                    if p == cur { return None; }
+                    tail.push(n); cur = p;
+                }
+                Err(_) => return None,
+            }}
+        };
         let parent_canon = match fs::canonicalize(snap_parent) {
             Ok(canon) => canon,
-            Err(err)
-                if allow_missing_expected_parent
-                    && err.kind() == io::ErrorKind::NotFound
-                    && snap_parent == expected_dir
-                    && matches!(
-                        fs::symlink_metadata(snap_parent),
-                        Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound
-                    ) =>
-            {
-                return Ok(None);
-            }
+            Err(err) if allow_missing_expected_parent && err.kind() == io::ErrorKind::NotFound
+                && canon_anc(snap_parent).zip(canon_anc(&expected_dir)).is_some_and(|(a, b)| a == b)
+                && matches!(fs::symlink_metadata(snap_parent), Err(m) if m.kind() == io::ErrorKind::NotFound) => return Ok(None),
             Err(_) => return Err(WorkspaceError::InvalidPath),
         };
         let expected_canon = fs::canonicalize(&expected_dir).unwrap_or(expected_dir);
@@ -954,21 +959,22 @@ mod tests {
 
         let temp = TempDir::new().expect("tempdir");
         let ws = temp.path().join("ws");
-        let real_snaps = temp.path().join("real-snaps");
-        let snaps_base = temp.path().join("snaps-base");
+        let (real_snaps, real_base, snaps_base) = (temp.path().join("real-snaps"), temp.path().join("real-base"), temp.path().join("snaps-base"));
         fs::create_dir_all(&ws).expect("mkdir ws");
         fs::create_dir_all(&real_snaps).expect("mkdir real snaps");
-        fs::create_dir_all(&snaps_base).expect("mkdir snaps base");
+        fs::create_dir_all(&real_base).expect("mkdir real base");
+        symlink(&real_base, &snaps_base).expect("symlink base");
         let isolator = ShadowCopyIsolator::new().with_snapshots_base_dir(&snaps_base);
         let actual_ws = fs::canonicalize(&ws).expect("canon ws");
         let expected_dir = isolator.snapshots_dir_for_workspace(&actual_ws);
+        let canon_dir = fs::canonicalize(&real_base).expect("canon").join(expected_dir.strip_prefix(&snaps_base).expect("strip"));
         let missing_handle = SnapshotHandle {
             snapshot_id: "snap-missing".to_string(),
             backend_is_git: false,
             git_ref: None,
             commit_oid: None,
             tree_oid: None,
-            shadow_path: Some(expected_dir.join("snap-missing")),
+            shadow_path: Some(canon_dir.join("snap-missing")),
         };
         assert!(isolator
             .resolve_contained_snapshot_path_inner(&actual_ws, &missing_handle, true)

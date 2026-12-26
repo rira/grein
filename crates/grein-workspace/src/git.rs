@@ -97,6 +97,12 @@ pub(crate) fn run_command_with_timeout(
         return Err(GitError::CommandFailed(detail));
     }
 
+    if output.stdout_truncated {
+        return Err(GitError::CommandFailed(
+            "git command stdout truncated".to_string(),
+        ));
+    }
+
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

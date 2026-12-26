@@ -442,6 +442,9 @@ fn try_ficlone(src: &Path, dst: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     let dst_file = open_nofollow_create_new(dst)?;
+    // SAFETY: `dst_file` and `src_file` are live, owned `File`s whose raw FDs remain valid
+    // throughout this call; on Linux, `FICLONE` interprets the third argument as an integer
+    // source FD (`c_int`) rather than a pointer and performs no Rust memory aliasing.
     let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), libc::FICLONE as _, src_file.as_raw_fd()) };
     if rc == 0 {
         dst_file.set_permissions(src_meta.permissions())?;

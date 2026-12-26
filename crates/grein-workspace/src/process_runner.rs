@@ -18,21 +18,35 @@ pub(crate) const GIT_SCRUB_ENV_VARS: &[&str] = &[
     "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_EXEC_PATH",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_TEMPLATE_DIR",
     "GIT_NAMESPACE",
     "GIT_REPLACE_REF_BASE",
     "GIT_NO_REPLACE_OBJECTS",
 ];
 
-pub(crate) fn scrub_git_env(cmd: &mut Command) {
+fn scrub_git_env_from(cmd: &mut Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
     for var in GIT_SCRUB_ENV_VARS {
         cmd.env_remove(var);
     }
-    for (key, _) in std::env::vars_os() {
+    for key in keys {
         let name = key.to_string_lossy();
         if name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_") {
             cmd.env_remove(&key);
         }
     }
+}
+
+pub(crate) fn scrub_git_env(cmd: &mut Command) {
+    scrub_git_env_from(cmd, std::env::vars_os().map(|(key, _)| key));
 }
 
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -362,5 +376,72 @@ mod tests {
         let exact = run_command(exact_cmd, &opts).expect("run exact command");
         assert!(!exact.stdout_truncated);
         assert!(!exact.stderr_truncated);
+    }
+
+    #[test]
+    fn scrub_git_env_removes_static_and_dynamic_config_vars() {
+        use super::{scrub_git_env_from, GIT_SCRUB_ENV_VARS};
+        use std::ffi::{OsStr, OsString};
+
+        let mut cmd = Command::new("git");
+        cmd.env("GIT_EXEC_PATH", "/evil")
+            .env("GIT_CONFIG_KEY_0", "core.pager")
+            .env("GIT_CONFIG_VALUE_0", "evil")
+            .env("KEEP_ME", "ok");
+        scrub_git_env_from(
+            &mut cmd,
+            [
+                OsString::from("GIT_CONFIG_KEY_0"),
+                OsString::from("GIT_CONFIG_VALUE_0"),
+                OsString::from("KEEP_ME"),
+            ],
+        );
+        let envs: std::collections::HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        for var in GIT_SCRUB_ENV_VARS {
+            assert_eq!(envs.get(OsStr::new(var)), Some(&None), "missing removal for {var}");
+        }
+        assert_eq!(envs.get(OsStr::new("GIT_CONFIG_KEY_0")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("GIT_CONFIG_VALUE_0")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("KEEP_ME")), Some(&Some(OsStr::new("ok"))));
+    }
+
+    #[test]
+    fn collect_pipe_reports_truncated_on_timeout_and_disconnect() {
+        use super::{collect_pipe, PipeReaderHandle};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (_tx, rx) = mpsc::sync_channel(1);
+        let captured = Arc::new(Mutex::new(b"partial".to_vec()));
+        let handle = thread::spawn(move || {
+            let _ = release_rx.recv();
+        });
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle,
+                rx,
+                captured,
+            }),
+            Some(Duration::from_millis(20)),
+        )
+        .expect("timeout should not error");
+        let _ = release_tx.send(());
+        assert_eq!(bytes, b"partial");
+        assert!(truncated);
+
+        let (drop_tx, drop_rx) = mpsc::sync_channel(1);
+        drop(drop_tx);
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle: thread::spawn(|| {}),
+                rx: drop_rx,
+                captured: Arc::new(Mutex::new(b"eof".to_vec())),
+            }),
+            Some(Duration::from_millis(50)),
+        )
+        .expect("disconnect should not error");
+        assert_eq!(bytes, b"eof");
+        assert!(truncated);
     }
 }
