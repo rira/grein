@@ -380,3 +380,174 @@ fn leaving_composer_via_focus_tree_or_set_focus_promotes_deferred_permissions() 
         Some("perm-2")
     );
 }
+
+#[test]
+fn queued_strip_click_begins_in_place_edit_and_respects_draft_guard() {
+    use crate::engine_port::QueuedTurnSummary;
+    use crate::render::queued_strip::QueuedStripItemHit;
+    use crate::render::QueuedStripHitMap;
+    use ratatui::layout::{Position, Rect};
+
+    let mut app = App::new();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![crate::app::ThreadItem {
+        id: "t1".to_string(),
+        title: "One".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![
+            QueuedTurnSummary {
+                queue_id: "q-1".to_string(),
+                content: "first".to_string(),
+                attachment_count: 0,
+                created_at_ms: 1,
+            },
+            QueuedTurnSummary {
+                queue_id: "q-2".to_string(),
+                content: "second".to_string(),
+                attachment_count: 0,
+                created_at_ms: 2,
+            },
+            QueuedTurnSummary {
+                queue_id: "q-3".to_string(),
+                content: "third".to_string(),
+                attachment_count: 0,
+                created_at_ms: 3,
+            },
+        ],
+    );
+    app.interaction.queued_strip_hit_map = Some(QueuedStripHitMap {
+        thread_id: "t1".to_string(),
+        area: Rect::new(0, 10, 80, 4),
+        resume_rect: None,
+        items: vec![QueuedStripItemHit {
+            queue_id: "q-1".to_string(),
+            rect: Rect::new(1, 11, 40, 1),
+        }],
+    });
+
+    app.composer.input_buffer = "unsent draft".to_string();
+    assert!(!app.try_handle_queued_strip_left_press(Position::new(2, 11)));
+    assert!(app.composer.editing_queued.is_none());
+    assert!(app.pending_actions.is_empty());
+
+    app.composer.input_buffer.clear();
+    assert!(app.try_handle_queued_strip_left_press(Position::new(2, 11)));
+    assert_eq!(app.composer.input_buffer, "first");
+    assert_eq!(app.thread_store.thread_queued_turns["t1"].len(), 3);
+    assert!(app.pending_actions.is_empty());
+
+    app.composer.input_buffer = "first edited".to_string();
+    app.submit_composer_prompt("first edited");
+    let order: Vec<&str> = app.thread_store.thread_queued_turns["t1"]
+        .iter()
+        .map(|i| i.queue_id.as_str())
+        .collect();
+    assert_eq!(order, vec!["q-1", "q-2", "q-3"]);
+    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "first edited");
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::EditQueuedPrompt {
+            thread_id: "t1".to_string(),
+            queue_id: "q-1".to_string(),
+            prompt: "first edited".to_string(),
+        })
+    );
+}
+
+#[test]
+fn esc_cancels_queued_edit_without_cancelling_turn_or_removing_item() {
+    use crate::engine_port::QueuedTurnSummary;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let mut app = App::new();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![crate::app::ThreadItem {
+        id: "t1".to_string(),
+        title: "One".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "streaming".to_string());
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "q-1".to_string(),
+            content: "keep me".to_string(),
+            attachment_count: 0,
+            created_at_ms: 1,
+        }],
+    );
+
+    app.set_focus(FocusedPane::Composer);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
+    assert_eq!(app.composer.input_buffer, "keep me");
+    assert!(app.composer.editing_queued.is_some());
+
+    app.composer.input_buffer = "changed".to_string();
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.composer.editing_queued.is_none());
+    assert!(app.composer.input_buffer.is_empty());
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "keep me");
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Cancelled queued edit"));
+}
+
+#[test]
+fn steer_reliability_permission_required_paused_draft_empty_toast_and_slash_command() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let mut app = App::new();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![crate::app::ThreadItem {
+        id: "t1".to_string(),
+        title: "One".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.set_focus(FocusedPane::Composer);
+
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "permission_required".to_string());
+    assert!(app.is_thread_busy("t1"));
+
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Type a message to steer, or press Esc / Ctrl+C to cancel")
+    );
+    assert!(app.pending_actions.is_empty());
+
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "idle".to_string());
+    app.thread_store.thread_queue_paused.insert("t1".to_string());
+    app.composer.input_buffer = "steer while paused".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SteerPrompt {
+            thread_id: "t1".to_string(),
+            prompt: "steer while paused".to_string(),
+            attachments: Vec::new(),
+        })
+    );
+
+    app.thread_store.thread_queue_paused.clear();
+    assert!(app.execute_slash_command("/steer hi", false));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SteerPrompt {
+            thread_id: "t1".to_string(),
+            prompt: "hi".to_string(),
+            attachments: Vec::new(),
+        })
+    );
+}

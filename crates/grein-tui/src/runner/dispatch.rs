@@ -676,6 +676,13 @@ pub(super) fn dispatch_action(
                 }
             });
         }
+        AppAction::EditQueuedPrompt {
+            thread_id,
+            queue_id,
+            prompt,
+        } => {
+            super::dispatch_loop::spawn_edit_queued_prompt(engine, thread_id, queue_id, prompt, local_ev_tx);
+        }
         AppAction::ResumeTurnQueue { thread_id } => {
             tokio::spawn(async move {
                 if let Err(err) = engine.resume_turn_queue(&thread_id).await {

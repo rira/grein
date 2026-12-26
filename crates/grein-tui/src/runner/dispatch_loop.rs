@@ -47,6 +47,7 @@ pub(super) struct RunnerDispatchState {
     pub(super) local_to_server_queue_ids: HashMap<String, (String, String)>,
     pub(super) claimed_local_queue_ids: HashSet<String>,
     pub(super) deferred_pops: HashMap<String, String>,
+    pub(super) deferred_edits: HashMap<String, (String, String)>,
     pub(super) in_flight_pop_queue_ids: HashSet<String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) link_open_limiter: LinkOpenLimiter,
@@ -298,6 +299,31 @@ pub(super) fn drain_pending_actions(
             );
             continue;
         }
+        if let AppAction::EditQueuedPrompt {
+            thread_id,
+            queue_id,
+            prompt,
+        } = action
+        {
+            let resolved_queue_id = if queue_id.starts_with("local-pending-") {
+                if let Some((_, server_id)) = state.local_to_server_queue_ids.get(&queue_id) {
+                    server_id.clone()
+                } else {
+                    state.deferred_edits.insert(queue_id, (thread_id, prompt));
+                    continue;
+                }
+            } else {
+                queue_id
+            };
+            spawn_edit_queued_prompt(
+                Arc::clone(&ports.engine),
+                thread_id,
+                resolved_queue_id,
+                prompt,
+                ports.local_ev_tx.clone(),
+            );
+            continue;
+        }
         if let AppAction::MergeBranch {
             ref source_thread_id,
             ..
@@ -437,4 +463,95 @@ pub(super) fn dispatch_fetch_subagent_transcript(
             }
         }
     });
+}
+
+fn is_queued_turn_missing_err(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        return true;
+    }
+    let lower = err.to_string().to_ascii_lowercase();
+    lower.contains("not found")
+        || lower.contains("already started")
+        || lower.contains("no longer queued")
+        || lower.contains("missing")
+}
+
+pub(super) fn spawn_edit_queued_prompt(
+    engine: Arc<dyn TuiEnginePort>,
+    thread_id: String,
+    queue_id: String,
+    prompt: String,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        if let Err(err) = engine.edit_queued_turn(&thread_id, &queue_id, &prompt).await {
+            if is_queued_turn_missing_err(&err) {
+                let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopped {
+                    thread_id,
+                    removed: crate::engine_port::RemovedQueuedTurn {
+                        queue_id,
+                        content: prompt,
+                        attachments: Vec::new(),
+                    },
+                });
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(
+                    "Queued turn already started — kept edits as draft".to_string(),
+                ));
+            } else {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Failed to edit queued prompt: {err}"
+                )));
+            }
+        }
+    });
+}
+
+pub(super) fn handle_deferred_edit_on_enqueued(
+    app: &mut App,
+    state: &mut RunnerDispatchState,
+    lid: &str,
+    thread_id: &str,
+    result: &crate::engine_port::EnqueueTurnResult,
+    had_deferred_pop: bool,
+) {
+    let Some((edit_tid, edit_prompt)) = state.deferred_edits.remove(lid) else {
+        return;
+    };
+    if result.started {
+        if !had_deferred_pop {
+            if edit_tid == app.thread_store.active_thread_id {
+                app.composer.input_buffer = if app.composer.input_buffer.is_empty() {
+                    edit_prompt
+                } else {
+                    format!("{edit_prompt}\n\n{}", app.composer.input_buffer)
+                };
+                app.composer.cursor_position = app.composer.input_buffer.len();
+                if !app.active_is_terminal() && !app.active_is_group() {
+                    app.set_focus(crate::app::FocusedPane::Composer);
+                }
+            } else {
+                let existing = app
+                    .thread_store
+                    .thread_drafts
+                    .get(&edit_tid)
+                    .cloned()
+                    .unwrap_or_default();
+                let next = if existing.is_empty() {
+                    edit_prompt
+                } else {
+                    format!("{edit_prompt}\n\n{existing}")
+                };
+                app.thread_store.thread_drafts.insert(edit_tid, next);
+            }
+            app.set_persistent_notice("Queued turn already started — kept edits as draft");
+        }
+    } else if !result.queue_id.is_empty() {
+        app.pending_actions.push_back(AppAction::EditQueuedPrompt {
+            thread_id: edit_tid,
+            queue_id: result.queue_id.clone(),
+            prompt: edit_prompt,
+        });
+    } else if edit_tid == thread_id {
+        app.set_persistent_notice("Queued turn already started — kept edits as draft");
+    }
 }

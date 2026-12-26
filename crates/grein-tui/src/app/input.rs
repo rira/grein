@@ -222,7 +222,15 @@ impl App {
             }
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                 let pty_passthrough = (self.interaction.focused_pane == FocusedPane::Terminal
-                    && action == BindableAction::ToggleCards)
+                    && matches!(action, BindableAction::ToggleCards | BindableAction::Steer))
+                    || (self.interaction.focused_pane == FocusedPane::Composer
+                        && action == BindableAction::Steer
+                        && key.code == KeyCode::Enter
+                        && !(self.active_thread_is_busy()
+                            || self
+                                .thread_store
+                                .thread_queue_paused
+                                .contains(&self.thread_store.active_thread_id)))
                     || (self.active_pty_is_alt_screen()
                         && matches!(
                             action,
@@ -328,6 +336,7 @@ impl App {
                     self.initiate_active_turn_cancel();
                 } else if !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty() {
                     let had_text = !self.composer.input_buffer.is_empty();
+                    self.composer.editing_queued = None;
                     self.composer.input_buffer.clear();
                     self.composer.pending_attachments.clear();
                     self.composer.cursor_position = 0;
@@ -367,6 +376,17 @@ impl App {
                 {
                     self.composer.composer_completion = None;
                     self.composer.composer_completion_dismissed = true;
+                } else if self.composer.editing_queued.take().is_some() {
+                    self.composer.input_buffer.clear();
+                    self.composer.cursor_position = 0;
+                    self.composer.composer_scroll_y = 0;
+                    self.composer.composer_desired_col = None;
+                    self.composer.composer_history.reset_navigation();
+                    self.set_typed_notice(
+                        super::render_cache::StatusNoticeKind::Info,
+                        "Cancelled queued edit",
+                        None,
+                    );
                 } else if self.active_thread_is_busy() {
                     self.initiate_active_turn_cancel();
                 } else {

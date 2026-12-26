@@ -481,15 +481,20 @@ impl App {
         if target_thread != self.thread_store.active_thread_id {
             self.interaction.transcript_search.clear();
         }
-        self.thread_store.thread_drafts
-            .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
-        let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
-        if current_attachments.is_empty() {
-            self.thread_store.thread_pending_attachments
-                .remove(&self.thread_store.active_thread_id);
+        let was_editing_queued = self.composer.editing_queued.take().is_some();
+        if !was_editing_queued {
+            self.thread_store.thread_drafts
+                .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
+            let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
+            if current_attachments.is_empty() {
+                self.thread_store.thread_pending_attachments
+                    .remove(&self.thread_store.active_thread_id);
+            } else {
+                self.thread_store.thread_pending_attachments
+                    .insert(self.thread_store.active_thread_id.clone(), current_attachments);
+            }
         } else {
-            self.thread_store.thread_pending_attachments
-                .insert(self.thread_store.active_thread_id.clone(), current_attachments);
+            self.composer.pending_attachments.clear();
         }
         self.thread_store.thread_transcripts.insert(
             self.thread_store.active_thread_id.clone(),
@@ -827,7 +832,15 @@ impl App {
                     .thread_statuses
                     .get(thread_id)
                     .map(String::as_str),
-                Some("streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling")
+                Some(
+                    "streaming"
+                        | "executing"
+                        | "thinking"
+                        | "connecting"
+                        | "waiting"
+                        | "cancelling"
+                        | "permission_required",
+                )
             )
     }
 

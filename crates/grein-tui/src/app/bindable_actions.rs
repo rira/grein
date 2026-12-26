@@ -147,6 +147,13 @@ impl App {
             BindableAction::CopyReply => {
                 self.copy_transcript_content(CopyMode::LastReply);
             }
+            BindableAction::Steer => {
+                if self.interaction.focused_pane == FocusedPane::Composer {
+                    let prompt = std::mem::take(&mut self.composer.input_buffer);
+                    self.composer.cursor_position = 0;
+                    self.submit_steer_prompt(prompt);
+                }
+            }
             BindableAction::Quit => {
                 self.request_quit_with_confirm();
             }

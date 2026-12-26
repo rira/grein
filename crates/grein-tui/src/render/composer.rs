@@ -757,7 +757,22 @@ pub(super) fn render_composer_pane(
         .and_then(|ac| ac.active())
         .map(|s| s.insert_suffix.as_str());
     let mut composer_block = super::layout::rounded_block(theme, composer_focused);
-    if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
+    if let Some(edit) = state.composer.editing_queued.as_ref().filter(|e| e.thread_id == thread_id) {
+        let pos = state
+            .thread_store
+            .thread_queued_turns
+            .get(thread_id)
+            .and_then(|q| q.iter().position(|i| i.queue_id == edit.queue_id))
+            .map_or(1, |i| i + 1);
+        let full = format!(" ✎ Editing queued [{pos}] — Enter save · Esc cancel ");
+        let label = if composer_inner_width as usize >= str_display_width(&full) {
+            full
+        } else {
+            format!(" ✎ Editing [{pos}] ")
+        };
+        let style = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+        composer_block = composer_block.title_top(Line::from(Span::styled(label, style)).left_aligned());
+    } else if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
         composer_block = composer_block.title_top(
             Line::from(Span::styled(
                 " ! shell ",
@@ -801,7 +816,13 @@ pub(super) fn render_composer_pane(
         } else {
             0
         };
-        if !state.composer.input_buffer.trim_start().starts_with('!') {
+        if !state.composer.input_buffer.trim_start().starts_with('!')
+            && !state
+                .composer
+                .editing_queued
+                .as_ref()
+                .is_some_and(|e| e.thread_id == thread_id)
+        {
             let left_budget = (composer_inner_width as usize).saturating_sub(right_hint_w + 1);
             if left_budget >= 14 {
                 if let Some(cancel_preview) = state.thread_store.cancelling_threads.get(thread_id) {

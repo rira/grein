@@ -117,6 +117,28 @@ pub fn restore_with_writer<W: Write>(
     }
 }
 
+const MODIFY_OTHER_KEYS_ENTER: &[u8] = b"\x1b[>4;2m";
+const MODIFY_OTHER_KEYS_LEAVE: &[u8] = b"\x1b[>4m";
+
+pub(crate) fn apply_kitty_probe_fallback(
+    adapter_kind: crate::terminal::port::TerminalKind,
+    plan: &mut TerminalProtocolPlan,
+) {
+    use crate::terminal::port::TerminalKind;
+    match adapter_kind {
+        TerminalKind::GenericXterm | TerminalKind::WezTerm | TerminalKind::Zellij => {
+            plan.enter_bytes = MODIFY_OTHER_KEYS_ENTER.to_vec();
+            plan.leave_bytes = MODIFY_OTHER_KEYS_LEAVE.to_vec();
+            plan.expects_kitty_pop = false;
+        }
+        _ => {
+            plan.enter_bytes.clear();
+            plan.leave_bytes.clear();
+            plan.expects_kitty_pop = false;
+        }
+    }
+}
+
 pub struct TerminalSessionHost {
     adapter: Arc<dyn TerminalAdapter>,
     env: TerminalEnv,
@@ -163,14 +185,10 @@ impl TerminalSessionHost {
             {
                 pending_input_bytes = probe.buffered_bytes;
                 if !probe.supported {
-                    plan.enter_bytes.clear();
-                    plan.leave_bytes.clear();
-                    plan.expects_kitty_pop = false;
+                    apply_kitty_probe_fallback(adapter.kind(), &mut plan);
                 }
             } else {
-                plan.enter_bytes.clear();
-                plan.leave_bytes.clear();
-                plan.expects_kitty_pop = false;
+                apply_kitty_probe_fallback(adapter.kind(), &mut plan);
             }
         }
         let mut active_modes = ActiveTerminalModes {
@@ -394,5 +412,42 @@ impl Drop for TerminalSessionHost {
                 disable_raw_mode,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::port::TerminalKind;
+
+    #[test]
+    fn kitty_probe_fallback_uses_modify_other_keys_for_generic_wezterm_and_zellij() {
+        for kind in [
+            TerminalKind::GenericXterm,
+            TerminalKind::WezTerm,
+            TerminalKind::Zellij,
+        ] {
+            let mut plan = TerminalProtocolPlan {
+                enter_bytes: b"\x1b[>1u".to_vec(),
+                probe_kitty_timeout_ms: Some(120),
+                expects_kitty_pop: true,
+                leave_bytes: b"\x1b[<u".to_vec(),
+            };
+            apply_kitty_probe_fallback(kind, &mut plan);
+            assert_eq!(plan.enter_bytes, b"\x1b[>4;2m", "{kind:?}");
+            assert_eq!(plan.leave_bytes, b"\x1b[>4m", "{kind:?}");
+            assert!(!plan.expects_kitty_pop, "{kind:?}");
+        }
+
+        let mut other = TerminalProtocolPlan {
+            enter_bytes: b"\x1b[>1u".to_vec(),
+            probe_kitty_timeout_ms: Some(120),
+            expects_kitty_pop: true,
+            leave_bytes: b"\x1b[<u".to_vec(),
+        };
+        apply_kitty_probe_fallback(TerminalKind::AppleTerminal, &mut other);
+        assert!(other.enter_bytes.is_empty());
+        assert!(other.leave_bytes.is_empty());
+        assert!(!other.expects_kitty_pop);
     }
 }

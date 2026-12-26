@@ -427,7 +427,7 @@ impl App {
         }
         if let Some(item) = hit_map.items.iter().find(|i| i.rect.contains(pos)) {
             self.clear_pane_selection();
-            return self.pop_queued_prompt_by_id(&hit_map.thread_id, &item.queue_id);
+            return self.begin_edit_queued_prompt(&hit_map.thread_id, &item.queue_id);
         }
         false
     }

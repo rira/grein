@@ -55,6 +55,7 @@ pub(super) fn clear_thread_queue_tracking(
         }
         !drop
     });
+    dispatch_state.deferred_edits.retain(|_, (tid, _)| tid != thread_id);
 }
 
 fn prune_queue_id_mapping(
@@ -747,6 +748,7 @@ pub(super) fn process_runner_local_event(
         } => {
             if let Some(lid) = local_id {
                 let deferred_thread = dispatch_state.deferred_pops.remove(&lid);
+                super::dispatch_loop::handle_deferred_edit_on_enqueued(app, dispatch_state, &lid, &thread_id, &result, deferred_thread.is_some());
                 dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
                 if result.started && deferred_thread.is_some() {
@@ -788,6 +790,7 @@ pub(super) fn process_runner_local_event(
         } => {
             if let Some(lid) = local_id {
                 dispatch_state.deferred_pops.remove(&lid);
+                dispatch_state.deferred_edits.remove(&lid);
                 dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
                 dispatch_state.local_to_server_queue_ids.remove(&lid);
