@@ -794,6 +794,7 @@ pub(super) fn process_runner_local_event(
             app.composer.pending_edit_originals.remove(&(thread_id.clone(), removed.queue_id.clone()));
             if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == removed.queue_id) {
                 app.composer.editing_queued = None;
+                app.restore_stashed_thread_draft(&thread_id);
             }
             let mut remove_key = false;
             if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -803,8 +804,11 @@ pub(super) fn process_runner_local_event(
             if remove_key {
                 app.thread_store.thread_queued_turns.remove(&thread_id);
             }
-            let had_draft = app.has_composer_draft_for(&thread_id);
-            if thread_id == app.thread_store.active_thread_id {
+            let apply_to_composer =
+                thread_id == app.thread_store.active_thread_id && app.composer.editing_queued.is_none();
+            if apply_to_composer {
+                let had_draft =
+                    !app.composer.input_buffer.is_empty() || !app.composer.pending_attachments.is_empty();
                 if had_draft {
                     let combined = match (
                         removed.content.is_empty(),
@@ -837,7 +841,17 @@ pub(super) fn process_runner_local_event(
                 if !app.active_is_terminal() && !app.active_is_group() {
                     app.set_focus(crate::app::FocusedPane::Composer);
                 }
-            } else if had_draft {
+            } else if app
+                .thread_store
+                .thread_drafts
+                .get(&thread_id)
+                .is_some_and(|d| !d.is_empty())
+                || app
+                    .thread_store
+                    .thread_pending_attachments
+                    .get(&thread_id)
+                    .is_some_and(|a| !a.is_empty())
+            {
                 let existing = app
                     .thread_store
                     .thread_drafts

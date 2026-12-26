@@ -592,6 +592,7 @@ impl App {
             if !updated {
                 self.composer.input_buffer = prompt;
                 self.composer.cursor_position = self.composer.input_buffer.len();
+                self.restore_stashed_thread_draft(&edit.thread_id);
                 self.set_persistent_notice("Queued turn already started — kept edits as draft");
                 return;
             }
@@ -602,15 +603,7 @@ impl App {
             self.composer.input_buffer.clear();
             self.composer.cursor_position = 0;
             self.composer.composer_scroll_y = 0;
-            if let Some(stashed) = self
-                .thread_store
-                .thread_drafts
-                .remove(&edit.thread_id)
-                .filter(|d| !d.is_empty())
-            {
-                self.composer.input_buffer = stashed;
-                self.composer.cursor_position = self.composer.input_buffer.len();
-            }
+            self.restore_stashed_thread_draft(&edit.thread_id);
             self.clear_status_notice();
             self.pending_actions.push_back(AppAction::EditQueuedPrompt {
                 thread_id: edit.thread_id,

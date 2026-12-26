@@ -947,3 +947,6 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod tests_local_events_queue_edit;
+

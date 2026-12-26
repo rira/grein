@@ -505,8 +505,7 @@ impl App {
         self.record_last_visited_child_for_switch(&prev_thread_id, &next_thread_id);
         let restored = self
             .thread_store.thread_drafts
-            .get(&self.thread_store.active_thread_id)
-            .cloned()
+            .remove(&self.thread_store.active_thread_id)
             .unwrap_or_default();
         self.composer.input_buffer = restored;
         self.composer.cursor_position = self.composer.input_buffer.len();

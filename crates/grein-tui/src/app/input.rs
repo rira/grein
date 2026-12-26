@@ -336,10 +336,13 @@ impl App {
                     self.initiate_active_turn_cancel();
                 } else if !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty() {
                     let had_text = !self.composer.input_buffer.is_empty();
-                    self.composer.editing_queued = None;
+                    let cleared_edit = self.composer.editing_queued.take();
                     self.composer.input_buffer.clear();
                     self.composer.pending_attachments.clear();
                     self.composer.cursor_position = 0;
+                    if let Some(edit) = cleared_edit {
+                        self.restore_stashed_thread_draft(&edit.thread_id);
+                    }
                     self.composer.composer_history.reset_navigation();
                     self.composer.composer_desired_col = None;
                     self.worktree_panel.worktree_autocomplete_open = false;
@@ -383,15 +386,7 @@ impl App {
                     self.composer.composer_scroll_y = 0;
                     self.composer.composer_desired_col = None;
                     self.composer.composer_history.reset_navigation();
-                    if let Some(stashed) = self
-                        .thread_store
-                        .thread_drafts
-                        .remove(&edit.thread_id)
-                        .filter(|d| !d.is_empty())
-                    {
-                        self.composer.input_buffer = stashed;
-                        self.composer.cursor_position = self.composer.input_buffer.len();
-                    }
+                    self.restore_stashed_thread_draft(&edit.thread_id);
                     self.set_typed_notice(
                         super::render_cache::StatusNoticeKind::Info,
                         "Cancelled queued edit",

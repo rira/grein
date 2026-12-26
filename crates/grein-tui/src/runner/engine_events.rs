@@ -34,24 +34,6 @@ use super::transcript_sync::{
 };
 use super::tree_order::rebuild_tree_nodes;
 
-fn clear_stale_editing_queued(
-    app: &mut App,
-    thread_id: &str,
-    removed_qid: Option<&str>,
-    current_queued: Option<&[crate::engine_port::QueuedTurnSummary]>,
-) {
-    let is_stale = app.composer.editing_queued.as_ref().is_some_and(|edit| {
-        edit.thread_id == thread_id
-            && !edit.queue_id.starts_with("local-pending-")
-            && (removed_qid == Some(edit.queue_id.as_str())
-                || current_queued.is_some_and(|q| !q.iter().any(|i| i.queue_id == edit.queue_id)))
-    });
-    if is_stale {
-        app.composer.editing_queued = None;
-        app.set_persistent_notice("Queued turn already started — kept edits as draft");
-    }
-}
-
 pub(super) fn apply_user_turn_started(
     app: &mut App,
     thread_id: String,
@@ -73,7 +55,7 @@ pub(super) fn apply_user_turn_started(
         if remove_key {
             app.thread_store.thread_queued_turns.remove(&thread_id);
         }
-        clear_stale_editing_queued(app, &thread_id, Some(qid.as_str()), None);
+        super::dispatch_loop::clear_stale_editing_queued(app, &thread_id, Some(qid.as_str()), None);
     }
     let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
     app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
@@ -251,7 +233,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             queued,
             paused,
         } => {
-            clear_stale_editing_queued(app, &thread_id, None, Some(&queued));
+            super::dispatch_loop::clear_stale_editing_queued(app, &thread_id, None, Some(&queued));
             app.composer.pending_edit_originals.retain(|(tid, qid), _| {
                 tid != &thread_id
                     || qid.starts_with("local-pending-")

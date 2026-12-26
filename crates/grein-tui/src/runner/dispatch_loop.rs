@@ -508,6 +508,25 @@ pub(super) fn handle_queued_prompt_edit_succeeded(
         .remove(&(thread_id, queue_id));
 }
 
+pub(super) fn clear_stale_editing_queued(
+    app: &mut App,
+    thread_id: &str,
+    removed_qid: Option<&str>,
+    current_queued: Option<&[crate::engine_port::QueuedTurnSummary]>,
+) {
+    let is_stale = app.composer.editing_queued.as_ref().is_some_and(|edit| {
+        edit.thread_id == thread_id
+            && !edit.queue_id.starts_with("local-pending-")
+            && (removed_qid == Some(edit.queue_id.as_str())
+                || current_queued.is_some_and(|q| !q.iter().any(|i| i.queue_id == edit.queue_id)))
+    });
+    if is_stale {
+        app.composer.editing_queued = None;
+        app.restore_stashed_thread_draft(thread_id);
+        app.set_persistent_notice("Queued turn already started — kept edits as draft");
+    }
+}
+
 pub(super) fn handle_prompt_enqueue_failed(
     app: &mut App,
     dispatch_state: &mut RunnerDispatchState,
@@ -517,7 +536,7 @@ pub(super) fn handle_prompt_enqueue_failed(
 ) {
     if let Some(lid) = local_id {
         dispatch_state.deferred_pops.remove(&lid);
-        dispatch_state.deferred_edits.remove(&lid);
+        let deferred_edit = dispatch_state.deferred_edits.remove(&lid);
         dispatch_state.claimed_local_queue_ids.remove(&lid);
         dispatch_state.in_flight_pop_queue_ids.remove(&lid);
         dispatch_state.local_to_server_queue_ids.remove(&lid);
@@ -531,6 +550,10 @@ pub(super) fn handle_prompt_enqueue_failed(
             .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid)
         {
             app.composer.editing_queued = None;
+            app.restore_stashed_thread_draft(&thread_id);
+        }
+        if let Some((edit_tid, edit_prompt)) = deferred_edit {
+            restore_prompt_as_draft(app, &edit_tid, edit_prompt);
         }
         let mut remove_key = false;
         if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -676,6 +699,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
     {
         if result.started {
             app.composer.editing_queued = None;
+            app.restore_stashed_thread_draft(thread_id);
             if !had_deferred_pop {
                 app.set_persistent_notice("Queued turn already started — kept edits as draft");
             }
@@ -720,7 +744,18 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         app.composer
             .pending_edit_originals
             .remove(&(edit_tid, lid.to_string()));
-    } else {
-        rekey_pending_edit_original(app, &edit_tid, lid, &result.queue_id);
+    } else if let Some(orig) = app
+        .composer
+        .pending_edit_originals
+        .remove(&(edit_tid.clone(), lid.to_string()))
+    {
+        if let Some(item) = app
+            .thread_store
+            .thread_queued_turns
+            .get_mut(&edit_tid)
+            .and_then(|items| items.iter_mut().find(|i| i.queue_id == result.queue_id))
+        {
+            item.content = orig;
+        }
     }
 }

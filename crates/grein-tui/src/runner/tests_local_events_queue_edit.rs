@@ -1,4 +1,32 @@
-use super::*;
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+
+use crate::app::{App, ThreadItem, ThreadStore};
+use crate::engine_port::{EnqueueTurnResult, HydratedSession, TuiEngineEvent, TuiEnginePort};
+use crate::runner::dispatch::RunnerLocalEvent;
+use crate::runner::dispatch_loop::RunnerDispatchState;
+use crate::runner::local_events::process_runner_local_event;
+
+fn build_queue_test_app(thread_id: &str) -> App {
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: thread_id.to_string(),
+            threads: vec![ThreadItem {
+                id: thread_id.to_string(),
+                title: "Main".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.thread_store
+        .thread_statuses
+        .insert(thread_id.to_string(), "streaming".to_string());
+    app
+}
 
 fn make_queued(id: &str, content: &str) -> crate::engine_port::QueuedTurnSummary {
     crate::engine_port::QueuedTurnSummary {
@@ -223,7 +251,7 @@ fn edit_queued_prompt_failure_while_editing_another_item_stashes_to_thread_draft
 }
 
 #[test]
-fn user_turn_started_and_turn_queue_updated_clear_stale_editing_queued_preserving_draft() {
+fn user_turn_started_clears_stale_editing_queued_preserving_draft() {
     let mut app = build_queue_test_app("t1");
     app.thread_store
         .thread_queued_turns
@@ -243,11 +271,14 @@ fn user_turn_started_and_turn_queue_updated_clear_stale_editing_queued_preservin
     );
     assert!(app.composer.editing_queued.is_none());
     assert_eq!(app.composer.input_buffer, "my edits");
+}
 
+#[test]
+fn turn_queue_updated_clears_stale_editing_queued_preserving_draft() {
+    let mut app = build_queue_test_app("t1");
     app.thread_store
         .thread_queued_turns
         .insert("t1".to_string(), vec![make_queued("q-2", "second")]);
-    app.composer.input_buffer.clear();
     assert!(app.begin_edit_queued_prompt("t1", "q-2"));
     app.composer.input_buffer = "draft two".to_string();
 
@@ -261,4 +292,105 @@ fn user_turn_started_and_turn_queue_updated_clear_stale_editing_queued_preservin
     );
     assert!(app.composer.editing_queued.is_none());
     assert_eq!(app.composer.input_buffer, "draft two");
+}
+
+#[test]
+fn switch_thread_consumes_thread_draft_so_queued_edit_exit_never_resurrects_sent_draft() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store.threads.push(crate::app::ThreadItem {
+        id: "t2".to_string(),
+        title: "Second".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    });
+    app.thread_store
+        .thread_queued_turns
+        .insert("t1".to_string(), vec![make_queued("q-1", "queued item")]);
+    app.set_focus(crate::app::FocusedPane::Composer);
+    app.composer.input_buffer = "old".to_string();
+    app.switch_thread("t2");
+    app.switch_thread("t1");
+    assert_eq!(app.composer.input_buffer, "old");
+    assert!(!app.thread_store.thread_drafts.contains_key("t1"));
+
+    let p = std::mem::take(&mut app.composer.input_buffer);
+    app.submit_composer_prompt(p);
+    assert!(app.composer.input_buffer.is_empty());
+    assert!(app.begin_edit_queued_prompt("t1", "q-1"));
+    assert!(app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+    )));
+    assert!(app.composer.editing_queued.is_none());
+    assert!(app.composer.input_buffer.is_empty());
+}
+
+#[test]
+fn queued_prompt_popped_while_editing_another_item_stashes_without_corrupting_edit_buffer() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![make_queued("q-1", "first"), make_queued("q-2", "second")],
+    );
+    app.set_focus(crate::app::FocusedPane::Composer);
+    assert!(app.begin_edit_queued_prompt("t1", "q-2"));
+
+    let mut state = RunnerDispatchState::default();
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::QueuedPromptPopped {
+            thread_id: "t1".to_string(),
+            removed: crate::engine_port::RemovedQueuedTurn {
+                queue_id: "q-1".to_string(),
+                content: "edited q1".to_string(),
+                attachments: Vec::new(),
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+
+    assert_eq!(app.composer.input_buffer, "second");
+    assert_eq!(
+        app.composer.editing_queued.as_ref().map(|e| e.queue_id.as_str()),
+        Some("q-2")
+    );
+    assert_eq!(
+        app.thread_store.thread_drafts.get("t1").map(String::as_str),
+        Some("edited q1")
+    );
+
+    assert!(app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+    )));
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "edited q1");
+    assert!(!app.thread_store.thread_drafts.contains_key("t1"));
+}
+
+#[test]
+fn stale_editing_queued_transition_restores_stashed_thread_draft() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store
+        .thread_queued_turns
+        .insert("t1".to_string(), vec![make_queued("q-2", "second")]);
+    assert!(app.begin_edit_queued_prompt("t1", "q-2"));
+    app.composer.input_buffer = "my q2 edit".to_string();
+    app.thread_store
+        .thread_drafts
+        .insert("t1".to_string(), "stashed q1".to_string());
+
+    crate::runner::engine_events::apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "t1".to_string(),
+            queued: Vec::new(),
+            paused: false,
+        },
+    );
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "stashed q1\n\nmy q2 edit");
+    assert!(!app.thread_store.thread_drafts.contains_key("t1"));
 }

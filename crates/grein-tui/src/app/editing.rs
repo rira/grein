@@ -475,6 +475,33 @@ impl App {
         true
     }
 
+    pub(crate) fn restore_stashed_thread_draft(&mut self, thread_id: &str) {
+        if thread_id != self.thread_store.active_thread_id {
+            return;
+        }
+        if let Some(stashed) = self
+            .thread_store
+            .thread_drafts
+            .remove(thread_id)
+            .filter(|d| !d.is_empty())
+        {
+            self.composer.input_buffer = if self.composer.input_buffer.is_empty() {
+                stashed
+            } else {
+                format!("{stashed}\n\n{}", self.composer.input_buffer)
+            };
+            self.composer.cursor_position = self.composer.input_buffer.len();
+        }
+        if let Some(atts) = self
+            .thread_store
+            .thread_pending_attachments
+            .remove(thread_id)
+            .filter(|a| !a.is_empty())
+        {
+            self.composer.pending_attachments.extend(atts);
+        }
+    }
+
     pub fn begin_edit_latest_queued_prompt_for_active(&mut self) -> bool {
         let active_id = self.thread_store.active_thread_id.clone();
         let Some(queue_id) = self

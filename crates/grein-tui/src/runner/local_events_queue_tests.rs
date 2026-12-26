@@ -905,7 +905,3 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
         Some("Queued turn already started — kept edits as draft")
     );
 }
-
-
-#[path = "local_events_queue_edit_tests.rs"]
-mod edit_tests;

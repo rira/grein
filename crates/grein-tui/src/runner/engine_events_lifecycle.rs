@@ -80,8 +80,7 @@ pub(super) fn activate_fallback_thread_after_removal(app: &mut App, preferred: &
     app.composer.input_buffer = app
         .thread_store
         .thread_drafts
-        .get(&target)
-        .cloned()
+        .remove(&target)
         .unwrap_or_default();
     app.composer.cursor_position = app.composer.input_buffer.len();
     app.composer.pending_attachments = app

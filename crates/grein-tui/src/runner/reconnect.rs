@@ -239,6 +239,7 @@ pub fn apply_reconnected_session(
 
     if !prev_active_id.is_empty() && app.thread_store.contains_thread(&prev_active_id) {
         if prev_active_id == app.thread_store.active_thread_id {
+            app.thread_store.thread_drafts.remove(&prev_active_id);
             app.composer.input_buffer = prev_input;
             app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
             app.composer.pending_attachments = prev_pending_attachments;
@@ -246,8 +247,7 @@ pub fn apply_reconnected_session(
             let hydrated_active = app.thread_store.active_thread_id.clone();
             app.composer.input_buffer = app
                 .thread_store.thread_drafts
-                .get(&hydrated_active)
-                .cloned()
+                .remove(&hydrated_active)
                 .unwrap_or_default();
             app.composer.pending_attachments = app
                 .thread_store.thread_pending_attachments
@@ -271,8 +271,7 @@ pub fn apply_reconnected_session(
         let hydrated_active = app.thread_store.active_thread_id.clone();
         app.composer.input_buffer = app
             .thread_store.thread_drafts
-            .get(&hydrated_active)
-            .cloned()
+            .remove(&hydrated_active)
             .unwrap_or_default();
         app.composer.cursor_position = app.composer.input_buffer.len();
         app.composer.pending_attachments = app
