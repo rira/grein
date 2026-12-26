@@ -90,20 +90,7 @@ fn new_lru_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> 
     LruCache::new(NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN))
 }
 
-pub fn expand_tilde_with_home(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
-    if raw == "~" {
-        return home.map(Path::to_path_buf);
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        let home_dir = home?;
-        return Some(if rest.is_empty() {
-            home_dir.to_path_buf()
-        } else {
-            home_dir.join(rest)
-        });
-    }
-    Some(PathBuf::from(raw))
-}
+pub use crate::autocomplete::path_util::expand_tilde_with_home;
 
 #[cfg(unix)]
 fn is_executable_file(meta: &fs::Metadata) -> bool {

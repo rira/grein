@@ -415,7 +415,7 @@ impl App {
                 .iter()
                 .any(|n| matches!(n, TreeNode::Thread(t) if t.id == thread_id))
         {
-            crate::runner::rebuild_tree_nodes(self);
+            super::tree_order::rebuild_tree_nodes(self);
         }
         self.select_active_thread_in_tree();
         self.open_worktrees_sidebar_view(filter_hint);

@@ -43,6 +43,7 @@ mod split_ops;
 mod stage_overlays;
 pub mod stream_reveal;
 mod subagent_inspector;
+mod subagent_merge;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -50,10 +51,13 @@ mod tests_v0102;
 mod thread_labels;
 mod thread_store;
 mod threads;
+mod threads_format;
 pub mod tower_rows;
 pub mod trace_inspector;
 pub(crate) mod trace_rows;
+mod transcript_helpers;
 mod transcript_ops;
+mod tree_order;
 mod types;
 mod ui_prefs;
 pub mod workspace_label;
@@ -139,6 +143,14 @@ pub use trace_inspector::{
 };
 #[allow(unused_imports)]
 pub(crate) use worktrees::{parse_worktree_autocomplete_query, worktree_matches_autocomplete};
+pub(crate) use actions::NoopPreferencesPort;
+pub(crate) use subagent_merge::merge_entries_into_snapshot;
+pub(crate) use transcript_helpers::{
+    apply_stream_chunk_immediate, ensure_paragraph_break, flush_all_stream_reveal,
+    flush_thread_stream_reveal,
+};
+pub use transcript_helpers::sync_thread_blocks_md;
+pub use tree_order::rebuild_tree_nodes;
 pub use worktrees::worktree_display_label;
 
 use std::collections::BTreeSet;
@@ -319,6 +331,10 @@ mod tests_control_tower;
 mod tests_race;
 #[cfg(test)]
 mod tests_snapshots;
+#[cfg(test)]
+mod tests_snapshots_extra;
+#[cfg(test)]
+mod tests_subagent_inspector;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]

@@ -318,12 +318,6 @@ pub struct Keymap {
     bindings: BTreeMap<BindableAction, Vec<KeyChord>>,
 }
 
-impl Default for Keymap {
-    fn default() -> Self {
-        Self::with_preset(KeymapPreset::Standard)
-    }
-}
-
 impl Keymap {
     pub fn from_provider(provider: &dyn KeymapProfileProvider) -> Self {
         let mut bindings = BTreeMap::new();
@@ -356,52 +350,6 @@ impl Keymap {
             }
         }
         next
-    }
-
-    pub fn with_preset(preset: KeymapPreset) -> Self {
-        let resolved = provider::resolve_provider(Some(preset.as_str()));
-        Self::from_provider(&*resolved)
-    }
-
-    pub fn set_preset(&mut self, preset: KeymapPreset) {
-        let resolved = provider::resolve_provider(Some(preset.as_str()));
-        *self = self.with_provider_preserving_custom(&*resolved);
-    }
-
-    pub fn from_prefs<P: KeymapPrefs + ?Sized>(prefs: &P) -> Self {
-        Self::from_prefs_with_default(prefs, KeymapPreset::Standard)
-    }
-
-    pub fn from_prefs_with_default<P: KeymapPrefs + ?Sized>(
-        prefs: &P,
-        default_preset: KeymapPreset,
-    ) -> Self {
-        let entries = prefs.collect_prefs();
-        let mut preset = default_preset;
-        for &(key, val) in &entries {
-            if key.eq_ignore_ascii_case(PRESET_PREF_KEY) {
-                if let Ok(parsed) = KeymapPreset::from_str(val) {
-                    preset = parsed;
-                }
-            }
-        }
-        let mut keymap = Self::with_preset(preset);
-        for (action_name, spec) in entries {
-            if let Some(action) = BindableAction::from_str(action_name) {
-                let _ = keymap.bind(action, spec);
-            }
-        }
-        keymap
-    }
-
-    pub fn apply_keymap_command(&mut self, rest: &str) -> Result<Option<KeymapPreset>, String> {
-        let trimmed = rest.trim();
-        if trimmed.is_empty() {
-            return Ok(None);
-        }
-        let preset = KeymapPreset::from_str(trimmed)?;
-        self.set_preset(preset);
-        Ok(Some(preset))
     }
 
     fn default_chords_for(&self, action: BindableAction) -> &[KeyChord] {

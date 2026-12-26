@@ -2,7 +2,7 @@ use std::path::{Component, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::autocomplete::provider::shell_path::expand_tilde_with_home;
+use crate::autocomplete::expand_tilde_with_home;
 use crate::engine_port::{AgentSessionListResult, AgentSessionSummary};
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 

@@ -1,8 +1,10 @@
 use super::*;
 use crate::markdown::{wrap_tagged_lines_with_meta, LineMeta};
 use crate::selection::extract_lines_selection;
+use crate::theme::{ThemePalette, ThemePreset};
 use crate::transcript::ThreadTranscript;
 use ratatui::style::Modifier;
+use ratatui::text::Line;
 
 fn plain(lines: &[Line<'_>]) -> Vec<String> {
     lines

@@ -555,7 +555,7 @@ impl App {
             .entry(target_id.to_string())
             .or_default()
             .push_join_note(msg);
-        crate::runner::sync_thread_blocks_md(self, target_id);
+        super::transcript_helpers::sync_thread_blocks_md(self, target_id);
     }
 
     pub(crate) fn execute_usage_command(&mut self, from_palette: bool) {

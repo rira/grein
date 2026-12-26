@@ -370,7 +370,7 @@ impl App {
             }
         } else {
             if self.thread_store.tree.nodes.is_empty() && !self.thread_store.threads.is_empty() {
-                crate::runner::rebuild_tree_nodes(self);
+                super::tree_order::rebuild_tree_nodes(self);
             }
             let row_idx = (self.thread_store.tree.scroll_offset as usize) + rel_row;
             if let Some(node_idx) = self

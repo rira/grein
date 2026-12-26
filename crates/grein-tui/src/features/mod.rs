@@ -1,9 +1,11 @@
+mod builtins;
 pub mod control_tower;
 pub mod host;
 pub mod keybinds;
 pub mod race;
 pub mod side_question;
 pub mod snapshots;
+mod snapshots_feature;
 pub mod spi;
 pub mod trace_inspector;
 
@@ -31,7 +33,8 @@ pub use keybinds::{
 };
 pub use race::{RaceFeature, RACE_DESCRIPTOR};
 pub use side_question::{SideQuestionFeature, SIDE_QUESTION_DESCRIPTOR};
-pub use snapshots::{SnapshotsFeature, SNAPSHOTS_DESCRIPTOR};
+pub use snapshots::SNAPSHOTS_DESCRIPTOR;
+pub use snapshots_feature::SnapshotsFeature;
 pub use spi::{
     FeatureCommandSpec, FeatureDescriptor, FeatureEventOutcome, FeatureId, FeatureKeybindSpec,
     FeatureKind, HostEffect, HostView, KeyScope, ModalFeatureComponent, NoticeKind,
