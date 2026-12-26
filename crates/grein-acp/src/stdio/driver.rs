@@ -1,5 +1,6 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,10 +11,8 @@ use crate::mcp::{filter_supported_mcp_servers, AcpMcpCapabilities, AcpMcpServer}
 
 use super::lock;
 use super::parser::{
-    build_prompt_completed, extract_parent_session_id, format_rpc_error,
-    parse_config_options_result, parse_initialize_result, parse_permission_request,
+    build_prompt_completed, parse_config_options_result, parse_initialize_result,
     parse_session_info, parse_session_info_with_fallback, parse_session_list_result,
-    translate_session_update,
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
@@ -22,6 +21,7 @@ use super::protocol::{
     DriverEvent, JsonRpcMessage, JsonRpcRequest, StdioRunnerError, JSONRPC_VERSION,
 };
 use super::provider_ext::{default_provider_extension, merge_session_meta};
+use super::pump::{pump, track_task};
 use super::rpc_client::{JsonRpcTransport, RpcClient};
 #[cfg(test)]
 pub(super) use super::rpc_client::{format_stderr_snippet, format_terminated_detail};
@@ -36,6 +36,7 @@ pub struct AcpStdioDriver {
     router: SessionRouter,
     mcp_capabilities: Mutex<Option<AcpMcpCapabilities>>,
     pump_handle: Mutex<Option<JoinHandle<()>>>,
+    background_tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl AcpStdioDriver {
@@ -51,19 +52,49 @@ impl AcpStdioDriver {
         let transport: Arc<dyn JsonRpcTransport> = Arc::new(transport);
         let rpc = Arc::new(RpcClient::new(transport, sender));
         let router = SessionRouter::new();
+        let background_tasks = Arc::new(Mutex::new(Vec::new()));
 
-        let pump_handle = tokio::spawn(pump(messages, Arc::downgrade(&rpc), router.clone()));
+        let pump_handle = tokio::spawn(pump(
+            messages,
+            Arc::downgrade(&rpc),
+            router.clone(),
+            Arc::clone(&background_tasks),
+        ));
 
         Self {
             rpc,
             router,
             mcp_capabilities: Mutex::new(None),
             pump_handle: Mutex::new(Some(pump_handle)),
+            background_tasks,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_rpc_count(&self) -> usize {
+        self.rpc.pending_count()
+    }
+
+    #[cfg(test)]
+    pub(super) fn temp_load_count(&self) -> usize {
+        self.router.temp_load_count()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_persistent_sink(&self, session_id: &str) -> bool {
+        self.router.has_persistent_sink(session_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn background_task_count(&self) -> usize {
+        lock(&self.background_tasks).len()
     }
 
     fn abort_background_tasks(&self) {
         if let Some(handle) = lock(&self.pump_handle).take() {
+            handle.abort();
+        }
+        for handle in lock(&self.background_tasks).drain(..) {
             handle.abort();
         }
         self.rpc.transport().abort_tasks();
@@ -183,7 +214,35 @@ impl AcpStdioDriver {
         mcp_servers: &[AcpMcpServer],
         options: &AcpSessionOptions,
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
-        let temp_rx = self.router.register_temp_load_sink(session_id);
+        struct TempLoadSinkGuard<'a> {
+            router: &'a SessionRouter,
+            session_id: &'a str,
+            temp: Option<u64>,
+        }
+        impl TempLoadSinkGuard<'_> {
+            fn finish(&mut self) {
+                let temp = self.temp.take();
+                self.router.finish_temp_load_sink(self.session_id, temp);
+            }
+            fn discard(&mut self) {
+                let temp = self.temp.take();
+                self.router.discard_temp_load_sink(self.session_id, temp);
+            }
+        }
+        impl Drop for TempLoadSinkGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(temp) = self.temp.take() {
+                    self.router
+                        .discard_temp_load_sink(self.session_id, Some(temp));
+                }
+            }
+        }
+
+        let mut temp_guard = TempLoadSinkGuard {
+            router: &self.router,
+            session_id,
+            temp: self.router.register_temp_load_sink(session_id),
+        };
         let filtered_mcp = self.filter_mcp_servers(mcp_servers);
         let mut params = serde_json::json!({
             "sessionId": session_id,
@@ -196,11 +255,11 @@ impl AcpStdioDriver {
         let rpc_res = self.rpc.call("session/load", Some(params)).await;
         match rpc_res {
             Ok(result) => {
-                self.router.finish_temp_load_sink(session_id, temp_rx);
+                temp_guard.finish();
                 parse_session_info_with_fallback(&result, Some(session_id))
             }
             Err(err) => {
-                self.router.discard_temp_load_sink(session_id, temp_rx);
+                temp_guard.discard();
                 Err(err)
             }
         }
@@ -392,11 +451,48 @@ impl AcpStdioDriver {
         session_id: &str,
         prompt: &str,
     ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, StdioRunnerError> {
+        struct SendPromptGuard<'a> {
+            rpc: &'a RpcClient,
+            router: &'a SessionRouter,
+            id: u64,
+            session_id: &'a str,
+            event_tx: &'a mpsc::UnboundedSender<DriverEvent>,
+            armed: bool,
+        }
+        impl Drop for SendPromptGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.rpc.remove_pending(self.id);
+                    self.router
+                        .remove_prompt_sink_if_same(self.session_id, self.event_tx);
+                }
+            }
+        }
+
         let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let delivered = Arc::new(AtomicBool::new(false));
         let session_id_owned = session_id.to_string();
-        let (sender, id, rpc_rx) = self.rpc.begin_call(None).await?;
+        let (sender, id, rpc_rx) = self
+            .rpc
+            .begin_call(
+                None,
+                Some((
+                    session_id_owned.clone(),
+                    event_tx.clone(),
+                    Arc::clone(&delivered),
+                )),
+            )
+            .await?;
         self.router
             .register_prompt_sink(&session_id_owned, event_tx.clone());
+        let mut guard = SendPromptGuard {
+            rpc: &self.rpc,
+            router: &self.router,
+            id,
+            session_id: &session_id_owned,
+            event_tx: &event_tx,
+            armed: true,
+        };
 
         let request = JsonRpcMessage::Request(JsonRpcRequest {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -409,14 +505,17 @@ impl AcpStdioDriver {
         });
 
         if sender.send(request).await.is_err() {
+            guard.armed = false;
             self.rpc.remove_pending(id);
             self.router
                 .remove_prompt_sink_if_same(&session_id_owned, &event_tx);
             return Err(self.rpc.send_failed_error().await);
         }
 
+        guard.armed = false;
+        drop(guard);
         let router_for_waiter = self.router.clone();
-        tokio::spawn(async move {
+        let waiter = tokio::spawn(async move {
             let terminal_event = match rpc_rx.await {
                 Ok(Ok(result)) => build_prompt_completed(&session_id_owned, &result),
                 Ok(Err(message)) => DriverEvent::Error {
@@ -428,9 +527,16 @@ impl AcpStdioDriver {
                     message: "agent process closed before completing prompt".to_string(),
                 },
             };
-            let _ = event_tx.send(terminal_event);
+            if !delivered.swap(true, Ordering::SeqCst) {
+                let _ = event_tx.send(terminal_event);
+            }
             router_for_waiter.remove_prompt_sink_if_same(&session_id_owned, &event_tx);
         });
+        if self.rpc.is_shut_down() {
+            waiter.abort();
+        } else {
+            track_task(&self.background_tasks, waiter);
+        }
 
         Ok(event_rx)
     }
@@ -714,126 +820,5 @@ impl AgentDriverFactory for StdioAgentDriverFactory {
         }
         let runner = StdioProcessRunner::spawn(proc_cfg).await?;
         Ok(Arc::new(AcpStdioDriver::new(runner)))
-    }
-}
-
-fn fail_pending_waiters(rpc_client: &RpcClient, router: &SessionRouter, message: &str) {
-    let pending = rpc_client.take_all_pending();
-    if pending.is_empty() {
-        router.broadcast_error(message.to_string());
-        return;
-    }
-    for entry in pending {
-        if let Some(session_id) = entry.persistent_prompt_session {
-            router.dispatch_to_persistent(
-                &session_id,
-                DriverEvent::Error {
-                    session_id: Some(session_id.clone()),
-                    message: message.to_string(),
-                },
-            );
-        }
-        let _ = entry.tx.send(Err(message.to_string()));
-    }
-}
-
-async fn pump(
-    mut messages: mpsc::Receiver<JsonRpcMessage>,
-    rpc: Weak<RpcClient>,
-    router: SessionRouter,
-) {
-    while let Some(msg) = messages.recv().await {
-        let Some(rpc_client) = rpc.upgrade() else {
-            break;
-        };
-        match msg {
-            JsonRpcMessage::Notification(n) => {
-                if let Some((session_id, event)) = translate_session_update(&n) {
-                    router.dispatch(&session_id, event);
-                }
-            }
-            JsonRpcMessage::Request(req) => {
-                if let Some((session_id, event)) = parse_permission_request(&req) {
-                    let parent_hint = extract_parent_session_id(&req);
-                    if router
-                        .dispatch_permission(&session_id, parent_hint.as_deref(), event)
-                        .is_err()
-                    {
-                        let cancelled = serde_json::json!({
-                            "outcome": {
-                                "outcome": "cancelled",
-                            }
-                        });
-                        if let Err(err) = rpc_client.send_response(req.id, cancelled).await {
-                            tracing::debug!(
-                                session_id = %session_id,
-                                error = %err,
-                                "failed to send cancelled response for unrouted permission request"
-                            );
-                        }
-                    }
-                } else {
-                    tracing::debug!("unsupported server-initiated request: {}", req.method);
-                    if let Err(err) = rpc_client
-                        .send_error(req.id, -32601, "Method not found")
-                        .await
-                    {
-                        tracing::debug!(
-                            method = %req.method,
-                            error = %err,
-                            "failed to send JSON-RPC Method not found error"
-                        );
-                    }
-                }
-            }
-            JsonRpcMessage::Response(resp) => {
-                if let Some(id) = resp.id.as_u64() {
-                    if let Some(pending) = rpc_client.take_pending(id) {
-                        if let Some(session_id) = pending.persistent_prompt_session {
-                            let completed = build_prompt_completed(&session_id, &resp.result);
-                            router.dispatch_to_persistent(&session_id, completed);
-                        }
-                        let _ = pending.tx.send(Ok(resp.result));
-                    }
-                } else {
-                    let message = format!(
-                        "received JSON-RPC response with non-u64 id: {}",
-                        resp.id
-                    );
-                    tracing::warn!("{message}");
-                    fail_pending_waiters(&rpc_client, &router, &message);
-                }
-            }
-            JsonRpcMessage::Error(err) => {
-                let message = format_rpc_error(&err.error);
-                if let Some(id) = err.id.as_ref().and_then(|v| v.as_u64()) {
-                    if let Some(pending) = rpc_client.take_pending(id) {
-                        if let Some(session_id) = pending.persistent_prompt_session {
-                            router.dispatch_to_persistent(
-                                &session_id,
-                                DriverEvent::Error {
-                                    session_id: Some(session_id.clone()),
-                                    message: message.clone(),
-                                },
-                            );
-                        }
-                        let _ = pending.tx.send(Err(message));
-                        continue;
-                    }
-                } else if err.id.as_ref().is_some_and(|v| !v.is_null()) {
-                    fail_pending_waiters(&rpc_client, &router, &message);
-                    continue;
-                }
-                router.broadcast_error(message);
-            }
-        }
-    }
-
-    if let Some(rpc_client) = rpc.upgrade() {
-        rpc_client.clear_sender();
-        router.clear();
-        rpc_client.fail_pending_rpcs("agent process closed its output");
-    } else {
-        router.clear();
     }
 }

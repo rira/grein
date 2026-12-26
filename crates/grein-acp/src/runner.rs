@@ -1,9 +1,10 @@
+use crate::stdio::codec::{LossyLineReader, ReadLineEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex};
 
@@ -125,8 +126,15 @@ impl SubprocessRunner {
         let stdout_closed_clone = Arc::clone(&stdout_closed);
 
         let stdout_task = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = LossyLineReader::new(stdout);
+            while let Some(ev) = reader.next_event().await {
+                let line = match ev {
+                    ReadLineEvent::Line(line) => line,
+                    ReadLineEvent::OversizedFrame { .. } => {
+                        tracing::warn!("subprocess runner dropped oversized stdout frame");
+                        continue;
+                    }
+                };
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -183,6 +191,10 @@ impl SubprocessRunner {
             }
         };
 
+        if already_closed {
+            return Err(RunnerError::NotRunning);
+        }
+
         let write_result = {
             let mut stdin_guard = self.stdin.lock().await;
             if let Some(stdin) = stdin_guard.as_mut() {
@@ -202,10 +214,6 @@ impl SubprocessRunner {
             let mut pending = self.pending_requests.lock().await;
             pending.remove(&id);
             return Err(RunnerError::Io(e.to_string()));
-        }
-
-        if already_closed {
-            return Err(RunnerError::NotRunning);
         }
 
         Ok(rx)

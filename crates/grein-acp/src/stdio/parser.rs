@@ -693,3 +693,36 @@ pub(super) fn oversized_frame_to_error(
         }),
     }))
 }
+
+pub(super) fn undecodable_response_to_error(raw: &str, decode_err: &str) -> Option<JsonRpcMessage> {
+    let value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    let obj = value.as_object()?;
+    let id = obj.get("id").filter(|v| !v.is_null())?;
+    if !obj.contains_key("result") && !obj.contains_key("error") {
+        return None;
+    }
+    Some(JsonRpcMessage::Error(JsonRpcError {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(id.clone()),
+        error: serde_json::json!({
+            "code": -32700,
+            "message": format!("undecodable JSON-RPC response frame: {decode_err}"),
+        }),
+    }))
+}
+
+pub(super) fn invalid_version_response_to_error(msg: &JsonRpcMessage) -> Option<JsonRpcMessage> {
+    let id = match msg {
+        JsonRpcMessage::Response(resp) if !resp.id.is_null() => resp.id.clone(),
+        JsonRpcMessage::Error(err) => err.id.as_ref().filter(|v| !v.is_null())?.clone(),
+        _ => return None,
+    };
+    Some(JsonRpcMessage::Error(JsonRpcError {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(id),
+        error: serde_json::json!({
+            "code": -32600,
+            "message": "unsupported JSON-RPC version in response frame",
+        }),
+    }))
+}

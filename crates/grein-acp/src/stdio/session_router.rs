@@ -7,6 +7,7 @@ use super::lock;
 use super::protocol::{DriverEvent, JsonRpcMessage};
 
 const MAX_EARLY_EVENTS_PER_SESSION: usize = 64;
+const MAX_TEMP_LOAD_EVENTS_PER_SESSION: usize = 256;
 
 type SinkMap = HashMap<String, mpsc::UnboundedSender<DriverEvent>>;
 pub(super) type SessionSinkMap = Arc<Mutex<SinkMap>>;
@@ -15,6 +16,8 @@ pub(super) type SessionSinkMap = Arc<Mutex<SinkMap>>;
 pub(super) struct PersistentSinkState {
     pub(super) sinks: SinkMap,
     pub(super) early_events: HashMap<String, VecDeque<DriverEvent>>,
+    pub(super) temp_loads: HashMap<String, (u64, VecDeque<DriverEvent>)>,
+    pub(super) next_temp_token: u64,
     pub(super) aliases: HashMap<String, String>,
 }
 
@@ -53,6 +56,48 @@ fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: 
         queue.pop_front();
     }
     queue.push_back(event);
+}
+
+fn buffer_temp_or_early(state: &mut PersistentSinkState, session_id: &str, event: DriverEvent) {
+    if !matches!(&event, DriverEvent::PromptCompleted { .. }) {
+        if let Some((_, queue)) = state.temp_loads.get_mut(session_id) {
+            if queue.len() >= MAX_TEMP_LOAD_EVENTS_PER_SESSION {
+                queue.pop_front();
+            }
+            queue.push_back(event);
+            return;
+        }
+    }
+    buffer_early_event(state, session_id, event);
+}
+
+fn deliver_or_buffer(
+    state: &mut PersistentSinkState,
+    session_id: &str,
+    events: impl IntoIterator<Item = DriverEvent>,
+) {
+    if let Some(sink) = state.sinks.get(session_id).cloned() {
+        let mut overflow: Option<VecDeque<DriverEvent>> = None;
+        for ev in events {
+            if let Some(ref mut queue) = overflow {
+                queue.push_back(ev);
+            } else if let Err(err) = sink.send(ev) {
+                remove_sink_from_map_if_same(&mut state.sinks, session_id, &sink);
+                let mut queue = VecDeque::new();
+                queue.push_back(err.0);
+                overflow = Some(queue);
+            }
+        }
+        if let Some(remaining) = overflow {
+            for ev in remaining {
+                buffer_early_event(state, session_id, ev);
+            }
+        }
+    } else {
+        for ev in events {
+            buffer_early_event(state, session_id, ev);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -104,28 +149,24 @@ impl SessionRouter {
         state
             .aliases
             .insert(alias.to_string(), canonical_target.clone());
-        if let Some(events) = state.early_events.remove(alias) {
-            if let Some(sink) = state.sinks.get(&canonical_target).cloned() {
-                let mut overflow: Option<VecDeque<DriverEvent>> = None;
-                for ev in events {
-                    if let Some(ref mut queue) = overflow {
-                        queue.push_back(ev);
-                    } else if let Err(err) = sink.send(ev) {
-                        remove_sink_from_map_if_same(&mut state.sinks, &canonical_target, &sink);
-                        let mut queue = VecDeque::new();
-                        queue.push_back(err.0);
-                        overflow = Some(queue);
+        if let Some((_, temp_events)) = state.temp_loads.remove(alias) {
+            if let Some((_, target_temp)) = state.temp_loads.get_mut(&canonical_target) {
+                for ev in temp_events {
+                    if target_temp.len() >= MAX_TEMP_LOAD_EVENTS_PER_SESSION {
+                        target_temp.pop_front();
                     }
-                }
-                if let Some(remaining) = overflow {
-                    for ev in remaining {
-                        buffer_early_event(&mut state, &canonical_target, ev);
-                    }
+                    target_temp.push_back(ev);
                 }
             } else {
-                for ev in events {
-                    buffer_early_event(&mut state, &canonical_target, ev);
-                }
+                deliver_or_buffer(&mut state, &canonical_target, temp_events);
+            }
+        }
+        if let Some(events) = state.early_events.remove(alias) {
+            deliver_or_buffer(&mut state, &canonical_target, events);
+        }
+        if state.sinks.contains_key(&canonical_target) {
+            if let Some(existing) = state.early_events.remove(&canonical_target) {
+                deliver_or_buffer(&mut state, &canonical_target, existing);
             }
         }
     }
@@ -149,66 +190,67 @@ impl SessionRouter {
         remove_sink_from_map_if_same(&mut guard, &canonical, expected);
     }
 
-    pub(super) fn register_temp_load_sink(
-        &self,
-        session_id: &str,
-    ) -> Option<(
-        mpsc::UnboundedSender<DriverEvent>,
-        mpsc::UnboundedReceiver<DriverEvent>,
-    )> {
+    pub(super) fn register_temp_load_sink(&self, session_id: &str) -> Option<u64> {
         let mut state = lock(&self.persistent_state);
         let canonical = resolve_alias_locked(&state.aliases, session_id);
-        if state.sinks.contains_key(&canonical) {
+        if state.sinks.contains_key(&canonical) || state.temp_loads.contains_key(&canonical) {
             return None;
         }
-        let (tx, rx) = mpsc::unbounded_channel();
-        state.sinks.insert(canonical, tx.clone());
-        Some((tx, rx))
+        state.next_temp_token = state.next_temp_token.wrapping_add(1);
+        let token = state.next_temp_token;
+        state.temp_loads.insert(canonical, (token, VecDeque::new()));
+        Some(token)
     }
 
-    pub(super) fn finish_temp_load_sink(
-        &self,
-        session_id: &str,
-        temp: Option<(
-            mpsc::UnboundedSender<DriverEvent>,
-            mpsc::UnboundedReceiver<DriverEvent>,
-        )>,
-    ) {
-        let Some((tx, mut rx)) = temp else {
+    pub(super) fn finish_temp_load_sink(&self, session_id: &str, temp: Option<u64>) {
+        let Some(token) = temp else {
             return;
         };
         let mut state = lock(&self.persistent_state);
         let canonical = resolve_alias_locked(&state.aliases, session_id);
-        remove_sink_from_map_if_same(&mut state.sinks, &canonical, &tx);
-        drop(tx);
-        let mut active_tx = state.sinks.get(&canonical).cloned();
-        while let Ok(ev) = rx.try_recv() {
-            if let Some(ref sink) = active_tx {
-                if let Err(err) = sink.send(ev) {
-                    remove_sink_from_map_if_same(&mut state.sinks, &canonical, sink);
-                    active_tx = None;
-                    buffer_early_event(&mut state, &canonical, err.0);
-                }
-            } else {
-                buffer_early_event(&mut state, &canonical, ev);
+        let matches_token = state
+            .temp_loads
+            .get(&canonical)
+            .is_some_and(|(stored, _)| *stored == token);
+        if !matches_token {
+            return;
+        }
+        let Some((_, events)) = state.temp_loads.remove(&canonical) else {
+            return;
+        };
+        if state.sinks.contains_key(&canonical) {
+            if let Some(existing_early) = state.early_events.remove(&canonical) {
+                deliver_or_buffer(&mut state, &canonical, existing_early);
             }
+        }
+        deliver_or_buffer(&mut state, &canonical, events);
+    }
+
+    pub(super) fn discard_temp_load_sink(&self, session_id: &str, temp: Option<u64>) {
+        let Some(token) = temp else {
+            return;
+        };
+        let mut state = lock(&self.persistent_state);
+        let canonical = resolve_alias_locked(&state.aliases, session_id);
+        let matches_token = state
+            .temp_loads
+            .get(&canonical)
+            .is_some_and(|(stored, _)| *stored == token);
+        if matches_token {
+            state.temp_loads.remove(&canonical);
         }
     }
 
-    pub(super) fn discard_temp_load_sink(
-        &self,
-        session_id: &str,
-        temp: Option<(
-            mpsc::UnboundedSender<DriverEvent>,
-            mpsc::UnboundedReceiver<DriverEvent>,
-        )>,
-    ) {
-        let Some((tx, _rx)) = temp else {
-            return;
-        };
-        let mut state = lock(&self.persistent_state);
+    #[cfg(test)]
+    pub(super) fn temp_load_count(&self) -> usize {
+        lock(&self.persistent_state).temp_loads.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_persistent_sink(&self, session_id: &str) -> bool {
+        let state = lock(&self.persistent_state);
         let canonical = resolve_alias_locked(&state.aliases, session_id);
-        remove_sink_from_map_if_same(&mut state.sinks, &canonical, &tx);
+        state.sinks.contains_key(&canonical)
     }
 
     pub(super) fn subscribe_session(
@@ -275,6 +317,7 @@ impl SessionRouter {
             for id in &ids_to_remove {
                 state.sinks.remove(id);
                 state.early_events.remove(id);
+                state.temp_loads.remove(id);
             }
         }
         let mut s_sinks = lock(&self.session_sinks);
@@ -290,6 +333,7 @@ impl SessionRouter {
         let mut state = lock(&self.persistent_state);
         state.sinks.clear();
         state.early_events.clear();
+        state.temp_loads.clear();
         state.aliases.clear();
         lock(&self.active_prompts).clear();
     }
@@ -311,9 +355,12 @@ impl SessionRouter {
         tx: &mpsc::UnboundedSender<DriverEvent>,
         event: DriverEvent,
     ) {
-        if tx.send(event).is_err() {
+        if let Err(err) = tx.send(event) {
             let mut state = lock(&self.persistent_state);
             remove_sink_from_map_if_same(&mut state.sinks, session_id, tx);
+            if !state.sinks.contains_key(session_id) {
+                buffer_early_event(&mut state, session_id, err.0);
+            }
         }
     }
 
@@ -324,7 +371,7 @@ impl SessionRouter {
             if let Some(tx) = state.sinks.get(&canonical).cloned() {
                 (canonical, tx)
             } else {
-                buffer_early_event(&mut state, &canonical, event);
+                buffer_temp_or_early(&mut state, &canonical, event);
                 return;
             }
         };
@@ -339,7 +386,7 @@ impl SessionRouter {
             if let Some(ptx) = state.sinks.get(&canonical).cloned() {
                 Some(ptx)
             } else if session_tx.is_none() {
-                buffer_early_event(&mut state, &canonical, event);
+                buffer_temp_or_early(&mut state, &canonical, event);
                 return;
             } else {
                 None
@@ -459,7 +506,10 @@ impl SessionRouter {
             return self.try_send_to_session(&active_candidates[0], event);
         }
 
-        if active_candidates.is_empty() && all_live.len() == 1 {
+        if active_candidates.is_empty()
+            && all_live.len() == 1
+            && !active_prompt_ids.contains(&canonical_session_id)
+        {
             if let Some(only_live) = all_live.into_iter().next() {
                 return self.try_send_to_session(&only_live, event);
             }
