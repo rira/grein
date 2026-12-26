@@ -11,7 +11,10 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
-use crate::paths::{ensure_private_dir, non_empty_trimmed, resolve_config_base_from_env};
+use crate::paths::{
+    ensure_private_dir, has_explicit_final_dir_segment, non_empty_trimmed,
+    resolve_config_base_from_env,
+};
 
 use self::helpers::{
     is_readonly_or_cantopen, read_prefs_from_path, read_prefs_immutable, upsert_preference,
@@ -105,8 +108,29 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        let raw_parent = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let bytes = path.as_os_str().as_bytes();
+                bytes
+                    .iter()
+                    .rposition(|&b| b == b'/' || b == b'\\')
+                    .map(|idx| Path::new(std::ffi::OsStr::from_bytes(&bytes[..idx])))
+            }
+            #[cfg(not(unix))]
+            {
+                let s = path.to_string_lossy();
+                s.rfind(['/', '\\']).map(|idx| Path::new(&s[..idx]))
+            }
+        };
         let Some(parent_dir) = path.parent().filter(|p| {
-            matches!(p.components().next_back(), Some(std::path::Component::Normal(_)))
+            raw_parent.is_some_and(has_explicit_final_dir_segment)
+                && has_explicit_final_dir_segment(p)
+                && matches!(
+                    p.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                )
         }) else {
             return Err(CoreError::Storage(
                 "prefs database path must include a private parent directory".to_string(),
@@ -666,6 +690,8 @@ mod tests {
             "././grein.db",
             "../grein.db",
             "sub/../grein.db",
+            "sub/./grein.db",
+            "sub/././grein.db",
             "/grein.db",
             "/",
         ] {
@@ -687,5 +713,78 @@ mod tests {
                 & 0o777;
             assert_eq!(after_mode, before_mode);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_rejects_symlink_parent_with_dot_segment() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = make_temp_prefs_dir("grein-prefs-sym-dot");
+        let target = base.join("target");
+        std::fs::create_dir_all(&target).expect("create target dir");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod 0755 target");
+        let link = base.join("sub");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink sub");
+
+        let err = UserPrefsStore::open(&base.join("sub/./grein.db"))
+            .expect_err("symlink parent with trailing dot segment must fail");
+        let target_mode = std::fs::metadata(&target)
+            .expect("target meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        let db_exists = target.join("grein.db").exists();
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(
+            matches!(err, CoreError::Storage(_)),
+            "expected CoreError::Storage, got {err:?}"
+        );
+        assert_eq!(target_mode, 0o755);
+        assert!(!db_exists);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_accepts_nested_relative_path() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Component;
+
+        let base = make_temp_prefs_dir("grein-prefs-rel-nested");
+        let canon_base = base.canonicalize().expect("canonicalize temp dir");
+        let cwd = std::env::current_dir().expect("current dir");
+        let mut rel_base = PathBuf::new();
+        for comp in cwd.components() {
+            if matches!(comp, Component::Normal(_)) {
+                rel_base.push("..");
+            }
+        }
+        for comp in canon_base.components() {
+            if let Component::Normal(part) = comp {
+                rel_base.push(part);
+            }
+        }
+        let nested_rel = rel_base.join("nested");
+        let db_rel = nested_rel.join("grein.db");
+        assert!(db_rel.is_relative());
+
+        let store = UserPrefsStore::open(&db_rel).expect("open nested relative prefs store");
+        drop(store);
+        let dir_mode = std::fs::metadata(canon_base.join("nested"))
+            .expect("nested dir meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        let db_mode = std::fs::metadata(canon_base.join("nested").join("grein.db"))
+            .expect("db meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(db_mode, 0o600);
     }
 }
