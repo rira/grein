@@ -87,6 +87,18 @@ pub struct TranscriptCacheKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptPrefixKey {
+    pub thread_id: String,
+    pub inner_width: usize,
+    pub truecolor: bool,
+    pub theme_fp: u64,
+    pub prefix_content_fp: u64,
+    pub prefix_block_count: usize,
+    pub show_turn_receipts: bool,
+    pub running_tool_elapsed_sec: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHighlightCacheKey {
     pub base_key: TranscriptCacheKey,
     pub editing: bool,
@@ -102,6 +114,9 @@ struct ThreadRenderCacheEntry {
     base_key: Option<TranscriptCacheKey>,
     base_lines: Arc<Vec<Line<'static>>>,
     base_meta: Arc<Vec<LineMeta>>,
+    prefix_key: Option<TranscriptPrefixKey>,
+    prefix_lines: Arc<Vec<Line<'static>>>,
+    prefix_meta: Arc<Vec<LineMeta>>,
     search_source_key: Option<(TranscriptCacheKey, String, SearchDirection)>,
     search_source_matches_fp: u64,
     highlight_key: Option<SearchHighlightCacheKey>,
@@ -115,6 +130,7 @@ pub struct TranscriptRenderCache {
     last_search_thread_id: Option<String>,
     hits: u64,
     misses: u64,
+    prefix_hits: u64,
 }
 
 impl PartialEq for TranscriptRenderCache {
@@ -134,6 +150,10 @@ impl TranscriptRenderCache {
 
     pub fn misses(&self) -> u64 {
         self.misses
+    }
+
+    pub fn prefix_hits(&self) -> u64 {
+        self.prefix_hits
     }
 
     pub fn invalidate(&mut self) {
@@ -171,22 +191,55 @@ impl TranscriptRenderCache {
         hit
     }
 
+    pub fn get_prefix(&mut self, key: &TranscriptPrefixKey) -> Option<CachedTranscriptPair> {
+        let hit = self
+            .entries
+            .get(&key.thread_id)
+            .filter(|e| e.prefix_key.as_ref() == Some(key))
+            .map(|e| (Arc::clone(&e.prefix_lines), Arc::clone(&e.prefix_meta)));
+        if hit.is_some() {
+            self.prefix_hits = self.prefix_hits.saturating_add(1);
+        }
+        hit
+    }
+
     pub fn insert_base(
         &mut self,
         key: TranscriptCacheKey,
         lines: Vec<Line<'static>>,
         meta: Vec<LineMeta>,
     ) -> CachedTranscriptPair {
+        self.insert_base_with_prefix(key, lines, meta, None)
+    }
+
+    pub fn insert_base_with_prefix(
+        &mut self,
+        key: TranscriptCacheKey,
+        lines: Vec<Line<'static>>,
+        meta: Vec<LineMeta>,
+        prefix: Option<(
+            TranscriptPrefixKey,
+            Arc<Vec<Line<'static>>>,
+            Arc<Vec<LineMeta>>,
+        )>,
+    ) -> CachedTranscriptPair {
         self.misses = self.misses.saturating_add(1);
         let tid = key.thread_id.clone();
         let lines_arc = Arc::new(lines);
         let meta_arc = Arc::new(meta);
+        let (prefix_key, prefix_lines, prefix_meta) = match prefix {
+            Some((pk, pl, pm)) => (Some(pk), pl, pm),
+            None => (None, Arc::new(Vec::new()), Arc::new(Vec::new())),
+        };
         self.entries.insert(
             tid.clone(),
             ThreadRenderCacheEntry {
                 base_key: Some(key),
                 base_lines: Arc::clone(&lines_arc),
                 base_meta: Arc::clone(&meta_arc),
+                prefix_key,
+                prefix_lines,
+                prefix_meta,
                 search_source_key: None,
                 search_source_matches_fp: 0,
                 highlight_key: None,
@@ -284,6 +337,115 @@ pub fn compute_transcript_cache_key(
     )
 }
 
+fn hash_transcript_block(
+    block: &TranscriptBlock,
+    h: &mut DefaultHasher,
+    running_hash: &mut DefaultHasher,
+    has_running: &mut bool,
+    now_ms: u64,
+) {
+    match block {
+        TranscriptBlock::UserTurn {
+            content,
+            node_id,
+            status,
+        } => {
+            h.write_u64(0);
+            content.hash(h);
+            node_id.as_deref().hash(h);
+            (*status as u8).hash(h);
+        }
+        TranscriptBlock::AssistantMarkdown { content } => {
+            h.write_u64(1);
+            content.hash(h);
+        }
+        TranscriptBlock::ToolCall {
+            id,
+            tool_name,
+            summary,
+            output,
+            completed,
+            is_error,
+            collapsed,
+            started_at_ms,
+            completed_at_ms,
+            live_status,
+        } => {
+            h.write_u64(2);
+            id.as_deref().hash(h);
+            tool_name.hash(h);
+            summary.as_deref().hash(h);
+            output.hash(h);
+            completed.hash(h);
+            is_error.hash(h);
+            collapsed.hash(h);
+            started_at_ms.unwrap_or(u64::MAX).hash(h);
+            completed_at_ms.unwrap_or(u64::MAX).hash(h);
+            live_status.as_deref().hash(h);
+            if !*completed {
+                if let Some(start) = *started_at_ms {
+                    *has_running = true;
+                    let secs = if start == 0 {
+                        0
+                    } else {
+                        now_ms.saturating_sub(start) / 1000
+                    };
+                    running_hash.write_u64(secs);
+                }
+            }
+        }
+        TranscriptBlock::ShellExecution {
+            command,
+            stdout,
+            stderr,
+            exit_code,
+            collapsed,
+        } => {
+            h.write_u64(3);
+            command.hash(h);
+            stdout.hash(h);
+            stderr.hash(h);
+            exit_code.map_or(u64::MAX, |c| c as i64 as u64).hash(h);
+            collapsed.hash(h);
+        }
+        TranscriptBlock::JoinNote { text } => {
+            h.write_u64(4);
+            text.hash(h);
+        }
+        TranscriptBlock::ErrorNotice { message } => {
+            h.write_u64(5);
+            message.hash(h);
+        }
+        TranscriptBlock::JoinLandmark {
+            source,
+            diff_stats,
+            summary,
+        } => {
+            h.write_u64(6);
+            source.hash(h);
+            diff_stats.hash(h);
+            summary.hash(h);
+        }
+        TranscriptBlock::TurnReceipt {
+            elapsed_ms,
+            tool_count,
+            ctx_delta_tokens,
+            billed_tokens,
+        } => {
+            h.write_u64(7);
+            elapsed_ms.hash(h);
+            tool_count.hash(h);
+            ctx_delta_tokens.unwrap_or(u64::MAX).hash(h);
+            billed_tokens.unwrap_or(u64::MAX).hash(h);
+        }
+        TranscriptBlock::TurnCancelled { reason, elapsed_ms } => {
+            h.write_u64(8);
+            reason.as_deref().hash(h);
+            elapsed_ms.hash(h);
+        }
+    }
+}
+
 pub fn compute_transcript_cache_key_with_theme(
     state: &App,
     theme: &ThemePalette,
@@ -292,31 +454,55 @@ pub fn compute_transcript_cache_key_with_theme(
     truecolor: bool,
     now_ms: u64,
 ) -> TranscriptCacheKey {
+    compute_transcript_cache_keys_with_theme(
+        state,
+        theme,
+        display_thread_id,
+        inner_width,
+        truecolor,
+        now_ms,
+    )
+    .0
+}
+
+pub(crate) fn compute_transcript_cache_keys_with_theme(
+    state: &App,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    inner_width: usize,
+    truecolor: bool,
+    now_ms: u64,
+) -> (TranscriptCacheKey, Option<TranscriptPrefixKey>, bool) {
     let active_id = state.active_thread_id();
     let display_md: &str = if display_thread_id == active_id {
         &state.thread_store.active_transcript_md
     } else {
         state
-            .thread_store.thread_transcripts
+            .thread_store
+            .thread_transcripts
             .get(display_thread_id)
             .map(String::as_str)
             .unwrap_or("")
     };
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
+    let theme_fp = theme_fingerprint(theme);
+    let show_turn_receipts = state.ui_prefs.chrome_visibility.show_turn_receipts;
     let mut h = DefaultHasher::new();
 
     if let Some(meta) = state.thread_store.thread_meta.get(display_thread_id) {
         if meta.kind != grein_core::ThreadKind::Group {
             if let Some(ref parent_id) = meta.parent_thread_id {
                 let parent_is_group = state
-                    .thread_store.thread_meta
+                    .thread_store
+                    .thread_meta
                     .get(parent_id)
                     .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
                 true.hash(&mut h);
                 parent_is_group.hash(&mut h);
                 if !parent_is_group {
                     let parent_title = state
-                        .thread_store.threads
+                        .thread_store
+                        .threads
                         .iter()
                         .find(|t| t.id == *parent_id)
                         .map(|t| t.title.as_str())
@@ -332,134 +518,58 @@ pub fn compute_transcript_cache_key_with_theme(
 
     let mut blocks_count = 0usize;
     let mut running_tool_elapsed_sec: Option<u64> = None;
+    let mut prefix_key: Option<TranscriptPrefixKey> = None;
 
     if use_blocks {
         if let Some(blocks) = state.thread_store.thread_blocks.get(display_thread_id) {
             blocks_count = blocks.blocks.len();
+            let can_split = blocks.can_split_prefix_tail();
+            let split = blocks_count.saturating_sub(1);
             let mut running_hash = DefaultHasher::new();
             let mut has_running = false;
-            for block in &blocks.blocks {
-                match block {
-                    TranscriptBlock::UserTurn {
-                        content,
-                        node_id,
-                        status,
-                    } => {
-                        h.write_u64(0);
-                        content.hash(&mut h);
-                        node_id.as_deref().hash(&mut h);
-                        (*status as u8).hash(&mut h);
-                    }
-                    TranscriptBlock::AssistantMarkdown { content } => {
-                        h.write_u64(1);
-                        content.hash(&mut h);
-                    }
-                    TranscriptBlock::ToolCall {
-                        id,
-                        tool_name,
-                        summary,
-                        output,
-                        completed,
-                        is_error,
-                        collapsed,
-                        started_at_ms,
-                        completed_at_ms,
-                        live_status,
-                    } => {
-                        h.write_u64(2);
-                        id.as_deref().hash(&mut h);
-                        tool_name.hash(&mut h);
-                        summary.as_deref().hash(&mut h);
-                        output.hash(&mut h);
-                        completed.hash(&mut h);
-                        is_error.hash(&mut h);
-                        collapsed.hash(&mut h);
-                        started_at_ms.unwrap_or(u64::MAX).hash(&mut h);
-                        completed_at_ms.unwrap_or(u64::MAX).hash(&mut h);
-                        live_status.as_deref().hash(&mut h);
-                        if !*completed {
-                            if let Some(start) = *started_at_ms {
-                                has_running = true;
-                                let secs = if start == 0 {
-                                    0
-                                } else {
-                                    now_ms.saturating_sub(start) / 1000
-                                };
-                                running_hash.write_u64(secs);
-                            }
-                        }
-                    }
-                    TranscriptBlock::ShellExecution {
-                        command,
-                        stdout,
-                        stderr,
-                        exit_code,
-                        collapsed,
-                    } => {
-                        h.write_u64(3);
-                        command.hash(&mut h);
-                        stdout.hash(&mut h);
-                        stderr.hash(&mut h);
-                        exit_code.map_or(u64::MAX, |c| c as i64 as u64).hash(&mut h);
-                        collapsed.hash(&mut h);
-                    }
-                    TranscriptBlock::JoinNote { text } => {
-                        h.write_u64(4);
-                        text.hash(&mut h);
-                    }
-                    TranscriptBlock::ErrorNotice { message } => {
-                        h.write_u64(5);
-                        message.hash(&mut h);
-                    }
-                    TranscriptBlock::JoinLandmark {
-                        source,
-                        diff_stats,
-                        summary,
-                    } => {
-                        h.write_u64(6);
-                        source.hash(&mut h);
-                        diff_stats.hash(&mut h);
-                        summary.hash(&mut h);
-                    }
-                    TranscriptBlock::TurnReceipt {
-                        elapsed_ms,
-                        tool_count,
-                        ctx_delta_tokens,
-                        billed_tokens,
-                    } => {
-                        h.write_u64(7);
-                        elapsed_ms.hash(&mut h);
-                        tool_count.hash(&mut h);
-                        ctx_delta_tokens.unwrap_or(u64::MAX).hash(&mut h);
-                        billed_tokens.unwrap_or(u64::MAX).hash(&mut h);
-                    }
-                    TranscriptBlock::TurnCancelled { reason, elapsed_ms } => {
-                        h.write_u64(8);
-                        reason.as_deref().hash(&mut h);
-                        elapsed_ms.hash(&mut h);
-                    }
+            let mut prefix_fp: Option<u64> = None;
+            let mut prefix_running: Option<u64> = None;
+
+            for (idx, block) in blocks.blocks.iter().enumerate() {
+                if can_split && idx == split {
+                    prefix_fp = Some(h.finish());
+                    prefix_running = has_running.then(|| running_hash.finish());
                 }
+                hash_transcript_block(block, &mut h, &mut running_hash, &mut has_running, now_ms);
             }
             if has_running {
                 running_tool_elapsed_sec = Some(running_hash.finish());
+            }
+            if let Some(prefix_content_fp) = prefix_fp {
+                prefix_key = Some(TranscriptPrefixKey {
+                    thread_id: display_thread_id.to_string(),
+                    inner_width,
+                    truecolor,
+                    theme_fp,
+                    prefix_content_fp,
+                    prefix_block_count: split,
+                    show_turn_receipts,
+                    running_tool_elapsed_sec: prefix_running,
+                });
             }
         }
     } else {
         display_md.hash(&mut h);
     }
 
-    TranscriptCacheKey {
+    let key = TranscriptCacheKey {
         thread_id: display_thread_id.to_string(),
         inner_width,
         truecolor,
-        theme_fp: theme_fingerprint(theme),
+        theme_fp,
         content_fp: h.finish(),
         content_len: display_md.len(),
         use_blocks,
         blocks_count,
-        show_turn_receipts: state.ui_prefs.chrome_visibility.show_turn_receipts,
+        show_turn_receipts,
         running_tool_elapsed_sec,
-    }
+    };
+    (key, prefix_key, use_blocks)
 }
 
 pub fn format_done_toast(elapsed_ms: u64) -> String {
@@ -637,3 +747,7 @@ impl App {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "render_cache_tests.rs"]
+mod tests;

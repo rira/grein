@@ -678,6 +678,11 @@ impl App {
             return handled;
         }
 
+        if let Some(handled) = self.handle_control_tower_modal_mouse(mouse) {
+            self.sync_focus_out();
+            return handled;
+        }
+
         if self.split.is_split() {
             let handled = self.handle_split_mouse_event(mouse);
             self.sync_focus_out();

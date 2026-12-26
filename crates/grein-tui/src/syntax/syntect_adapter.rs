@@ -15,17 +15,42 @@ use super::{
 
 const BLOCK_CACHE_CAPACITY: usize = 128;
 const MAX_CACHEABLE_BLOCK_BYTES: usize = 32 * 1024;
+const STREAMING_FENCE_CACHE_CAPACITY: usize = 8;
+const MAX_STREAMING_CACHE_LINES: usize = 2_000;
+const MAX_STREAMING_CACHE_BYTES: usize = 128 * 1024;
 
 static EXTRA_SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
 static SYNTAX_SCOPES: OnceLock<SyntaxScopes> = OnceLock::new();
 static BLOCK_CACHE: OnceLock<Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>>> =
     OnceLock::new();
+static STREAMING_FENCE_CACHE: OnceLock<Mutex<StreamingFenceCache>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct HighlightCacheKey {
     pub(super) lang_cache_key: String,
     pub(super) code: String,
     pub(super) palette: SyntaxPalette,
+}
+
+struct StreamingFenceEntry {
+    lang_cache_key: String,
+    palette: SyntaxPalette,
+    completed_lines: Vec<String>,
+    parse_state: ParseState,
+    scope_stack: ScopeStack,
+    highlighted_completed: Vec<Line<'static>>,
+}
+
+pub(super) struct StreamingFenceCache {
+    next_id: u64,
+    entries: LruCache<u64, StreamingFenceEntry>,
+}
+
+#[cfg(test)]
+impl StreamingFenceCache {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 struct SyntaxScopes {
@@ -119,6 +144,42 @@ pub(super) fn block_cache() -> &'static Mutex<LruCache<HighlightCacheKey, Arc<Ve
             NonZeroUsize::new(BLOCK_CACHE_CAPACITY).expect("non-zero LRU capacity"),
         ))
     })
+}
+
+pub(super) fn streaming_fence_cache() -> &'static Mutex<StreamingFenceCache> {
+    STREAMING_FENCE_CACHE.get_or_init(|| {
+        Mutex::new(StreamingFenceCache {
+            next_id: 1,
+            entries: LruCache::new(
+                NonZeroUsize::new(STREAMING_FENCE_CACHE_CAPACITY)
+                    .expect("non-zero streaming LRU capacity"),
+            ),
+        })
+    })
+}
+
+fn split_completed_and_partial(code: &str) -> (Vec<&str>, Option<&str>) {
+    if code.is_empty() {
+        return (Vec::new(), None);
+    }
+    let mut completed = Vec::new();
+    let mut rest = code;
+    while let Some(nl_idx) = rest.find('\n') {
+        let raw_line = &rest[..nl_idx];
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        completed.push(line);
+        rest = &rest[nl_idx + 1..];
+    }
+    let partial = (!rest.is_empty()).then_some(rest);
+    (completed, partial)
+}
+
+fn is_matching_prefix(cached: &[String], current: &[&str]) -> bool {
+    cached.len() <= current.len()
+        && cached
+            .iter()
+            .zip(current.iter())
+            .all(|(a, b)| a.as_str() == *b)
 }
 
 fn alias_candidates(norm: &str) -> (&str, Option<&str>) {
@@ -251,6 +312,158 @@ impl SyntectCodeHighlighter {
                 )
             })
             .collect()
+    }
+
+    fn render_streaming_block(
+        lang_tag: &str,
+        code: &str,
+        palette: &SyntaxPalette,
+    ) -> Vec<Line<'static>> {
+        let lang = Lang::from_fence_tag(lang_tag);
+        if lang == Lang::Diff {
+            return code
+                .lines()
+                .map(|l| highlight_diff_line(l, palette))
+                .collect();
+        }
+        let ss = syntax_set();
+        let syntax =
+            Self::resolve_syntax(ss, lang_tag).or_else(|| Self::resolve_lang_syntax(ss, lang));
+        let Some(syntax) = syntax else {
+            return code
+                .lines()
+                .map(|l| Line::from(Span::styled(l.to_string(), plain_style())))
+                .collect();
+        };
+
+        let (completed, partial) = split_completed_and_partial(code);
+        if completed.is_empty() {
+            let Some(partial_line) = partial else {
+                return Vec::new();
+            };
+            let mut parse_state = ParseState::new(syntax);
+            let mut scope_stack = ScopeStack::new();
+            return vec![Self::highlight_with_state(
+                ss,
+                &mut parse_state,
+                &mut scope_stack,
+                partial_line,
+                palette,
+            )];
+        }
+        if completed.len() > MAX_STREAMING_CACHE_LINES || code.len() > MAX_STREAMING_CACHE_BYTES {
+            return Self::render_block_uncached(lang_tag, code, palette);
+        }
+
+        let norm = normalize_lang_tag(lang_tag);
+        let hit = {
+            let mut cache = streaming_fence_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let best = cache
+                .entries
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.lang_cache_key == norm
+                        && entry.palette == *palette
+                        && is_matching_prefix(&entry.completed_lines, &completed)
+                })
+                .fold(None::<(u64, usize)>, |acc, (&id, entry)| {
+                    let len = entry.completed_lines.len();
+                    match acc {
+                        Some((_, best_len)) if best_len >= len => acc,
+                        _ => Some((id, len)),
+                    }
+                });
+            if let Some((best_id, prefix_len)) = best {
+                if let Some(entry) = cache.entries.get_mut(&best_id) {
+                    for &line in &completed[prefix_len..] {
+                        let rendered = Self::highlight_with_state(
+                            ss,
+                            &mut entry.parse_state,
+                            &mut entry.scope_stack,
+                            line,
+                            palette,
+                        );
+                        entry.completed_lines.push(line.to_string());
+                        entry.highlighted_completed.push(rendered);
+                    }
+                    let mut out = Vec::with_capacity(
+                        entry.highlighted_completed.len() + usize::from(partial.is_some()),
+                    );
+                    out.extend(entry.highlighted_completed.iter().cloned());
+                    let tail = partial.map(|_| {
+                        (entry.parse_state.clone(), entry.scope_stack.clone())
+                    });
+                    Some((out, tail))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some((mut out, tail)) = hit {
+            if let (Some(partial_line), Some((mut ps, mut st))) = (partial, tail) {
+                out.push(Self::highlight_with_state(
+                    ss,
+                    &mut ps,
+                    &mut st,
+                    partial_line,
+                    palette,
+                ));
+            }
+            return out;
+        }
+
+        let mut parse_state = ParseState::new(syntax);
+        let mut scope_stack = ScopeStack::new();
+        let mut highlighted_completed = Vec::with_capacity(completed.len());
+        let mut completed_lines = Vec::with_capacity(completed.len());
+        for &line in &completed {
+            highlighted_completed.push(Self::highlight_with_state(
+                ss,
+                &mut parse_state,
+                &mut scope_stack,
+                line,
+                palette,
+            ));
+            completed_lines.push(line.to_string());
+        }
+
+        let mut out =
+            Vec::with_capacity(highlighted_completed.len() + usize::from(partial.is_some()));
+        out.extend(highlighted_completed.iter().cloned());
+        if let Some(partial_line) = partial {
+            let mut ps = parse_state.clone();
+            let mut st = scope_stack.clone();
+            out.push(Self::highlight_with_state(
+                ss,
+                &mut ps,
+                &mut st,
+                partial_line,
+                palette,
+            ));
+        }
+
+        let mut cache = streaming_fence_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let id = cache.next_id;
+        cache.next_id = cache.next_id.wrapping_add(1).max(1);
+        cache.entries.put(
+            id,
+            StreamingFenceEntry {
+                lang_cache_key: norm,
+                palette: *palette,
+                completed_lines,
+                parse_state,
+                scope_stack,
+                highlighted_completed,
+            },
+        );
+        out
     }
 
     fn highlight_with_state(
@@ -414,6 +627,15 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
             return (*rendered).clone();
         }
         Self::render_block_uncached(lang_tag, code, palette)
+    }
+
+    fn highlight_streaming_block_with_palette(
+        &self,
+        lang_tag: &str,
+        code: &str,
+        palette: &SyntaxPalette,
+    ) -> Vec<Line<'static>> {
+        Self::render_streaming_block(lang_tag, code, palette)
     }
 }
 

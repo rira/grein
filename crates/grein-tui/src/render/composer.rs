@@ -747,6 +747,7 @@ pub(super) fn render_composer_pane(
     let active_completion = state.composer.composer_completion.as_ref().filter(|ac| {
         composer_focused
             && !state.has_active_modal()
+            && !state.is_control_tower_visible()
             && !state.interaction.transcript_search.editing
             && !state.worktree_panel.worktree_autocomplete_open
             && state.composer.composer_autocomplete_enabled
@@ -910,6 +911,7 @@ pub(super) fn render_composer_pane(
 
         if composer_focused
             && !state.has_active_modal()
+            && !state.is_control_tower_visible()
             && !state.interaction.transcript_search.editing
             && text_area.width > 0
             && text_area.height > 0
@@ -940,10 +942,12 @@ pub(super) fn render_composer_pane(
     let popup_area = if composer_focused
         && state.worktree_panel.worktree_autocomplete_open
         && !state.has_active_modal()
+        && !state.is_control_tower_visible()
     {
         super::modals::render_worktree_autocomplete_popup(f, composer_area, state, theme)
     } else if composer_focused
         && !state.has_active_modal()
+        && !state.is_control_tower_visible()
         && !state.interaction.transcript_search.editing
     {
         super::slash_popup::render_slash_popup(f, composer_area, state, theme)

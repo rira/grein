@@ -231,6 +231,106 @@ where
     }
 }
 
+pub(super) fn append_stream_chunk_md(
+    app: &mut App,
+    thread_id: &str,
+    is_first: bool,
+    delta: &str,
+) {
+    if thread_id == app.thread_store.active_thread_id {
+        let old_len = app.thread_store.active_transcript_md.len();
+        if is_first {
+            ensure_paragraph_break(&mut app.thread_store.active_transcript_md);
+            app.thread_store
+                .active_transcript_md
+                .push_str(ASSISTANT_HEADER);
+            app.thread_store.active_transcript_md.push('\n');
+        }
+        app.thread_store.active_transcript_md.push_str(delta);
+
+        let updated_transcript = !is_first
+            && app
+                .thread_store
+                .thread_transcripts
+                .get_mut(thread_id)
+                .is_some_and(|existing| {
+                    if existing.len() == old_len
+                        && existing.as_bytes()
+                            == &app.thread_store.active_transcript_md.as_bytes()[..old_len]
+                    {
+                        existing.push_str(delta);
+                        true
+                    } else {
+                        false
+                    }
+                });
+        if !updated_transcript {
+            app.thread_store.thread_transcripts.insert(
+                thread_id.to_string(),
+                app.thread_store.active_transcript_md.clone(),
+            );
+        }
+
+        let updated_synced = !is_first
+            && app
+                .thread_store
+                .thread_blocks_synced_md
+                .get_mut(thread_id)
+                .is_some_and(|synced| {
+                    if synced.len() == old_len
+                        && synced.as_bytes()
+                            == &app.thread_store.active_transcript_md.as_bytes()[..old_len]
+                    {
+                        synced.push_str(delta);
+                        true
+                    } else {
+                        false
+                    }
+                });
+        if !updated_synced {
+            app.thread_store.thread_blocks_synced_md.insert(
+                thread_id.to_string(),
+                app.thread_store.active_transcript_md.clone(),
+            );
+        }
+    } else {
+        let should_push_synced = !is_first
+            && match (
+                app.thread_store.thread_transcripts.get(thread_id),
+                app.thread_store.thread_blocks_synced_md.get(thread_id),
+            ) {
+                (Some(existing), Some(synced)) => existing == synced,
+                _ => false,
+            };
+        if !app.thread_store.thread_transcripts.contains_key(thread_id) {
+            app.thread_store
+                .thread_transcripts
+                .insert(thread_id.to_string(), String::new());
+        }
+        let entry = app
+            .thread_store
+            .thread_transcripts
+            .get_mut(thread_id)
+            .expect("inserted above");
+        if is_first {
+            ensure_paragraph_break(entry);
+            entry.push_str(ASSISTANT_HEADER);
+            entry.push('\n');
+        }
+        entry.push_str(delta);
+        if should_push_synced {
+            if let Some(synced) = app.thread_store.thread_blocks_synced_md.get_mut(thread_id) {
+                synced.push_str(delta);
+            }
+        } else {
+            let cloned = entry.clone();
+            app.thread_store
+                .thread_blocks_synced_md
+                .insert(thread_id.to_string(), cloned);
+        }
+    }
+}
+
 pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
     let md = if thread_id == app.thread_store.active_thread_id {
         app.thread_store.active_transcript_md.clone()

@@ -148,6 +148,34 @@ impl App {
             return true;
         }
 
+        if self.is_control_tower_visible() {
+            self.interaction.pending_g_prefix = false;
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if matches!(
+                    action,
+                    BindableAction::ToggleTower
+                        | BindableAction::ToggleTrace
+                        | BindableAction::CommandPalette
+                        | BindableAction::QuickSwitch
+                        | BindableAction::Help
+                        | BindableAction::Quit
+                ) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+                if action == BindableAction::ToggleWorktrees {
+                    self.exit_control_tower();
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            let _ = self.handle_key_control_tower(key);
+            self.sync_focus_out();
+            return true;
+        }
+
         if ctrl && !alt && shift && matches!(key.code, KeyCode::Char('c' | 'C')) {
             if self.has_copyable_selection() {
                 self.interaction.pending_g_prefix = false;

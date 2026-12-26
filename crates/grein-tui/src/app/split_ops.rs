@@ -74,7 +74,6 @@ impl App {
         if self.is_worktree_diff_preview()
             || self.interaction.inspected_subagent.is_some()
             || self.interaction.trace_inspector.is_some()
-            || self.interaction.control_tower.is_some()
             || self.interaction.race_scorecard.is_some()
             || self.interaction.snapshots_timeline.is_some()
         {

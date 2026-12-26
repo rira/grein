@@ -106,11 +106,13 @@ pub async fn run_with_engine_and_services_exit(
         })
         .unwrap_or((Vec::new(), false));
     let overlay = terminal::ScreenLinkOverlay::new();
+    let stdout = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
     let backend = terminal::Osc8Backend::new(
-        ratatui::backend::CrosstermBackend::new(std::io::stdout()),
+        ratatui::backend::CrosstermBackend::new(stdout),
         overlay.clone(),
         osc8_enabled,
-    );
+    )
+    .with_sync_output(true);
     let mut terminal = ratatui::Terminal::new(backend)?;
     let mut app = app::App::with_services(services);
     app.interaction.screen_link_overlay = Some(overlay);
@@ -131,6 +133,8 @@ pub async fn run_with_engine_and_services_exit(
         Some(mouse_cb),
     )
     .await;
+    let _ = ratatui::backend::Backend::flush(terminal.backend_mut());
+    drop(terminal);
     drop(host);
     res
 }

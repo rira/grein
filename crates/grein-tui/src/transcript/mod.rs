@@ -856,8 +856,55 @@ impl ThreadTranscript {
             .collect()
     }
 
+    pub(crate) fn can_split_prefix_tail(&self) -> bool {
+        let len = self.blocks.len();
+        len >= 2
+            && !(is_collapsed_completed_tool(&self.blocks[len - 2])
+                && is_collapsed_completed_tool(&self.blocks[len - 1]))
+    }
+
+    pub(crate) fn tail_needs_leading_blank(
+        prefix_blocks: &[TranscriptBlock],
+        tail_block: &TranscriptBlock,
+        show_turn_receipts: bool,
+    ) -> bool {
+        if !show_turn_receipts && matches!(tail_block, TranscriptBlock::TurnReceipt { .. }) {
+            return false;
+        }
+        let Some(prev) = prefix_blocks
+            .iter()
+            .rev()
+            .find(|b| show_turn_receipts || !matches!(b, TranscriptBlock::TurnReceipt { .. }))
+        else {
+            return false;
+        };
+        let prev_compact_tool = matches!(
+            prev,
+            TranscriptBlock::ToolCall {
+                completed,
+                collapsed,
+                ..
+            } if !*completed || *collapsed
+        );
+        let cur_is_tool = matches!(tail_block, TranscriptBlock::ToolCall { .. });
+        let cur_is_receipt = matches!(
+            tail_block,
+            TranscriptBlock::TurnReceipt { .. } | TranscriptBlock::TurnCancelled { .. }
+        );
+        !(prev_compact_tool && cur_is_tool) && !cur_is_receipt
+    }
+
     pub(crate) fn render_tagged_lines_with_options(
         &self,
+        width: usize,
+        theme: &ThemePalette,
+        show_turn_receipts: bool,
+    ) -> Vec<WrappableLine> {
+        Self::render_tagged_slice_with_options(&self.blocks, width, theme, show_turn_receipts)
+    }
+
+    pub(crate) fn render_tagged_slice_with_options(
+        blocks: &[TranscriptBlock],
         width: usize,
         theme: &ThemePalette,
         show_turn_receipts: bool,
@@ -865,9 +912,8 @@ impl ThreadTranscript {
         let mut out = Vec::new();
         let mut prev_visible: Option<&TranscriptBlock> = None;
         let mut idx = 0usize;
-        while idx < self.blocks.len() {
-            if !show_turn_receipts && matches!(self.blocks[idx], TranscriptBlock::TurnReceipt { .. })
-            {
+        while idx < blocks.len() {
+            if !show_turn_receipts && matches!(blocks[idx], TranscriptBlock::TurnReceipt { .. }) {
                 idx += 1;
                 continue;
             }
@@ -880,9 +926,9 @@ impl ThreadTranscript {
                         ..
                     } if !*completed || *collapsed
                 );
-                let cur_is_tool = matches!(self.blocks[idx], TranscriptBlock::ToolCall { .. });
+                let cur_is_tool = matches!(blocks[idx], TranscriptBlock::ToolCall { .. });
                 let cur_is_receipt = matches!(
-                    self.blocks[idx],
+                    blocks[idx],
                     TranscriptBlock::TurnReceipt { .. } | TranscriptBlock::TurnCancelled { .. }
                 );
                 if !(prev_compact_tool && cur_is_tool) && !cur_is_receipt {
@@ -890,43 +936,38 @@ impl ThreadTranscript {
                 }
             }
 
-            if matches!(
-                self.blocks[idx],
-                TranscriptBlock::ToolCall {
-                    completed: true,
-                    collapsed: true,
-                    ..
-                }
-            ) {
+            if is_collapsed_completed_tool(&blocks[idx]) {
                 let mut end = idx + 1;
-                while end < self.blocks.len()
-                    && matches!(
-                        self.blocks[end],
-                        TranscriptBlock::ToolCall {
-                            completed: true,
-                            collapsed: true,
-                            ..
-                        }
-                    )
-                {
+                while end < blocks.len() && is_collapsed_completed_tool(&blocks[end]) {
                     end += 1;
                 }
                 if end - idx >= 2 {
                     let mut group_lines = Vec::new();
-                    render_tool_call_group(&self.blocks[idx..end], width, theme, &mut group_lines);
+                    render_tool_call_group(&blocks[idx..end], width, theme, &mut group_lines);
                     out.extend(group_lines.into_iter().map(WrappableLine::plain));
-                    prev_visible = Some(&self.blocks[end - 1]);
+                    prev_visible = Some(&blocks[end - 1]);
                     idx = end;
                     continue;
                 }
             }
 
-            render_block_with_theme_tagged(&self.blocks[idx], width, theme, &mut out);
-            prev_visible = Some(&self.blocks[idx]);
+            render_block_with_theme_tagged(&blocks[idx], width, theme, &mut out);
+            prev_visible = Some(&blocks[idx]);
             idx += 1;
         }
         out
     }
+}
+
+fn is_collapsed_completed_tool(block: &TranscriptBlock) -> bool {
+    matches!(
+        block,
+        TranscriptBlock::ToolCall {
+            completed: true,
+            collapsed: true,
+            ..
+        }
+    )
 }
 
 #[cfg(test)]

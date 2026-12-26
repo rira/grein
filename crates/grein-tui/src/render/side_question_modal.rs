@@ -1,9 +1,16 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use lru::LruCache;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
+use crate::app::render_cache::theme_fingerprint;
 use crate::app::{AppState, SideQuestionModal};
 use crate::keymap::KeymapPreset;
 use crate::markdown::{
@@ -19,6 +26,55 @@ use super::palette_modal::visible_input_window;
 use super::quick_switcher_modal::centered_modal_rect;
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SIDE_QUESTION_MD_CACHE_CAPACITY: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SideQuestionMdCacheKey {
+    content_fp: u64,
+    content_len: usize,
+    wrap_width: usize,
+    theme_fp: u64,
+}
+
+type SideQuestionMdCacheValue = Arc<(Vec<Line<'static>>, Vec<LineMeta>)>;
+type SideQuestionMdCache = LruCache<SideQuestionMdCacheKey, SideQuestionMdCacheValue>;
+
+static SIDE_QUESTION_MD_CACHE: OnceLock<Mutex<SideQuestionMdCache>> = OnceLock::new();
+
+fn side_question_md_cache() -> &'static Mutex<SideQuestionMdCache> {
+    SIDE_QUESTION_MD_CACHE.get_or_init(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(SIDE_QUESTION_MD_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+        ))
+    })
+}
+
+fn render_answer_cached_in(
+    cache: &Mutex<SideQuestionMdCache>,
+    answer: &str,
+    wrap_width: usize,
+    theme: &ThemePalette,
+) -> SideQuestionMdCacheValue {
+    let mut hasher = DefaultHasher::new();
+    answer.hash(&mut hasher);
+    let key = SideQuestionMdCacheKey {
+        content_fp: hasher.finish(),
+        content_len: answer.len(),
+        wrap_width,
+        theme_fp: theme_fingerprint(theme),
+    };
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(&key) {
+            return Arc::clone(entry);
+        }
+    }
+    let tagged = render_markdown_tagged_with_options(answer, wrap_width.max(8), theme, false);
+    let rendered = Arc::new(wrap_tagged_lines_with_meta(tagged, wrap_width));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.put(key, Arc::clone(&rendered));
+    rendered
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideQuestionModalHitMap {
@@ -143,11 +199,14 @@ fn build_side_question_body_lines(
         push_plain_line(&mut lines, &mut meta, Line::default());
 
         if !ex.answer.trim().is_empty() {
-            let tagged =
-                render_markdown_tagged_with_options(&ex.answer, wrap_width.max(8), theme, false);
-            let (md_lines, md_meta) = wrap_tagged_lines_with_meta(tagged, wrap_width);
-            lines.extend(md_lines);
-            meta.extend(md_meta);
+            let cached = render_answer_cached_in(
+                side_question_md_cache(),
+                &ex.answer,
+                wrap_width,
+                theme,
+            );
+            lines.extend(cached.0.iter().cloned());
+            meta.extend(cached.1.iter().cloned());
         } else if let Some(ref err) = ex.error {
             push_plain_line(
                 &mut lines,
@@ -270,9 +329,10 @@ pub(crate) fn render_side_question_modal_with_parts(
 
     let body_area = Rect::new(inner.x, inner.y, inner.width, body_h);
     if body_h > 0 {
-        let para = Paragraph::new(body_lines.clone())
-            .style(theme_text_style(theme))
-            .scroll((scroll_y, 0));
+        let start = (scroll_y as usize).min(body_lines.len());
+        let end = start.saturating_add(body_h as usize).min(body_lines.len());
+        let visible_lines = body_lines[start..end].to_vec();
+        let para = Paragraph::new(visible_lines).style(theme_text_style(theme));
         f.render_widget(para, body_area);
         if let Some(sel) = pane_selection {
             if sel.pane == SelectionPane::SideQuestion {
@@ -402,5 +462,28 @@ mod tests {
             }),
             "wrapped bare URL link_ranges missing from /btw modal meta"
         );
+    }
+
+    #[test]
+    fn side_question_markdown_cache_hits_and_invalidates() {
+        let cache = Mutex::new(LruCache::new(
+            NonZeroUsize::new(SIDE_QUESTION_MD_CACHE_CAPACITY).unwrap(),
+        ));
+        let theme = ThemePalette::default();
+        let other_theme = ThemePalette::from_preset(crate::theme::ThemePreset::CatppuccinLatte);
+        let answer = "```rust\nlet x = 1;\n```\nDone.";
+
+        let first = render_answer_cached_in(&cache, answer, 40, &theme);
+        let second = render_answer_cached_in(&cache, answer, 40, &theme);
+        assert!(Arc::ptr_eq(&first, &second));
+
+        let resized = render_answer_cached_in(&cache, answer, 20, &theme);
+        assert!(!Arc::ptr_eq(&first, &resized));
+
+        let rethemed = render_answer_cached_in(&cache, answer, 40, &other_theme);
+        assert!(!Arc::ptr_eq(&first, &rethemed));
+
+        let updated = render_answer_cached_in(&cache, "Updated answer", 40, &theme);
+        assert!(!Arc::ptr_eq(&first, &updated));
     }
 }

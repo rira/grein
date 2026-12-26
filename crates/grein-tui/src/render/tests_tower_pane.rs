@@ -112,7 +112,10 @@ fn renders_summary_columns_and_bottom_preview_strip_for_permission() {
     };
 
     let (out, res) = render_buffer_text(112, 14, &snap, &input);
+    assert!(out.contains("◈ Control Tower · Workspace"), "{out}");
+    assert!(!out.contains("Stage · ◈ Control Tower"), "{out}");
     assert!(out.contains("TOWER · LIVE"), "{out}");
+    assert_eq!(out.matches("[Filter: All]").count(), 1, "{out}");
     assert!(out.contains("⚠ 1 attention"), "{out}");
     assert!(out.contains("+14 -3"), "{out}");
     assert!(out.contains("11.8k"), "{out}");
@@ -222,4 +225,22 @@ fn render_group_fleet_lines_formats_empty_and_populated_snapshots() {
     assert!(plain.contains("Sub-agent Worker"), "{plain}");
     assert!(plain.contains("+5 -1"), "{plain}");
     assert!(plain.contains("2.4k"), "{plain}");
+}
+
+#[test]
+fn compute_tower_modal_rect_centers_wide_modal_and_handles_tiny_terminals() {
+    use super::tower_pane::compute_tower_modal_rect;
+    use ratatui::layout::Rect;
+
+    let wide = compute_tower_modal_rect(Rect::new(0, 0, 128, 28));
+    assert_eq!(wide, Rect::new(5, 2, 117, 23));
+
+    let tiny = compute_tower_modal_rect(Rect::new(0, 0, 20, 8));
+    assert_eq!(tiny, Rect::new(1, 1, 18, 6));
+
+    let micro = compute_tower_modal_rect(Rect::new(0, 0, 1, 1));
+    assert_eq!(micro, Rect::new(0, 0, 1, 1));
+
+    let zero = compute_tower_modal_rect(Rect::new(0, 0, 0, 0));
+    assert_eq!(zero, Rect::new(0, 0, 0, 0));
 }

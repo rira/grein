@@ -379,6 +379,7 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
             && !snap.hide_cursor
             && !snap.exited
             && !state.has_active_modal()
+            && !state.is_control_tower_visible()
             && !state.interaction.transcript_search.editing
         {
             let cursor_x = inner.x + snap.cursor_col.min(inner.width.saturating_sub(1));

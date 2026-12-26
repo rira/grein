@@ -5,8 +5,8 @@ use grein_core::port::dto::{
 
 use super::super::super::types::truncate_chars_with_ellipsis;
 use super::tracker::{
-    concise_summary, truncate_bytes_utf8, PendingEffects, ThreadSpanTracker, MAX_DETAIL_BYTES,
-    MAX_ERROR_CHARS,
+    concise_summary, truncate_bytes_utf8, PendingEffects, ThreadSpanTracker,
+    DETAIL_EMIT_THROTTLE_MS, MAX_DETAIL_BYTES, MAX_ERROR_CHARS,
 };
 use super::SpanCollectorHost;
 
@@ -49,6 +49,8 @@ impl SpanCollectorHost {
             if existing.phase.is_terminal() {
                 return;
             }
+            let phase_changed = existing.phase != phase;
+            let name_changed = existing.name != name;
             existing.name = name;
             existing.phase = phase;
             existing.summary = snapshot.activity.clone();
@@ -62,10 +64,20 @@ impl SpanCollectorHost {
                     existing.error = err_msg;
                 }
                 let updated = existing.clone();
+                tracker.last_detail_emit_ms.remove(&span_id);
                 tracker.close_subagent_children(&span_id, false, phase, now, fx);
                 fx.persist_and_emit(updated);
             } else {
-                fx.emit_only(existing.clone());
+                let should_emit = phase_changed
+                    || name_changed
+                    || tracker
+                        .last_detail_emit_ms
+                        .get(&span_id)
+                        .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
+                if should_emit {
+                    tracker.last_detail_emit_ms.insert(span_id, now);
+                    fx.emit_only(existing.clone());
+                }
             }
             return;
         }
@@ -98,6 +110,7 @@ impl SpanCollectorHost {
             tracker.spans.insert(span_id, span.clone());
             fx.persist_and_emit(span);
         } else {
+            tracker.last_detail_emit_ms.insert(span_id.clone(), now);
             tracker.spans.insert(span_id, span.clone());
             fx.emit_only(span);
         }
@@ -145,9 +158,13 @@ impl SpanCollectorHost {
         };
 
         if replace {
-            tracker
-                .spans
-                .retain(|_, s| s.parent_span_id.as_deref() != Some(subagent_span_id.as_str()));
+            tracker.spans.retain(|id, s| {
+                let keep = s.parent_span_id.as_deref() != Some(subagent_span_id.as_str());
+                if !keep {
+                    tracker.last_detail_emit_ms.remove(id);
+                }
+                keep
+            });
             tracker.subagent_last_child_id.remove(subagent_id);
             fx.delete_children_of
                 .push((thread_id.to_string(), subagent_span_id.clone()));
@@ -156,7 +173,7 @@ impl SpanCollectorHost {
         for entry in entries {
             let ts = entry.timestamp_ms.unwrap_or(now);
             if Self::try_update_prev_subagent_tool(tracker, subagent_id, entry, ts, fx)
-                || Self::try_extend_subagent_phase(tracker, subagent_id, entry, fx)
+                || Self::try_extend_subagent_phase(tracker, subagent_id, entry, now, fx)
             {
                 continue;
             }
@@ -221,6 +238,7 @@ impl SpanCollectorHost {
                 span.ended_at_ms = Some(ts);
                 fx.persist_and_emit(span.clone());
             } else {
+                tracker.last_detail_emit_ms.insert(sid.clone(), now);
                 fx.emit_only(span.clone());
             }
             tracker
@@ -277,6 +295,7 @@ impl SpanCollectorHost {
         tracker: &mut ThreadSpanTracker,
         subagent_id: &str,
         entry: &SubagentTranscriptEntry,
+        now: u64,
         fx: &mut PendingEffects,
     ) -> bool {
         let target_phase = match entry.kind {
@@ -284,12 +303,10 @@ impl SpanCollectorHost {
             SubagentTranscriptEntryKind::Message if entry.title != "Result" => SpanPhase::Streaming,
             _ => return false,
         };
-        let Some(prev) = tracker
-            .subagent_last_child_id
-            .get(subagent_id)
-            .cloned()
-            .and_then(|id| tracker.spans.get_mut(&id))
-        else {
+        let Some(prev_id) = tracker.subagent_last_child_id.get(subagent_id).cloned() else {
+            return false;
+        };
+        let Some(prev) = tracker.spans.get_mut(&prev_id) else {
             return false;
         };
         if prev.phase.is_terminal() || prev.phase != target_phase {
@@ -297,11 +314,22 @@ impl SpanCollectorHost {
         }
         if let Some(delta) = entry.detail.as_deref() {
             let mut buf = prev.detail.take().unwrap_or_default();
-            buf.push_str(delta);
-            let bounded = truncate_bytes_utf8(&buf, MAX_DETAIL_BYTES);
-            prev.summary = concise_summary(&bounded);
-            prev.detail = Some(bounded);
-            fx.emit_only(prev.clone());
+            if buf.len() < MAX_DETAIL_BYTES {
+                buf.push_str(delta);
+                let bounded = truncate_bytes_utf8(&buf, MAX_DETAIL_BYTES);
+                prev.summary = concise_summary(&bounded);
+                prev.detail = Some(bounded);
+            } else {
+                prev.detail = Some(buf);
+            }
+            let should_emit = tracker
+                .last_detail_emit_ms
+                .get(&prev_id)
+                .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
+            if should_emit {
+                tracker.last_detail_emit_ms.insert(prev_id, now);
+                fx.emit_only(prev.clone());
+            }
         }
         true
     }

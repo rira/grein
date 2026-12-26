@@ -128,6 +128,7 @@ pub struct FrameLayoutOutput {
     pub tower_max_scroll: Option<usize>,
     pub tower_scroll_y: usize,
     pub tower_hit_map: Vec<TowerHitRow>,
+    pub tower_modal_rect: Option<Rect>,
     pub race_max_scroll: Option<usize>,
     pub race_scroll_y: usize,
     pub race_hit_map: Vec<RaceHitRow>,
@@ -257,23 +258,34 @@ fn render_status_and_cursor(
     effective_search: &TranscriptSearchState,
     theme: &ThemePalette,
 ) -> Option<Position> {
-    if let Some(search_pos) = render_status_bar_with_theme(
-        f,
-        status_bar_area,
-        state,
-        subagent_count,
-        effective_search,
-        theme,
-    ) {
-        f.set_cursor_position(search_pos);
-        return Some(search_pos);
-    }
-
-    if let Some(filter_pos) = tree_result.cursor_pos {
-        if !state.has_active_modal() {
-            f.set_cursor_position(filter_pos);
-            return Some(filter_pos);
+    if !state.is_control_tower_visible() {
+        if let Some(search_pos) = render_status_bar_with_theme(
+            f,
+            status_bar_area,
+            state,
+            subagent_count,
+            effective_search,
+            theme,
+        ) {
+            f.set_cursor_position(search_pos);
+            return Some(search_pos);
         }
+
+        if let Some(filter_pos) = tree_result.cursor_pos {
+            if !state.has_active_modal() {
+                f.set_cursor_position(filter_pos);
+                return Some(filter_pos);
+            }
+        }
+    } else {
+        let _ = render_status_bar_with_theme(
+            f,
+            status_bar_area,
+            state,
+            subagent_count,
+            effective_search,
+            theme,
+        );
     }
 
     None
@@ -369,6 +381,18 @@ fn render_app_inner(
         let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
         let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
         let mut permission_max_scroll = state.modals.permission_max_scroll;
+        let tower_modal = render_control_tower_modal_overlay(
+            f,
+            state,
+            theme,
+            home_dir,
+            &mut occluded_rects,
+        );
+        let cursor_pos = if tower_modal.modal_rect.is_some() {
+            None
+        } else {
+            cursor_pos
+        };
         let (settings_modal_hit_map, side_question_modal_hit_map) = render_active_modal_overlay(
             f,
             state,
@@ -402,9 +426,10 @@ fn render_app_inner(
             subagent_max_scroll: split_out.subagent_max_scroll,
             trace_max_scroll: split_out.trace_max_scroll,
             trace_scroll_y: split_out.trace_scroll_y,
-            tower_max_scroll: split_out.tower_max_scroll,
-            tower_scroll_y: split_out.tower_scroll_y,
-            tower_hit_map: split_out.tower_hit_map,
+            tower_max_scroll: tower_modal.max_scroll,
+            tower_scroll_y: tower_modal.scroll_y,
+            tower_hit_map: tower_modal.hit_map,
+            tower_modal_rect: tower_modal.modal_rect,
             race_max_scroll: split_out.race_max_scroll,
             race_scroll_y: split_out.race_scroll_y,
             race_hit_map: split_out.race_hit_map,
@@ -530,9 +555,6 @@ fn render_app_inner(
     let subagent_max_scroll = right_out.subagent_max_scroll;
     let trace_max_scroll = right_out.trace_max_scroll;
     let trace_scroll_y = right_out.trace_scroll_y;
-    let tower_max_scroll = right_out.tower_max_scroll;
-    let tower_scroll_y = right_out.tower_scroll_y;
-    let tower_hit_map = right_out.tower_hit_map;
     let race_max_scroll = right_out.race_max_scroll;
     let race_scroll_y = right_out.race_scroll_y;
     let race_hit_map = right_out.race_hit_map;
@@ -604,6 +626,18 @@ fn render_app_inner(
     let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
     let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
     let mut permission_max_scroll = state.modals.permission_max_scroll;
+    let tower_modal = render_control_tower_modal_overlay(
+        f,
+        state,
+        theme,
+        home_dir,
+        &mut occluded_rects,
+    );
+    let cursor_pos = if tower_modal.modal_rect.is_some() {
+        None
+    } else {
+        cursor_pos
+    };
     let (settings_modal_hit_map, side_question_modal_hit_map) = render_active_modal_overlay(
         f,
         state,
@@ -632,9 +666,10 @@ fn render_app_inner(
         subagent_max_scroll,
         trace_max_scroll,
         trace_scroll_y,
-        tower_max_scroll,
-        tower_scroll_y,
-        tower_hit_map,
+        tower_max_scroll: tower_modal.max_scroll,
+        tower_scroll_y: tower_modal.scroll_y,
+        tower_hit_map: tower_modal.hit_map,
+        tower_modal_rect: tower_modal.modal_rect,
         race_max_scroll,
         race_scroll_y,
         race_hit_map,
@@ -672,6 +707,58 @@ fn render_app_inner(
         split_terminal_sizes: Vec::new(),
         split_agent_max_scrolls: Vec::new(),
         cursor_pos,
+    }
+}
+
+struct TowerModalRender {
+    max_scroll: Option<usize>,
+    scroll_y: usize,
+    hit_map: Vec<TowerHitRow>,
+    modal_rect: Option<Rect>,
+}
+
+fn render_control_tower_modal_overlay(
+    f: &mut Frame,
+    state: &AppState,
+    theme: &ThemePalette,
+    home_dir: Option<&str>,
+    occluded_rects: &mut Vec<Rect>,
+) -> TowerModalRender {
+    if !state.is_control_tower_visible() {
+        return TowerModalRender {
+            max_scroll: None,
+            scroll_y: 0,
+            hit_map: Vec::new(),
+            modal_rect: None,
+        };
+    }
+    let Some(ref tower) = state.interaction.control_tower else {
+        return TowerModalRender {
+            max_scroll: None,
+            scroll_y: 0,
+            hit_map: Vec::new(),
+            modal_rect: None,
+        };
+    };
+    let modal_rect = tower_pane::compute_tower_modal_rect(f.area());
+    let pane_focused = !state.has_active_modal() && !state.is_palette_active();
+    let tw_res = tower_pane::render_control_tower_pane(
+        f,
+        modal_rect,
+        state,
+        theme,
+        tower,
+        ratatui::widgets::Borders::ALL,
+        pane_focused,
+        None,
+        home_dir,
+    );
+    occluded_rects.push(modal_rect);
+    TowerModalRender {
+        max_scroll: Some(tw_res.max_scroll),
+        scroll_y: tw_res.scroll_y,
+        hit_map: tw_res.hit_map,
+        modal_rect: Some(modal_rect),
     }
 }
 

@@ -78,11 +78,14 @@ fn split_exit_control_tower_restores_focus_and_q_does_not_quit() {
     app.thread_store.active_thread_id = "t1".to_string();
     app.split.pin_next_available("t2").expect("pin t2");
     app.split.sync_active_selection("t1");
+    let pinned_slot = app.split.slot_for_thread("t2").expect("t2 slot");
+    assert!(app.split.focus_slot(pinned_slot));
+    app.interaction.focused_pane = FocusedPane::Composer;
 
     app.open_control_tower(TowerScope::Workspace);
     assert!(app.is_control_tower_visible());
-    assert!(app.split.is_stage_focused());
-    assert_eq!(app.interaction.focused_pane, FocusedPane::Transcript);
+    assert_eq!(app.split.focused_pane, pinned_slot);
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
     assert!(app
         .pending_actions
         .iter()
@@ -91,6 +94,7 @@ fn split_exit_control_tower_restores_focus_and_q_does_not_quit() {
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
     assert!(!app.is_control_tower_visible());
     assert!(!app.should_quit);
+    assert_eq!(app.split.focused_pane, pinned_slot);
     assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
 
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
@@ -600,7 +604,7 @@ fn hidden_layout_preserves_state_and_tree_wheel_scroll_resets_tower() {
     assert_eq!(tower.scroll_y, 5);
     assert_eq!(tower.hit_map.len(), 1);
 
-    // Scrolling mouse wheel over Grein tree resets Control Tower state.
+    // Scrolling mouse wheel while Control Tower modal is open scrolls the modal instead of the tree.
     app.interaction.focused_pane = FocusedPane::Tree;
     app.thread_store.tree.select_index(0);
     app.interaction.pane_rects.tree_inner = Some(Rect::new(0, 0, 30, 20));
@@ -611,7 +615,52 @@ fn hidden_layout_preserves_state_and_tree_wheel_scroll_resets_tower() {
         row: 2,
         modifiers: KeyModifiers::NONE,
     }));
-    assert!(app.interaction.control_tower.is_none());
+    let tower_after_scroll = app
+        .interaction
+        .control_tower
+        .as_ref()
+        .expect("tower modal stays open on wheel scroll");
+    assert_eq!(tower_after_scroll.scroll_y, 8);
+}
+
+#[test]
+fn outside_click_dismisses_control_tower_without_disturbing_panes() {
+    let mut app = App::new();
+    app.thread_store.threads = vec![make_thread("t1", "Alpha"), make_thread("t2", "Beta")];
+    app.thread_store
+        .thread_meta
+        .insert("t1".to_string(), make_meta("t1", ThreadKind::Agent, None));
+    app.thread_store
+        .thread_meta
+        .insert("t2".to_string(), make_meta("t2", ThreadKind::Agent, None));
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.split.pin_next_available("t2").expect("pin t2");
+    app.split.sync_active_selection("t1");
+    let pinned_slot = app.split.slot_for_thread("t2").expect("t2 slot");
+    assert!(app.split.focus_slot(pinned_slot));
+    app.interaction.focused_pane = FocusedPane::Composer;
+    app.interaction.last_frame_area = Some(Rect::new(0, 0, 120, 32));
+    app.interaction.pane_rects.tree_inner = Some(Rect::new(0, 0, 28, 30));
+
+    app.open_control_tower(TowerScope::Workspace);
+    assert!(app.is_control_tower_visible());
+
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(!app.is_control_tower_visible());
+    assert_eq!(app.split.focused_pane, pinned_slot);
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
+    assert_eq!(app.thread_store.active_thread_id, "t1");
+
+    app.interaction.focused_pane = FocusedPane::Tree;
+    app.open_control_tower(TowerScope::Workspace);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(!app.is_control_tower_visible());
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Tree);
 }
 
 #[test]

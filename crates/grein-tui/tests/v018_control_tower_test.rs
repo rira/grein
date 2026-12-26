@@ -14,16 +14,20 @@ use grein_tui::stage_views::StageViewId;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
-fn render_text(terminal: &Terminal<TestBackend>) -> String {
+fn render_rect(terminal: &Terminal<TestBackend>, rect: ratatui::layout::Rect) -> String {
     let buf = terminal.backend().buffer();
     let mut out = String::new();
-    for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
+    for y in rect.y..rect.y.saturating_add(rect.height).min(buf.area.height) {
+        for x in rect.x..rect.x.saturating_add(rect.width).min(buf.area.width) {
             out.push_str(buf[(x, y)].symbol());
         }
         out.push('\n');
     }
     out
+}
+
+fn render_text(terminal: &Terminal<TestBackend>) -> String {
+    render_rect(terminal, terminal.backend().buffer().area)
 }
 
 fn seed_fleet_app() -> App {
@@ -182,7 +186,10 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
 
     draw_frame_mut(&mut term, &mut app).expect("draw tower");
     let frame = render_text(&term);
+    assert!(frame.contains("◈ Control Tower · Workspace"), "{frame}");
+    assert!(!frame.contains("Stage · ◈ Control Tower"), "{frame}");
     assert!(frame.contains("TOWER · LIVE"), "{frame}");
+    assert_eq!(frame.matches("[Filter: All]").count(), 1, "{frame}");
     assert!(frame.contains("Deploy Worker"), "{frame}");
     assert!(frame.contains("+48 -7"), "{frame}");
     assert!(frame.contains("4.2k"), "{frame}");
@@ -190,8 +197,10 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     assert!(frame.contains("kubectl apply -f k8s/"), "{frame}");
     assert!(!frame.contains('\u{2716}'));
 
-    let pos_prod = frame.find("Deploy Worker").expect("prod row");
-    let pos_idle = frame.find("Primary Idle").expect("idle row");
+    let modal_rect = app.control_tower_modal_rect().expect("modal rect");
+    let modal_frame = render_rect(&term, modal_rect);
+    let pos_prod = modal_frame.find("Deploy Worker").expect("prod row");
+    let pos_idle = modal_frame.find("Primary Idle").expect("idle row");
     assert!(pos_prod < pos_idle, "attention row must sort above idle row");
 
     app.expire_tower_selection_grace_for_test();
@@ -348,4 +357,60 @@ fn control_tower_render_syncs_selected_thread_id_and_preserves_scroll_and_tokens
         Vec::new(),
     );
     assert_eq!(app.thread_store.thread_billed_tokens.get("t3"), Some(&4_200));
+}
+
+#[test]
+fn control_tower_renders_as_wide_modal_over_split_panes_and_handles_outside_click() {
+    let mut app = seed_fleet_app();
+    app.split.pin_next_available("t2").expect("pin t2");
+    app.split.sync_active_selection("t1");
+    let pinned_slot = app.split.slot_for_thread("t2").expect("t2 slot");
+    assert!(app.split.focus_slot(pinned_slot));
+
+    let mut term = Terminal::new(TestBackend::new(128, 32)).expect("terminal");
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('G'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    )));
+    assert!(app.is_control_tower_visible());
+
+    let mut layout_out = None;
+    term.draw(|f| {
+        layout_out = Some(grein_tui::render::render_frame_with_color_support(
+            f, &app, true, true, None,
+        ));
+    })
+    .expect("draw split tower modal");
+    let out = layout_out.expect("frame output");
+    let modal_rect = out.tower_modal_rect.expect("tower modal rect");
+    let split_panes = out.split_rendered_panes.as_ref().expect("split panes");
+    let stage_pane = split_panes.iter().find(|p| !p.is_pinned).expect("stage pane");
+    assert!(
+        modal_rect.width > stage_pane.outer_rect.width,
+        "modal ({modal_rect:?}) should be wider than stage pane ({:?})",
+        stage_pane.outer_rect
+    );
+    assert!(split_panes.iter().all(|p| !matches!(
+        p.kind,
+        grein_tui::split::SplitPaneKind::StageView(StageViewId::ControlTower)
+    )));
+    assert!(out.cursor_pos.is_none());
+
+    let frame = render_text(&term);
+    assert!(frame.contains("◈ Control Tower · Workspace"), "{frame}");
+    assert!(!frame.contains("Stage · ◈ Control Tower"), "{frame}");
+    assert_eq!(frame.matches("[Filter: All]").count(), 1, "{frame}");
+
+    app.interaction.last_frame_area = Some(out.frame_area);
+    app.apply_control_tower_layout(out.tower_max_scroll, out.tower_scroll_y, out.tower_hit_map);
+
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(!app.is_control_tower_visible());
+    assert_eq!(app.split.focused_pane, pinned_slot);
+    assert_eq!(app.thread_store.active_thread_id, "t1");
 }
