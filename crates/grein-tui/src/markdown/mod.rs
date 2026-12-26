@@ -8,7 +8,7 @@ mod wrap;
 
 pub use ansi::{default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
-pub use links::is_allowed_link_url;
+pub use links::{is_allowed_link_url, sanitize_link_url};
 pub use table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
 pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
 pub use wrap::{
@@ -254,13 +254,13 @@ mod tests {
     #[test]
     fn test_render_markdown_renders_links_with_theme_accent_and_underline() {
         let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-        let md = "- Check [README.md](file:///home/richard/projects/grein/README.md)\n- Keep `[a](b)` and [array]";
+        let md = "- Check [README.md](https://example.com/README.md)\n- Keep `[a](b)` and [array]";
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
         let first_text: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
         let second_text: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
 
         assert_eq!(first_text, "• Check README.md");
-        assert!(!first_text.contains("file://"));
+        assert!(!first_text.contains("https://"));
         let link_span = lines[0]
             .spans
             .iter()

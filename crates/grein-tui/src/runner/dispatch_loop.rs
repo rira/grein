@@ -15,7 +15,7 @@ pub(super) struct RunnerDispatchPorts {
     pub(super) preferences: Arc<dyn PreferencesPort>,
     pub(super) local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     pub(super) err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
-    pub(super) pty_write_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pub(super) pty_write_tx: mpsc::Sender<(String, Vec<u8>)>,
     pub(super) mouse_capture: Option<super::MouseCaptureCallback>,
 }
 
@@ -56,6 +56,11 @@ pub(super) struct RunnerDispatchState {
     pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
     pub(super) agent_options_retries: HashMap<String, (u8, std::time::Instant)>,
+    pub(super) tasks: tokio::task::JoinSet<()>,
+    pub(super) hydration_in_flight: bool,
+    pub(super) hydration_retry_attempts: u8,
+    pub(super) hydration_retry_at: Option<std::time::Instant>,
+    pub(super) terminal_since_hydration: HashSet<String>,
 }
 
 fn spawn_open_link(
@@ -83,12 +88,33 @@ fn spawn_open_link(
     })
 }
 
+pub(super) fn poll_completed_tasks(tasks: &mut tokio::task::JoinSet<()>, label: &str) {
+    while let Some(res) = tasks.try_join_next() {
+        if let Err(err) = res {
+            if !err.is_cancelled() {
+                tracing::error!(task_set = label, error = %err, "runner task failed");
+            }
+        }
+    }
+}
+
+pub(super) async fn drain_tasks_with_logging(tasks: &mut tokio::task::JoinSet<()>, label: &str) {
+    while let Some(res) = tasks.join_next().await {
+        if let Err(err) = res {
+            if !err.is_cancelled() {
+                tracing::error!(task_set = label, error = %err, "runner task failed");
+            }
+        }
+    }
+}
+
 pub(super) fn drain_pending_actions(
     app: &mut App,
     ports: &RunnerDispatchPorts,
     state: &mut RunnerDispatchState,
 ) {
     state.clipboard_tasks.retain(|h| !h.is_finished());
+    poll_completed_tasks(&mut state.tasks, "dispatch");
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
         if let AppAction::SetMouseCapture(enabled) = action {
@@ -100,6 +126,27 @@ pub(super) fn drain_pending_actions(
                 }
             }
             continue;
+        }
+        if let AppAction::ExportExecutionTrace { path, spans } = action {
+            let local_ev_tx = ports.local_ev_tx.clone();
+            let count = spans.len();
+            state.tasks.spawn(async move {
+                let res = tokio::task::spawn_blocking(move || {
+                    super::dispatch_trace::export_execution_trace_blocking(path, &spans)
+                })
+                .await;
+                let msg = match res {
+                    Ok(Ok(saved)) => format!("Exported {count} spans to {}", saved.display()),
+                    Ok(Err(err)) => format!("Failed to export trace: {err}"),
+                    Err(err) => format!("Failed to export trace: {err}"),
+                };
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(msg));
+            });
+            continue;
+        }
+        if matches!(action, AppAction::HydrateSession) {
+            state.hydration_in_flight = true;
+            state.terminal_since_hydration.clear();
         }
         if let AppAction::OpenLink { url } = action {
             if let Ok(permit) = Arc::clone(&state.link_open_limiter.0).try_acquire_owned() {
@@ -158,6 +205,22 @@ pub(super) fn drain_pending_actions(
             ));
             continue;
         }
+        if let AppAction::ReadPastedImagePath {
+            path,
+            fallback_text,
+        } = action
+        {
+            let target = app.take_pending_paste_target();
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_read_image_path(
+                    path,
+                    fallback_text,
+                    target,
+                    ports.local_ev_tx.clone(),
+                ));
+            continue;
+        }
         if let AppAction::ForkBranch {
             source_thread_id,
             title,
@@ -196,6 +259,7 @@ pub(super) fn drain_pending_actions(
             ref prompt,
         } = action
         {
+            state.terminal_since_hydration.remove(thread_id);
             state
                 .pending_local_user_turns
                 .entry(thread_id.clone())
@@ -212,6 +276,7 @@ pub(super) fn drain_pending_actions(
             ref attachments,
         } = action
         {
+            state.terminal_since_hydration.remove(thread_id);
             state
                 .pending_local_user_turns
                 .entry(thread_id.clone())

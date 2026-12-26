@@ -17,12 +17,17 @@ pub use clipboard_image::{
     X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
+pub const MAX_OSC52_RAW_BYTES: usize = 74_994;
+
 pub fn encode_base64(input: &[u8]) -> String {
     clipboard_image::encode_base64_payload(input)
 }
 
 pub fn encode_osc52(text: &str, in_tmux: bool) -> String {
-    let b64 = encode_base64(text.as_bytes());
+    if text.len() > MAX_OSC52_RAW_BYTES {
+        return String::new();
+    }
+    let b64 = crate::terminal::providers::sanitize_osc52_payload(&encode_base64(text.as_bytes()));
     if in_tmux {
         format!("\x1bPtmux;\x1b\x1b]52;c;{b64}\x07\x1b\\")
     } else {
@@ -165,6 +170,11 @@ impl ClipboardWriterBackend for Osc52Backend {
     }
 
     fn write(&self, text: &str) -> Result<(), String> {
+        if text.len() > MAX_OSC52_RAW_BYTES {
+            return Err(format!(
+                "osc52: payload exceeds {MAX_OSC52_RAW_BYTES} byte limit"
+            ));
+        }
         match &self.target {
             Osc52Target::Stdout { adapter, env } => {
                 if !adapter.capabilities(env).osc52_clipboard {
@@ -173,7 +183,9 @@ impl ClipboardWriterBackend for Osc52Backend {
                 if !std::io::stdout().is_terminal() {
                     return Err("osc52: stdout is not a terminal".to_string());
                 }
-                let b64 = encode_base64(text.as_bytes());
+                let b64 = crate::terminal::providers::sanitize_osc52_payload(&encode_base64(
+                    text.as_bytes(),
+                ));
                 let seq = adapter.encode_osc52(&b64);
                 let mut stdout = std::io::stdout().lock();
                 write_osc52_seq(&mut stdout, &seq)
@@ -182,7 +194,9 @@ impl ClipboardWriterBackend for Osc52Backend {
                 if !adapter.capabilities(env).osc52_clipboard {
                     return Err("osc52: unsupported by terminal".to_string());
                 }
-                let b64 = encode_base64(text.as_bytes());
+                let b64 = crate::terminal::providers::sanitize_osc52_payload(&encode_base64(
+                    text.as_bytes(),
+                ));
                 let seq = adapter.encode_osc52(&b64);
                 let mut guard = sink
                     .lock()

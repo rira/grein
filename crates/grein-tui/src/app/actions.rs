@@ -424,6 +424,10 @@ pub enum AppAction {
         prefer_image: bool,
         primary: bool,
     },
+    ReadPastedImagePath {
+        path: std::path::PathBuf,
+        fallback_text: String,
+    },
     SubmitSideQuestion {
         thread_id: Option<String>,
         question_id: String,

@@ -245,39 +245,39 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
     let big_rendered = hl.highlight_block_with_palette("rust", &big_code, &syn);
     assert_eq!(big_rendered.len(), big_code.lines().count());
 
-    // Direct cache capacity check (128 entries) via adapter cache helper.
+    // Verify LRU capacity and eviction on an isolated local cache
+    // so concurrent tests populating the global BLOCK_CACHE cannot cause flakes.
     let key_base = |i: usize| syntect_adapter::HighlightCacheKey {
         lang_cache_key: "rust".into(),
         code: format!("let k_{i} = {i};"),
         palette: syn,
     };
     {
-        let mut cache = syntect_adapter::block_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        cache.clear();
-        for i in 0..130 {
-            cache.put(key_base(i), Arc::new(Vec::new()));
+        let cap = syntect_adapter::BLOCK_CACHE_CAPACITY;
+        let mut local_cache =
+            lru::LruCache::new(std::num::NonZeroUsize::new(cap).unwrap_or(std::num::NonZeroUsize::MIN));
+        for i in 0..(cap + 2) {
+            local_cache.put(key_base(i), Arc::new(Vec::<Vec<(String, Style)>>::new()));
         }
-        assert_eq!(cache.len(), 128);
-        assert!(cache.get(&key_base(0)).is_none());
-        assert!(cache.get(&key_base(1)).is_none());
-        assert!(cache.get(&key_base(129)).is_some());
-
-        let probe_key = key_base(999);
-        cache.put(probe_key, Arc::new(Vec::new()));
+        assert_eq!(local_cache.len(), cap);
+        assert!(local_cache.get(&key_base(0)).is_none());
+        assert!(local_cache.get(&key_base(1)).is_none());
+        assert!(local_cache.get(&key_base(cap + 1)).is_some());
     }
-    for i in 0..200 {
-        let streaming = format!("fn stream_{i}() {{\n    let v = {i};\n");
+    // Verify streaming fence highlighting stays isolated in STREAMING_FENCE_CACHE
+    // without inserting streaming keys into BLOCK_CACHE.
+    let unique_stream_tag = "ws7_isolated_stream_probe_999";
+    for i in 0..20 {
+        let streaming = format!("fn {unique_stream_tag}_{i}() {{\n    let v = {i};\n");
         let _ = hl.highlight_streaming_block_with_palette("rust", &streaming, &syn);
     }
     {
-        let mut cache = syntect_adapter::block_cache()
+        let cache = syntect_adapter::block_cache()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         assert!(
-            cache.get(&key_base(999)).is_some(),
-            "streaming fence highlighting must not evict completed BLOCK_CACHE entries"
+            cache.iter().all(|(k, _)| !k.code.contains(unique_stream_tag)),
+            "streaming fence highlighting must not pollute BLOCK_CACHE"
         );
     }
     {

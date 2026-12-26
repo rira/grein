@@ -72,6 +72,7 @@ pub use dopamine::{
     CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
 };
 pub(crate) use dopamine::write_terminal_escape_if_tty;
+pub(crate) use paste::read_image_from_path_blocking;
 pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
 pub(crate) use editing::{is_altgr_char, is_paste_key};

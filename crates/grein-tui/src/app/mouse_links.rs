@@ -33,6 +33,9 @@ impl App {
         let Some(url) = url else {
             return false;
         };
+        if !crate::markdown::is_allowed_link_url(url) {
+            return false;
+        }
         self.pending_actions.push_back(AppAction::OpenLink {
             url: url.to_string(),
         });
@@ -125,6 +128,11 @@ mod tests {
             ));
         }
         assert!(!app.try_queue_resolved_link_click(None, KeyModifiers::NONE, Some(1)));
+        assert!(!app.try_queue_resolved_link_click(
+            Some("file:///etc/passwd"),
+            KeyModifiers::NONE,
+            Some(1),
+        ));
         assert!(app.pending_actions.is_empty());
     }
 

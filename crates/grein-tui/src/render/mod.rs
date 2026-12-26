@@ -103,16 +103,46 @@ use stage_dispatch::{
 
 fn resolve_runtime_truecolor() -> bool {
     static TRUECOLOR_CACHE: OnceLock<bool> = OnceLock::new();
-    *TRUECOLOR_CACHE.get_or_init(|| {
-        let is_interactive_tty = std::io::stdout().is_terminal()
-            && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
-            && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
-        if is_interactive_tty {
-            crate::theme::detect_terminal_truecolor()
-        } else {
-            true
-        }
-    })
+    let is_interactive_tty = std::io::stdout().is_terminal()
+        && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
+        && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
+    if is_interactive_tty {
+        *TRUECOLOR_CACHE.get_or_init(|| {
+            let colorterm = std::env::var("COLORTERM").ok();
+            let term_program = std::env::var("TERM_PROGRAM").ok();
+            let term = std::env::var("TERM").ok();
+            let has_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some_and(|v| !v.is_empty());
+            let has_ghostty =
+                std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some_and(|v| !v.is_empty());
+            crate::theme::color_caps::supports_truecolor_from_env(
+                colorterm.as_deref(),
+                term_program.as_deref(),
+                term.as_deref(),
+                has_kitty,
+                has_ghostty,
+            )
+        })
+    } else {
+        true
+    }
+}
+
+pub fn render_with_color_capability(
+    f: &mut Frame,
+    state: &AppState,
+    capability: crate::terminal::ColorCapability,
+) {
+    let truecolor = matches!(capability, crate::terminal::ColorCapability::TrueColor);
+    render_with_color_support(f, state, truecolor);
+}
+
+pub fn render_app_mut_with_color_capability(
+    f: &mut Frame,
+    state: &mut AppState,
+    capability: crate::terminal::ColorCapability,
+) {
+    let truecolor = matches!(capability, crate::terminal::ColorCapability::TrueColor);
+    render_app_mut_with_color_support(f, state, truecolor);
 }
 
 pub struct FrameLayoutOutput {

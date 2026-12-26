@@ -116,13 +116,16 @@ impl DiffCard {
     }
 
     pub fn render_badge(&self, buffer: &mut Buffer, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
         if let Some(ref anchor) = self.reply_anchor {
             let badge_text = format!("[Replying to: {}]", anchor);
             let style = self
                 .theme
                 .as_ref()
                 .map_or_else(Style::default, |t| Style::default().fg(t.accent));
-            buffer.set_string(area.x, area.y, badge_text, style);
+            buffer.set_stringn(area.x, area.y, badge_text, area.width as usize, style);
         }
     }
 
@@ -173,7 +176,7 @@ impl Widget for &DiffCard {
                     DiffLineKind::Context => Style::default().fg(Color::DarkGray),
                 }
             };
-            buf.set_string(area.x, y, line.content(), style);
+            buf.set_stringn(area.x, y, line.content(), area.width as usize, style);
             y += 1;
         }
     }

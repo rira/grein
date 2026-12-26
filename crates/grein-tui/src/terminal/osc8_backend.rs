@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -36,27 +37,8 @@ impl ScreenLinkRun {
 }
 
 pub fn sanitize_osc8_url(raw: &str) -> Option<&str> {
-    if raw.chars().any(char::is_control) {
-        return None;
-    }
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_OSC8_URL_BYTES {
-        return None;
-    }
-    let has_allowed_scheme = [
-        ("https://", 8usize),
-        ("http://", 7usize),
-        ("mailto:", 7usize),
-        ("file://", 7usize),
-    ]
-    .into_iter()
-    .any(|(scheme, prefix_len)| {
-        trimmed
-            .get(..prefix_len)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-            && trimmed.len() > prefix_len
-    });
-    has_allowed_scheme.then_some(trimmed)
+    let clean = crate::markdown::sanitize_link_url(raw)?;
+    (clean.len() <= MAX_OSC8_URL_BYTES).then_some(clean)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -201,7 +183,7 @@ impl<W: Write> RawOscWriter for CrosstermBackend<W> {
 }
 
 pub struct Osc8Backend<B> {
-    inner: Option<B>,
+    inner: ManuallyDrop<B>,
     overlay: ScreenLinkOverlay,
     enabled: bool,
     sync_output: bool,
@@ -216,11 +198,11 @@ fn close_sync_frame<B: Backend + RawOscWriter>(inner: &mut B) {
 
 impl<B> Drop for Osc8Backend<B> {
     fn drop(&mut self) {
-        if self.sync_frame_open {
-            self.sync_frame_open = false;
-            if let (Some(close), Some(inner)) = (self.sync_close, self.inner.as_mut()) {
-                close(inner);
-            }
+        self.close_sync_frame();
+        // SAFETY: `inner` is dropped exactly once here; `into_inner` wraps `self` in
+        // `ManuallyDrop` so `Drop` never runs after ownership of `inner` is moved out.
+        unsafe {
+            ManuallyDrop::drop(&mut self.inner);
         }
     }
 }
@@ -228,7 +210,7 @@ impl<B> Drop for Osc8Backend<B> {
 impl<B> Osc8Backend<B> {
     pub fn new(inner: B, overlay: ScreenLinkOverlay, enabled: bool) -> Self {
         Self {
-            inner: Some(inner),
+            inner: ManuallyDrop::new(inner),
             overlay,
             enabled,
             sync_output: false,
@@ -237,22 +219,35 @@ impl<B> Osc8Backend<B> {
         }
     }
 
+    pub fn close_sync_frame(&mut self) {
+        if self.sync_frame_open {
+            self.sync_frame_open = false;
+            if let Some(close) = self.sync_close {
+                close(&mut self.inner);
+            }
+        }
+    }
+
     pub fn inner(&self) -> &B {
-        self.inner.as_ref().expect("Osc8Backend inner present")
+        &self.inner
     }
 
     pub fn inner_mut(&mut self) -> &mut B {
-        self.inner.as_mut().expect("Osc8Backend inner present")
+        &mut self.inner
     }
 
     pub fn into_inner(mut self) -> B {
-        if self.sync_frame_open {
-            self.sync_frame_open = false;
-            if let (Some(close), Some(inner)) = (self.sync_close, self.inner.as_mut()) {
-                close(inner);
-            }
+        self.close_sync_frame();
+        let mut me = ManuallyDrop::new(self);
+        // SAFETY: `me` is wrapped in `ManuallyDrop` so `Osc8Backend::drop` will not run.
+        // `me.inner` is moved out exactly once into a local before `me.overlay` is dropped
+        // in place exactly once (preventing leaks of its `Arc` fields). All remaining fields
+        // (`enabled`, `sync_output`, `sync_frame_open`, `sync_close`) are `Copy`.
+        unsafe {
+            let inner = ManuallyDrop::take(&mut me.inner);
+            std::ptr::drop_in_place(&mut me.overlay);
+            inner
         }
-        self.inner.take().expect("Osc8Backend inner present")
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -515,16 +510,18 @@ mod tests {
             Some("mailto:dev@example.com")
         );
         assert_eq!(
-            sanitize_osc8_url("file:///home/user/src/lib.rs#L10-L20"),
-            Some("file:///home/user/src/lib.rs#L10-L20")
-        );
-        assert_eq!(
             sanitize_osc8_url("HTTPS://UPPER.EXAMPLE/ok"),
             Some("HTTPS://UPPER.EXAMPLE/ok")
         );
 
+        assert_eq!(
+            sanitize_osc8_url("file:///home/user/src/lib.rs#L10-L20"),
+            None
+        );
         assert_eq!(sanitize_osc8_url(""), None);
         assert_eq!(sanitize_osc8_url("https://"), None);
+        assert_eq!(sanitize_osc8_url("https:///path"), None);
+        assert_eq!(sanitize_osc8_url("https://example.com/a b"), None);
         assert_eq!(sanitize_osc8_url("file://"), None);
         assert_eq!(sanitize_osc8_url("javascript:alert(1)"), None);
         assert_eq!(sanitize_osc8_url("data:text/html,hi"), None);
@@ -625,7 +622,7 @@ mod tests {
 
         let buf = SharedBuf::default();
         let overlay = ScreenLinkOverlay::new();
-        overlay.push(ScreenLinkRun::new(1, 2, 5, "file:///tmp/demo.rs#L5"));
+        overlay.push(ScreenLinkRun::new(1, 2, 5, "https://example.com/demo"));
         let mut backend = Osc8Backend::new(CrosstermBackend::new(buf.clone()), overlay, true);
         let cells = [
             Cell::new("x"),
@@ -646,9 +643,9 @@ mod tests {
         backend.draw(iter.into_iter()).unwrap();
         let bytes = buf.0.lock().unwrap().clone();
         let out = String::from_utf8_lossy(&bytes).to_string();
-        assert!(out.contains("\x1b]8;;file:///tmp/demo.rs#L5\x1b\\"), "{out:?}");
+        assert!(out.contains("\x1b]8;;https://example.com/demo\x1b\\"), "{out:?}");
         assert!(out.contains("\x1b]8;;\x1b\\"), "{out:?}");
-        let open_pos = out.find("\x1b]8;;file:///tmp/demo.rs#L5\x1b\\").unwrap();
+        let open_pos = out.find("\x1b]8;;https://example.com/demo\x1b\\").unwrap();
         let link_pos = out[open_pos..].find("link").unwrap() + open_pos;
         let close_pos = out[link_pos..].find("\x1b]8;;\x1b\\").unwrap() + link_pos;
         assert!(open_pos < link_pos && link_pos < close_pos, "{out:?}");

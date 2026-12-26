@@ -47,8 +47,27 @@ pub(in crate::runner) struct ReconnectRuntimeSnapshot {
     thread_thoughts: BTreeMap<String, String>,
     cancelling_threads: HashMap<String, String>,
     thread_billed_tokens: HashMap<String, u64>,
+    completed_idle_turns: HashMap<String, usize>,
     urgent_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
     deferred_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
+}
+
+fn completed_user_turn_count(blocks: &ThreadTranscript) -> Option<usize> {
+    let has_terminal_receipt = blocks.blocks.last().is_some_and(|b| {
+        matches!(
+            b,
+            TranscriptBlock::TurnReceipt { .. } | TranscriptBlock::TurnCancelled { .. }
+        )
+    });
+    if !has_terminal_receipt {
+        return None;
+    }
+    let count = blocks
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, TranscriptBlock::UserTurn { .. }))
+        .count();
+    Some(count)
 }
 
 impl ReconnectRuntimeSnapshot {
@@ -82,6 +101,16 @@ impl ReconnectRuntimeSnapshot {
                 (p.clone(), meta)
             })
             .collect();
+        let completed_idle_turns = app
+            .thread_store
+            .thread_statuses
+            .iter()
+            .filter(|(_, s)| s.as_str() == "idle")
+            .filter_map(|(tid, _)| {
+                let blocks = app.thread_store.thread_blocks.get(tid)?;
+                Some((tid.clone(), completed_user_turn_count(blocks)?))
+            })
+            .collect();
         Self {
             thread_statuses: app.thread_store.thread_statuses.clone(),
             thread_active_tools: app.thread_store.thread_active_tools.clone(),
@@ -91,6 +120,7 @@ impl ReconnectRuntimeSnapshot {
             thread_thoughts: app.thread_store.thread_thoughts.clone(),
             cancelling_threads: app.thread_store.cancelling_threads.clone(),
             thread_billed_tokens: app.thread_store.thread_billed_tokens.clone(),
+            completed_idle_turns,
             urgent_permissions,
             deferred_permissions,
         }
@@ -117,6 +147,33 @@ impl ReconnectRuntimeSnapshot {
             .collect();
 
         for &tid in &active_ids {
+            if let Some(&prev_turns) = self.completed_idle_turns.get(tid) {
+                let hydrated_turns = session
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .map_or(0, |t| {
+                        t.turns
+                            .iter()
+                            .filter(|turn| turn.role.eq_ignore_ascii_case("user"))
+                            .count()
+                    });
+                if prev_turns >= hydrated_turns {
+                    app.thread_store
+                        .thread_statuses
+                        .insert(tid.to_string(), "idle".to_string());
+                    app.thread_store.streaming_assistant_threads.remove(tid);
+                    app.thread_store.thread_active_tool.remove(tid);
+                    app.thread_store.thread_active_tools.remove(tid);
+                    app.thread_store.thread_turn_started_ms.remove(tid);
+                    app.thread_store.thread_thoughts.remove(tid);
+                    app.clear_stale_cancelling_for_status(tid, "idle");
+                    if let Some(blocks) = app.thread_store.thread_blocks.get_mut(tid) {
+                        blocks.clear_active_user_turns();
+                    }
+                    continue;
+                }
+            }
             if let Some(prev_status) = self.thread_statuses.get(tid) {
                 let is_non_idle = !matches!(prev_status.as_str(), "idle" | "error");
                 if is_non_idle {

@@ -125,7 +125,7 @@ pub fn encode_key_event(key: KeyEvent, application_cursor: bool) -> Option<Vec<u
                 2 => 'Q',
                 3 => 'R',
                 4 => 'S',
-                _ => unreachable!(),
+                _ => return None,
             };
             Some(encode_csi_or_ss3(letter, m, true))
         }
@@ -139,7 +139,7 @@ pub fn encode_key_event(key: KeyEvent, application_cursor: bool) -> Option<Vec<u
                 10 => 21,
                 11 => 23,
                 12 => 24,
-                _ => unreachable!(),
+                _ => return None,
             };
             Some(encode_tilde(code, m))
         }

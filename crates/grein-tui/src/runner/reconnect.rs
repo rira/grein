@@ -73,9 +73,9 @@ pub(super) fn dispatch_hydrate_session(
                 }
             }
             Err(err) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Reconnect hydration failed: {err}"
-                )));
+                let _ = local_ev_tx.send(RunnerLocalEvent::SessionHydrationFailed {
+                    err: err.to_string(),
+                });
             }
         }
     });
@@ -157,15 +157,9 @@ pub(super) fn dispatch_set_thread_cwd(
                     "Working directory: {resolved}"
                 )));
                 poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
-                let (prompts_res, files_res) = tokio::join!(
-                    engine.list_recent_user_prompts(200),
-                    engine.list_workspace_files(Some(&resolved)),
-                );
-                let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
-                    cwd: Some(resolved),
-                    generation: 0,
-                    prompts: prompts_res.unwrap_or_default(),
-                    files: files_res.unwrap_or_default(),
+                let _ = local_ev_tx.send(RunnerLocalEvent::ThreadCwdChanged {
+                    thread_id,
+                    path: resolved,
                 });
             }
             Err(err) => {

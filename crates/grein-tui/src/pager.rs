@@ -31,15 +31,102 @@ impl Default for DefaultPagerRunner {
     }
 }
 
+pub(crate) fn split_pager_command(raw: &str) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut chars = raw.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut has_token = false;
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if in_double {
+            if ch == '"' {
+                in_double = false;
+            } else if ch == '\\' {
+                match chars.next() {
+                    Some(next @ ('"' | '\\' | '$' | '`')) => current.push(next),
+                    Some(next) => {
+                        current.push('\\');
+                        current.push(next);
+                    }
+                    None => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "unterminated escape in PAGER command",
+                        ));
+                    }
+                }
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' => {
+                in_single = true;
+                has_token = true;
+            }
+            '"' => {
+                in_double = true;
+                has_token = true;
+            }
+            '\\' => {
+                let Some(next) = chars.next() else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "trailing backslash in PAGER command",
+                    ));
+                };
+                current.push(next);
+                has_token = true;
+            }
+            c if c.is_whitespace() => {
+                if has_token {
+                    args.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            c => {
+                current.push(c);
+                has_token = true;
+            }
+        }
+    }
+
+    if in_single || in_double {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unterminated quote in PAGER command",
+        ));
+    }
+    if has_token {
+        args.push(current);
+    }
+    Ok(args)
+}
+
 impl PagerRunner for DefaultPagerRunner {
     fn run_pager(&self, payload: &str) -> io::Result<()> {
         let pager_cmd = std::env::var("PAGER").unwrap_or_else(|_| "less -R".to_string());
-        let mut parts = pager_cmd.split_whitespace();
-        let program = parts.next().unwrap_or("less");
-        let args: Vec<&str> = parts.collect();
+        let parts = split_pager_command(&pager_cmd)?;
+        let Some((program, args)) = parts.split_first() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "PAGER command is empty",
+            ));
+        };
 
         let mut child = std::process::Command::new(program)
-            .args(&args)
+            .args(args)
             .stdin(std::process::Stdio::piped())
             .spawn()?;
 

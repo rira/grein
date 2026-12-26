@@ -386,9 +386,9 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
     assert!(drill_screen.contains("+4 more lines"), "{drill_screen}");
     assert!(drill_screen.contains("file:///repo/Cargo.toml"), "{drill_screen}");
     let emitted = osc_term.backend().inner().stream_str();
-    assert!(emitted.contains("\x1b]8;;file:///repo/Cargo.toml\x1b\\"), "{emitted:?}");
+    assert!(!emitted.contains("\x1b]8;;file:///repo/Cargo.toml\x1b\\"), "{emitted:?}");
 
-    // Plain single left-click on file:// link opens it via AppAction::OpenLink.
+    // Plain single left-click on file:// link does not auto-open (CRIT-19 default-deny).
     app.pending_actions.clear();
     let (col, row) = find_row_col(&drill_screen, "file:///repo/Cargo.toml")
         .expect("clickable file link in drilldown card");
@@ -404,9 +404,9 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
         row,
         modifiers: KeyModifiers::NONE,
     });
-    assert!(app.pending_actions.iter().any(|a| matches!(
+    assert!(!app.pending_actions.iter().any(|a| matches!(
         a,
-        AppAction::OpenLink { url } if url == "file:///repo/Cargo.toml"
+        AppAction::OpenLink { .. }
     )));
 
     // 'y' copies full untruncated detail (all 16 lines) to clipboard.
@@ -568,9 +568,9 @@ fn single_pane_auto_follow_renders_from_top_so_clicks_align_and_navigation_stays
         row,
         modifiers: KeyModifiers::NONE,
     });
-    assert!(app.pending_actions.iter().any(|a| matches!(
+    assert!(!app.pending_actions.iter().any(|a| matches!(
         a,
-        AppAction::OpenLink { url } if url == "file:///repo/crates/grein-tui/src/lib.rs"
+        AppAction::OpenLink { .. }
     )));
 }
 

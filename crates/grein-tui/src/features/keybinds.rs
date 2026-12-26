@@ -223,6 +223,17 @@ pub fn verify_descriptor_collisions(
     verify_no_default_collisions(&borrowed)
 }
 
+pub fn log_descriptor_collisions(descriptors: &[&FeatureDescriptor]) {
+    if let Err(conflicts) = verify_descriptor_collisions(descriptors) {
+        let lines: Vec<String> = conflicts.iter().map(ToString::to_string).collect();
+        tracing::error!(
+            conflicts = %lines.join("\n"),
+            "Scoped default keybinding collisions detected"
+        );
+    }
+}
+
+#[cfg(test)]
 pub fn assert_clean_defaults(descriptors: &[&FeatureDescriptor]) {
     if let Err(conflicts) = verify_descriptor_collisions(descriptors) {
         let lines: Vec<String> = conflicts.iter().map(ToString::to_string).collect();

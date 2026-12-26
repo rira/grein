@@ -93,6 +93,10 @@ pub(crate) enum RunnerLocalEvent {
     },
     WorktreesPruned(String),
     WorktreeDiffStatsLoaded(Vec<grein_core::WorktreeDiffStat>),
+    ThreadCwdChanged {
+        thread_id: String,
+        path: String,
+    },
     AutocompleteContextLoaded {
         cwd: Option<String>,
         generation: u64,
@@ -102,6 +106,9 @@ pub(crate) enum RunnerLocalEvent {
     SessionHydrated {
         session: HydratedSession,
         meta: Vec<ThreadMeta>,
+    },
+    SessionHydrationFailed {
+        err: String,
     },
     ClipboardPasted {
         token: u64,
@@ -193,5 +200,11 @@ pub(crate) enum RunnerLocalEvent {
         thread_id: String,
         snapshot_id: grein_core::SnapshotId,
         pinned: bool,
+    },
+    PastedImagePathResolved {
+        target: crate::app::PasteTarget,
+        image: Option<grein_core::ImageAttachment>,
+        fallback_text: String,
+        err: Option<String>,
     },
 }

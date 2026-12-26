@@ -27,27 +27,6 @@ fn is_valid_http_rest(rest: &str) -> bool {
     !rest[..authority_end].is_empty()
 }
 
-fn is_valid_file_url(rest: &str) -> bool {
-    if rest.is_empty() {
-        return false;
-    }
-    let without_fragment = rest.split('#').next().unwrap_or(rest);
-    let path_part = if without_fragment.starts_with('/') {
-        without_fragment
-    } else if let Some((host, _)) = without_fragment.split_once('/') {
-        if !host.eq_ignore_ascii_case("localhost") {
-            return false;
-        }
-        &without_fragment[host.len()..]
-    } else {
-        return false;
-    };
-    path_part.starts_with('/')
-        && path_part.len() > 1
-        && !path_part.starts_with("//")
-        && !path_part.starts_with("/\\")
-}
-
 fn has_valid_scheme_and_target(url: &str) -> bool {
     if starts_with_ascii_ignore_case(url, "https://") {
         is_valid_http_rest(&url["https://".len()..])
@@ -56,8 +35,6 @@ fn has_valid_scheme_and_target(url: &str) -> bool {
     } else if starts_with_ascii_ignore_case(url, "mailto:") {
         let rest = &url["mailto:".len()..];
         !rest.is_empty() && !rest.chars().any(char::is_whitespace)
-    } else if starts_with_ascii_ignore_case(url, "file://") {
-        is_valid_file_url(&url["file://".len()..])
     } else {
         false
     }
@@ -125,7 +102,9 @@ pub(crate) fn scan_bare_urls(text: &str) -> Vec<BareUrlSpan> {
 
     while i < text.len() {
         let rest = &text[i..];
-        let first = rest.chars().next().unwrap();
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
         if matches!(first, 'h' | 'H') {
             if let Some(scheme_len) = match_http_scheme_len(rest) {
                 let boundary_ok = i == 0
@@ -141,7 +120,9 @@ pub(crate) fn scan_bare_urls(text: &str) -> Vec<BareUrlSpan> {
                     let mut brace_depth = 0usize;
 
                     while k < text.len() {
-                        let ch = text[k..].chars().next().unwrap();
+                        let Some(ch) = text[k..].chars().next() else {
+                            break;
+                        };
                         if ch.is_whitespace()
                             || ch.is_control()
                             || matches!(ch, '<' | '>' | '"' | '`' | '→' | '←' | '↔')
@@ -178,7 +159,9 @@ pub(crate) fn scan_bare_urls(text: &str) -> Vec<BareUrlSpan> {
 
                     let mut end = k;
                     while end > i + scheme_len {
-                        let last = text[i..end].chars().next_back().unwrap();
+                        let Some(last) = text[i..end].chars().next_back() else {
+                            break;
+                        };
                         if is_trailing_prose_punct(last) {
                             end -= last.len_utf8();
                         } else {

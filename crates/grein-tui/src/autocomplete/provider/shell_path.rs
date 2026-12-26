@@ -3,8 +3,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use lru::LruCache;
 
@@ -21,6 +22,7 @@ const POSIX_BUILTINS: &[&str] = &[
 
 const MAX_DIR_READ_ENTRIES: usize = 512;
 const DIR_CACHE_TTL: Duration = Duration::from_secs(2);
+const PATH_CACHE_TTL: Duration = Duration::from_secs(30);
 const DIR_CACHE_CAPACITY: usize = 32;
 const PATH_CACHE_CAPACITY: usize = 8;
 const MAX_POPUP_CANDIDATES: usize = 64;
@@ -47,22 +49,45 @@ struct DirEntryCached {
 
 #[derive(Debug, Clone)]
 struct DirCacheEntry {
-    mtime: Option<SystemTime>,
     cached_at: Instant,
     entries: Arc<Vec<DirEntryCached>>,
 }
 
 #[derive(Debug, Clone)]
 struct PathCacheEntry {
-    dir_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
+    cached_at: Instant,
     executables: Arc<Vec<PathExecutable>>,
 }
 
 static PATH_CACHE: OnceLock<Mutex<LruCache<Option<OsString>, PathCacheEntry>>> = OnceLock::new();
 static DIR_CACHE: OnceLock<Mutex<LruCache<PathBuf, DirCacheEntry>>> = OnceLock::new();
+static PATH_IN_FLIGHT: OnceLock<Mutex<HashSet<Option<OsString>>>> = OnceLock::new();
+static DIR_IN_FLIGHT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static CACHE_REFRESHED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_cache_refreshed() -> bool {
+    CACHE_REFRESHED.swap(false, Ordering::AcqRel)
+}
+
+struct InFlightGuard<K: Eq + std::hash::Hash + 'static> {
+    set: &'static OnceLock<Mutex<HashSet<K>>>,
+    key: Option<K>,
+}
+
+impl<K: Eq + std::hash::Hash + 'static> Drop for InFlightGuard<K> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            if let Some(in_flight) = self.set.get() {
+                if let Ok(mut set) = in_flight.lock() {
+                    set.remove(&key);
+                }
+            }
+        }
+    }
+}
 
 fn new_lru_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
-    LruCache::new(NonZeroUsize::new(capacity).expect("cache capacity must be non-zero"))
+    LruCache::new(NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN))
 }
 
 pub fn expand_tilde_with_home(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
@@ -91,31 +116,14 @@ fn is_executable_file(meta: &fs::Metadata) -> bool {
     meta.is_file()
 }
 
-pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable>> {
-    let dirs: Vec<PathBuf> = path_env
+fn scan_path_executables_blocking(path_key: Option<OsString>) -> Arc<Vec<PathExecutable>> {
+    let dirs: Vec<PathBuf> = path_key
+        .as_deref()
         .filter(|p| !p.is_empty())
         .map(std::env::split_paths)
         .into_iter()
         .flatten()
         .collect();
-
-    let dir_mtimes: Vec<(PathBuf, Option<SystemTime>)> = dirs
-        .iter()
-        .map(|d| {
-            let mtime = fs::metadata(d).ok().and_then(|m| m.modified().ok());
-            (d.clone(), mtime)
-        })
-        .collect();
-
-    let path_key = path_env.map(OsStr::to_os_string);
-    let cache = PATH_CACHE.get_or_init(|| Mutex::new(new_lru_cache(PATH_CACHE_CAPACITY)));
-    if let Ok(mut guard) = cache.lock() {
-        if let Some(slot) = guard.get(&path_key) {
-            if slot.dir_mtimes == dir_mtimes {
-                return Arc::clone(&slot.executables);
-            }
-        }
-    }
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut executables: Vec<PathExecutable> = Vec::new();
@@ -159,11 +167,12 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
     executables.sort_by(|a, b| a.name.cmp(&b.name));
     let arc = Arc::new(executables);
 
+    let cache = PATH_CACHE.get_or_init(|| Mutex::new(new_lru_cache(PATH_CACHE_CAPACITY)));
     if let Ok(mut guard) = cache.lock() {
         guard.put(
             path_key,
             PathCacheEntry {
-                dir_mtimes,
+                cached_at: Instant::now(),
                 executables: Arc::clone(&arc),
             },
         );
@@ -172,19 +181,63 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
     arc
 }
 
-fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
-    let mtime = fs::metadata(dir).ok().and_then(|m| m.modified().ok());
-    let cache = DIR_CACHE.get_or_init(|| Mutex::new(new_lru_cache(DIR_CACHE_CAPACITY)));
-    let now = Instant::now();
+fn builtin_executables() -> Arc<Vec<PathExecutable>> {
+    let mut executables: Vec<PathExecutable> = POSIX_BUILTINS
+        .iter()
+        .map(|&name| PathExecutable {
+            name: name.to_string(),
+            is_builtin: true,
+            source_dir: None,
+        })
+        .collect();
+    executables.sort_by(|a, b| a.name.cmp(&b.name));
+    Arc::new(executables)
+}
 
-    if let Ok(mut guard) = cache.lock() {
-        if let Some(slot) = guard.get(dir) {
-            if slot.mtime == mtime && now.duration_since(slot.cached_at) < DIR_CACHE_TTL {
-                return Arc::clone(&slot.entries);
-            }
-        }
+pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable>> {
+    let path_key = path_env.map(OsStr::to_os_string);
+    let now = Instant::now();
+    let cache = PATH_CACHE.get_or_init(|| Mutex::new(new_lru_cache(PATH_CACHE_CAPACITY)));
+    let cached = cache.lock().ok().and_then(|mut guard| {
+        guard
+            .get(&path_key)
+            .map(|slot| (Arc::clone(&slot.executables), now.duration_since(slot.cached_at) < PATH_CACHE_TTL))
+    });
+
+    if let Some((execs, true)) = cached {
+        return execs;
     }
 
+    let stale = cached.map(|(execs, _)| execs);
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let in_flight = PATH_IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+        let should_spawn = in_flight
+            .lock()
+            .ok()
+            .is_some_and(|mut set| set.insert(path_key.clone()));
+        if should_spawn {
+            let is_cold = stale.is_none();
+            let guard = InFlightGuard {
+                set: &PATH_IN_FLIGHT,
+                key: Some(path_key.clone()),
+            };
+            let key_for_task = path_key.clone();
+            handle.spawn_blocking(move || {
+                let _guard = guard;
+                let _ = scan_path_executables_blocking(key_for_task);
+                if is_cold {
+                    CACHE_REFRESHED.store(true, Ordering::Release);
+                }
+            });
+        }
+        return stale.unwrap_or_else(builtin_executables);
+    }
+
+    scan_path_executables_blocking(path_key)
+}
+
+fn read_dir_blocking(dir: &Path) -> Arc<Vec<DirEntryCached>> {
+    let now = Instant::now();
     let mut entries = Vec::new();
     if let Ok(read_dir) = fs::read_dir(dir) {
         for entry in read_dir.flatten().take(MAX_DIR_READ_ENTRIES) {
@@ -206,17 +259,61 @@ fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
     }
 
     let arc = Arc::new(entries);
+    let cache = DIR_CACHE.get_or_init(|| Mutex::new(new_lru_cache(DIR_CACHE_CAPACITY)));
     if let Ok(mut guard) = cache.lock() {
         guard.put(
             dir.to_path_buf(),
             DirCacheEntry {
-                mtime,
                 cached_at: now,
                 entries: Arc::clone(&arc),
             },
         );
     }
     arc
+}
+
+fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
+    let cache = DIR_CACHE.get_or_init(|| Mutex::new(new_lru_cache(DIR_CACHE_CAPACITY)));
+    let now = Instant::now();
+    let cached = cache.lock().ok().and_then(|mut guard| {
+        guard.get(dir).map(|slot| {
+            (
+                Arc::clone(&slot.entries),
+                now.duration_since(slot.cached_at) < DIR_CACHE_TTL,
+            )
+        })
+    });
+
+    if let Some((entries, true)) = cached {
+        return entries;
+    }
+
+    let stale = cached.map(|(entries, _)| entries);
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let dir_buf = dir.to_path_buf();
+        let in_flight = DIR_IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+        let should_spawn = in_flight
+            .lock()
+            .ok()
+            .is_some_and(|mut set| set.insert(dir_buf.clone()));
+        if should_spawn {
+            let is_cold = stale.is_none();
+            let guard = InFlightGuard {
+                set: &DIR_IN_FLIGHT,
+                key: Some(dir_buf.clone()),
+            };
+            handle.spawn_blocking(move || {
+                let _guard = guard;
+                let _ = read_dir_blocking(&dir_buf);
+                if is_cold {
+                    CACHE_REFRESHED.store(true, Ordering::Release);
+                }
+            });
+        }
+        return stale.unwrap_or_else(|| Arc::new(Vec::new()));
+    }
+
+    read_dir_blocking(dir)
 }
 
 fn split_dir_and_file_prefix(rel: &str) -> (&str, &str) {

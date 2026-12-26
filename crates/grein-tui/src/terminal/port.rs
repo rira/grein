@@ -178,12 +178,16 @@ impl From<std::io::Error> for TerminalError {
     }
 }
 
+const MAX_NOTIFICATION_TEXT_CHARS: usize = 256;
+
 pub fn sanitize_notification_text(text: &str) -> String {
     text.chars()
         .filter(|&ch| !ch.is_control() && ch != ';')
         .collect::<String>()
         .trim()
-        .to_string()
+        .chars()
+        .take(MAX_NOTIFICATION_TEXT_CHARS)
+        .collect()
 }
 
 pub trait TerminalAdapter: Send + Sync {

@@ -75,7 +75,7 @@ fn style_inline_markdown(
     let delim_style = Style::default().fg(delim_color);
     let mut i = 0usize;
     while i < text.len() {
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else { break; };
         let next_i = i + ch.len_utf8();
         match ch {
             '\\' => {
@@ -333,15 +333,16 @@ pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<
         if let Some(ref mut fence) = active_fence {
             if is_closing_fence_for(trimmed, fence.fence_char, fence.fence_len) {
                 styles[line_start..line_end].fill(Style::default().fg(theme.muted));
-                let closed = active_fence.take().unwrap();
-                apply_fenced_block_styles(
-                    input,
-                    &closed.body_ranges,
-                    &closed.tag,
-                    theme,
-                    &syntax_palette,
-                    &mut styles,
-                );
+                if let Some(closed) = active_fence.take() {
+                    apply_fenced_block_styles(
+                        input,
+                        &closed.body_ranges,
+                        &closed.tag,
+                        theme,
+                        &syntax_palette,
+                        &mut styles,
+                    );
+                }
             } else {
                 fence.body_ranges.push((line_start, line_end));
             }
@@ -456,7 +457,7 @@ pub(crate) fn layout_composer_visual_rows_styled(
         let bytes = logical_line.as_bytes();
 
         while idx < bytes.len() {
-            let ch = logical_line[idx..].chars().next().unwrap();
+            let Some(ch) = logical_line[idx..].chars().next() else { break; };
             if ch.is_whitespace() {
                 let byte_idx = line_start + idx;
                 let cw = if ch == '\t' { 1 } else { char_display_width(ch) };
@@ -482,7 +483,7 @@ pub(crate) fn layout_composer_visual_rows_styled(
             } else {
                 let word_start = idx;
                 while idx < bytes.len() {
-                    let wch = logical_line[idx..].chars().next().unwrap();
+                    let Some(wch) = logical_line[idx..].chars().next() else { break; };
                     if wch.is_whitespace() {
                         break;
                     }

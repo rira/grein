@@ -3,7 +3,6 @@ use super::providers::{
 };
 use super::{prepare_link_target, LinkOpenerPort, NoopLinkOpener, ValidatedLinkTarget};
 use std::io;
-use std::path::PathBuf;
 
 #[test]
 fn prepare_link_target_accepts_allowed_schemes_case_insensitively() {
@@ -22,19 +21,18 @@ fn prepare_link_target_accepts_allowed_schemes_case_insensitively() {
 }
 
 #[test]
-fn prepare_link_target_decodes_file_urls_and_strips_line_fragments() {
-    assert_eq!(
-        prepare_link_target("FILE:///home/richard/my%20file.rs#L10-L20").unwrap(),
-        ValidatedLinkTarget::FilePath(PathBuf::from("/home/richard/my file.rs"))
-    );
-    assert_eq!(
-        prepare_link_target("file://localhost/tmp/caf%C3%A9%231.md#L42").unwrap(),
-        ValidatedLinkTarget::FilePath(PathBuf::from("/tmp/café#1.md"))
-    );
-    assert_eq!(
-        prepare_link_target("file:///tmp/dir/file.txt#L5").unwrap(),
-        ValidatedLinkTarget::FilePath(PathBuf::from("/tmp/dir/file.txt"))
-    );
+fn prepare_link_target_rejects_file_urls_and_bare_paths_by_default() {
+    for target in [
+        "file:///home/richard/my%20file.rs#L10-L20",
+        "FILE:///home/richard/README.md",
+        "file://localhost/tmp/caf%C3%A9%231.md#L42",
+        "file:///tmp/dir/file.txt#L5",
+        "/tmp/dir/file.txt",
+        "./README.md",
+    ] {
+        let err = prepare_link_target(target).expect_err("file:// and bare paths must be denied");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "target={target:?}");
+    }
 }
 
 #[test]
@@ -92,6 +90,8 @@ fn noop_and_os_link_opener_reject_invalid_urls_before_spawning() {
     let os = OsLinkOpener;
     assert!(os.open_url("javascript:alert(1)").is_err());
     assert!(os.open_url("file://remote.host/etc/passwd").is_err());
+    assert!(os.open_url("file:///etc/passwd").is_err());
+    assert!(os.open_url("/etc/passwd").is_err());
 }
 
 #[test]
@@ -124,10 +124,6 @@ fn platform_command_plans_match_os_and_wsl_expectations() {
             .collect::<Vec<_>>(),
         vec!["wslview", "xdg-open", "cmd.exe"]
     );
-
-    let file = prepare_link_target("file:///tmp/hello%20world.rs#L12").unwrap();
-    let file_linux = plan_open_commands_for(&file, TargetOs::Linux, false);
-    assert_eq!(file_linux[0].args, vec!["/tmp/hello world.rs"]);
 
     let win = plan_open_commands_for(&simple_web, TargetOs::Windows, false);
     assert_eq!(win.len(), 1);

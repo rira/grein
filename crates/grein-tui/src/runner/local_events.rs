@@ -35,6 +35,9 @@ pub(super) fn clear_thread_queue_tracking(
     thread_id: &str,
 ) {
     dispatch_state.requested_agent_options.remove(thread_id);
+    dispatch_state.agent_options_retries.remove(thread_id);
+    dispatch_state.pending_local_merges.remove(thread_id);
+    dispatch_state.fallback_applied_merges.remove(thread_id);
     dispatch_state.pending_local_user_turns.remove(thread_id);
     dispatch_state
         .local_to_server_queue_ids
@@ -166,9 +169,26 @@ pub(super) fn process_streamed_engine_event(
     event: TuiEngineEvent,
     dispatch_state: &mut RunnerDispatchState,
 ) {
-    if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
-        clear_thread_queue_tracking(dispatch_state, thread_id);
-    } else if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {
+    match &event {
+        TuiEngineEvent::TurnCompleted { thread_id, .. }
+        | TuiEngineEvent::TurnCancelled { thread_id, .. }
+        | TuiEngineEvent::ThreadError { thread_id, .. } => {
+            dispatch_state.terminal_since_hydration.insert(thread_id.clone());
+        }
+        TuiEngineEvent::UserTurnStarted { thread_id, .. } => {
+            dispatch_state.terminal_since_hydration.remove(thread_id);
+        }
+        TuiEngineEvent::ThreadStatusChanged { thread_id, status } if !matches!(status.as_str(), "idle" | "error") => {
+            dispatch_state.terminal_since_hydration.remove(thread_id);
+        }
+        TuiEngineEvent::DaemonReconnected => {
+            dispatch_state.hydration_retry_attempts = 0;
+            dispatch_state.hydration_retry_at = None;
+        }
+        TuiEngineEvent::ThreadDeleted { thread_id, .. } => clear_thread_queue_tracking(dispatch_state, thread_id),
+        _ => {}
+    }
+    if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {
         for orphan_id in apply_thread_metadata(app, meta, true) {
             clear_thread_queue_tracking(dispatch_state, &orphan_id);
         }
@@ -449,6 +469,9 @@ pub(super) fn process_runner_local_event(
             };
             app.set_positive_toast(msg);
         }
+        RunnerLocalEvent::ThreadCwdChanged { thread_id, path } => {
+            super::reconnect_helpers::apply_thread_cwd_changed(app, thread_id, path);
+        }
         RunnerLocalEvent::AutocompleteContextLoaded {
             cwd,
             generation,
@@ -458,43 +481,27 @@ pub(super) fn process_runner_local_event(
             reconnect::apply_autocomplete_context_loaded(app, cwd, generation, prompts, files);
         }
         RunnerLocalEvent::SessionHydrated { session, meta } => {
-            dispatch_state.requested_agent_options.clear();
-            dispatch_state.agent_options_retries.clear();
-            dispatch_state.pending_local_user_turns.clear();
-            dispatch_state.local_to_server_queue_ids.clear();
-            dispatch_state.claimed_local_queue_ids.clear();
-            dispatch_state.deferred_pops.clear();
-            dispatch_state.deferred_edits.clear();
-            dispatch_state.in_flight_pop_queue_ids.clear();
-            reconnect::apply_reconnected_session(app, &session, meta);
+            super::reconnect_helpers::handle_session_hydrated(app, dispatch_state, &session, meta);
+        }
+        RunnerLocalEvent::SessionHydrationFailed { err } => {
+            super::reconnect_helpers::handle_hydration_failed(app, dispatch_state, err);
         }
         RunnerLocalEvent::ClipboardPasted {
-            token,
-            target,
-            prefer_image,
-            primary,
-            image,
-            text,
-            err,
+            token, target, prefer_image, primary, image, text, err,
         } => {
-            if dispatch_state
-                .paste_deadline
-                .is_some_and(|(active_token, _)| active_token == token)
-            {
+            if dispatch_state.paste_deadline.is_some_and(|(active_token, _)| active_token == token) {
                 dispatch_state.paste_deadline = None;
             }
             if let Some(target) = target {
-                app.apply_clipboard_pasted_for_target(
-                    &target,
-                    prefer_image,
-                    primary,
-                    image,
-                    text,
-                    err,
-                );
+                app.apply_clipboard_pasted_for_target(&target, prefer_image, primary, image, text, err);
             } else {
                 app.apply_clipboard_pasted(prefer_image, primary, image, text, err);
             }
+        }
+        RunnerLocalEvent::PastedImagePathResolved {
+            target, image, fallback_text, err,
+        } => {
+            app.apply_pasted_image_path_for_target(&target, image, &fallback_text, err);
         }
         RunnerLocalEvent::OpenConfigPicker {
             snapshot,
