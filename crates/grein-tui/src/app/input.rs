@@ -226,7 +226,7 @@ impl App {
                     || (self.interaction.focused_pane == FocusedPane::Composer
                         && action == BindableAction::Steer
                         && key.code == KeyCode::Enter
-                        && !(self.active_thread_is_busy()
+                        && !(self.active_thread_is_busy_or_permission()
                             || self
                                 .thread_store
                                 .thread_queue_paused

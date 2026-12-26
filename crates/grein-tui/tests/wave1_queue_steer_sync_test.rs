@@ -399,7 +399,7 @@ fn queued_strip_renders_paused_and_unpaused_states_and_mouse_click_hits() {
     assert_eq!(hit_map.items.len(), 1);
     let resume_rect = hit_map.resume_rect.expect("resume_rect must exist when paused");
 
-    // Clicking queued item dispatches PopQueuedPrompt
+    // Clicking queued item enters in-place edit mode without popping
     app.pending_actions.clear();
     let item_rect = hit_map.items[0].rect;
     assert!(app.handle_mouse_event(MouseEvent {
@@ -409,12 +409,12 @@ fn queued_strip_renders_paused_and_unpaused_states_and_mouse_click_hits() {
         modifiers: KeyModifiers::NONE,
     }));
     assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::PopQueuedPrompt {
-            thread_id: "t-1".to_string(),
-            queue_id: "q-1".to_string(),
-        })
+        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        Some(("t-1", "q-1"))
     );
+    assert!(app.pending_actions.is_empty());
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+    assert!(app.composer.editing_queued.is_none());
 
     // Clicking Resume pill dispatches ResumeTurnQueue
     assert!(app.handle_mouse_event(MouseEvent {
@@ -460,15 +460,16 @@ fn up_recalls_latest_queued_prompt_before_history_and_ctrl_c_pauses_queue() {
         },
     );
 
-    // Up with empty composer pops latest queued item ("q-2"), not history
+    // Up with empty composer enters in-place edit mode for latest queued item ("q-2"), not history
     assert!(app.handle_key_event(key(KeyCode::Up)));
     assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::PopQueuedPrompt {
-            thread_id: "t-1".to_string(),
-            queue_id: "q-2".to_string(),
-        })
+        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        Some(("t-1", "q-2"))
     );
+    assert_eq!(app.composer.input_buffer, "latest queued");
+    assert!(app.pending_actions.is_empty());
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+    assert!(app.composer.editing_queued.is_none());
     assert!(app.composer.input_buffer.is_empty());
 
     // Ctrl+C while busy with queued items marks queue paused locally
@@ -749,9 +750,12 @@ async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to
     )
     .await;
 
-    // Up pops q-99 into composer, then Enter submits the recalled prompt + attachment
+    // /:unqueue pops q-99 into composer, then Enter submits the recalled prompt + attachment
     engine.set_busy_on_enqueue(true);
-    key_tx.send(Event::Key(key(KeyCode::Up))).unwrap();
+    for ch in "/:unqueue".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
     wait_until(
         || {
             !calls.lock().unwrap().removed.is_empty()

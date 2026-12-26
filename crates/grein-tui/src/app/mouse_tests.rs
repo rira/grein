@@ -515,7 +515,8 @@ fn steer_reliability_permission_required_paused_draft_empty_toast_and_slash_comm
     app.thread_store
         .thread_statuses
         .insert("t1".to_string(), "permission_required".to_string());
-    assert!(app.is_thread_busy("t1"));
+    assert!(!app.is_thread_busy("t1"));
+    assert!(app.is_thread_busy_or_permission("t1"));
 
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
     assert_eq!(

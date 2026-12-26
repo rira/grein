@@ -797,6 +797,9 @@ pub(super) fn process_runner_local_event(
                 dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
                 dispatch_state.local_to_server_queue_ids.remove(&lid);
+                if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid) {
+                    app.composer.editing_queued = None;
+                }
                 let mut remove_key = false;
                 if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
                     items.retain(|i| i.queue_id != lid);
@@ -810,6 +813,9 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::QueuedPromptPopped { thread_id, removed } => {
             prune_queue_id_mapping(dispatch_state, &thread_id, &removed.queue_id);
+            if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == removed.queue_id) {
+                app.composer.editing_queued = None;
+            }
             let mut remove_key = false;
             if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
                 items.retain(|i| i.queue_id != removed.queue_id);

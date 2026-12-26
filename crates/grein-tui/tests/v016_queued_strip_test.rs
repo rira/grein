@@ -243,32 +243,20 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
     );
     app.pending_actions.clear();
 
-    // Pressing Up on empty Composer pops the latest queued item back for editing.
     assert!(app.composer_input().is_empty());
     assert!(app.handle_key_event(key(KeyCode::Up, KeyModifiers::NONE)));
-    let up_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
-    assert!(
-        up_actions.iter().any(|a| matches!(
-            a,
-            AppAction::PopQueuedPrompt { thread_id, queue_id }
-                if thread_id == "a1" && queue_id == "q-2"
-        )),
-        "Up on empty composer must recall latest queued turn (q-2): {up_actions:?}"
+    assert_eq!(
+        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        Some(("a1", "q-2"))
     );
+    assert_eq!(app.composer_input(), "second queued prompt");
+    assert!(app.pending_actions.is_empty());
 
-    // Restore both queued items, render, and click the first queued item in the Queued Strip.
-    apply_engine_event(
-        &mut app,
-        TuiEngineEvent::TurnQueueUpdated {
-            thread_id: "a1".to_string(),
-            queued: vec![
-                make_queued_item("q-1", "first queued prompt"),
-                make_queued_item("q-2", "second queued prompt"),
-            ],
-            paused: false,
-        },
-    );
-    app.pending_actions.clear();
+    assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.composer.editing_queued.is_none());
+    assert!(app.composer_input().is_empty());
+    assert_eq!(app.thread_store.thread_queued_turns.get("a1").map(Vec::len), Some(2));
+
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
     let (click_col, click_row) = find_row_col(&screen, "first queued prompt")
@@ -279,15 +267,12 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
         row: click_row,
         modifiers: KeyModifiers::NONE,
     }));
-    let click_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
-    assert!(
-        click_actions.iter().any(|a| matches!(
-            a,
-            AppAction::PopQueuedPrompt { thread_id, queue_id }
-                if thread_id == "a1" && queue_id == "q-1"
-        )),
-        "clicking queued item in Queued Strip must recall q-1: {click_actions:?}"
+    assert_eq!(
+        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        Some(("a1", "q-1"))
     );
+    assert_eq!(app.composer_input(), "first queued prompt");
+    assert!(app.pending_actions.is_empty());
 }
 
 #[test]
@@ -570,8 +555,11 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
     key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
     wait_call(&engine, "enqueue:a1:queued item").await;
 
-    // 2. PopQueuedPrompt via Up (also resolves local-pending-* -> q-1)
-    key_tx.send(Event::Key(key(KeyCode::Up, KeyModifiers::NONE))).unwrap();
+    // 2. PopQueuedPrompt via /:unqueue (also resolves local-pending-* -> q-1)
+    for ch in "/:unqueue".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
     wait_call(&engine, "remove:a1:q-1").await;
     // Allow QueuedPromptPopped local event to populate composer before Ctrl+Enter
     tokio::time::sleep(Duration::from_millis(20)).await;

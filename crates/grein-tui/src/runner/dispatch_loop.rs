@@ -522,7 +522,9 @@ pub(super) fn handle_deferred_edit_on_enqueued(
     {
         if result.started {
             app.composer.editing_queued = None;
-            app.set_persistent_notice("Queued turn already started — kept edits as draft");
+            if !had_deferred_pop {
+                app.set_persistent_notice("Queued turn already started — kept edits as draft");
+            }
         } else if !result.queue_id.is_empty() {
             if let Some(edit) = app.composer.editing_queued.as_mut() {
                 edit.queue_id = result.queue_id.clone();

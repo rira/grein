@@ -479,18 +479,13 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
         });
     }
 
+    let _ = app.ui_prefs.stream_reveal.flush_thread(&tid);
+    if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == tid) {
+        app.composer.editing_queued = None;
+    }
     if app.thread_store.active_thread_id != tid {
         app.switch_thread(&tid);
     } else {
-        let _ = app.ui_prefs.stream_reveal.flush_thread(&tid);
-        if app
-            .composer
-            .editing_queued
-            .as_ref()
-            .is_some_and(|e| e.thread_id == tid)
-        {
-            app.composer.editing_queued = None;
-        }
         app.thread_store.active_transcript_md = transcript;
         app.unfold_ancestors_for(&tid);
         app.sync_anchors();

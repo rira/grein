@@ -449,7 +449,8 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
     let misses_before = app.render_cache.misses();
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     app.handle_key_event(key(KeyCode::End));
-    app.handle_key_event(key(KeyCode::Up)); // Turn completion receipt (1 row above Tool approvals)
+    app.handle_key_event(key(KeyCode::Up)); // Tool approvals
+    app.handle_key_event(key(KeyCode::Up)); // Turn completion receipt
     let modal_screen = {
         draw_frame_mut(&mut terminal, &mut app).unwrap();
         buffer_text(&terminal)

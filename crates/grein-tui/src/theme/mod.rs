@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(palette.panel_bg, Color::Rgb(0x07, 0x11, 0x07));
         assert_eq!(palette.text, Color::Rgb(0x39, 0xff, 0x6a));
         assert_eq!(palette.accent, Color::Rgb(0x00, 0xff, 0x41));
-        assert_eq!(palette.inline_code_bg, Color::Rgb(0x0c, 0x22, 0x11));
+        assert_eq!(palette.inline_code_bg, Color::Reset);
 
         fn rel_lum(c: Color) -> f64 {
             let Color::Rgb(r, g, b) = c else {

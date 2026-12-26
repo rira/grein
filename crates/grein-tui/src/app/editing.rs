@@ -453,7 +453,8 @@ impl App {
         self.composer.composer_desired_col = None;
         self.composer.composer_history.reset_navigation();
         self.composer.composer_completion = None;
-        self.composer.composer_completion_dismissed = false;
+        self.composer.composer_completion = None;
+        self.composer.composer_completion_dismissed = true;
         self.composer.slash_popup_dismissed = false;
         self.composer.slash_popup_idx = 0;
         self.worktree_panel.worktree_autocomplete_open = false;
@@ -464,7 +465,6 @@ impl App {
             attachment_count,
         });
         self.sync_worktree_autocomplete(true);
-        self.sync_composer_completion();
         if !self.active_is_terminal() && !self.active_is_group() {
             self.set_focus(FocusedPane::Composer);
         }
@@ -497,7 +497,7 @@ impl App {
 
         let handled = match (key.code, ctrl, alt) {
             (KeyCode::Enter, _, _) => {
-                let can_steer_or_resume = self.active_thread_is_busy()
+                let can_steer_or_resume = self.active_thread_is_busy_or_permission()
                     || self
                         .thread_store
                         .thread_queue_paused
@@ -676,12 +676,14 @@ impl App {
                 }
             }
             (KeyCode::Up, false, false) if !shift => {
-                if self.move_composer_cursor_vertical(-1)
-                    || (self.composer.input_buffer.is_empty()
-                        && self.composer.pending_attachments.is_empty()
-                        && self.composer.editing_queued.is_none()
-                        && self.begin_edit_latest_queued_prompt_for_active())
+                if self.move_composer_cursor_vertical(-1) {
+                    true
+                } else if self.composer.input_buffer.is_empty()
+                    && self.composer.pending_attachments.is_empty()
+                    && self.composer.editing_queued.is_none()
+                    && self.begin_edit_latest_queued_prompt_for_active()
                 {
+                    history_recalled = true;
                     true
                 } else if self.recall_composer_history(true) {
                     history_recalled = true;

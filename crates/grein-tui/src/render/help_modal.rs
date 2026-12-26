@@ -189,6 +189,7 @@ const GROUPED_WRITE_ACTIONS: &[BindableAction] = &[
     BindableAction::ToggleCards,
     BindableAction::ToggleTrace,
     BindableAction::ToggleTower,
+    BindableAction::Steer,
     BindableAction::AcceptCompletion,
     BindableAction::NextCompletion,
     BindableAction::PrevCompletion,

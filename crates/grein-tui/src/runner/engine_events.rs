@@ -43,7 +43,6 @@ pub(super) fn apply_user_turn_started(
     attachment_count: usize,
     matched_local: bool,
 ) {
-    flush_thread_stream_reveal(app, &thread_id);
     if let Some(ref qid) = queue_id {
         let mut remove_key = false;
         if let Some(queued) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -68,6 +67,8 @@ pub(super) fn apply_user_turn_started(
                 blocks.bind_pending_local_user_turn(&user_node_id, &content, &display_prompt)
             });
         if bound {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
             app.thread_store
                 .thread_statuses
                 .entry(thread_id)
@@ -82,12 +83,15 @@ pub(super) fn apply_user_turn_started(
         .get(&thread_id)
         .is_some_and(|blocks| blocks.has_user_turn_node_id(&user_node_id))
     {
+        let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
+        app.thread_store.streaming_assistant_threads.remove(&thread_id);
         if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
             blocks.activate_user_turn_by_node_id(&user_node_id);
         }
         return;
     }
 
+    flush_thread_stream_reveal(app, &thread_id);
     with_thread_transcript_mut(app, &thread_id, |buf| {
         ensure_paragraph_break(buf);
         buf.push_str(&render_node(&AuthorRole::User, &display_prompt));
@@ -537,6 +541,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             sync_thread_blocks_md(app, &thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.dopamine.turn_metrics.clear_thread(&thread_id);
             app.thread_store.thread_statuses.insert(thread_id.clone(), "idle".to_string());
             if thread_id == app.thread_store.active_thread_id {
                 app.sync_anchors();

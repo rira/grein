@@ -640,12 +640,12 @@ fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_heigh
 
     // Scroll to bottom (index 15 = Rose Pine Dawn, light tone)
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::RosePineDawn);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Matrix);
     draw_frame_mut(&mut short_term, &mut app).unwrap();
     let bottom_screen = render_screen(&short_term);
     assert!(
-        bottom_screen.contains("Rose Pine Dawn") && bottom_screen.contains("light"),
-        "Scrolling to bottom of 16 themes at 80x14 must reveal Rose Pine Dawn + light tone:\n{bottom_screen}"
+        bottom_screen.contains("Matrix") && bottom_screen.contains("dark"),
+        "Scrolling to bottom of 19 themes at 80x14 must reveal Matrix + dark tone:\n{bottom_screen}"
     );
     assert!(
         !bottom_screen.contains("Tokyo Night (saved)"),

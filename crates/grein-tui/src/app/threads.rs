@@ -832,20 +832,27 @@ impl App {
                     .thread_statuses
                     .get(thread_id)
                     .map(String::as_str),
-                Some(
-                    "streaming"
-                        | "executing"
-                        | "thinking"
-                        | "connecting"
-                        | "waiting"
-                        | "cancelling"
-                        | "permission_required",
-                )
+                Some("streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling")
+            )
+    }
+
+    pub fn is_thread_busy_or_permission(&self, thread_id: &str) -> bool {
+        self.is_thread_busy(thread_id)
+            || matches!(
+                self.thread_store
+                    .thread_statuses
+                    .get(thread_id)
+                    .map(String::as_str),
+                Some("permission_required")
             )
     }
 
     pub fn active_thread_is_busy(&self) -> bool {
         self.is_thread_busy(&self.thread_store.active_thread_id)
+    }
+
+    pub fn active_thread_is_busy_or_permission(&self) -> bool {
+        self.is_thread_busy_or_permission(&self.thread_store.active_thread_id)
     }
 
     pub fn thread_has_queued_or_paused(&self, thread_id: &str) -> bool {

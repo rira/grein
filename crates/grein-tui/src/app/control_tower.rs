@@ -140,7 +140,7 @@ impl App {
                 }
             }
             _ => {
-                self.set_persistent_notice("Usage: :tower [all|attention|busy|group|close]");
+                self.set_persistent_notice("Usage: :tower [recent|all|attention|busy|group|close]");
             }
         }
     }
