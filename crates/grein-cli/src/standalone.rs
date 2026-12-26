@@ -144,25 +144,28 @@ pub async fn run_standalone_with_engine(
     Ok(())
 }
 
+fn in_memory_engine() -> Result<InProcessEngine, StandaloneError> {
+    let storage = grein_core::storage::sqlite::SqliteStorage::in_memory()
+        .map_err(|e| StandaloneError::Storage(e.to_string()))?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let mut deps = crate::engine::EngineDependencies::for_storage(Arc::new(storage), cwd, None);
+    deps.workspace_routing_factory = Some(crate::bootstrap::workspace_routing_factory());
+    InProcessEngine::with_dependencies(deps)
+        .map_err(|e| StandaloneError::Storage(e.to_string()))
+}
+
 pub async fn run_standalone_with_channel(
     rx: mpsc::Receiver<InProcessRequest>,
     shutdown_rx: oneshot::Receiver<()>,
 ) -> Result<(), StandaloneError> {
-    let engine = InProcessEngine::in_memory()
-        .map_err(|e| StandaloneError::Storage(e.to_string()))?;
+    let engine = in_memory_engine()?;
     run_standalone_with_engine(Arc::new(engine), rx, shutdown_rx).await
 }
 
 /// Legacy standalone entrypoint using the process-global `ACTIVE_DAEMONS` registry.
 /// Prefer `spawn_standalone_pair` or `spawn_standalone_pair_with_engine`.
 pub async fn run_standalone(shutdown_rx: oneshot::Receiver<()>) -> Result<(), StandaloneError> {
-    run_standalone_with_engine_and_register(
-        Arc::new(
-            InProcessEngine::in_memory().map_err(|e| StandaloneError::Storage(e.to_string()))?,
-        ),
-        shutdown_rx,
-    )
-    .await
+    run_standalone_with_engine_and_register(Arc::new(in_memory_engine()?), shutdown_rx).await
 }
 
 pub async fn run_standalone_with_engine_and_register(

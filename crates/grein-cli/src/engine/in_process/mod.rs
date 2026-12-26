@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,18 +11,25 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
+#[cfg(test)]
 use grein_core::storage::sqlite::SqliteStorage;
+#[cfg(test)]
+use grein_workspace::driver::ShadowCopyIsolator;
 use grein_workspace::driver::{
-    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner,
 };
 use grein_workspace::port::{
     GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
     WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
 };
+#[cfg(test)]
 use grein_workspace::RoutingWorkspaceIsolator;
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
-use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, PolicyResolverPort};
+use super::ports::{
+    AgentIsolationPort, EngineEventPort, IsolationBackendKey, PolicyResolverPort,
+    WorkspaceRoutingFactory,
+};
 use super::types::{
     now_epoch_ms, parse_typed_id, storage_err, AcpBackendConfig, EngineError,
     RegisteredAgentProvider, UNSOLICITED_QUIET_TIMEOUT,
@@ -140,6 +149,7 @@ pub struct EngineDependencies {
     pub workspace: Arc<dyn WorkspaceIsolationPort>,
     pub worktree_patch: Option<Arc<dyn WorktreePatchPort>>,
     pub worktree_snapshot: Option<Arc<dyn WorkspaceSnapshotPort>>,
+    pub workspace_routing_factory: Option<WorkspaceRoutingFactory>,
     pub git_inspector: Arc<dyn GitInspectorPort>,
     pub shell: Arc<dyn ShellExecutorPort>,
     pub subagent_observer: Arc<dyn SubagentObserverPort>,
@@ -173,6 +183,10 @@ impl EngineDependencies {
             workspace: Arc::new(GitWorktreeDriver::new()),
             worktree_patch: None,
             worktree_snapshot: None,
+            #[cfg(test)]
+            workspace_routing_factory: Some(test_workspace_routing_factory()),
+            #[cfg(not(test))]
+            workspace_routing_factory: None,
             git_inspector: Arc::new(GitCliInspector::new()),
             shell: Arc::new(PtyShellExecutor::new()),
             subagent_observer: SubagentWatcher::unattached(brain_root),
@@ -191,6 +205,7 @@ impl EngineDependencies {
         }
     }
 
+    #[cfg(test)]
     pub fn set_isolated_workspace_bases(&mut self, worktrees_base: PathBuf, shadow_base: PathBuf) {
         self.worktrees_base_dir = Some(worktrees_base.clone());
         self.shadow_base_dir = Some(shadow_base.clone());
@@ -200,6 +215,31 @@ impl EngineDependencies {
             Arc::new(ShadowCopyIsolator::with_shadow_base(shadow_base)),
         ));
     }
+}
+
+#[cfg(test)]
+fn test_workspace_routing_factory() -> WorkspaceRoutingFactory {
+    Arc::new(|worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
+        let git_patch = match worktrees_base_dir {
+            Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base)),
+            None => Arc::new(GitWorktreeDriver::new()),
+        };
+        let shadow_patch = match shadow_base_dir.as_ref() {
+            Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
+            None => Arc::new(ShadowCopyIsolator::new()),
+        };
+        let effective_snapshots_base = snapshots_base_dir
+            .or_else(|| shadow_base_dir.map(|sb| sb.with_file_name("snapshots")))
+            .unwrap_or_else(grein_core::paths::snapshots_base_dir);
+        let routing = Arc::new(
+            RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
+                .with_snapshots_base_dir(effective_snapshots_base),
+        );
+        (
+            Arc::clone(&routing) as Arc<dyn WorktreePatchPort>,
+            routing as Arc<dyn WorkspaceSnapshotPort>,
+        )
+    })
 }
 
 pub(in crate::engine) struct EngineRuntime {
@@ -542,36 +582,21 @@ impl InProcessEngine {
             match (deps.worktree_patch.take(), deps.worktree_snapshot.take()) {
                 (Some(patch), Some(snapshot)) => (patch, snapshot),
                 (patch_opt, snapshot_opt) => {
-                    let git_patch = match &deps.worktrees_base_dir {
-                        Some(base) => {
-                            Arc::new(GitWorktreeDriver::with_worktrees_base(base.clone()))
-                        }
-                        None => Arc::new(GitWorktreeDriver::new()),
-                    };
-                    let shadow_patch = match &deps.shadow_base_dir {
-                        Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
-                        None => Arc::new(ShadowCopyIsolator::new()),
-                    };
-                    let effective_snapshots_base = deps
-                        .snapshots_base_dir
-                        .clone()
-                        .or_else(|| {
-                            deps.shadow_base_dir
-                                .as_ref()
-                                .map(|sb| sb.with_file_name("snapshots"))
-                        })
-                        .unwrap_or_else(grein_core::paths::snapshots_base_dir);
-                    let default_routing = Arc::new(
-                        RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
-                            .with_snapshots_base_dir(effective_snapshots_base),
+                    let factory = deps.workspace_routing_factory.as_ref().ok_or_else(|| {
+                        EngineError::Storage(
+                            "missing worktree_patch/worktree_snapshot ports and workspace_routing_factory"
+                                .to_string(),
+                        )
+                    })?;
+                    let (default_patch, default_snapshot) = factory(
+                        deps.worktrees_base_dir.clone(),
+                        deps.shadow_base_dir.clone(),
+                        deps.snapshots_base_dir.clone(),
                     );
-                    let patch = patch_opt.unwrap_or_else(|| {
-                        Arc::clone(&default_routing) as Arc<dyn WorktreePatchPort>
-                    });
-                    let snapshot = snapshot_opt.unwrap_or_else(|| {
-                        Arc::clone(&default_routing) as Arc<dyn WorkspaceSnapshotPort>
-                    });
-                    (patch, snapshot)
+                    (
+                        patch_opt.unwrap_or(default_patch),
+                        snapshot_opt.unwrap_or(default_snapshot),
+                    )
                 }
             };
         let race_coordinator = Arc::new(RaceCoordinatorHost::new(
@@ -683,12 +708,14 @@ impl InProcessEngine {
         })
     }
 
+    #[cfg(test)]
     pub fn open(db_path: &Path) -> Result<Self, EngineError> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let acp_config = AcpBackendConfig::discover_default(cwd.clone());
         Self::open_with_config(db_path, cwd, acp_config)
     }
 
+    #[cfg(test)]
     pub fn open_with_config(
         db_path: &Path,
         cwd: PathBuf,
@@ -730,17 +757,20 @@ impl InProcessEngine {
         self
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> Result<Self, EngineError> {
         let storage = SqliteStorage::in_memory().map_err(storage_err)?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self::from_storage_with_config(storage, cwd, None)
     }
 
+    #[cfg(test)]
     pub fn from_storage(storage: SqliteStorage) -> Result<Self, EngineError> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self::from_storage_with_config(storage, cwd, None)
     }
 
+    #[cfg(test)]
     pub fn from_storage_with_config(
         storage: SqliteStorage,
         cwd: PathBuf,

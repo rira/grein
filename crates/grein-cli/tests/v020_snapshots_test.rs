@@ -13,11 +13,12 @@ use grein_acp::{
     PermissionDecision, PolicyDecision, ToolInvocationRequest,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
-    GreinEngine, InProcessEngine, SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient, WorktreeUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineError, GreinEngine, InProcessEngine,
+    SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    WorktreeUseCasePort,
 };
 use grein_core::model::{SnapshotId, ThreadId};
 use grein_core::port::dto::{
@@ -410,7 +411,7 @@ impl AgentDriverFactory for MockSnapshotDriverFactory {
 
 fn build_mock_engine(repo: &Path) -> (Arc<SqliteStorage>, InProcessEngine) {
     let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite in_memory"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         repo.to_path_buf(),
         Some(AcpBackendConfig {

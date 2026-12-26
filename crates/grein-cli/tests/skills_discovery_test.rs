@@ -4,9 +4,8 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::Arc;
 
-use grein_cli::engine::{
-    AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort,
-};
+use grein_cli::bootstrap::engine_deps_for_storage;
+use grein_cli::engine::{AgentTurnPort, InProcessEngine, ThreadUseCasePort};
 use grein_cli::skills_discovery::{
     merge_available_commands, AgentCommandDiscoveryPort, FsAgentCommandDiscoveryProvider,
     MAX_DISCOVERED_FILES, MAX_FILE_BYTES,
@@ -277,7 +276,7 @@ done
     fs::set_permissions(&script_delayed, perms).unwrap();
 
     let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage,
         repo.clone(),
         Some(grein_cli::engine::AcpBackendConfig {
@@ -346,7 +345,7 @@ done
     fs::set_permissions(&script_inline, perms2).unwrap();
 
     let storage2 = Arc::new(SqliteStorage::in_memory().expect("sqlite2"));
-    let mut deps2 = EngineDependencies::for_storage(
+    let mut deps2 = engine_deps_for_storage(
         storage2,
         repo.clone(),
         Some(grein_cli::engine::AcpBackendConfig {

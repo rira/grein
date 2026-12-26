@@ -137,9 +137,9 @@ impl ChildProcess {
                             // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD` and
                             // `si_code == CLD_EXITED`, initializing `si_status()`.
                             libc::CLD_EXITED => Some(unsafe { info.si_status() }),
-                            // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD` and
-                            // `si_code` is `CLD_KILLED` or `CLD_DUMPED`, initializing `si_status()`.
                             libc::CLD_KILLED | libc::CLD_DUMPED => {
+                                // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD` and
+                                // `si_code` is `CLD_KILLED` or `CLD_DUMPED`, initializing `si_status()`.
                                 Some(128 + unsafe { info.si_status() })
                             }
                             _ => None,

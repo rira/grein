@@ -13,13 +13,12 @@ use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
 use grein_cli::bootstrap::registry::{
     AgentPlugin, LifecyclePlugin, PluginRegistryBuilder,
 };
-use grein_cli::bootstrap::{build_engine_dependencies, BootstrapConfig};
+use grein_cli::bootstrap::{build_engine_dependencies, engine_deps_for_storage, BootstrapConfig};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::discovery::AcpAgentKind;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
-    GreinEngine, InProcessEngine, RegisteredAgentProvider, TerminalPtyUseCasePort,
-    ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineError, GreinEngine, InProcessEngine,
+    RegisteredAgentProvider, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::{EventEmitter, SubagentObserverPort};
 use grein_core::model::NodeId;
@@ -471,7 +470,7 @@ impl MultiProviderFixture {
         let beta_observer = Arc::new(StubObserver::default());
         let gamma_observer = Arc::new(StubObserver::default());
 
-        let mut deps = EngineDependencies::for_storage(
+        let mut deps = engine_deps_for_storage(
             Arc::clone(&storage) as Arc<dyn SessionRepository>,
             temp.path().to_path_buf(),
             None,

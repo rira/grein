@@ -10,7 +10,7 @@ use crate::terminal::port::{
     SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    backup_path_for, ensure_backup_if_needed, home_dir, xdg_config_dir,
+    backup_path_for, home_dir, rollback_snippet_write, write_snippet_with_backup, xdg_config_dir,
 };
 
 use self::plist::{
@@ -269,30 +269,66 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut changed_paths = Vec::new();
         let mut backup_paths = Vec::new();
 
-        if fs.read_to_string(&snippet)?.as_deref() != Some(GREIN_TERMINAL_XML) {
-            ensure_backup_if_needed(fs, &snippet, &mut backup_paths)?;
-            fs.write_atomic(&snippet, GREIN_TERMINAL_XML)?;
-            changed_paths.push(snippet);
-        }
-
         let live_bytes = read_live_plist_bytes(fs, &plist)?;
         let mut value = match live_bytes.as_deref() {
             Some(bytes) if !bytes.is_empty() => parse_plist_value(bytes, &plist)?,
             _ => Value::Dictionary(Dictionary::new()),
         };
         let profiles = resolve_target_profiles(fs, value.as_dictionary());
+        let plist_update = if patch_plist(&mut value, &profiles, &plist)? {
+            let encoded = serialize_plist_binary(&value, &plist)?;
+            Some((live_bytes, encoded))
+        } else {
+            None
+        };
 
-        if patch_plist(&mut value, &profiles, &plist)? {
+        let (existing_snippet, snippet_backup_created) =
+            write_snippet_with_backup(fs, &snippet, GREIN_TERMINAL_XML)?;
+        let snippet_written = existing_snippet.as_deref() != Some(GREIN_TERMINAL_XML);
+        if snippet_written {
+            if let Some(ref backup) = snippet_backup_created {
+                backup_paths.push(backup.clone());
+            }
+            changed_paths.push(snippet.clone());
+        }
+
+        if let Some((orig_live_bytes, encoded)) = plist_update {
             let plist_backup = backup_path_for(&plist);
+            let mut plist_backup_created = None;
             if !fs.exists(&plist_backup) {
-                if let Some(orig_bytes) = live_bytes.as_deref().filter(|b| !b.is_empty()) {
-                    fs.write_bytes_atomic(&plist_backup, orig_bytes)?;
-                    backup_paths.push(plist_backup);
+                if let Some(orig_bytes) = orig_live_bytes.as_deref().filter(|b| !b.is_empty()) {
+                    if let Err(err) = fs.write_bytes_atomic(&plist_backup, orig_bytes) {
+                        if snippet_written {
+                            rollback_snippet_write(
+                                fs,
+                                &snippet,
+                                existing_snippet.as_deref(),
+                                snippet_backup_created.as_deref(),
+                            );
+                        }
+                        return Err(err);
+                    }
+                    plist_backup_created = Some(plist_backup);
                 }
             }
 
-            let encoded = serialize_plist_binary(&value, &plist)?;
-            commit_plist_via_defaults(fs, &encoded)?;
+            if let Err(err) = commit_plist_via_defaults(fs, &encoded) {
+                if let Some(ref created_backup) = plist_backup_created {
+                    let _ = fs.remove_file(created_backup);
+                }
+                if snippet_written {
+                    rollback_snippet_write(
+                        fs,
+                        &snippet,
+                        existing_snippet.as_deref(),
+                        snippet_backup_created.as_deref(),
+                    );
+                }
+                return Err(err);
+            }
+            if let Some(created_backup) = plist_backup_created {
+                backup_paths.push(created_backup);
+            }
             changed_paths.push(plist);
         }
 
@@ -340,6 +376,37 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut removed_paths = Vec::new();
 
         if fs.exists(&plist_backup) {
+            let backup_bytes = fs
+                .read_bytes(&plist_backup)?
+                .filter(|b| !b.is_empty())
+                .ok_or_else(|| TerminalSetupError::InvalidConfig {
+                    path: plist_backup.clone(),
+                    message: "Apple Terminal backup plist is missing or empty; refusing to overwrite live plist".to_string(),
+                })?;
+            let live_bytes = read_live_plist_bytes(fs, &plist)?
+                .filter(|b| !b.is_empty())
+                .ok_or_else(|| TerminalSetupError::InvalidConfig {
+                    path: plist.clone(),
+                    message: format!(
+                        "com.apple.Terminal plist is missing or empty after --apply; refusing to overwrite with backup at {}",
+                        plist_backup.display()
+                    ),
+                })?;
+            let backup_value = parse_plist_value(&backup_bytes, &plist_backup)?;
+            let live_value = parse_plist_value(&live_bytes, &plist)?;
+            let profiles = resolve_target_profiles(fs, backup_value.as_dictionary());
+            let mut expected_applied = backup_value.clone();
+            patch_plist(&mut expected_applied, &profiles, &plist_backup)?;
+            if live_value != expected_applied && live_value != backup_value {
+                return Err(TerminalSetupError::InvalidConfig {
+                    path: plist,
+                    message: format!(
+                        "com.apple.Terminal plist was modified after --apply; refusing to overwrite with backup at {} to preserve user changes",
+                        plist_backup.display()
+                    ),
+                });
+            }
+
             let backup_str = plist_backup.to_string_lossy().to_string();
             fs.run_command("defaults", &["import", TERMINAL_DOMAIN, &backup_str])?;
             fs.remove_file(&plist_backup)?;

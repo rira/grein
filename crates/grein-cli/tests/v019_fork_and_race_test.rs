@@ -11,9 +11,10 @@ use grein_acp::{
     AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{
-    dispatch_json_rpc, EngineDependencies, InProcessEngine, RaceUseCasePort,
-    RegisteredAgentProvider, ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, InProcessEngine, RaceUseCasePort, RegisteredAgentProvider,
+    ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::model::{AuthorRole, RaceId, ThreadId};
@@ -365,7 +366,7 @@ fn build_race_engine(
     providers: Vec<RegisteredAgentProvider>,
 ) -> (Arc<InProcessEngine>, Arc<SqliteStorage>) {
     let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory sqlite"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         repo_dir.to_path_buf(),
         None,

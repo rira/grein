@@ -8,7 +8,8 @@ use grein_acp::{PolicyDecision, SecurityPolicy, ToolInvocationRequest};
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
 use grein_cli::bootstrap::policy::build_runtime_policy;
 use grein_cli::bootstrap::{
-    build_engine_for_db_with_prefs, build_registry, BootstrapConfig,
+    build_engine_for_db_with_prefs, build_registry, engine_deps_for_storage,
+    open_engine_with_config, BootstrapConfig,
 };
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
@@ -661,7 +662,7 @@ async fn part_a_bmp_and_tiff_attachments_fallback_to_disk_even_when_image_prompt
         cwd: temp.path().to_path_buf(),
     };
     let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("open engine");
     engine.set_state_dir(state_dir.clone());
     let main = engine.ensure_main_thread().await.expect("main");
@@ -938,7 +939,7 @@ async fn part_b_multi_root_daemon_client_initial_cwd_and_workspace_root_routing(
     // 9. Verify engine-level workspace_root fallback in acp.rs (`t.cwd = None` -> `t.workspace_root`)
     // and thread_ops.rs (`/:cd` relative path respects `workspace_root` when `t.cwd` is None).
     let storage = Arc::new(SqliteStorage::in_memory().expect("in-memory sqlite"));
-    let mut deps = grein_cli::engine::EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         repo_a.clone(),
         Some(AcpBackendConfig {

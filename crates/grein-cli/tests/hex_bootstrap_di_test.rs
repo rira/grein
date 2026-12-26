@@ -1580,6 +1580,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         workspace: Arc::clone(&workspace) as Arc<dyn WorkspaceIsolationPort>,
         worktree_patch: Some(Arc::new(grein_workspace::RoutingWorkspaceIsolator::new())),
         worktree_snapshot: Some(Arc::new(grein_workspace::RoutingWorkspaceIsolator::new())),
+        workspace_routing_factory: None,
         git_inspector: Arc::clone(&git_inspector) as Arc<dyn GitInspectorPort>,
         shell: Arc::clone(&shell) as Arc<dyn ShellExecutorPort>,
         subagent_observer: Arc::clone(&observer) as Arc<dyn SubagentObserverPort>,

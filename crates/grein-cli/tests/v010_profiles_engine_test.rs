@@ -16,9 +16,10 @@ use grein_cli::bootstrap::policy::build_runtime_policy;
 use grein_cli::bootstrap::profile_runtime::{
     AgentIsolationPort, HostIsolatedConfigProvider, PodmanPodIsolationProvider,
 };
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies,
-    InProcessEngine, ProfileUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, InProcessEngine,
+    ProfileUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
 };
 use grein_core::model::{AuthorRole, ConversationNode, ThreadKind};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
@@ -421,7 +422,7 @@ async fn test_option_b_profile_root_hierarchy_metadata_rpc_and_legacy_migration(
         .create_thread_with_title(r2.id, grein_core::model::AnchorId::new(), "Legacy Two")
         .expect("legacy 2");
 
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         repo.clone(),
         None,
@@ -560,7 +561,7 @@ async fn test_multi_root_same_repo_coexistence_and_terminal_profile_root() {
     prefs.upsert_profile(&prod_rw).unwrap();
 
     let storage = Arc::new(SqliteStorage::open(&session_db).expect("open db"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage as Arc<dyn SessionRepository>,
         repo_x.clone(),
         None,
@@ -693,7 +694,7 @@ async fn test_host_isolation_scoped_drivers_mcp_json_env_and_live_policy_gate() 
         auth_method: None,
         cwd: repo.clone(),
     };
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage as Arc<dyn SessionRepository>,
         repo.clone(),
         Some(acp_cfg),
@@ -867,7 +868,7 @@ async fn test_podman_isolation_pods_per_root_sidecars_ro_mounts_and_teardown() {
         auth_method: None,
         cwd: repo.clone(),
     };
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage as Arc<dyn SessionRepository>,
         repo.clone(),
         Some(acp_cfg),
@@ -1230,7 +1231,7 @@ async fn test_multi_workspace_default_profile_honors_local_policy_and_updates_de
 
     let session_db = temp.path().join("session.db");
     let storage = Arc::new(SqliteStorage::open(&session_db).expect("open db"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage as Arc<dyn SessionRepository>,
         ws_a.clone(),
         None,

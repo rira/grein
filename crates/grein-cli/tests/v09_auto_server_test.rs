@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use assert_cmd::prelude::*;
+use grein_cli::bootstrap::{engine_deps_for_storage, in_memory_engine, open_engine_with_config};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AgentTurnPort, EngineDependencies, EngineError, EngineEventPort, GreinEngine,
-    InProcessEngine, ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AgentTurnPort, EngineError, EngineEventPort, GreinEngine, InProcessEngine,
+    ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_core::port::dto::EngineStreamEvent;
 use grein_core::storage::sqlite::SqliteStorage;
@@ -174,7 +175,7 @@ fn init_git_repo(dir: &Path) {
 #[tokio::test]
 async fn test_session_ping_returns_server_info_and_stable_started_at() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+    let engine = Arc::new(in_memory_engine().expect("in-memory engine"));
 
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "session.ping", "params": {}});
     let raw1 = dispatch_json_rpc(engine.as_ref(), &req.to_string()).await;
@@ -226,7 +227,7 @@ async fn test_session_focus_workspace_across_repos_subdirs_and_validation() {
     std::fs::create_dir_all(&repo_b).expect("mkdir repo_b");
 
     let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
-    let deps = EngineDependencies::for_storage(storage, repo_a.clone(), None);
+    let deps = engine_deps_for_storage(storage, repo_a.clone(), None);
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
 
     let sock_path = temp.path().join("focus.sock");
@@ -288,7 +289,7 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
     let sock_path = temp.path().join("reconnect.sock");
 
     let engine1 = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
             .expect("engine1"),
     );
     let daemon1 = spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine1) as Arc<dyn GreinEngine>).await;
@@ -321,7 +322,7 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
     tokio::time::sleep(Duration::from_millis(120)).await;
 
     let engine2 = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
             .expect("engine2"),
     );
     let daemon2 = spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine2) as Arc<dyn GreinEngine>).await;
@@ -482,7 +483,7 @@ async fn test_terminal_mode_initial_cwd_and_focus_workspace_kind_over_socket() {
     let canon_b = std::fs::canonicalize(&repo_b).expect("canon_b");
 
     let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
-    let deps = EngineDependencies::for_storage(storage, canon_a.clone(), None);
+    let deps = engine_deps_for_storage(storage, canon_a.clone(), None);
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
 
     let sock_path = temp.path().join("term_cwd.sock");

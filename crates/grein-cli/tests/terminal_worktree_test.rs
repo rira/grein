@@ -4,6 +4,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use grein_cli::bootstrap::open_engine_with_config;
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
     AcpBackendConfig, AgentTurnPort, DaemonEngine, EngineError, EngineEventPort, InProcessEngine,
@@ -178,7 +179,7 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
@@ -345,7 +346,7 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
     let db_path = temp.path().join("term_wt.db");
 
     let term_id = {
-        let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
+        let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
             .expect("open engine");
         let term = engine
             .create_terminal(None, Some("Root Term"), None, 26, 240)
@@ -561,7 +562,7 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
     };
 
     // Cold reopen: verify lazy PTY spawns inside persisted worktree subdir.
-    let reopened = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
+    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None)
         .expect("reopen");
     let _ = reopened
         .pty_snapshot(&term_id, 24, 240)
@@ -598,7 +599,7 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
     let db_path = temp.path().join("cold_term_wt.db");
 
     let term_id = {
-        let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
+        let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
             .expect("open 1");
         let term = engine
             .create_terminal(None, Some("Cold Term"), None, 24, 80)
@@ -607,7 +608,7 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
         term.thread_id
     };
 
-    let reopened = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
+    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None)
         .expect("reopen");
     let wt_path = reopened
         .ensure_thread_worktree(&term_id)
@@ -663,7 +664,7 @@ async fn test_create_terminal_coalesced_events_exit_and_guardrails_without_acp()
         cwd: temp.path().to_path_buf(),
     };
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
@@ -843,7 +844,7 @@ async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
     let db_path = temp.path().join("reopen.db");
 
     let term_id = {
-        let engine = InProcessEngine::open_with_config(&db_path, canonical_work.clone(), None)
+        let engine = open_engine_with_config(&db_path, canonical_work.clone(), None)
             .expect("open 1");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
@@ -854,7 +855,7 @@ async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
     };
 
     // Fresh runtime after cold reopen: PTY has not spawned yet until pty_snapshot is called.
-    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
         .expect("reopen");
     let meta = reopened.thread_metadata().await.expect("meta");
     let term_meta = meta
@@ -963,7 +964,7 @@ done
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("open"),
     );
 
@@ -1057,7 +1058,7 @@ async fn test_cold_reopen_pending_pty_resize_before_pty_snapshot() {
     let db_path = temp.path().join("pending_resize.db");
 
     let term_id = {
-        let engine = InProcessEngine::open_with_config(&db_path, canonical_work.clone(), None)
+        let engine = open_engine_with_config(&db_path, canonical_work.clone(), None)
             .expect("open 1");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
@@ -1067,7 +1068,7 @@ async fn test_cold_reopen_pending_pty_resize_before_pty_snapshot() {
         term.thread_id
     };
 
-    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
         .expect("reopen");
 
     reopened
@@ -1154,7 +1155,7 @@ done
         cwd: canonical_repo.clone(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), Some(cfg)).expect("open"),
+        open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg)).expect("open"),
     );
 
     let sock_clone = socket_path.clone();
@@ -1291,7 +1292,7 @@ async fn test_pty_scroll_scrollback_navigation_and_events() {
     let canonical_work = std::fs::canonicalize(&work_dir).expect("canonical");
     let db_path = temp.path().join("scroll.db");
 
-    let engine = InProcessEngine::open_with_config(&db_path, canonical_work, None).expect("open");
+    let engine = open_engine_with_config(&db_path, canonical_work, None).expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let term = engine
         .create_terminal(Some(&main.thread_id), Some("Scroll Term"), None, 24, 80)
@@ -1398,7 +1399,7 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
     let canonical_term_dir = std::fs::canonicalize(&term_dir).expect("canonical term_dir");
     let db_path = temp.path().join("restart.db");
 
-    let engine = InProcessEngine::open_with_config(&db_path, workspace_dir, None).expect("open");
+    let engine = open_engine_with_config(&db_path, workspace_dir, None).expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let term = engine
         .create_terminal(
@@ -1507,7 +1508,7 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
     let db_path = temp.path().join("osc7.db");
 
     let term_id = {
-        let engine = InProcessEngine::open_with_config(&db_path, canonical_initial.clone(), None)
+        let engine = open_engine_with_config(&db_path, canonical_initial.clone(), None)
             .expect("open");
         let main = engine.ensure_main_thread().await.expect("main");
         let term = engine
@@ -1611,7 +1612,7 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
     };
 
     // Cold reopen: pty_snapshot lazily respawns PTY inside persisted $SUBDIR.
-    let reopened = InProcessEngine::open_with_config(&db_path, canonical_initial, None)
+    let reopened = open_engine_with_config(&db_path, canonical_initial, None)
         .expect("cold reopen");
     let _ = reopened
         .pty_snapshot(&term_id, 24, 240)
@@ -1642,7 +1643,7 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
     let canonical_repo = std::fs::canonicalize(&repo_root).expect("canonical repo");
     let db_path = temp.path().join("wt_git.db");
 
-    let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
+    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
@@ -1739,7 +1740,7 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
     git_in_dir(&feat_repo, &["checkout", "-b", "feat/auth"]);
     let canonical_feat = std::fs::canonicalize(&feat_repo).expect("canonical feat_repo");
 
-    let feat_engine = InProcessEngine::open_with_config(
+    let feat_engine = open_engine_with_config(
         &temp.path().join("feat.db"),
         canonical_feat.clone(),
         None,
@@ -1806,7 +1807,7 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
     init_test_git_repo(&default_repo);
     let canonical_default = std::fs::canonicalize(&default_repo).expect("canonical default_repo");
 
-    let def_engine = InProcessEngine::open_with_config(
+    let def_engine = open_engine_with_config(
         &temp.path().join("def.db"),
         canonical_default.clone(),
         None,
@@ -1865,7 +1866,7 @@ async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
     let canon_a = std::fs::canonicalize(&repo_a).expect("canon_a");
     let canon_b = std::fs::canonicalize(&repo_b).expect("canon_b");
 
-    let engine = InProcessEngine::open_with_config(
+    let engine = open_engine_with_config(
         &temp.path().join("multi.db"),
         canon_a.clone(),
         None,
@@ -1973,7 +1974,7 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = InProcessEngine::open_with_config(
+    let engine = open_engine_with_config(
         &temp.path().join("switch.db"),
         canonical_repo.clone(),
         Some(cfg),
@@ -2134,7 +2135,7 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
@@ -2322,7 +2323,7 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = InProcessEngine::open_with_config(
+    let engine = open_engine_with_config(
         &temp.path().join("remove.db"),
         canonical_repo.clone(),
         Some(cfg),
@@ -2476,7 +2477,7 @@ async fn test_pty_env_vars_and_poll_os_cwd_fallback_on_plain_cd() {
     let canonical_sub = std::fs::canonicalize(&sub_dir).expect("canonical sub_dir");
     let canonical_sub_str = canonical_sub.to_string_lossy().to_string();
 
-    let engine = InProcessEngine::open_with_config(
+    let engine = open_engine_with_config(
         &temp.path().join("pty_env.db"),
         canonical_repo.clone(),
         None,

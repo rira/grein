@@ -9,11 +9,11 @@ use grein_acp::{
     AcpInitializeResult, AcpPermissionOption, AcpSessionCapabilities, AcpSessionInfo,
     AcpSpawnConfig, AcpUsage, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
 };
+use grein_cli::bootstrap::{engine_deps_for_storage, open_engine};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AgentTurnPort, EngineDependencies, GreinEngine, InProcessEngine,
-    PermissionDecisionPayload, RegisteredAgentProvider, ShellUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    dispatch_json_rpc, AgentTurnPort, GreinEngine, InProcessEngine, PermissionDecisionPayload,
+    RegisteredAgentProvider, ShellUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{
@@ -402,7 +402,7 @@ fn build_file_engine(
         subagent_observer: Arc::new(NoopSubagentObserver::new()),
         quota_provider: None,
     };
-    let mut deps = EngineDependencies::for_storage(storage, cwd.to_path_buf(), None);
+    let mut deps = engine_deps_for_storage(storage, cwd.to_path_buf(), None);
     deps.providers = vec![provider];
     Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"))
 }
@@ -586,7 +586,7 @@ async fn persists_and_caps_turns_across_reopen_and_serves_unix_socket_rpc() {
     engine.shutdown().await;
     drop(engine);
 
-    let reopened = Arc::new(InProcessEngine::open(&db_path).expect("reopen engine"));
+    let reopened = Arc::new(open_engine(&db_path).expect("reopen engine"));
     let reopened_spans = reopened
         .list_execution_spans(&main.thread_id)
         .await

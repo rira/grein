@@ -1,6 +1,23 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+fn rel_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn is_allowlisted(rel: &str, allowlist: &[&str]) -> bool {
+    allowlist.iter().any(|entry| {
+        if entry.ends_with('/') {
+            rel.starts_with(entry)
+        } else {
+            rel == *entry
+        }
+    })
+}
 
 fn workspace_root() -> PathBuf {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -41,11 +58,149 @@ fn all_crate_src_files(root: &Path) -> Vec<PathBuf> {
 
 fn is_dedicated_test_submodule(path: &Path) -> bool {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if file_name == "tests.rs" || file_name.starts_with("tests_") {
+    if file_name == "tests.rs" || file_name.starts_with("tests_") || file_name.ends_with("_tests.rs")
+    {
         return true;
     }
     path.components()
         .any(|c| c.as_os_str().to_str() == Some("tests"))
+}
+
+fn has_mod_decl(tokens: &[Token], expected_mod_name: &str) -> bool {
+    tokens.windows(3).any(|w| {
+        matches!(&w[0].kind, TokenKind::Ident(id) if id == "mod")
+            && matches!(&w[1].kind, TokenKind::Ident(id) if id == expected_mod_name)
+            && matches!(w[2].kind, TokenKind::Punct(';'))
+    })
+}
+
+fn has_cfg_test_mod_decl(tokens: &[Token], expected_mod_name: &str) -> bool {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if let Some(after_cfg) = match_cfg_test_attr(tokens, i) {
+            let mut probe = after_cfg;
+            while let Some(next_attr) = skip_attribute(tokens, probe) {
+                probe = next_attr;
+            }
+            if matches!(tokens.get(probe), Some(Token { kind: TokenKind::Ident(id), .. }) if id == "mod")
+                && matches!(tokens.get(probe + 1), Some(Token { kind: TokenKind::Ident(id), .. }) if id == expected_mod_name)
+                && matches!(tokens.get(probe + 2), Some(Token { kind: TokenKind::Punct(';'), .. }))
+            {
+                return true;
+            }
+            i = after_cfg;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn attr_matches_path(tokens: &[Token], attr_start: usize, file_name: &str) -> bool {
+    let is_punct = |pos: usize, ch: char| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::Punct(c),
+                ..
+            }) if *c == ch
+        )
+    };
+    let is_ident = |pos: usize, s: &str| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::Ident(id),
+                ..
+            }) if id == s
+        )
+    };
+    let is_string = |pos: usize, s: &str| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::StringLit(val),
+                ..
+            }) if val == s
+        )
+    };
+
+    is_punct(attr_start, '#')
+        && is_punct(attr_start + 1, '[')
+        && is_ident(attr_start + 2, "path")
+        && is_punct(attr_start + 3, '=')
+        && is_string(attr_start + 4, file_name)
+        && is_punct(attr_start + 5, ']')
+}
+
+fn skip_optional_visibility(tokens: &[Token], mut idx: usize) -> usize {
+    if matches!(
+        tokens.get(idx),
+        Some(Token {
+            kind: TokenKind::Ident(id),
+            ..
+        }) if id == "pub"
+    ) {
+        idx += 1;
+        if matches!(
+            tokens.get(idx),
+            Some(Token {
+                kind: TokenKind::Punct('('),
+                ..
+            })
+        ) {
+            idx = skip_balanced_bracket_group(tokens, idx, '(', ')');
+        }
+    }
+    idx
+}
+
+fn has_cfg_test_path_mod_decl(tokens: &[Token], file_name: &str) -> bool {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let Some(first_end) = skip_attribute(tokens, i) else {
+            i += 1;
+            continue;
+        };
+        let mut saw_cfg_test = match_cfg_test_attr(tokens, i).is_some();
+        let mut saw_path = attr_matches_path(tokens, i, file_name);
+        let mut probe = first_end;
+        while let Some(next_end) = skip_attribute(tokens, probe) {
+            if match_cfg_test_attr(tokens, probe).is_some() {
+                saw_cfg_test = true;
+            }
+            if attr_matches_path(tokens, probe, file_name) {
+                saw_path = true;
+            }
+            probe = next_end;
+        }
+        if saw_cfg_test && saw_path {
+            let mod_idx = skip_optional_visibility(tokens, probe);
+            if matches!(
+                tokens.get(mod_idx),
+                Some(Token {
+                    kind: TokenKind::Ident(id),
+                    ..
+                }) if id == "mod"
+            ) && matches!(
+                tokens.get(mod_idx + 1),
+                Some(Token {
+                    kind: TokenKind::Ident(_),
+                    ..
+                })
+            ) && matches!(
+                tokens.get(mod_idx + 2),
+                Some(Token {
+                    kind: TokenKind::Punct(';'),
+                    ..
+                })
+            ) {
+                return true;
+            }
+        }
+        i = probe;
+    }
+    false
 }
 
 fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
@@ -83,8 +238,9 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
                 grand.join("lib.rs")
             };
             let tests_mod_src = fs::read_to_string(&tests_mod).expect("read tests/mod.rs");
+            let tests_mod_tokens = tokenize_rust_code(&tests_mod_src);
             assert!(
-                tests_mod_src.contains(&format!("mod {stem};")),
+                has_mod_decl(&tests_mod_tokens, stem),
                 "expected `mod {stem};` in {}",
                 tests_mod.display()
             );
@@ -101,7 +257,6 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
         (owner, stem.to_string())
     };
 
-    let expected_decl = format!("mod {expected_mod_name};");
     let mut candidate_owners = vec![mod_file.clone()];
     if let Some(sub) = stem.strip_prefix("tests_") {
         let sibling = parent.join(format!("{sub}.rs"));
@@ -109,17 +264,46 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
             candidate_owners.push(sibling);
         }
     }
-    let found_gated = candidate_owners.iter().any(|owner| {
+    if let Some(sub) = stem.strip_suffix("_tests") {
+        let sibling = parent.join(format!("{sub}.rs"));
+        if sibling.is_file() {
+            candidate_owners.push(sibling);
+        }
+    }
+    let mut found_gated = candidate_owners.iter().any(|owner| {
+        if !owner.is_file() {
+            return false;
+        }
         let owner_src = fs::read_to_string(owner)
             .unwrap_or_else(|e| panic!("read {}: {e}", owner.display()));
-        let lines: Vec<&str> = owner_src.lines().collect();
-        lines.windows(2).any(|w| {
-            w[0].trim().replace(' ', "").contains("#[cfg(test)]") && w[1].trim() == expected_decl
-        })
+        let owner_tokens = tokenize_rust_code(&owner_src);
+        has_cfg_test_mod_decl(&owner_tokens, &expected_mod_name)
+            || has_cfg_test_path_mod_decl(&owner_tokens, file_name)
     });
+    if !found_gated {
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let sibling = entry.path();
+                if sibling == path
+                    || !sibling.is_file()
+                    || sibling.extension().and_then(|e| e.to_str()) != Some("rs")
+                    || candidate_owners.contains(&sibling)
+                {
+                    continue;
+                }
+                let owner_src = fs::read_to_string(&sibling)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", sibling.display()));
+                let owner_tokens = tokenize_rust_code(&owner_src);
+                if has_cfg_test_path_mod_decl(&owner_tokens, file_name) {
+                    found_gated = true;
+                    break;
+                }
+            }
+        }
+    }
     assert!(
         found_gated,
-        "dedicated test file {} must be gated by #[cfg(test)] `{expected_decl}` in {}",
+        "dedicated test file {} must be gated by #[cfg(test)] `mod {expected_mod_name};` in {}",
         path.display(),
         mod_file.display()
     );
@@ -129,6 +313,7 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
 enum TokenKind {
     Ident(String),
     Punct(char),
+    StringLit(String),
 }
 
 #[derive(Debug, Clone)]
@@ -145,7 +330,7 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+fn try_raw_string_span(bytes: &[u8], start: usize) -> Option<(usize, usize, usize, usize)> {
     let mut i = start;
     if bytes.get(i) == Some(&b'b') {
         i += 1;
@@ -163,6 +348,7 @@ fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
         return None;
     }
     i += 1;
+    let content_start = i;
     let mut newlines = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'\n' {
@@ -176,12 +362,12 @@ fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
                 matched += 1;
             }
             if matched == hashes {
-                return Some((i + 1 + hashes, newlines));
+                return Some((content_start, i, i + 1 + hashes, newlines));
             }
         }
         i += 1;
     }
-    Some((bytes.len(), newlines))
+    Some((content_start, bytes.len(), bytes.len(), newlines))
 }
 
 fn try_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
@@ -193,7 +379,14 @@ fn try_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     if next == b'\\' {
-        let mut i = start + 2;
+        let esc = *bytes.get(start + 2)?;
+        if esc == b'\n' || esc == b'\r' {
+            return None;
+        }
+        if matches!(esc, b'\'' | b'\\' | b'"' | b'n' | b'r' | b't' | b'0') {
+            return (bytes.get(start + 3) == Some(&b'\'')).then_some(start + 4);
+        }
+        let mut i = start + 3;
         while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
             if bytes[i] == b'\'' {
                 return Some(i + 1);
@@ -262,31 +455,110 @@ fn tokenize_rust_code(source: &str) -> Vec<Token> {
             continue;
         }
         // Raw string literal (r"...", r#"..."#, br#"..."#)
-        if (b == b'r' || b == b'b') && try_raw_string_end(bytes, i).is_some() {
-            let (end, newlines) = try_raw_string_end(bytes, i).unwrap();
-            line += newlines;
-            i = end;
-            continue;
+        if b == b'r' || b == b'b' {
+            if let Some((content_start, content_end, end, newlines)) = try_raw_string_span(bytes, i)
+            {
+                if b == b'r' && content_start <= content_end {
+                    tokens.push(Token {
+                        kind: TokenKind::StringLit(source[content_start..content_end].to_string()),
+                        line,
+                    });
+                }
+                line += newlines;
+                i = end;
+                continue;
+            }
         }
         // Normal or byte string literal
         if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
-            i += if b == b'b' { 2 } else { 1 };
+            let is_byte_string = b == b'b';
+            i += if is_byte_string { 2 } else { 1 };
+            let start_line = line;
+            let mut content = String::new();
             while i < bytes.len() {
                 if bytes[i] == b'\\' {
-                    if bytes.get(i + 1) == Some(&b'\n') {
-                        line += 1;
+                    if let Some(&esc) = bytes.get(i + 1) {
+                        match esc {
+                            b'\n' => {
+                                line += 1;
+                                i += 2;
+                            }
+                            b'"' => {
+                                if !is_byte_string {
+                                    content.push('"');
+                                }
+                                i += 2;
+                            }
+                            b'\\' => {
+                                if !is_byte_string {
+                                    content.push('\\');
+                                }
+                                i += 2;
+                            }
+                            b'n' => {
+                                if !is_byte_string {
+                                    content.push('\n');
+                                }
+                                i += 2;
+                            }
+                            b'r' => {
+                                if !is_byte_string {
+                                    content.push('\r');
+                                }
+                                i += 2;
+                            }
+                            b't' => {
+                                if !is_byte_string {
+                                    content.push('\t');
+                                }
+                                i += 2;
+                            }
+                            b'\'' => {
+                                if !is_byte_string {
+                                    content.push('\'');
+                                }
+                                i += 2;
+                            }
+                            b'0' => {
+                                if !is_byte_string {
+                                    content.push('\0');
+                                }
+                                i += 2;
+                            }
+                            _ => {
+                                if let Some(ch) = source[i + 1..].chars().next() {
+                                    if !is_byte_string {
+                                        content.push(ch);
+                                    }
+                                    i += 1 + ch.len_utf8();
+                                } else {
+                                    i += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        i += 1;
                     }
-                    i = (i + 2).min(bytes.len());
                     continue;
-                }
-                if bytes[i] == b'\n' {
-                    line += 1;
                 }
                 if bytes[i] == b'"' {
                     i += 1;
                     break;
                 }
-                i += 1;
+                let ch = source[i..].chars().next().expect("valid utf8 boundary");
+                if ch == '\n' {
+                    line += 1;
+                }
+                if !is_byte_string {
+                    content.push(ch);
+                }
+                i += ch.len_utf8();
+            }
+            if !is_byte_string {
+                tokens.push(Token {
+                    kind: TokenKind::StringLit(content),
+                    line: start_line,
+                });
             }
             continue;
         }
@@ -337,22 +609,56 @@ fn tokenize_rust_code(source: &str) -> Vec<Token> {
     tokens
 }
 
+fn cfg_all_contains_test(tokens: &[Token]) -> bool {
+    let mut depth = 0usize;
+    let mut item_start = 0usize;
+    for (i, tok) in tokens.iter().enumerate() {
+        match tok.kind {
+            TokenKind::Punct('(') => depth += 1,
+            TokenKind::Punct(')') => depth = depth.saturating_sub(1),
+            TokenKind::Punct(',') if depth == 0 => {
+                if i == item_start + 1
+                    && matches!(&tokens[item_start].kind, TokenKind::Ident(id) if id == "test")
+                {
+                    return true;
+                }
+                item_start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    tokens.len() == item_start + 1
+        && matches!(&tokens[item_start].kind, TokenKind::Ident(id) if id == "test")
+}
+
 fn match_cfg_test_attr(tokens: &[Token], idx: usize) -> Option<usize> {
     let is_punct = |pos: usize, ch: char| matches!(tokens.get(pos), Some(Token { kind: TokenKind::Punct(c), .. }) if *c == ch);
     let is_ident = |pos: usize, s: &str| matches!(tokens.get(pos), Some(Token { kind: TokenKind::Ident(id), .. }) if id == s);
 
-    if is_punct(idx, '#')
+    if !(is_punct(idx, '#')
         && is_punct(idx + 1, '[')
         && is_ident(idx + 2, "cfg")
-        && is_punct(idx + 3, '(')
-        && is_ident(idx + 4, "test")
-        && is_punct(idx + 5, ')')
-        && is_punct(idx + 6, ']')
+        && is_punct(idx + 3, '('))
     {
-        Some(idx + 7)
-    } else {
-        None
+        return None;
     }
+
+    if is_ident(idx + 4, "test") && is_punct(idx + 5, ')') && is_punct(idx + 6, ']') {
+        return Some(idx + 7);
+    }
+
+    if is_ident(idx + 4, "all") && is_punct(idx + 5, '(') {
+        let after_all = skip_balanced_bracket_group(tokens, idx + 5, '(', ')');
+        if after_all >= idx + 7
+            && cfg_all_contains_test(&tokens[idx + 6..after_all - 1])
+            && is_punct(after_all, ')')
+            && is_punct(after_all + 1, ']')
+        {
+            return Some(after_all + 2);
+        }
+    }
+
+    None
 }
 
 fn skip_balanced_bracket_group(tokens: &[Token], mut idx: usize, open: char, close: char) -> usize {
@@ -541,7 +847,7 @@ fn find_forbidden_idents(tokens: &[Token], forbidden: &[&str]) -> Vec<(usize, St
     hits
 }
 
-fn find_test_double_structs(tokens: &[Token]) -> Vec<(usize, String)> {
+fn find_test_double_types(tokens: &[Token]) -> Vec<(usize, String)> {
     let mut hits = Vec::new();
     for pair in tokens.windows(2) {
         if let (
@@ -555,52 +861,364 @@ fn find_test_double_structs(tokens: &[Token]) -> Vec<(usize, String)> {
             },
         ) = (&pair[0], &pair[1])
         {
-            if kw == "struct"
+            if (kw == "struct" || kw == "enum")
                 && (name.starts_with("Mock")
                     || name.starts_with("Fake")
-                    || name.starts_with("InMemory"))
+                    || name.starts_with("InMemory")
+                    || name.starts_with("Stub"))
             {
-                hits.push((*line, name.clone()));
+                hits.push((*line, format!("{kw} {name}")));
             }
         }
     }
     hits
 }
 
+fn is_providers_mod_decl(tokens: &[Token], idx: usize) -> bool {
+    idx > 0
+        && matches!(&tokens[idx - 1].kind, TokenKind::Ident(id) if id == "mod")
+        && matches!(
+            tokens.get(idx + 1).map(|t| &t.kind),
+            Some(TokenKind::Punct(';'))
+        )
+}
+
+fn parse_workspace_members(cargo_toml: &str) -> Vec<String> {
+    let value: toml::Value =
+        toml::from_str(cargo_toml).expect("parse workspace Cargo.toml as TOML");
+    value
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_package_name(cargo_toml: &str, manifest_desc: &str) -> String {
+    let value: toml::Value = toml::from_str(cargo_toml)
+        .unwrap_or_else(|e| panic!("parse {manifest_desc} as TOML: {e}"));
+    value
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| panic!("{manifest_desc}: missing [package].name"))
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn parse_workspace_dependencies(cargo_toml: &str) -> BTreeMap<String, toml::Value> {
+    let value: toml::Value =
+        toml::from_str(cargo_toml).expect("parse workspace Cargo.toml as TOML");
+    value
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .map(|table| table.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
+fn collect_table_internal_deps(
+    table: &toml::map::Map<String, toml::Value>,
+    member_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    workspace_deps: Option<&BTreeMap<String, toml::Value>>,
+    deps: &mut BTreeSet<String>,
+) {
+    for (dep_key, spec) in table {
+        if let Some(pkg) = spec.get("package").and_then(toml::Value::as_str) {
+            if pkg.starts_with("grein-") {
+                deps.insert(pkg.to_string());
+            }
+            continue;
+        }
+        if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+            if let Some(ws_spec) = workspace_deps.and_then(|map| map.get(dep_key)) {
+                if let Some(pkg) = ws_spec.get("package").and_then(toml::Value::as_str) {
+                    if pkg.starts_with("grein-") {
+                        deps.insert(pkg.to_string());
+                    }
+                    continue;
+                }
+                if let (Some(ws_root), Some(map), Some(rel_dep_path)) = (
+                    workspace_root,
+                    member_dir_to_pkg,
+                    ws_spec.get("path").and_then(toml::Value::as_str),
+                ) {
+                    let resolved = normalize_lexical_path(&ws_root.join(rel_dep_path));
+                    if let Some(pkg) = map.get(&resolved) {
+                        deps.insert(pkg.clone());
+                        continue;
+                    }
+                }
+            }
+            if dep_key.starts_with("grein-") {
+                deps.insert(dep_key.clone());
+            }
+            continue;
+        }
+        if let (Some(base), Some(map), Some(rel_dep_path)) = (
+            member_dir,
+            member_dir_to_pkg,
+            spec.get("path").and_then(toml::Value::as_str),
+        ) {
+            let resolved = normalize_lexical_path(&base.join(rel_dep_path));
+            if let Some(pkg) = map.get(&resolved) {
+                deps.insert(pkg.clone());
+                continue;
+            }
+        }
+        if dep_key.starts_with("grein-") {
+            deps.insert(dep_key.clone());
+        }
+    }
+}
+
+fn parse_cargo_internal_deps_with_workspace(
+    cargo_toml: &str,
+    member_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    workspace_deps: Option<&BTreeMap<String, toml::Value>>,
+) -> BTreeSet<String> {
+    let value: toml::Value = toml::from_str(cargo_toml).expect("parse crate Cargo.toml as TOML");
+    let mut deps = BTreeSet::new();
+    const SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+    for section in SECTIONS {
+        if let Some(table) = value.get(*section).and_then(toml::Value::as_table) {
+            collect_table_internal_deps(
+                table,
+                member_dir,
+                workspace_root,
+                member_dir_to_pkg,
+                workspace_deps,
+                &mut deps,
+            );
+        }
+    }
+    if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
+        for target_spec in targets.values() {
+            if let Some(target_table) = target_spec.as_table() {
+                for section in SECTIONS {
+                    if let Some(table) = target_table.get(*section).and_then(toml::Value::as_table)
+                    {
+                        collect_table_internal_deps(
+                            table,
+                            member_dir,
+                            workspace_root,
+                            member_dir_to_pkg,
+                            workspace_deps,
+                            &mut deps,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    deps
+}
+
+fn parse_cargo_internal_deps_with_map(
+    cargo_toml: &str,
+    member_dir: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+) -> BTreeSet<String> {
+    parse_cargo_internal_deps_with_workspace(cargo_toml, member_dir, None, member_dir_to_pkg, None)
+}
+
+fn parse_cargo_internal_deps(cargo_toml: &str) -> BTreeSet<String> {
+    parse_cargo_internal_deps_with_map(cargo_toml, None, None)
+}
+
+fn comment_body_has_non_empty_safety(body: &str) -> bool {
+    let Some(pos) = body.find("SAFETY:") else {
+        return false;
+    };
+    !body[pos + "SAFETY:".len()..].trim().is_empty()
+}
+
+fn line_has_inline_safety_comment(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            return comment_body_has_non_empty_safety(&line[i + 2..]);
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i + 2;
+            let mut depth = 1usize;
+            i += 2;
+            let mut body_end = bytes.len();
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    if depth == 0 {
+                        body_end = i;
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if comment_body_has_non_empty_safety(&line[start..body_end]) {
+                return true;
+            }
+            continue;
+        }
+        if b == b'r' || b == b'b' {
+            if let Some((_, _, end, _)) = try_raw_string_span(bytes, i) {
+                i = end;
+                continue;
+            }
+        }
+        if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
+            i += if b == b'b' { 2 } else { 1 };
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
+            if let Some(end) = try_char_literal_end(bytes, i + 1) {
+                i = end;
+                continue;
+            }
+        }
+        if b == b'\'' {
+            if let Some(end) = try_char_literal_end(bytes, i) {
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn has_safety_comment(lines: &[&str], unsafe_line: usize) -> bool {
+    let idx = unsafe_line.saturating_sub(1);
+    if let Some(line) = lines.get(idx) {
+        if line_has_inline_safety_comment(line) {
+            return true;
+        }
+    }
+    let mut cur = idx;
+    let mut in_block_comment = false;
+    let mut block_text = String::new();
+    while cur > 0 {
+        cur -= 1;
+        let trimmed = lines[cur].trim();
+        if in_block_comment {
+            if let Some(start) = trimmed.find("/*") {
+                block_text.insert_str(0, &trimmed[start + 2..]);
+                in_block_comment = false;
+                if comment_body_has_non_empty_safety(&block_text) {
+                    return true;
+                }
+                block_text.clear();
+            } else {
+                block_text.insert_str(0, " ");
+                block_text.insert_str(0, trimmed);
+            }
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            if comment_body_has_non_empty_safety(&trimmed[2..]) {
+                return true;
+            }
+            continue;
+        }
+        if trimmed.starts_with("/*") && trimmed.ends_with("*/") && trimmed.len() >= 4 {
+            if comment_body_has_non_empty_safety(&trimmed[2..trimmed.len() - 2]) {
+                return true;
+            }
+            continue;
+        }
+        if trimmed.ends_with("*/") {
+            let without_end = &trimmed[..trimmed.len() - 2];
+            if let Some(start) = without_end.find("/*") {
+                let prefix = without_end[..start].trim();
+                if prefix.is_empty()
+                    && comment_body_has_non_empty_safety(&without_end[start + 2..])
+                {
+                    return true;
+                }
+                break;
+            }
+            block_text.clear();
+            block_text.push_str(without_end);
+            in_block_comment = true;
+            continue;
+        }
+        if trimmed.starts_with("#[") || trimmed.starts_with("#![") {
+            continue;
+        }
+        break;
+    }
+    false
+}
+
 #[test]
 fn rule_1_dip_no_ui_leakage_into_backend_engine() {
     let root = workspace_root();
     let cli_src = root.join("crates/grein-cli/src");
-
     let mut targets = Vec::new();
-    collect_rs_files(&cli_src.join("engine"), &mut targets);
-    collect_rs_files(&cli_src.join("subagent_watch"), &mut targets);
-    for file in [
-        "daemon.rs",
-        "daemon_ctl.rs",
-        "daemon_spawn.rs",
-        "client.rs",
-        "standalone.rs",
-        "headless.rs",
-        "discovery.rs",
-        "profiles_cmd.rs",
-        "sandbox_prefs.rs",
-        "args.rs",
-        "lib.rs",
-        "tests_daemon.rs",
-        "tests_daemon_extra.rs",
-    ] {
-        targets.push(cli_src.join(file));
-    }
-
+    collect_rs_files(&cli_src, &mut targets);
     assert!(
-        targets.len() >= 10,
-        "expected backend engine files to scan, found {}",
+        targets.len() >= 20,
+        "expected grein-cli src files to scan, found {}",
         targets.len()
     );
 
+    const UI_BRIDGE_ALLOWLIST: &[&str] = &[
+        "crates/grein-cli/src/bootstrap/adapter/",
+        "crates/grein-cli/src/bootstrap/cli_dispatch.rs",
+        "crates/grein-cli/src/bootstrap/exec_reload.rs",
+        "crates/grein-cli/src/bootstrap/launch_menu.rs",
+        "crates/grein-cli/src/bootstrap/session_runner.rs",
+        "crates/grein-cli/src/doctor.rs",
+        "crates/grein-cli/src/settings_cmd.rs",
+        "crates/grein-cli/src/terminal/",
+    ];
+
     let mut violations = Vec::new();
     for path in targets {
+        let rel = rel_path(&root, &path);
+        if is_allowlisted(&rel, UI_BRIDGE_ALLOWLIST) {
+            continue;
+        }
         if is_dedicated_test_submodule(&path) {
             verify_dedicated_test_file_is_cfg_test_gated(&path);
             continue;
@@ -608,7 +1226,7 @@ fn rule_1_dip_no_ui_leakage_into_backend_engine() {
         let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &["grein_tui"]) {
-            violations.push(format!("{}:{}: forbidden `{ident}` reference", path.display(), line));
+            violations.push(format!("{rel}:{line}: forbidden `{ident}` reference"));
         }
     }
 
@@ -623,30 +1241,34 @@ fn rule_1_dip_no_ui_leakage_into_backend_engine() {
 fn rule_2_core_domain_purity_no_rusqlite() {
     let root = workspace_root();
     let core_src = root.join("crates/grein-core/src");
-
-    let mut targets = vec![
-        core_src.join("model.rs"),
-        core_src.join("dag.rs"),
-        core_src.join("sync.rs"),
-        core_src.join("anchor.rs"),
-        core_src.join("blackboard.rs"),
-        core_src.join("error.rs"),
-        core_src.join("paths.rs"),
-    ];
-    collect_rs_files(&core_src.join("port"), &mut targets);
-    collect_rs_files(&core_src.join("profiles"), &mut targets);
-
+    let mut targets = Vec::new();
+    collect_rs_files(&core_src, &mut targets);
     assert!(
-        targets.iter().all(|p| p.is_file()),
-        "all pure domain files must exist"
+        targets.len() >= 10,
+        "expected grein-core src files to scan, found {}",
+        targets.len()
     );
+
+    const PERSISTENCE_ALLOWLIST: &[&str] = &[
+        "crates/grein-core/src/storage/mod.rs",
+        "crates/grein-core/src/storage/sqlite/",
+        "crates/grein-core/src/prefs/store/",
+    ];
 
     let mut violations = Vec::new();
     for path in targets {
+        let rel = rel_path(&root, &path);
+        if is_allowlisted(&rel, PERSISTENCE_ALLOWLIST) {
+            continue;
+        }
+        if is_dedicated_test_submodule(&path) {
+            verify_dedicated_test_file_is_cfg_test_gated(&path);
+            continue;
+        }
         let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &["rusqlite"]) {
-            violations.push(format!("{}:{}: forbidden `{ident}` reference", path.display(), line));
+            violations.push(format!("{rel}:{line}: forbidden `{ident}` reference"));
         }
     }
 
@@ -670,10 +1292,10 @@ fn rule_3_ttc_004_test_double_segregation() {
         }
         let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
-        for (line, name) in find_test_double_structs(&tokens) {
+        for (line, item) in find_test_double_types(&tokens) {
             violations.push(format!(
-                "{}:{}: test double `struct {name}` found outside #[cfg(test)]",
-                path.display(),
+                "{}:{}: test double `{item}` found outside #[cfg(test)]",
+                rel_path(&root, &path),
                 line
             ));
         }
@@ -756,27 +1378,28 @@ fn rule_5_thin_entrypoint_main_rs() {
 #[test]
 fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
     let root = workspace_root();
-    let tui_host = root.join("crates/grein-tui/src/terminal/host.rs");
-    let tui_registry = root.join("crates/grein-tui/src/terminal/registry.rs");
-    assert!(tui_host.is_file(), "missing {}", tui_host.display());
-    assert!(tui_registry.is_file(), "missing {}", tui_registry.display());
+    let mut targets = Vec::new();
+    for dir in [
+        "crates/grein-tui/src/terminal",
+        "crates/grein-cli/src/terminal",
+        "crates/grein-tui/src/link_opener",
+        "crates/grein-tui/src/render",
+    ] {
+        collect_rs_files(&root.join(dir), &mut targets);
+    }
 
-    let cli_host = root.join("crates/grein-cli/src/terminal/host.rs");
-    let link_opener_mod = root.join("crates/grein-tui/src/link_opener/mod.rs");
-    let screen_links = root.join("crates/grein-tui/src/render/screen_links.rs");
-    let osc8_backend = root.join("crates/grein-tui/src/terminal/osc8_backend.rs");
-    assert!(cli_host.is_file(), "missing {}", cli_host.display());
-    assert!(
-        link_opener_mod.is_file(),
-        "missing {}",
-        link_opener_mod.display()
-    );
-    assert!(screen_links.is_file(), "missing {}", screen_links.display());
-    assert!(osc8_backend.is_file(), "missing {}", osc8_backend.display());
-    let targets = vec![tui_host, tui_registry, cli_host, screen_links, osc8_backend];
-
-    let forbidden = [
-        "providers",
+    const PROVIDER_ALLOWLIST: &[&str] = &[
+        "crates/grein-tui/src/terminal/providers/",
+        "crates/grein-cli/src/terminal/providers/",
+        "crates/grein-cli/src/terminal/cmd.rs",
+        "crates/grein-tui/src/link_opener/providers.rs",
+    ];
+    const MOD_PROVIDERS_DECL_ALLOWLIST: &[&str] = &[
+        "crates/grein-tui/src/terminal/mod.rs",
+        "crates/grein-cli/src/terminal/mod.rs",
+        "crates/grein-tui/src/link_opener/mod.rs",
+    ];
+    let forbidden_types = [
         "GenericXtermProvider",
         "AppleTerminalProvider",
         "ITerm2Provider",
@@ -800,45 +1423,34 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
 
     let mut violations = Vec::new();
     for path in targets {
+        let rel = rel_path(&root, &path);
+        if is_allowlisted(&rel, PROVIDER_ALLOWLIST) {
+            continue;
+        }
+        if is_dedicated_test_submodule(&path) {
+            verify_dedicated_test_file_is_cfg_test_gated(&path);
+            continue;
+        }
         let src =
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
-        for (line, ident) in find_forbidden_idents(&tokens, &forbidden) {
+        for (line, ident) in find_forbidden_idents(&tokens, &forbidden_types) {
             violations.push(format!(
-                "{}:{}: forbidden `{ident}` reference in Tier 1 terminal host/registry",
-                path.display(),
-                line
+                "{rel}:{line}: forbidden `{ident}` reference in Tier 1 host/render"
             ));
         }
-    }
-
-    let link_opener_src = fs::read_to_string(&link_opener_mod)
-        .unwrap_or_else(|e| panic!("read {}: {e}", link_opener_mod.display()));
-    let link_opener_tokens = production_tokens(&link_opener_src);
-    for (line, ident) in find_forbidden_idents(
-        &link_opener_tokens,
-        &["OsLinkOpener", "default_link_opener"],
-    ) {
-        violations.push(format!(
-            "{}:{}: forbidden `{ident}` reference in Tier 1 link_opener/mod.rs",
-            link_opener_mod.display(),
-            line
-        ));
-    }
-    for (idx, tok) in link_opener_tokens.iter().enumerate() {
-        if matches!(&tok.kind, TokenKind::Ident(id) if id == "providers") {
-            let is_mod_decl = idx > 0
-                && matches!(&link_opener_tokens[idx - 1].kind, TokenKind::Ident(id) if id == "mod")
-                && matches!(
-                    link_opener_tokens.get(idx + 1).map(|t| &t.kind),
-                    Some(TokenKind::Punct(';'))
-                );
-            if !is_mod_decl {
-                violations.push(format!(
-                    "{}:{}: forbidden `providers` reference in Tier 1 link_opener/mod.rs",
-                    link_opener_mod.display(),
-                    tok.line
-                ));
+        if !rel.starts_with("crates/grein-tui/src/render/") {
+            let allow_mod_decl = MOD_PROVIDERS_DECL_ALLOWLIST.contains(&rel.as_str());
+            for (idx, tok) in tokens.iter().enumerate() {
+                if matches!(&tok.kind, TokenKind::Ident(id) if id == "providers") {
+                    if allow_mod_decl && is_providers_mod_decl(&tokens, idx) {
+                        continue;
+                    }
+                    violations.push(format!(
+                        "{rel}:{}: forbidden `providers` reference in Tier 1 host",
+                        tok.line
+                    ));
+                }
             }
         }
     }
@@ -907,6 +1519,17 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         targets.len()
     );
 
+    const ENGINE_ALLOWLIST: &[&str] = &[
+        // Staged migration: still references GitWorktreeDriver, GitCliInspector,
+        // UnixPtySpawner, PtyShellExecutor, StdioAgentDriverFactory, SubagentWatcher,
+        // and SqliteStorage in convenience constructors. RoutingWorkspaceIsolator and
+        // ShadowCopyIsolator were removed from production code in I1.
+        "crates/grein-cli/src/engine/in_process/mod.rs",
+        // Staged migration: still references PolicyGate directly.
+        "crates/grein-cli/src/engine/in_process/profile_spawn.rs",
+        // Staged migration: still references PolicyGate directly.
+        "crates/grein-cli/src/engine/in_process/registries.rs",
+    ];
     let forbidden = [
         "PodmanCliRuntime",
         "HostIsolatedConfigProvider",
@@ -914,9 +1537,33 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         "profile_runtime",
         "bootstrap",
         "AgyCliQuotaProvider",
+        "BootstrapPolicyResolver",
+        "FrozenPluginRegistry",
+        "PluginRegistryBuilder",
+        "GitWorktreePlugin",
+        "ShadowCopyPlugin",
+        "AgyAgentPlugin",
+        "ClaudeAgentPlugin",
+        "CustomAcpAgentPlugin",
+        "ClaudeSubagentObserver",
+        "FsAgentCommandDiscoveryProvider",
+        "GitWorktreeDriver",
+        "ShadowCopyIsolator",
+        "RoutingWorkspaceIsolator",
+        "GitCliInspector",
+        "UnixPtySpawner",
+        "PtyShellExecutor",
+        "StdioAgentDriverFactory",
+        "PolicyGate",
+        "SubagentWatcher",
+        "SqliteStorage",
     ];
     let mut violations = Vec::new();
     for path in targets {
+        let rel = rel_path(&root, &path);
+        if is_allowlisted(&rel, ENGINE_ALLOWLIST) {
+            continue;
+        }
         if is_dedicated_test_submodule(&path) {
             verify_dedicated_test_file_is_cfg_test_gated(&path);
             continue;
@@ -925,17 +1572,112 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &forbidden) {
-            violations.push(format!(
-                "{}:{}: forbidden `{ident}` reference inside engine/",
-                path.display(),
-                line
-            ));
+            violations.push(format!("{rel}:{line}: forbidden `{ident}` reference inside engine/"));
         }
     }
 
     assert!(
         violations.is_empty(),
         "Rule 8 (TTC-006 Engine No Bootstrap or Concrete Isolation Providers) violated:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn rule_9_workspace_crate_dag() {
+    let root = workspace_root();
+    let root_manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read root Cargo.toml");
+    let members = parse_workspace_members(&root_manifest);
+    let workspace_deps = parse_workspace_dependencies(&root_manifest);
+    assert!(
+        !members.is_empty(),
+        "expected workspace members in root Cargo.toml"
+    );
+
+    let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
+        ("grein-core", &[][..]),
+        ("grein-acp", &["grein-core"][..]),
+        ("grein-workspace", &["grein-core"][..]),
+        ("grein-tui", &["grein-core"][..]),
+        (
+            "grein-cli",
+            &["grein-core", "grein-acp", "grein-workspace", "grein-tui"][..],
+        ),
+    ]);
+
+    let mut member_manifests = Vec::new();
+    let mut member_dir_to_pkg = BTreeMap::new();
+    for member in &members {
+        let member_dir = normalize_lexical_path(&root.join(member));
+        let manifest_path = member_dir.join("Cargo.toml");
+        let manifest = fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", manifest_path.display()));
+        let pkg = parse_package_name(&manifest, &format!("{member}/Cargo.toml"));
+        member_dir_to_pkg.insert(member_dir.clone(), pkg.clone());
+        member_manifests.push((member.clone(), member_dir, pkg, manifest));
+    }
+
+    let mut violations = Vec::new();
+    for (member, member_dir, pkg, manifest) in member_manifests {
+        let Some(allowed_deps) = allowed.get(pkg.as_str()) else {
+            violations.push(format!(
+                "{member}: crate `{pkg}` is not registered in rule_9_workspace_crate_dag"
+            ));
+            continue;
+        };
+        for dep in parse_cargo_internal_deps_with_workspace(
+            &manifest,
+            Some(&member_dir),
+            Some(&root),
+            Some(&member_dir_to_pkg),
+            Some(&workspace_deps),
+        ) {
+            if !allowed_deps.contains(&dep.as_str()) {
+                violations.push(format!(
+                    "{member}/Cargo.toml: forbidden internal dependency `{dep}` for `{pkg}` (allowed: {allowed_deps:?})"
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Rule 9 (Workspace Crate Dependency DAG) violated:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn rule_10_production_safety_comments() {
+    let root = workspace_root();
+    let files = all_crate_src_files(&root);
+
+    let mut violations = Vec::new();
+    for path in files {
+        if is_dedicated_test_submodule(&path) {
+            verify_dedicated_test_file_is_cfg_test_gated(&path);
+            continue;
+        }
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let lines: Vec<&str> = src.lines().collect();
+        let tokens = production_tokens(&src);
+        let rel = rel_path(&root, &path);
+        for tok in tokens {
+            if matches!(&tok.kind, TokenKind::Ident(id) if id == "unsafe")
+                && !has_safety_comment(&lines, tok.line)
+            {
+                violations.push(format!(
+                    "{rel}:{}: production `unsafe` missing immediately preceding `// SAFETY:` comment",
+                    tok.line
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Rule 10 (Production SAFETY Comments) violated:\n{}",
         violations.join("\n")
     );
 }
@@ -958,6 +1700,15 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
         }
 
         pub struct InMemoryProdLeak;
+        pub enum StubProdEnumLeak { A }
+
+        #[cfg(any(test, feature = "test-utils"))]
+        pub struct MockAnyCfgLeak;
+
+        #[cfg(all(test, unix))]
+        mod unix_tests {
+            struct StubAllowedInAllTest;
+        }
 
         #[cfg(test)]
         mod tests {
@@ -977,7 +1728,121 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
     );
     assert!(find_forbidden_idents(&tokens, &["rusqlite"]).is_empty());
     assert_eq!(
-        find_test_double_structs(&tokens),
-        vec![(16, "InMemoryProdLeak".to_string())]
+        find_test_double_types(&tokens),
+        vec![
+            (16, "struct InMemoryProdLeak".to_string()),
+            (17, "enum StubProdEnumLeak".to_string()),
+            (20, "struct MockAnyCfgLeak".to_string()),
+        ]
     );
+
+    let fake_gated = tokenize_rust_code("// #[cfg(test)]\nmod tests_fake;\n");
+    assert!(!has_cfg_test_mod_decl(&fake_gated, "tests_fake"));
+    let real_gated =
+        tokenize_rust_code("#[cfg(all(unix, test))]\n#[allow(dead_code)]\nmod tests_real;\n");
+    assert!(has_cfg_test_mod_decl(&real_gated, "tests_real"));
+
+    let nested_any_cfg = tokenize_rust_code(
+        "#[cfg(all(any(feature = \"x\", test), unix))]\n#[path = \"tests_nested.rs\"]\nmod tests_nested;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&nested_any_cfg, "tests_nested.rs"));
+    let block_comment_cfg = tokenize_rust_code(
+        "/* #[cfg(test)] */\n#[path = \"tests_comment.rs\"]\nmod tests_comment;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&block_comment_cfg, "tests_comment.rs"));
+    let raw_string_path = tokenize_rust_code(
+        "#[cfg(test)]\nconst S: &str = r#\"#[path = \"tests_raw.rs\"] mod tests_raw;\"#;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&raw_string_path, "tests_raw.rs"));
+    let valid_path_gated =
+        tokenize_rust_code("#[cfg(test)]\n#[path = \"tests_ok.rs\"]\nmod tests_ok;\n");
+    assert!(has_cfg_test_path_mod_decl(&valid_path_gated, "tests_ok.rs"));
+    let valid_path_reversed =
+        tokenize_rust_code("#[path = \"tests_rev.rs\"]\n#[cfg(all(test, unix))]\npub(crate) mod tests_rev;\n");
+    assert!(has_cfg_test_path_mod_decl(&valid_path_reversed, "tests_rev.rs"));
+
+    let escaped_quote_tokens =
+        production_tokens("fn f() { let _ = '\\''; let _ = grein_tui::Leak; }");
+    assert_eq!(
+        find_forbidden_idents(&escaped_quote_tokens, &["grein_tui"]),
+        vec![(1, "grein_tui".to_string())]
+    );
+
+    let safety_ok = ["// SAFETY: valid proof", "#[allow(clippy::all)]", "unsafe { }"];
+    assert!(has_safety_comment(&safety_ok, 3));
+    let safety_missing = ["let x = 1;", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_missing, 2));
+    let safety_string = ["let s = \"SAFETY: not a comment\";", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_string, 2));
+    let safety_empty = ["// SAFETY:   ", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_empty, 2));
+    let safety_block = ["/* SAFETY: valid block proof */", "unsafe { }"];
+    assert!(has_safety_comment(&safety_block, 2));
+    let safety_block_empty = ["/* SAFETY: */", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_block_empty, 2));
+    let safety_multiline = ["/*", " * SAFETY: upheld across boundary", " */", "unsafe { }"];
+    assert!(has_safety_comment(&safety_multiline, 4));
+    let safety_inline = ["/* SAFETY: inline */ unsafe { }"];
+    assert!(has_safety_comment(&safety_inline, 1));
+    let safety_inline_str = ["let _ = \"SAFETY: fake\"; unsafe { }"];
+    assert!(!has_safety_comment(&safety_inline_str, 1));
+
+    let deps = parse_cargo_internal_deps(
+        "[dependencies]\n\
+         grein-core = { path = \"../grein-core\" }\n\
+         evil = { path = \"../grein-cli\", package = \"grein-cli\" }\n\
+         [build-dependencies]\n\
+         grein-acp = { path = \"../grein-acp\" }\n\
+         [target.'cfg(unix)'.dev-dependencies]\n\
+         grein-workspace = { path = \"../grein-workspace\" }\n\
+         [target.'cfg(unix)'.dependencies.grein-tui]\n\
+         path = \"../grein-tui\"\n",
+    );
+    assert!(deps.contains("grein-core"));
+    assert!(deps.contains("grein-cli"));
+    assert!(deps.contains("grein-acp"));
+    assert!(deps.contains("grein-workspace"));
+    assert!(deps.contains("grein-tui"));
+
+    let mut dir_map = BTreeMap::new();
+    dir_map.insert(
+        normalize_lexical_path(Path::new("/ws/crates/custom-dir")),
+        "grein-cli".to_string(),
+    );
+    let mapped_deps = parse_cargo_internal_deps_with_map(
+        "[dependencies]\nhelper = { path = \"../custom-dir\" }\n",
+        Some(Path::new("/ws/crates/grein-core")),
+        Some(&dir_map),
+    );
+    assert!(mapped_deps.contains("grein-cli"));
+
+    let ws_deps = parse_workspace_dependencies(
+        "[workspace.dependencies]\n\
+         evil_alias = { path = \"crates/grein-cli\", package = \"grein-cli\" }\n\
+         ws_path_alias = { path = \"crates/custom-dir\" }\n\
+         grein-core = { path = \"crates/grein-core\" }\n\
+         serde = \"1\"\n",
+    );
+    let resolved_ws_deps = parse_cargo_internal_deps_with_workspace(
+        "[dependencies]\n\
+         evil_alias = { workspace = true }\n\
+         ws_path_alias = { workspace = true }\n\
+         grein-core = { workspace = true }\n\
+         serde = { workspace = true }\n",
+        Some(Path::new("/ws/crates/grein-acp")),
+        Some(Path::new("/ws")),
+        Some(&dir_map),
+        Some(&ws_deps),
+    );
+    assert!(resolved_ws_deps.contains("grein-cli"));
+    assert!(resolved_ws_deps.contains("grein-core"));
+    assert!(!resolved_ws_deps.contains("serde"));
+    let ws_path_only = parse_cargo_internal_deps_with_workspace(
+        "[dependencies]\nws_path_alias = { workspace = true }\n",
+        Some(Path::new("/ws/crates/grein-acp")),
+        Some(Path::new("/ws")),
+        Some(&dir_map),
+        Some(&ws_deps),
+    );
+    assert_eq!(ws_path_only, BTreeSet::from(["grein-cli".to_string()]));
 }

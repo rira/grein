@@ -10,9 +10,9 @@ use grein_acp::{
     AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig, AcpUsage, AgentDriver, AgentDriverError,
     AgentDriverFactory, DriverEvent,
 };
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{
-    EngineDependencies, InProcessEngine, RaceUseCasePort, RegisteredAgentProvider,
-    ThreadUseCasePort,
+    InProcessEngine, RaceUseCasePort, RegisteredAgentProvider, ThreadUseCasePort,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::model::{AuthorRole, RaceId, ThreadId};
@@ -336,7 +336,7 @@ fn build_engine(
     providers: Vec<RegisteredAgentProvider>,
 ) -> (Arc<InProcessEngine>, Arc<SqliteStorage>) {
     let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory sqlite"));
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         repo_dir.to_path_buf(),
         None,

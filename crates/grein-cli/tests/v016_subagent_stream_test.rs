@@ -12,9 +12,8 @@ use grein_acp::{
 use grein_cli::bootstrap::plugins::{ClaudeAgentPlugin, CustomAcpAgentPlugin};
 use grein_cli::bootstrap::registry::AgentPlugin;
 use grein_cli::discovery::{AcpAgent, AcpAgentKind};
-use grein_cli::engine::{
-    AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort,
-};
+use grein_cli::bootstrap::engine_deps_for_storage;
+use grein_cli::engine::{AgentTurnPort, InProcessEngine, ThreadUseCasePort};
 use grein_core::port::dto::{SubagentTranscriptEntryKind, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::{json, Value};
@@ -274,7 +273,7 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
     let observer = plugin.subagent_observer();
     assert!(observer.accepts_claude_subagents());
 
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage,
         temp.path().to_path_buf(),
         plugin.acp_backend_config(temp.path()),
@@ -407,7 +406,7 @@ async fn claude_agent_plugin_wires_claude_observer_for_layer2_jsonl_transcript()
         None,
     );
 
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage,
         cwd.clone(),
         plugin.acp_backend_config(&cwd),
