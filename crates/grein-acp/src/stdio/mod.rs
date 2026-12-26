@@ -1,8 +1,10 @@
+pub(crate) mod codec;
 mod driver;
-mod parser;
+pub(crate) mod parser;
 mod process;
 mod protocol;
 mod provider_ext;
+mod pump;
 mod rpc_client;
 mod session_router;
 #[cfg(test)]
@@ -23,6 +25,8 @@ mod tests_v0102;
 mod tests_v0103;
 #[cfg(test)]
 mod tests_v08;
+#[cfg(test)]
+mod tests_ws6_hardening;
 
 use std::sync::{Mutex, MutexGuard};
 

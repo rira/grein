@@ -6,15 +6,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
-use tokio_util::bytes::BytesMut;
-use tokio_util::codec::Decoder;
 
+#[cfg(test)]
+pub(super) use super::codec::{LossyBoundedLineCodec, SHRINK_BUF_CAPACITY};
+pub(super) use super::codec::{LossyLineReader, ReadLineEvent, MAX_FRAME_BYTES};
 use super::lock;
-use super::parser::oversized_frame_to_error;
+use super::parser::{
+    invalid_version_response_to_error, oversized_frame_to_error, undecodable_response_to_error,
+};
 use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
 use super::rpc_client::JsonRpcTransport;
 
@@ -22,10 +25,6 @@ const CHANNEL_CAPACITY: usize = 100;
 const RAW_CHANNEL_CAPACITY: usize = 256;
 const NOTIFICATION_CAPACITY: usize = 256;
 const STDERR_BUFFER_LINES: usize = 256;
-pub(super) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const SHRINK_BUF_CAPACITY: usize = 64 * 1024;
-const OVERSIZED_HEAD_BYTES: usize = 4096;
-const OVERSIZED_TAIL_BYTES: usize = 512;
 const POST_EXIT_STDOUT_DRAIN: Duration = Duration::from_millis(50);
 const POST_EXIT_STDERR_DRAIN: Duration = Duration::from_millis(80);
 
@@ -130,191 +129,6 @@ pub struct StdioProcessRunner {
     is_running_flag: Arc<AtomicBool>,
     task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     exit_monitor_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
-}
-
-#[derive(Default)]
-pub(super) struct LossyBoundedLineCodec {
-    next_index: usize,
-    discarding: bool,
-    oversized_event: Option<(String, String)>,
-}
-
-impl LossyBoundedLineCodec {
-    pub(super) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(super) fn take_oversized_event(&mut self) -> Option<(String, String)> {
-        self.oversized_event.take()
-    }
-
-    fn shrink_oversized_bytes(buf: &mut BytesMut) {
-        if buf.capacity() > SHRINK_BUF_CAPACITY && buf.len() <= SHRINK_BUF_CAPACITY {
-            let mut next = BytesMut::with_capacity(SHRINK_BUF_CAPACITY);
-            next.extend_from_slice(buf);
-            *buf = next;
-        }
-    }
-
-    fn decode_frame(frame: &[u8]) -> String {
-        String::from_utf8_lossy(frame)
-            .trim_end_matches(['\r', '\n'])
-            .to_string()
-    }
-}
-
-impl Decoder for LossyBoundedLineCodec {
-    type Item = String;
-    type Error = std::io::Error;
-
-    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
-        loop {
-            if self.discarding {
-                if let Some(pos) = src.iter().position(|&b| b == b'\n') {
-                    let _ = src.split_to(pos + 1);
-                    self.discarding = false;
-                    self.next_index = 0;
-                    Self::shrink_oversized_bytes(src);
-                    continue;
-                }
-                src.clear();
-                self.next_index = 0;
-                Self::shrink_oversized_bytes(src);
-                return Ok(None);
-            }
-
-            if let Some(rel_pos) = src[self.next_index..].iter().position(|&b| b == b'\n') {
-                let segment_len = self.next_index + rel_pos + 1;
-                if segment_len > MAX_FRAME_BYTES {
-                    tracing::warn!(
-                        "dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes"
-                    );
-                    let head = Self::decode_frame(&src[..segment_len.min(OVERSIZED_HEAD_BYTES)]);
-                    let tail_start = segment_len.saturating_sub(OVERSIZED_TAIL_BYTES);
-                    let tail = Self::decode_frame(&src[tail_start..segment_len]);
-                    self.oversized_event = Some((head, tail));
-                    let _ = src.split_to(segment_len);
-                    self.next_index = 0;
-                    Self::shrink_oversized_bytes(src);
-                    return Ok(None);
-                }
-                let frame = src.split_to(segment_len);
-                self.next_index = 0;
-                let line = Self::decode_frame(&frame);
-                drop(frame);
-                Self::shrink_oversized_bytes(src);
-                return Ok(Some(line));
-            }
-
-            if src.len() > MAX_FRAME_BYTES {
-                tracing::warn!("dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes");
-                let head = Self::decode_frame(&src[..src.len().min(OVERSIZED_HEAD_BYTES)]);
-                self.oversized_event = Some((head, String::new()));
-                self.discarding = true;
-                self.next_index = 0;
-                src.clear();
-                Self::shrink_oversized_bytes(src);
-                return Ok(None);
-            }
-
-            self.next_index = src.len();
-            return Ok(None);
-        }
-    }
-
-    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
-        if let Some(line) = self.decode(src)? {
-            return Ok(Some(line));
-        }
-        if self.discarding || src.is_empty() {
-            self.discarding = false;
-            self.next_index = 0;
-            src.clear();
-            Self::shrink_oversized_bytes(src);
-            return Ok(None);
-        }
-        let frame = src.split();
-        self.next_index = 0;
-        let line = Self::decode_frame(&frame);
-        drop(frame);
-        Self::shrink_oversized_bytes(src);
-        Ok(Some(line))
-    }
-}
-
-pub(super) enum ReadLineEvent {
-    Line(String),
-    OversizedFrame { head: String, tail: String },
-}
-
-pub(super) struct LossyLineReader<R> {
-    reader: R,
-    pub(super) buf: BytesMut,
-    codec: LossyBoundedLineCodec,
-    eof: bool,
-}
-
-impl<R: AsyncRead + Unpin> LossyLineReader<R> {
-    pub(super) fn new(reader: R) -> Self {
-        Self {
-            reader,
-            buf: BytesMut::with_capacity(8 * 1024),
-            codec: LossyBoundedLineCodec::new(),
-            eof: false,
-        }
-    }
-
-    pub(super) async fn next_event(&mut self) -> Option<ReadLineEvent> {
-        loop {
-            if let Some((head, tail)) = self.codec.take_oversized_event() {
-                return Some(ReadLineEvent::OversizedFrame { head, tail });
-            }
-            if self.eof {
-                let res = match self.codec.decode_eof(&mut self.buf) {
-                    Ok(Some(line)) => Some(ReadLineEvent::Line(line)),
-                    Ok(None) => self
-                        .codec
-                        .take_oversized_event()
-                        .map(|(head, tail)| ReadLineEvent::OversizedFrame { head, tail }),
-                    Err(err) => {
-                        tracing::debug!("stdio line codec eof error: {err}");
-                        None
-                    }
-                };
-                return res;
-            }
-            match self.codec.decode(&mut self.buf) {
-                Ok(Some(line)) => return Some(ReadLineEvent::Line(line)),
-                Ok(None) => {
-                    if let Some((head, tail)) = self.codec.take_oversized_event() {
-                        return Some(ReadLineEvent::OversizedFrame { head, tail });
-                    }
-                }
-                Err(err) => {
-                    tracing::debug!("stdio line codec decode error: {err}");
-                    return None;
-                }
-            }
-            match self.reader.read_buf(&mut self.buf).await {
-                Ok(0) => self.eof = true,
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::debug!("stdio reader I/O error: {err}");
-                    return None;
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) async fn next_line(&mut self) -> Option<String> {
-        loop {
-            match self.next_event().await? {
-                ReadLineEvent::Line(line) => return Some(line),
-                ReadLineEvent::OversizedFrame { .. } => continue,
-            }
-        }
-    }
 }
 
 #[cfg(unix)]
@@ -546,12 +360,25 @@ impl StdioProcessRunner {
                 let msg = match serde_json::from_str::<JsonRpcMessage>(trimmed) {
                     Ok(msg) => msg,
                     Err(err) => {
-                        tracing::debug!("rejecting undecodable frame: {err}");
+                        let err_text = err.to_string();
+                        tracing::warn!("rejecting undecodable frame: {err_text}");
+                        if let Some(err_msg) = undecodable_response_to_error(trimmed, &err_text) {
+                            if raw_tx.send(err_msg).await.is_err() {
+                                tracing::debug!("raw message receiver closed");
+                                break;
+                            }
+                        }
                         continue;
                     }
                 };
                 if !msg.has_valid_version() {
-                    tracing::debug!("rejecting frame with unsupported jsonrpc version");
+                    tracing::warn!("rejecting frame with unsupported jsonrpc version");
+                    if let Some(err_msg) = invalid_version_response_to_error(&msg) {
+                        if raw_tx.send(err_msg).await.is_err() {
+                            tracing::debug!("raw message receiver closed");
+                            break;
+                        }
+                    }
                     continue;
                 }
                 if raw_tx.send(msg).await.is_err() {

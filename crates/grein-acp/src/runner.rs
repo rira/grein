@@ -1,9 +1,10 @@
+use crate::stdio::codec::{LossyLineReader, ReadLineEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex};
 
@@ -125,8 +126,30 @@ impl SubprocessRunner {
         let stdout_closed_clone = Arc::clone(&stdout_closed);
 
         let stdout_task = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = LossyLineReader::new(stdout);
+            while let Some(ev) = reader.next_event().await {
+                let line = match ev {
+                    ReadLineEvent::Line(line) => line,
+                    ReadLineEvent::OversizedFrame { head, tail } => {
+                        tracing::warn!("subprocess runner dropped oversized stdout frame");
+                        if head.trim_start().starts_with('{') {
+                            if let Some(id_opt) =
+                                crate::stdio::parser::extract_oversized_response_id(&head, &tail)
+                            {
+                                let mut pending = pending_requests_clone.lock().await;
+                                match id_opt.as_ref().and_then(|v| v.as_str()) {
+                                    Some(id) => {
+                                        pending.remove(id);
+                                    }
+                                    None => {
+                                        pending.clear();
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                };
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -183,6 +206,10 @@ impl SubprocessRunner {
             }
         };
 
+        if already_closed {
+            return Err(RunnerError::NotRunning);
+        }
+
         let write_result = {
             let mut stdin_guard = self.stdin.lock().await;
             if let Some(stdin) = stdin_guard.as_mut() {
@@ -202,10 +229,6 @@ impl SubprocessRunner {
             let mut pending = self.pending_requests.lock().await;
             pending.remove(&id);
             return Err(RunnerError::Io(e.to_string()));
-        }
-
-        if already_closed {
-            return Err(RunnerError::NotRunning);
         }
 
         Ok(rx)
@@ -239,6 +262,13 @@ impl SubprocessRunner {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl SubprocessRunner {
+    pub(crate) fn is_stdout_closed(&self) -> bool {
+        self.stdout_closed.load(Ordering::SeqCst)
     }
 }
 

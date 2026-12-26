@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::lock;
 use super::protocol::{
-    JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
+    DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
     StdioRunnerError, JSONRPC_VERSION,
 };
 
@@ -46,6 +46,7 @@ pub trait JsonRpcTransport: Send + Sync {
 pub(super) struct PendingRpc {
     pub(super) tx: oneshot::Sender<Result<serde_json::Value, String>>,
     pub(super) persistent_prompt_session: Option<String>,
+    pub(super) turn_sink: Option<(String, mpsc::UnboundedSender<DriverEvent>, Arc<AtomicBool>)>,
 }
 
 pub(super) type PendingRpcMap = Arc<Mutex<HashMap<u64, PendingRpc>>>;
@@ -98,8 +99,21 @@ impl RpcClient {
             .map(|(_, entry)| entry)
             .collect();
         for entry in entries {
+            if let Some((session_id, event_tx, delivered)) = entry.turn_sink {
+                if !delivered.swap(true, Ordering::SeqCst) {
+                    let _ = event_tx.send(DriverEvent::Error {
+                        session_id: Some(session_id),
+                        message: reason.to_string(),
+                    });
+                }
+            }
             let _ = entry.tx.send(Err(reason.to_string()));
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_count(&self) -> usize {
+        lock(&self.pending_rpc).len()
     }
 
     pub(super) fn take_pending(&self, id: u64) -> Option<PendingRpc> {
@@ -131,6 +145,7 @@ impl RpcClient {
     pub(super) async fn begin_call(
         &self,
         persistent_prompt_session: Option<String>,
+        turn_sink: Option<(String, mpsc::UnboundedSender<DriverEvent>, Arc<AtomicBool>)>,
     ) -> Result<
         (
             mpsc::Sender<JsonRpcMessage>,
@@ -149,6 +164,7 @@ impl RpcClient {
                     PendingRpc {
                         tx,
                         persistent_prompt_session,
+                        turn_sink,
                     },
                 );
                 (sender, id, rx)
@@ -166,7 +182,26 @@ impl RpcClient {
         params: Option<serde_json::Value>,
         persistent_prompt_session: Option<String>,
     ) -> Result<serde_json::Value, StdioRunnerError> {
-        let (sender, id, rx) = self.begin_call(persistent_prompt_session).await?;
+        struct RemovePendingOnDrop<'a> {
+            client: &'a RpcClient,
+            id: u64,
+            armed: bool,
+        }
+
+        impl Drop for RemovePendingOnDrop<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.client.remove_pending(self.id);
+                }
+            }
+        }
+
+        let (sender, id, rx) = self.begin_call(persistent_prompt_session, None).await?;
+        let mut pending_guard = RemovePendingOnDrop {
+            client: self,
+            id,
+            armed: true,
+        };
 
         let request = JsonRpcMessage::Request(JsonRpcRequest {
             jsonrpc: JSONRPC_VERSION.to_string(),
@@ -176,11 +211,14 @@ impl RpcClient {
         });
 
         if sender.send(request).await.is_err() {
+            pending_guard.armed = false;
             self.remove_pending(id);
             return Err(self.send_failed_error().await);
         }
 
-        match rx.await {
+        let outcome = rx.await;
+        pending_guard.armed = false;
+        match outcome {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(message)) => {
                 if self.is_shut_down() {
@@ -243,27 +281,6 @@ impl RpcClient {
         });
         sender
             .send(response)
-            .await
-            .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
-    }
-
-    pub(super) async fn send_error(
-        &self,
-        id: serde_json::Value,
-        code: i64,
-        message: &str,
-    ) -> Result<(), StdioRunnerError> {
-        let sender = self.current_sender().await?;
-        let err_msg = JsonRpcMessage::Error(JsonRpcError {
-            jsonrpc: JSONRPC_VERSION.to_string(),
-            id: Some(id),
-            error: serde_json::json!({
-                "code": code,
-                "message": message,
-            }),
-        });
-        sender
-            .send(err_msg)
             .await
             .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
     }

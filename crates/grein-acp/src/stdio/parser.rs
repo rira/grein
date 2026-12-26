@@ -672,17 +672,23 @@ fn scan_tail_id(tail: &str) -> Option<serde_json::Value> {
         .flatten()
 }
 
+pub(crate) fn extract_oversized_response_id(
+    head: &str,
+    tail: &str,
+) -> Option<Option<serde_json::Value>> {
+    let (has_method, head_id) = scan_top_level_json_fields(head);
+    if has_method {
+        return None;
+    }
+    Some(head_id.or_else(|| scan_tail_id(tail)))
+}
+
 pub(super) fn oversized_frame_to_error(
     head: &str,
     tail: &str,
     max_bytes: usize,
 ) -> Option<JsonRpcMessage> {
-    let (has_method, head_id) = scan_top_level_json_fields(head);
-    if has_method {
-        return None;
-    }
-    let id = head_id
-        .or_else(|| scan_tail_id(tail))
+    let id = extract_oversized_response_id(head, tail)?
         .unwrap_or_else(|| serde_json::Value::String("__oversized_frame__".to_string()));
     Some(JsonRpcMessage::Error(JsonRpcError {
         jsonrpc: JSONRPC_VERSION.to_string(),
@@ -690,6 +696,42 @@ pub(super) fn oversized_frame_to_error(
         error: serde_json::json!({
             "code": -32000,
             "message": format!("oversized JSON-RPC response exceeded {max_bytes} bytes"),
+        }),
+    }))
+}
+
+pub(super) fn undecodable_response_to_error(raw: &str, decode_err: &str) -> Option<JsonRpcMessage> {
+    let value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    let obj = value.as_object()?;
+    if obj.contains_key("method") {
+        return None;
+    }
+    let id = obj.get("id").filter(|v| !v.is_null())?;
+    if !obj.contains_key("result") && !obj.contains_key("error") {
+        return None;
+    }
+    Some(JsonRpcMessage::Error(JsonRpcError {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(id.clone()),
+        error: serde_json::json!({
+            "code": -32700,
+            "message": format!("undecodable JSON-RPC response frame: {decode_err}"),
+        }),
+    }))
+}
+
+pub(super) fn invalid_version_response_to_error(msg: &JsonRpcMessage) -> Option<JsonRpcMessage> {
+    let id = match msg {
+        JsonRpcMessage::Response(resp) if !resp.id.is_null() => resp.id.clone(),
+        JsonRpcMessage::Error(err) => err.id.as_ref().filter(|v| !v.is_null())?.clone(),
+        _ => return None,
+    };
+    Some(JsonRpcMessage::Error(JsonRpcError {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(id),
+        error: serde_json::json!({
+            "code": -32600,
+            "message": "unsupported JSON-RPC version in response frame",
         }),
     }))
 }
