@@ -88,13 +88,33 @@ fn spawn_open_link(
     })
 }
 
+pub(super) fn poll_completed_tasks(tasks: &mut tokio::task::JoinSet<()>, label: &str) {
+    while let Some(res) = tasks.try_join_next() {
+        if let Err(err) = res {
+            if !err.is_cancelled() {
+                tracing::error!(task_set = label, error = %err, "runner task failed");
+            }
+        }
+    }
+}
+
+pub(super) async fn drain_tasks_with_logging(tasks: &mut tokio::task::JoinSet<()>, label: &str) {
+    while let Some(res) = tasks.join_next().await {
+        if let Err(err) = res {
+            if !err.is_cancelled() {
+                tracing::error!(task_set = label, error = %err, "runner task failed");
+            }
+        }
+    }
+}
+
 pub(super) fn drain_pending_actions(
     app: &mut App,
     ports: &RunnerDispatchPorts,
     state: &mut RunnerDispatchState,
 ) {
     state.clipboard_tasks.retain(|h| !h.is_finished());
-    while state.tasks.try_join_next().is_some() {}
+    poll_completed_tasks(&mut state.tasks, "dispatch");
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
         if let AppAction::SetMouseCapture(enabled) = action {
@@ -239,6 +259,7 @@ pub(super) fn drain_pending_actions(
             ref prompt,
         } = action
         {
+            state.terminal_since_hydration.remove(thread_id);
             state
                 .pending_local_user_turns
                 .entry(thread_id.clone())
@@ -255,6 +276,7 @@ pub(super) fn drain_pending_actions(
             ref attachments,
         } = action
         {
+            state.terminal_since_hydration.remove(thread_id);
             state
                 .pending_local_user_turns
                 .entry(thread_id.clone())

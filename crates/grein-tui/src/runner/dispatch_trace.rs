@@ -1,37 +1,44 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use tokio::sync::mpsc;
-
-use super::dispatch::RunnerLocalEvent;
-
 fn open_no_follow_truncate(path: &std::path::Path) -> io::Result<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(not(unix))]
     {
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Refusing to export trace through symlink",
-            ));
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Refusing to export trace through symlink or non-regular file",
+                ));
+            }
         }
     }
-    opts.open(path).map_err(|err| {
+    let file = opts.open(path).map_err(|err| {
         #[cfg(unix)]
-        if err.raw_os_error() == Some(libc::ELOOP) {
+        if matches!(err.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENXIO)) {
             return io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Refusing to export trace through symlink",
+                "Refusing to export trace through symlink or non-regular file",
             );
         }
         err
-    })
+    })?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Refusing to export trace to non-regular file",
+        ));
+    }
+    file.set_len(0)?;
+    Ok(file)
 }
 
 pub(super) fn export_execution_trace_blocking(
@@ -56,35 +63,4 @@ pub(super) fn export_execution_trace_blocking(
     file.write_all(ndjson.as_bytes())?;
     file.sync_all()?;
     Ok(safe_path)
-}
-
-pub(super) fn spawn_export_execution_trace(
-    path: PathBuf,
-    spans: Vec<grein_core::ExecutionSpan>,
-    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
-) -> tokio::task::JoinHandle<()> {
-    let count = spans.len();
-    tokio::spawn(async move {
-        let write_res =
-            tokio::task::spawn_blocking(move || export_execution_trace_blocking(path, &spans))
-                .await;
-        match write_res {
-            Ok(Ok(saved_path)) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Exported {count} spans to {}",
-                    saved_path.display()
-                )));
-            }
-            Ok(Err(err)) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Failed to export trace: {err}"
-                )));
-            }
-            Err(err) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Failed to export trace: {err}"
-                )));
-            }
-        }
-    })
 }

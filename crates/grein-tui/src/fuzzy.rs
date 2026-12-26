@@ -35,11 +35,15 @@ fn is_word_boundary(chars: &[char], idx: usize) -> bool {
 
 impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
     fn match_text(&self, haystack: &str, query: &str) -> Option<FuzzyMatch> {
-        let q_chars: Vec<char> = query
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .flat_map(char::to_lowercase)
-            .collect();
+        let q_orig: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut q_chars: Vec<char> = Vec::with_capacity(q_orig.len());
+        let mut q_orig_idx: Vec<usize> = Vec::with_capacity(q_orig.len());
+        for (idx, ch) in q_orig.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                q_chars.push(lc);
+                q_orig_idx.push(idx);
+            }
+        }
         if q_chars.is_empty() {
             return Some(FuzzyMatch {
                 score: 0,
@@ -95,7 +99,6 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
             });
         }
 
-        let q_orig: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
         let mut dp: Vec<Vec<Option<i32>>> = vec![vec![None; h_len]; q_len];
         let mut back: Vec<Vec<Option<usize>>> = vec![vec![None; h_len]; q_len];
 
@@ -106,7 +109,7 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
                 if is_word_boundary(&h_chars, orig_hi) {
                     s += 12;
                 }
-                if h_chars[orig_hi] == q_orig[0] {
+                if h_chars[orig_hi] == q_orig[q_orig_idx[0]] {
                     s += 1;
                 }
                 dp[0][hi] = Some(s);
@@ -151,7 +154,7 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
                     if is_word_boundary(&h_chars, orig_hi) {
                         s += 12;
                     }
-                    if q_orig.get(qi) == Some(&h_chars[orig_hi]) {
+                    if q_orig.get(q_orig_idx[qi]) == Some(&h_chars[orig_hi]) {
                         s += 1;
                     }
                     dp[qi][hi] = Some(s);

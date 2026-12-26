@@ -47,6 +47,7 @@ pub(super) fn handle_hydration_failed(
             None,
         );
     } else {
+        dispatch_state.hydration_retry_attempts = 0;
         dispatch_state.hydration_retry_at = None;
         app.set_typed_notice(
             StatusNoticeKind::Error,

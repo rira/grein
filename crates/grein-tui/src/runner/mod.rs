@@ -125,6 +125,15 @@ pub fn draw_frame_mut<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> 
     Ok(())
 }
 
+pub fn draw_frame_mut_with_color_capability<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    capability: crate::terminal::ColorCapability,
+) -> io::Result<()> {
+    terminal.draw(|frame| crate::render::render_app_mut_with_color_capability(frame, app, capability))?;
+    Ok(())
+}
+
 pub fn is_ignored_terminal_event(event: &Event) -> bool {
     matches!(event, Event::Key(key) if key.kind == KeyEventKind::Release)
 }
@@ -598,6 +607,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
 
+    let color_cap = app.services.terminal.capabilities(&TerminalEnv::from_env()).color;
     let mut needs_redraw = true;
     let mut last_draw_at: Option<tokio::time::Instant> = None;
     let mut last_reveal_at: Option<tokio::time::Instant> = None;
@@ -622,7 +632,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 last_reveal_at = Some(now);
                 reveal_deadline = None;
             }
-            draw_frame_mut(terminal, &mut app)?;
+            draw_frame_mut_with_color_capability(terminal, &mut app, color_cap)?;
             if !app.ui_prefs.stream_reveal.has_pending() {
                 reveal_deadline = None;
             }
@@ -769,6 +779,10 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             }
             _ = tick.tick() => {
                 let now = std::time::Instant::now();
+                if crate::autocomplete::provider::shell_path::take_cache_refreshed() {
+                    app.sync_composer_completion();
+                    needs_redraw = true;
+                }
                 if reconnect_helpers::maybe_retry_hydration(&mut app, &mut dispatch_state, now) {
                     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
                     needs_redraw = true;
@@ -792,7 +806,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         flush_all_stream_reveal(&mut app);
     }
     if flushed_on_exit || pending_stream_redraw || needs_redraw {
-        draw_frame_mut(terminal, &mut app)?;
+        draw_frame_mut_with_color_capability(terminal, &mut app, color_cap)?;
     }
 
     drop(dispatch_ports);
@@ -815,8 +829,8 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         .await;
     }
     if tokio::time::timeout(Duration::from_millis(250), async {
-        while dispatch_state.tasks.join_next().await.is_some() {}
-        while runner_tasks.join_next().await.is_some() {}
+        dispatch_loop::drain_tasks_with_logging(&mut dispatch_state.tasks, "dispatch").await;
+        dispatch_loop::drain_tasks_with_logging(&mut runner_tasks, "runner").await;
     })
     .await
     .is_err()

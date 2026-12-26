@@ -143,8 +143,38 @@ pub(crate) fn read_image_from_path_blocking(
     if !has_supported_image_extension(path) {
         return Ok(None);
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return Ok(None);
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(f) => f,
+            Err(err)
+                if matches!(
+                    err.raw_os_error(),
+                    Some(libc::ELOOP) | Some(libc::ENXIO)
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Ok(None),
+        }
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let Ok(sym_meta) = std::fs::symlink_metadata(path) else {
+            return Ok(None);
+        };
+        if sym_meta.file_type().is_symlink() || !sym_meta.is_file() {
+            return Ok(None);
+        }
+        let Ok(f) = std::fs::File::open(path) else {
+            return Ok(None);
+        };
+        f
     };
     let Ok(meta) = file.metadata() else {
         return Ok(None);

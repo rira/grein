@@ -89,7 +89,26 @@ pub(super) fn try_dispatch_workspace_action(
         }
         AppAction::PtyWrite { thread_id, bytes } => {
             if let Err(err) = pty_write_tx.try_send((thread_id, bytes)) {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static LAST_DROP_NOTICE_MS: AtomicU64 = AtomicU64::new(0);
                 tracing::warn!(error = %err, "dropping PTY write because bounded queue is full or closed");
+                let now_ms = super::transcript_sync::now_epoch_ms();
+                let prev = LAST_DROP_NOTICE_MS.load(Ordering::Relaxed);
+                let should_notify = now_ms.saturating_sub(prev) >= 2_000
+                    && LAST_DROP_NOTICE_MS
+                        .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_ok();
+                if should_notify {
+                    let msg = match err {
+                        mpsc::error::TrySendError::Full(_) => {
+                            "Terminal input queue full — dropped keystrokes".to_string()
+                        }
+                        mpsc::error::TrySendError::Closed(_) => {
+                            "Terminal input channel closed".to_string()
+                        }
+                    };
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(msg));
+                }
             }
             Ok(())
         }

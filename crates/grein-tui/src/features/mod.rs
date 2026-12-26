@@ -22,8 +22,10 @@ mod tests_trace_inspector_feature;
 
 pub use control_tower::{ControlTowerFeature, CONTROL_TOWER_DESCRIPTOR};
 pub use host::{FeatureHost, FeatureRegistrationError, FeatureRegistry};
+#[cfg(test)]
+pub use keybinds::assert_clean_defaults;
 pub use keybinds::{
-    assert_clean_defaults, core_reserved_chords, detect_scoped_conflicts, normalize_chord,
+    core_reserved_chords, detect_scoped_conflicts, log_descriptor_collisions, normalize_chord,
     verify_descriptor_collisions, verify_no_default_collisions, CoreReservedChord,
     ScopedKeybindConflict,
 };

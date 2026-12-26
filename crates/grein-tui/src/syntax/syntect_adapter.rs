@@ -13,7 +13,7 @@ use super::{
     SyntaxPalette,
 };
 
-const BLOCK_CACHE_CAPACITY: usize = 128;
+pub(super) const BLOCK_CACHE_CAPACITY: usize = 128;
 const MAX_CACHEABLE_BLOCK_BYTES: usize = 32 * 1024;
 const STREAMING_FENCE_CACHE_CAPACITY: usize = 8;
 const MAX_STREAMING_CACHE_LINES: usize = 2_000;

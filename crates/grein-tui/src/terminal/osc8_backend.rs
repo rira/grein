@@ -37,26 +37,8 @@ impl ScreenLinkRun {
 }
 
 pub fn sanitize_osc8_url(raw: &str) -> Option<&str> {
-    if raw.chars().any(char::is_control) {
-        return None;
-    }
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_OSC8_URL_BYTES {
-        return None;
-    }
-    let has_allowed_scheme = [
-        ("https://", 8usize),
-        ("http://", 7usize),
-        ("mailto:", 7usize),
-    ]
-    .into_iter()
-    .any(|(scheme, prefix_len)| {
-        trimmed
-            .get(..prefix_len)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-            && trimmed.len() > prefix_len
-    });
-    has_allowed_scheme.then_some(trimmed)
+    let clean = crate::markdown::sanitize_link_url(raw)?;
+    (clean.len() <= MAX_OSC8_URL_BYTES).then_some(clean)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -257,9 +239,15 @@ impl<B> Osc8Backend<B> {
     pub fn into_inner(mut self) -> B {
         self.close_sync_frame();
         let mut me = ManuallyDrop::new(self);
-        // SAFETY: `me` is wrapped in `ManuallyDrop` so `Drop` will not run; `me.inner`
-        // is moved out once and returned to the caller.
-        unsafe { ManuallyDrop::take(&mut me.inner) }
+        // SAFETY: `me` is wrapped in `ManuallyDrop` so `Osc8Backend::drop` will not run.
+        // `me.inner` is moved out exactly once into a local before `me.overlay` is dropped
+        // in place exactly once (preventing leaks of its `Arc` fields). All remaining fields
+        // (`enabled`, `sync_output`, `sync_frame_open`, `sync_close`) are `Copy`.
+        unsafe {
+            let inner = ManuallyDrop::take(&mut me.inner);
+            std::ptr::drop_in_place(&mut me.overlay);
+            inner
+        }
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -532,6 +520,8 @@ mod tests {
         );
         assert_eq!(sanitize_osc8_url(""), None);
         assert_eq!(sanitize_osc8_url("https://"), None);
+        assert_eq!(sanitize_osc8_url("https:///path"), None);
+        assert_eq!(sanitize_osc8_url("https://example.com/a b"), None);
         assert_eq!(sanitize_osc8_url("file://"), None);
         assert_eq!(sanitize_osc8_url("javascript:alert(1)"), None);
         assert_eq!(sanitize_osc8_url("data:text/html,hi"), None);

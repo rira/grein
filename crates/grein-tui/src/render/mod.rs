@@ -71,7 +71,7 @@ pub use sidebar::render_tree_view;
 
 use std::borrow::Cow;
 use std::io::IsTerminal;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
@@ -102,15 +102,26 @@ use stage_dispatch::{
 };
 
 fn resolve_runtime_truecolor() -> bool {
+    static TRUECOLOR_CACHE: OnceLock<bool> = OnceLock::new();
     let is_interactive_tty = std::io::stdout().is_terminal()
         && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
         && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
     if is_interactive_tty {
-        let env = crate::terminal::TerminalEnv::from_env();
-        let cap = crate::terminal::providers::default_adapter(&env)
-            .capabilities(&env)
-            .color;
-        matches!(cap, crate::terminal::ColorCapability::TrueColor)
+        *TRUECOLOR_CACHE.get_or_init(|| {
+            let colorterm = std::env::var("COLORTERM").ok();
+            let term_program = std::env::var("TERM_PROGRAM").ok();
+            let term = std::env::var("TERM").ok();
+            let has_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some_and(|v| !v.is_empty());
+            let has_ghostty =
+                std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some_and(|v| !v.is_empty());
+            crate::theme::color_caps::supports_truecolor_from_env(
+                colorterm.as_deref(),
+                term_program.as_deref(),
+                term.as_deref(),
+                has_kitty,
+                has_ghostty,
+            )
+        })
     } else {
         true
     }

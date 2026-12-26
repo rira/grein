@@ -8,7 +8,7 @@ mod wrap;
 
 pub use ansi::{default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
-pub use links::is_allowed_link_url;
+pub use links::{is_allowed_link_url, sanitize_link_url};
 pub use table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
 pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
 pub use wrap::{

@@ -175,9 +175,17 @@ pub(super) fn process_streamed_engine_event(
         | TuiEngineEvent::ThreadError { thread_id, .. } => {
             dispatch_state.terminal_since_hydration.insert(thread_id.clone());
         }
-        TuiEngineEvent::ThreadDeleted { thread_id, .. } => {
-            clear_thread_queue_tracking(dispatch_state, thread_id);
+        TuiEngineEvent::UserTurnStarted { thread_id, .. } => {
+            dispatch_state.terminal_since_hydration.remove(thread_id);
         }
+        TuiEngineEvent::ThreadStatusChanged { thread_id, status } if !matches!(status.as_str(), "idle" | "error") => {
+            dispatch_state.terminal_since_hydration.remove(thread_id);
+        }
+        TuiEngineEvent::DaemonReconnected => {
+            dispatch_state.hydration_retry_attempts = 0;
+            dispatch_state.hydration_retry_at = None;
+        }
+        TuiEngineEvent::ThreadDeleted { thread_id, .. } => clear_thread_queue_tracking(dispatch_state, thread_id),
         _ => {}
     }
     if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {

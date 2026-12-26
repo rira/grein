@@ -811,10 +811,8 @@ pub(super) fn dispatch_action(
                 }
             });
         }
-        AppAction::ExportExecutionTrace { path, spans } => {
-            let _ = super::dispatch_trace::spawn_export_execution_trace(path, spans, local_ev_tx);
-        }
-        AppAction::CreateTerminal { .. }
+        AppAction::ExportExecutionTrace { .. }
+        | AppAction::CreateTerminal { .. }
         | AppAction::PtyWrite { .. }
         | AppAction::PtyResize { .. }
         | AppAction::PtySnapshot { .. }

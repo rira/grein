@@ -17,7 +17,7 @@ pub use clipboard_image::{
     X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
-pub const MAX_OSC52_RAW_BYTES: usize = 100 * 1024;
+pub const MAX_OSC52_RAW_BYTES: usize = 74_994;
 
 pub fn encode_base64(input: &[u8]) -> String {
     clipboard_image::encode_base64_payload(input)

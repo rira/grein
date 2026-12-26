@@ -59,6 +59,13 @@ fn imp25_osc52_sanitizes_breakout_and_caps_payload_and_notification_text() {
 
     let oversized = "a".repeat(MAX_OSC52_RAW_BYTES + 1);
     assert!(encode_osc52(&oversized, false).is_empty());
+    let max_raw = "a".repeat(MAX_OSC52_RAW_BYTES);
+    let encoded_max = encode_osc52(&max_raw, false);
+    assert!(!encoded_max.is_empty());
+    assert!(encoded_max.len() <= 100_000 + "\x1b]52;c;\x07".len());
+    let oversized_b64 = "A".repeat(100_001);
+    assert!(GenericXtermProvider.encode_osc52(&oversized_b64).is_empty());
+    assert!(TmuxProvider.encode_osc52(&oversized_b64).is_empty());
 
     let sink = Arc::new(std::sync::Mutex::new(Vec::new()));
     let backend = Osc52Backend::with_sink(false, Arc::clone(&sink));
@@ -74,13 +81,16 @@ fn imp25_osc52_sanitizes_breakout_and_caps_payload_and_notification_text() {
 }
 
 #[test]
-fn nit09_10_11_fuzzy_turkish_i_diff_card_zero_area_and_pager_quoting() {
+fn nit09_fuzzy_turkish_i_matches_and_respects_case_folding() {
     let m1 = fuzzy_match_positions("İstanbul", "ist").expect("İ matches i");
     assert_eq!(m1.1, vec![0, 1, 2]);
     let m2 = fuzzy_match_positions("İstanbul", "İst").expect("İ matches İ");
     assert_eq!(m2.1, vec![0, 1, 2]);
     assert_eq!(fuzzy_match_positions("istanbul", "İst"), None);
+}
 
+#[test]
+fn nit10_diff_card_handles_zero_and_narrow_areas() {
     let card = DiffCard::builder()
         .diff_content("+very long added line that exceeds width")
         .reply_anchor("anchor-name-exceeding-width")
@@ -90,7 +100,10 @@ fn nit09_10_11_fuzzy_turkish_i_diff_card_zero_area_and_pager_quoting() {
     card.render_badge(&mut empty_buf, Rect::new(0, 0, 0, 0));
     let mut narrow_buf = Buffer::empty(Rect::new(0, 0, 5, 2));
     (&card).render(Rect::new(0, 0, 5, 2), &mut narrow_buf);
+}
 
+#[test]
+fn nit11_pager_command_splits_quotes_and_rejects_unterminated() {
     assert_eq!(
         split_pager_command("less -R '+/foo bar' \"--prompt=a b\"").unwrap(),
         vec!["less", "-R", "+/foo bar", "--prompt=a b"]
@@ -174,8 +187,25 @@ fn pinc_stale_cancelling_clears_when_status_becomes_idle() {
     assert!(app.interaction.status_notice.is_none());
 }
 
+fn stale_streaming_session() -> HydratedSession {
+    HydratedSession {
+        active_thread_id: "t1".to_string(),
+        threads: vec![HydratedThread {
+            id: "t1".to_string(),
+            title: "Main".to_string(),
+            active_user_node_id: Some("u1".to_string()),
+            turns: vec![HydratedTurn {
+                id: "u1".to_string(),
+                role: "user".to_string(),
+                content: "hi".to_string(),
+            }],
+            ..HydratedThread::default()
+        }],
+    }
+}
+
 #[test]
-fn pinc_hydration_failure_schedules_bounded_retries_and_stale_snapshot_keeps_idle() {
+fn pinc_hydration_failure_schedules_bounded_retries_and_resets_after_exhaustion() {
     let mut app = App::new();
     let mut state = RunnerDispatchState::default();
 
@@ -190,57 +220,64 @@ fn pinc_hydration_failure_schedules_bounded_retries_and_stale_snapshot_keeps_idl
     }
     handle_hydration_failed(&mut app, &mut state, "timeout".to_string());
     assert!(state.hydration_retry_at.is_none());
+    assert_eq!(state.hydration_retry_attempts, 0);
+}
 
-    // In-flight completion guard prevents stale hydration snapshot from reverting to streaming.
+#[test]
+fn pinc_stale_hydration_preserves_idle_after_in_flight_terminal_event() {
+    let mut app = App::new();
+    let mut state = RunnerDispatchState::default();
     state.terminal_since_hydration.insert("t1".to_string());
-    let stale_session = HydratedSession {
-        active_thread_id: "t1".to_string(),
-        threads: vec![HydratedThread {
-            id: "t1".to_string(),
-            title: "Main".to_string(),
-            active_user_node_id: Some("u1".to_string()),
-            turns: vec![HydratedTurn {
-                id: "u1".to_string(),
-                role: "user".to_string(),
-                content: "hi".to_string(),
-            }],
-            ..HydratedThread::default()
-        }],
-    };
+    let stale_session = stale_streaming_session();
+
     handle_session_hydrated(&mut app, &mut state, &stale_session, Vec::new());
     assert_eq!(
         app.thread_store.thread_statuses.get("t1").map(String::as_str),
         Some("idle")
     );
     assert!(!app.thread_store.streaming_assistant_threads.contains("t1"));
+}
 
-    // Direct apply_reconnected_session guard when local thread already completed with receipt.
-    let mut app2 = App::new();
-    app2.thread_store.active_thread_id = "t1".to_string();
-    app2.thread_store
+#[test]
+fn pinc_direct_reconnected_session_keeps_completed_receipt_thread_idle() {
+    let mut app = App::new();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store
         .thread_statuses
         .insert("t1".to_string(), "idle".to_string());
-    let blocks = app2.thread_store.thread_blocks.entry("t1".to_string()).or_default();
+    let blocks = app.thread_store.thread_blocks.entry("t1".to_string()).or_default();
     blocks.push_user("hi");
     blocks.push_turn_receipt(1500, 0, None, None);
-    apply_reconnected_session(&mut app2, &stale_session, Vec::new());
+
+    apply_reconnected_session(&mut app, &stale_streaming_session(), Vec::new());
     assert_eq!(
-        app2.thread_store.thread_statuses.get("t1").map(String::as_str),
+        app.thread_store.thread_statuses.get("t1").map(String::as_str),
         Some("idle")
     );
 }
 
 #[cfg(unix)]
+struct TempDirGuard(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn imp26_export_execution_trace_refuses_symlink_target() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir_guard = TempDirGuard(std::env::temp_dir().join(format!(
         "grein-ws7-trace-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    )));
+    let dir = &dir_guard.0;
+    std::fs::create_dir_all(dir).unwrap();
     let real_file = dir.join("real.ndjson");
     let link_file = dir.join("link.ndjson");
     std::fs::write(&real_file, "keep").unwrap();
@@ -254,8 +291,6 @@ fn imp26_export_execution_trace_refuses_symlink_target() {
     let regular = dir.join("out.ndjson");
     let saved = export_execution_trace_blocking(regular.clone(), &[]).unwrap();
     assert!(saved.exists());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -269,7 +304,9 @@ async fn crit21_reader_stop_guard_surfaces_reader_panic() {
     assert!(err.to_string().contains("panicked"), "{err}");
 }
 
-struct ClosingStreamEngine;
+struct ClosingStreamEngine {
+    ready: Arc<tokio::sync::Notify>,
+}
 
 #[async_trait::async_trait]
 impl TuiEnginePort for ClosingStreamEngine {
@@ -301,6 +338,7 @@ impl TuiEnginePort for ClosingStreamEngine {
         Ok(rx)
     }
     async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+        self.ready.notify_one();
         Ok(Vec::new())
     }
 }
@@ -310,13 +348,23 @@ async fn imp23_closed_engine_events_triggers_disconnect_instead_of_hanging() {
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
+    let ready = Arc::new(tokio::sync::Notify::new());
     let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
-    let engine: Arc<dyn TuiEnginePort> = Arc::new(ClosingStreamEngine);
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(ClosingStreamEngine {
+        ready: Arc::clone(&ready),
+    });
     let (key_tx, key_rx) = mpsc::unbounded_channel();
     let mut app = App::new();
     app.services.attached_to_daemon = true;
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        ready.notified().await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let _ = key_tx.send(crossterm::event::Event::FocusGained);
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
         drop(key_tx);
     });
     let res = super::run_with_engine_events_exit(&mut term, app, engine, key_rx).await;

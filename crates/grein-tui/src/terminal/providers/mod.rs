@@ -28,6 +28,7 @@ pub use zellij::ZellijProvider;
 
 pub(super) const ZELLIJ_KITTY_PROBE_TIMEOUT_MS: u64 = 120;
 pub(super) const WEZTERM_KITTY_PROBE_TIMEOUT_MS: u64 = 120;
+pub(super) const MAX_OSC52_ENCODED_BYTES: usize = 100_000;
 
 pub(super) fn has_non_empty(value: &Option<String>) -> bool {
     value.as_deref().is_some_and(|v| !v.trim().is_empty())
@@ -55,6 +56,9 @@ pub fn sanitize_osc52_payload(payload_b64: &str) -> String {
 
 pub(super) fn standard_osc52(payload_b64: &str) -> String {
     let clean = sanitize_osc52_payload(payload_b64);
+    if clean.len() > MAX_OSC52_ENCODED_BYTES {
+        return String::new();
+    }
     format!("\x1b]52;c;{clean}\x07")
 }
 

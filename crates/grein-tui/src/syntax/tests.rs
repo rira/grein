@@ -245,7 +245,7 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
     let big_rendered = hl.highlight_block_with_palette("rust", &big_code, &syn);
     assert_eq!(big_rendered.len(), big_code.lines().count());
 
-    // Verify LRU capacity (128 entries) and eviction on an isolated local cache
+    // Verify LRU capacity and eviction on an isolated local cache
     // so concurrent tests populating the global BLOCK_CACHE cannot cause flakes.
     let key_base = |i: usize| syntect_adapter::HighlightCacheKey {
         lang_cache_key: "rust".into(),
@@ -253,16 +253,16 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
         palette: syn,
     };
     {
-        let mut local_cache = lru::LruCache::new(
-            std::num::NonZeroUsize::new(128).unwrap_or(std::num::NonZeroUsize::MIN),
-        );
-        for i in 0..130 {
+        let cap = syntect_adapter::BLOCK_CACHE_CAPACITY;
+        let mut local_cache =
+            lru::LruCache::new(std::num::NonZeroUsize::new(cap).unwrap_or(std::num::NonZeroUsize::MIN));
+        for i in 0..(cap + 2) {
             local_cache.put(key_base(i), Arc::new(Vec::<Vec<(String, Style)>>::new()));
         }
-        assert_eq!(local_cache.len(), 128);
+        assert_eq!(local_cache.len(), cap);
         assert!(local_cache.get(&key_base(0)).is_none());
         assert!(local_cache.get(&key_base(1)).is_none());
-        assert!(local_cache.get(&key_base(129)).is_some());
+        assert!(local_cache.get(&key_base(cap + 1)).is_some());
     }
     // Verify streaming fence highlighting stays isolated in STREAMING_FENCE_CACHE
     // without inserting streaming keys into BLOCK_CACHE.

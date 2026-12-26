@@ -3,7 +3,9 @@ use crate::terminal::port::{
     ColorCapability, HintLevel, KeyboardProtocolPolicy, TerminalAdapter, TerminalCapabilities,
     TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalSessionOptions,
 };
-use crate::terminal::providers::{has_non_empty, sanitize_osc52_payload, standard_osc9};
+use crate::terminal::providers::{
+    has_non_empty, sanitize_osc52_payload, standard_osc9, MAX_OSC52_ENCODED_BYTES,
+};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TmuxProvider;
@@ -60,6 +62,9 @@ impl TerminalAdapter for TmuxProvider {
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
         let clean = sanitize_osc52_payload(payload_b64);
+        if clean.len() > MAX_OSC52_ENCODED_BYTES {
+            return String::new();
+        }
         format!("\x1bPtmux;\x1b\x1b]52;c;{clean}\x07\x1b\\")
     }
 

@@ -3,8 +3,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use lru::LruCache;
 
@@ -48,7 +49,6 @@ struct DirEntryCached {
 
 #[derive(Debug, Clone)]
 struct DirCacheEntry {
-    mtime: Option<SystemTime>,
     cached_at: Instant,
     entries: Arc<Vec<DirEntryCached>>,
 }
@@ -63,6 +63,28 @@ static PATH_CACHE: OnceLock<Mutex<LruCache<Option<OsString>, PathCacheEntry>>> =
 static DIR_CACHE: OnceLock<Mutex<LruCache<PathBuf, DirCacheEntry>>> = OnceLock::new();
 static PATH_IN_FLIGHT: OnceLock<Mutex<HashSet<Option<OsString>>>> = OnceLock::new();
 static DIR_IN_FLIGHT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static CACHE_REFRESHED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_cache_refreshed() -> bool {
+    CACHE_REFRESHED.swap(false, Ordering::AcqRel)
+}
+
+struct InFlightGuard<K: Eq + std::hash::Hash + 'static> {
+    set: &'static OnceLock<Mutex<HashSet<K>>>,
+    key: Option<K>,
+}
+
+impl<K: Eq + std::hash::Hash + 'static> Drop for InFlightGuard<K> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            if let Some(in_flight) = self.set.get() {
+                if let Ok(mut set) = in_flight.lock() {
+                    set.remove(&key);
+                }
+            }
+        }
+    }
+}
 
 fn new_lru_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
     LruCache::new(NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN))
@@ -194,13 +216,17 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
             .ok()
             .is_some_and(|mut set| set.insert(path_key.clone()));
         if should_spawn {
+            let is_cold = stale.is_none();
+            let guard = InFlightGuard {
+                set: &PATH_IN_FLIGHT,
+                key: Some(path_key.clone()),
+            };
             let key_for_task = path_key.clone();
             handle.spawn_blocking(move || {
-                let _ = scan_path_executables_blocking(key_for_task.clone());
-                if let Some(in_flight) = PATH_IN_FLIGHT.get() {
-                    if let Ok(mut set) = in_flight.lock() {
-                        set.remove(&key_for_task);
-                    }
+                let _guard = guard;
+                let _ = scan_path_executables_blocking(key_for_task);
+                if is_cold {
+                    CACHE_REFRESHED.store(true, Ordering::Release);
                 }
             });
         }
@@ -211,7 +237,6 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
 }
 
 fn read_dir_blocking(dir: &Path) -> Arc<Vec<DirEntryCached>> {
-    let mtime = fs::metadata(dir).ok().and_then(|m| m.modified().ok());
     let now = Instant::now();
     let mut entries = Vec::new();
     if let Ok(read_dir) = fs::read_dir(dir) {
@@ -239,7 +264,6 @@ fn read_dir_blocking(dir: &Path) -> Arc<Vec<DirEntryCached>> {
         guard.put(
             dir.to_path_buf(),
             DirCacheEntry {
-                mtime,
                 cached_at: now,
                 entries: Arc::clone(&arc),
             },
@@ -253,7 +277,6 @@ fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
     let now = Instant::now();
     let cached = cache.lock().ok().and_then(|mut guard| {
         guard.get(dir).map(|slot| {
-            let _ = slot.mtime;
             (
                 Arc::clone(&slot.entries),
                 now.duration_since(slot.cached_at) < DIR_CACHE_TTL,
@@ -274,12 +297,16 @@ fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
             .ok()
             .is_some_and(|mut set| set.insert(dir_buf.clone()));
         if should_spawn {
+            let is_cold = stale.is_none();
+            let guard = InFlightGuard {
+                set: &DIR_IN_FLIGHT,
+                key: Some(dir_buf.clone()),
+            };
             handle.spawn_blocking(move || {
+                let _guard = guard;
                 let _ = read_dir_blocking(&dir_buf);
-                if let Some(in_flight) = DIR_IN_FLIGHT.get() {
-                    if let Ok(mut set) = in_flight.lock() {
-                        set.remove(&dir_buf);
-                    }
+                if is_cold {
+                    CACHE_REFRESHED.store(true, Ordering::Release);
                 }
             });
         }
