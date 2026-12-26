@@ -237,7 +237,7 @@ impl ReconnectRuntimeSnapshot {
         let keep_perm = |perm: &PendingPermission| -> bool {
             perm.thread_id
                 .as_deref()
-                .map_or_else(|| !active_ids.is_empty(), |tid| active_ids.contains(tid))
+                .map_or(!active_ids.is_empty(), |tid| active_ids.contains(tid))
         };
         for (perm, meta) in self.urgent_permissions {
             if keep_perm(&perm) {
