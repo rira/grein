@@ -50,7 +50,7 @@ fn queued_strip_height_and_rendering_handles_overflow_attachments_and_pause() {
         })
         .unwrap();
 
-    let hit_map = hit_map_out.expect("hit map present");
+    let hit_map = hit_map_out.as_ref().expect("hit map present");
     assert_eq!(hit_map.items.len(), 3);
     assert_eq!(hit_map.items[0].queue_id, "q-1");
     assert_eq!(hit_map.items[2].queue_id, "q-3");

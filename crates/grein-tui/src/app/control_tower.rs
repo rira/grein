@@ -125,6 +125,7 @@ impl App {
                 }
             }
             "all" => self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::All),
+            "recent" => self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Recent),
             "attention" => {
                 self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Attention)
             }

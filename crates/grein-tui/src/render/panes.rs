@@ -801,6 +801,8 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         base_lines[start..end].to_vec()
     };
     if state.ui_prefs.stream_style == crate::app::StreamStyle::Retro
+        && !base_lines.is_empty()
+        && end == base_lines.len()
         && (state
             .thread_store
             .streaming_assistant_threads
@@ -811,8 +813,6 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         let cursor_span = Span::styled("█", Style::default().fg(theme.accent));
         if let Some(last) = visible_lines.last_mut() {
             last.spans.push(cursor_span);
-        } else {
-            visible_lines.push(Line::from(cursor_span));
         }
     }
     let link_runs = match (state.interaction.screen_link_overlay.as_ref(), inner_rect) {

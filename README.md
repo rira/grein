@@ -38,7 +38,7 @@ cargo install --path crates/grein-cli --locked
 - **Embedded PTY shells:** Run persistent 24-bit interactive shells alongside agents, plus quick stateless `!command` executions directly from the prompt composer.
 - **Fleet Control Tower modal:** Monitor every active workspace or group thread in one urgency-sorted view with live phases, diff stats, token burn, and single-key permission triage.
 - **Checkpoints, snapshots & fork-and-race:** Capture automatic turn and pre-edit snapshots to diff, rewind, or restore at any point, and race 2–3 isolated branches side by side before applying a winner.
-- **Multi-provider ACP, profiles & themes:** Mix multiple host agents under isolated profiles, execution policies, and optional containers, styled with 18 built-in themes and ergonomic cross-platform keymaps.
+- **Multi-provider ACP, profiles & themes:** Mix multiple host agents under isolated profiles, execution policies, and optional containers, styled with 19 built-in themes and ergonomic cross-platform keymaps.
 
 ## Quick Keys
 

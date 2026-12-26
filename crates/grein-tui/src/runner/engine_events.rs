@@ -43,6 +43,7 @@ pub(super) fn apply_user_turn_started(
     attachment_count: usize,
     matched_local: bool,
 ) {
+    flush_thread_stream_reveal(app, &thread_id);
     if let Some(ref qid) = queue_id {
         let mut remove_key = false;
         if let Some(queued) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -238,6 +239,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ThreadTranscriptUpdated { thread_id, turns } => {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
             let active_node_id = app
                 .thread_store
                 .thread_blocks
@@ -314,6 +316,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             summary,
             started_at_ms,
         } => {
+            app.touch_thread_activity(&thread_id);
             flush_thread_stream_reveal(app, &thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_turn_started_ms
@@ -501,6 +504,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             stderr,
             exit_code,
         } => {
+            app.touch_thread_activity(&thread_id);
+            flush_thread_stream_reveal(app, &thread_id);
             let mut body = String::new();
             if !stdout.is_empty() {
                 body.push_str(stdout.trim_end_matches(['\r', '\n']));
@@ -538,6 +543,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ThreadCreated { thread } => {
+            app.touch_thread_activity(&thread.id);
             app.interaction.rename_prompt = None;
             let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
             if let Some(existing) = app.thread_store.thread_by_id_mut(&thread.id) {

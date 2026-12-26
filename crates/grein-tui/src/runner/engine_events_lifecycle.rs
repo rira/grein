@@ -9,6 +9,15 @@ use crate::runner::tree_order::rebuild_tree_nodes;
 
 pub(super) fn cleanup_removed_thread_state(app: &mut App, thread_id: &str) {
     app.thread_store.remove_thread(thread_id);
+    let _ = app.ui_prefs.stream_reveal.flush_thread(thread_id);
+    if app
+        .composer
+        .editing_queued
+        .as_ref()
+        .is_some_and(|e| e.thread_id == thread_id)
+    {
+        app.composer.editing_queued = None;
+    }
     app.clear_thread_subagents_state(thread_id);
     trace::on_thread_deleted(app, thread_id);
     snapshots::on_thread_deleted(app, thread_id);

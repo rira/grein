@@ -73,6 +73,7 @@ fn prune_queue_id_mapping(
             if drop {
                 dispatch_state.claimed_local_queue_ids.remove(lid);
                 dispatch_state.deferred_pops.remove(lid);
+                dispatch_state.deferred_edits.remove(lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(lid);
             }
             !drop
@@ -212,6 +213,7 @@ pub(super) fn process_streamed_engine_event(
 
 pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, message: String) {
     let target_thread = thread_id_opt.unwrap_or_else(|| app.thread_store.active_thread_id.clone());
+    super::engine_events::flush_thread_stream_reveal(app, &target_thread);
     let removed_cancel = app.thread_store.cancelling_threads.remove(&target_thread);
     app.clear_cancelling_notice_for(&target_thread, removed_cancel.as_deref());
     app.thread_store.streaming_assistant_threads.remove(&target_thread);
@@ -462,6 +464,7 @@ pub(super) fn process_runner_local_event(
             dispatch_state.local_to_server_queue_ids.clear();
             dispatch_state.claimed_local_queue_ids.clear();
             dispatch_state.deferred_pops.clear();
+            dispatch_state.deferred_edits.clear();
             dispatch_state.in_flight_pop_queue_ids.clear();
             reconnect::apply_reconnected_session(app, &session, meta);
         }

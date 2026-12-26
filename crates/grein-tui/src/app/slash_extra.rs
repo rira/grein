@@ -266,6 +266,15 @@ impl App {
         self.thread_store.streaming_assistant_threads.remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
         self.thread_store.thread_queued_turns.remove(&target_id);
+        let _ = self.ui_prefs.stream_reveal.flush_thread(&target_id);
+        if self
+            .composer
+            .editing_queued
+            .as_ref()
+            .is_some_and(|e| e.thread_id == target_id)
+        {
+            self.composer.editing_queued = None;
+        }
         self.thread_store.thread_queue_paused.remove(&target_id);
         self.thread_store.cancelling_threads.remove(&target_id);
         self.clear_thread_subagents_state(&target_id);

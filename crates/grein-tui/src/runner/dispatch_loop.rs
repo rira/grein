@@ -514,6 +514,21 @@ pub(super) fn handle_deferred_edit_on_enqueued(
     result: &crate::engine_port::EnqueueTurnResult,
     had_deferred_pop: bool,
 ) {
+    if app
+        .composer
+        .editing_queued
+        .as_ref()
+        .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid)
+    {
+        if result.started {
+            app.composer.editing_queued = None;
+            app.set_persistent_notice("Queued turn already started — kept edits as draft");
+        } else if !result.queue_id.is_empty() {
+            if let Some(edit) = app.composer.editing_queued.as_mut() {
+                edit.queue_id = result.queue_id.clone();
+            }
+        }
+    }
     let Some((edit_tid, edit_prompt)) = state.deferred_edits.remove(lid) else {
         return;
     };
@@ -545,13 +560,13 @@ pub(super) fn handle_deferred_edit_on_enqueued(
             }
             app.set_persistent_notice("Queued turn already started — kept edits as draft");
         }
-    } else if !result.queue_id.is_empty() {
+    } else if !had_deferred_pop && !result.queue_id.is_empty() {
         app.pending_actions.push_back(AppAction::EditQueuedPrompt {
             thread_id: edit_tid,
             queue_id: result.queue_id.clone(),
             prompt: edit_prompt,
         });
-    } else if edit_tid == thread_id {
+    } else if !had_deferred_pop && edit_tid == thread_id {
         app.set_persistent_notice("Queued turn already started — kept edits as draft");
     }
 }

@@ -910,6 +910,7 @@ impl App {
         true
     }
 
+    #[cfg(test)]
     pub(crate) fn pop_latest_queued_prompt_for_active(&mut self) -> bool {
         let active_id = self.thread_store.active_thread_id.clone();
         let Some(queue_id) = self
