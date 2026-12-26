@@ -78,12 +78,8 @@ fn collect_all_relative_files(
                     return false;
                 }
             }
-            if !active_excludes.is_empty()
-                && crate::shadow::is_excluded(entry.path(), &active_excludes)
-            {
-                return false;
-            }
-            true
+            active_excludes.is_empty()
+                || !crate::shadow::is_excluded(entry.path(), &active_excludes)
         });
 
     for entry in walker {

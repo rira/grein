@@ -228,6 +228,7 @@ async fn provider_quota_runs_nonblocking_during_active_turn_lock_and_forwards_th
     assert_eq!(main_snap.provider_id, "agy");
 
     let calls = recorded.calls.lock().unwrap();
+    let expected_thread_dir = std::fs::canonicalize(&thread_dir).unwrap_or(thread_dir);
     assert_eq!(calls.len(), 3);
     assert_eq!(
         calls[0],
@@ -235,7 +236,7 @@ async fn provider_quota_runs_nonblocking_during_active_turn_lock_and_forwards_th
             "agy".into(),
             "Antigravity (agy)".into(),
             "/usr/bin/agy".into(),
-            thread_dir
+            expected_thread_dir
         )
     );
     assert_eq!(

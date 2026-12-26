@@ -1,9 +1,12 @@
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{init_git_repo, EnvVarGuard};
 use grein_core::port::dto::PtyScreenSnapshot;
 use grein_workspace::driver::{
     GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
@@ -13,59 +16,7 @@ use grein_workspace::port::{
     WorkspaceIsolationPort,
 };
 use grein_workspace::shadow::SHADOW_META_FILE;
-use tempfile::{tempdir, TempDir};
-
-static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-struct EnvVarGuard {
-    key: &'static str,
-    prev: Option<std::ffi::OsString>,
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, val: &std::path::Path) -> Self {
-        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(key);
-        std::env::set_var(key, val);
-        Self {
-            key,
-            prev,
-            _lock: lock,
-        }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        match self.prev.take() {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
-
-fn init_git_repo() -> TempDir {
-    let temp = TempDir::new().expect("tempdir");
-    let root = temp.path();
-    let run = |args: &[&str]| {
-        let status = Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?} failed");
-    };
-    run(&["init"]);
-    run(&["config", "user.name", "Test"]);
-    run(&["config", "user.email", "test@example.com"]);
-    fs::write(root.join("README.md"), "# Grein\n").expect("write readme");
-    run(&["add", "."]);
-    run(&["commit", "-m", "initial"]);
-    temp
-}
+use tempfile::tempdir;
 
 #[test]
 fn git_worktree_driver_and_inspector_ports_operate_via_trait_objects() {

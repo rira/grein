@@ -513,6 +513,21 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
         cmd_rx,
     );
 
+    async fn wait_for_pending_len(engine: &InProcessEngine, expected: usize, msg: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if engine.runtime.lock().unwrap().pending_permissions.len() == expected {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{msg} (expected {expected}, got {})",
+                engine.runtime.lock().unwrap().pending_permissions.len()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     ev_tx
         .send(DriverEvent::PermissionRequested {
             session_id: "s-prune".into(),
@@ -530,8 +545,7 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
             }],
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    assert_eq!(engine.runtime.lock().unwrap().pending_permissions.len(), 1);
+    wait_for_pending_len(&engine, 1, "PermissionRequested 101 must register").await;
 
     ev_tx
         .send(DriverEvent::PromptCompleted {
@@ -540,11 +554,7 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
             usage: None,
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    assert!(
-        engine.runtime.lock().unwrap().pending_permissions.is_empty(),
-        "PromptCompleted must prune pending_permissions"
-    );
+    wait_for_pending_len(&engine, 0, "PromptCompleted must prune pending_permissions").await;
 
     ev_tx
         .send(DriverEvent::PermissionRequested {
@@ -563,8 +573,7 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
             }],
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    assert_eq!(engine.runtime.lock().unwrap().pending_permissions.len(), 1);
+    wait_for_pending_len(&engine, 1, "PermissionRequested 102 must register").await;
 
     ev_tx
         .send(DriverEvent::Error {
@@ -572,11 +581,7 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
             message: "boom".into(),
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-    assert!(
-        engine.runtime.lock().unwrap().pending_permissions.is_empty(),
-        "DriverEvent::Error must prune pending_permissions"
-    );
+    wait_for_pending_len(&engine, 0, "DriverEvent::Error must prune pending_permissions").await;
 
     drop(ev_tx);
     drop(cmd_tx);

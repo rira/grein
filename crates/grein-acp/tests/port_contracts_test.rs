@@ -52,7 +52,13 @@ async fn agent_driver_is_running_reflects_live_and_exited_process_via_trait_obje
     let short_cfg = AcpSpawnConfig::new("true", Vec::<String>::new());
     let short_driver: Arc<dyn AgentDriver> =
         factory.spawn(&short_cfg).await.expect("spawn true driver");
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    timeout(Duration::from_secs(2), async {
+        while short_driver.is_running() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("short-lived true driver must exit promptly");
     assert!(!short_driver.is_running());
     short_driver.shutdown().await.expect("shutdown exited");
 }

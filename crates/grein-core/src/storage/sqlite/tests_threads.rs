@@ -268,7 +268,7 @@ fn replace_thread_root_missing_thread_rolls_back_new_root() {
         .expect_err("missing thread must error");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
     assert!(storage
-        .get_node(&new_root.id.0)
+        .get_node(new_root.id.0)
         .expect("get node")
         .is_none());
 }
@@ -292,7 +292,7 @@ fn replace_thread_root_missing_thread_returns_thread_not_found_before_parent_nod
         .expect_err("missing thread must return ThreadNotFound");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
     assert!(storage
-        .get_node(&new_root.id.0)
+        .get_node(new_root.id.0)
         .expect("get node")
         .is_none());
 }

@@ -172,10 +172,14 @@ impl UserPrefsStore {
             verify_and_tighten_file(&file, path, "preferences database", expected_uid)?;
             drop(file);
         }
+        let open_path = match (parent_dir.canonicalize(), path.file_name()) {
+            (Ok(dir), Some(name)) => dir.join(name),
+            _ => path.to_path_buf(),
+        };
         let open_flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let conn = Connection::open_with_flags(path, open_flags)?;
+        let conn = Connection::open_with_flags(&open_path, open_flags)?;
         Self::init_connection(conn, true, false)
     }
 

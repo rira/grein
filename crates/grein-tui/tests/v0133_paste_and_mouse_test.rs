@@ -172,7 +172,6 @@ fn help_filter_supports_event_paste_super_v_ctrl_v_and_alt_v() {
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     app.modals.help_mut().unwrap().scroll_offset = 5;
 
-    // When filter is NOT active, Event::Paste and SUPER+V do not mutate help_filter_query
     assert!(!app.handle_paste_event("ignored"));
     assert!(!app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
     assert!(app.modals.help().unwrap().filter_input.buffer.is_empty());

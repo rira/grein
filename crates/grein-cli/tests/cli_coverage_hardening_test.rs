@@ -545,8 +545,8 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
     let sock_path = temp.path().join("daemon.sock");
     let db_path = temp.path().join("session.db");
 
-    // Pre-create stale socket file to exercise cleanup on startup
-    fs::write(&sock_path, "stale").expect("write stale file");
+    // Pre-create stale Unix socket to exercise cleanup on startup
+    drop(std::os::unix::net::UnixListener::bind(&sock_path).expect("seed stale socket"));
 
     let engine = Arc::new(
         open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),

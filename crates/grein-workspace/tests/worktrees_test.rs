@@ -1,10 +1,9 @@
-#![allow(clippy::needless_borrows_for_generic_args)]
+mod common;
 
 use std::fs;
-use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard};
 
+use common::{branch_exists, init_repo_with_branch, run_git, EnvVarGuard};
 use grein_workspace::allocator::{ThreadId, WorkspaceError, WorktreeAllocator, WorktreeMode};
 use grein_workspace::git::GitRepository;
 use grein_workspace::worktrees::{
@@ -13,83 +12,6 @@ use grein_workspace::worktrees::{
     sanitize_worktree_dir_slug, worktree_diff_preview, DiscoveredWorktree,
 };
 use tempfile::TempDir;
-
-static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-struct EnvVarGuard {
-    key: &'static str,
-    prev: Option<std::ffi::OsString>,
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, val: &Path) -> Self {
-        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(key);
-        std::env::set_var(key, val);
-        Self {
-            key,
-            prev,
-            _lock: lock,
-        }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        match self.prev.take() {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
-
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .expect("failed to execute git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {}: {}",
-        args,
-        dir.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-fn branch_exists(dir: &Path, branch: &str) -> bool {
-    let ref_name = format!("refs/heads/{branch}");
-    Command::new("git")
-        .args(["show-ref", "--verify", "--quiet", &ref_name])
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .status()
-        .expect("failed to execute git show-ref")
-        .success()
-}
-
-fn init_repo_with_branch(branch: &str) -> TempDir {
-    let temp_dir = TempDir::new().expect("create temp dir");
-    let root = temp_dir.path();
-
-    run_git(root, &["init", "-b", branch]);
-    run_git(root, &["config", "user.name", "Grein Test"]);
-    run_git(root, &["config", "user.email", "test@grein.dev"]);
-
-    fs::write(root.join("README.md"), "base\n").expect("write README");
-    run_git(root, &["add", "."]);
-    run_git(root, &["commit", "-m", "Initial commit"]);
-
-    temp_dir
-}
 
 #[test]
 fn sanitize_worktree_dir_slug_handles_edge_cases() {
@@ -812,8 +734,8 @@ fn thread_id_validation_and_teardown_edge_cases() {
     );
     assert_eq!(discard_session.mode(), WorktreeMode::SharedRead);
     assert_eq!(
-        discard_session.working_directory(),
-        GitRepository::new(repo.path()).root()
+        fs::canonicalize(discard_session.working_directory()).expect("canonicalize cwd"),
+        fs::canonicalize(GitRepository::new(repo.path()).root()).expect("canonicalize root")
     );
 
     // AutoPruneClean refuses to delete when `git status` fails

@@ -14,10 +14,15 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: "bash -euo pipefail {0}"
+
 jobs:
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -34,14 +39,14 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve release tag
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          RAW_TAG="${INPUT_TAG:-$REF_NAME}"
+          RAW_TAG="${INPUT_TAG:-${REF_NAME:-}}"
           TAG="${RAW_TAG//\//-}"
           if ! [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             echo "Invalid release tag: $TAG" >&2
@@ -106,7 +111,7 @@ jobs:
           PY
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.targets || matrix.target }}
 
@@ -115,18 +120,20 @@ jobs:
         timeout-minutes: 10
         run: cargo test --workspace --locked
 
-      - name: Run Apple Silicon macOS PTY tests
+      - name: Run Apple Silicon macOS workspace test suite
         if: matrix.target == 'aarch64-apple-darwin'
-        timeout-minutes: 5
-        run: |
-          cargo test --locked -p grein-workspace --lib shell
-          cargo test --locked -p grein-workspace --test pty_session_test --test workspace_coverage_hardening_test --test port_contracts_test
+        timeout-minutes: 15
+        run: cargo test --workspace --locked
 
       - name: Build release binary
         env:
           TARGET: ${{ matrix.target }}
-          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
-        run: cargo build --release --locked --package grein-cli --target "$TARGET"
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target || '' }}
+        run: |
+          if [ -n "${DEPLOYMENT_TARGET:-}" ]; then
+            export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+          fi
+          cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Smoke-test native binary version
         if: matrix.target != 'x86_64-apple-darwin'
@@ -141,7 +148,7 @@ jobs:
             echo "Unexpected --version output: $VERSION_OUTPUT" >&2
             exit 1
           fi
-          if [ "$IS_RELEASE_TAG" = "true" ] && ! printf '%s\n' "$VERSION_OUTPUT" | grep -qF "$VERSION"; then
+          if [ "${IS_RELEASE_TAG:-}" = "true" ] && ! printf '%s\n' "$VERSION_OUTPUT" | grep -qF "$VERSION"; then
             echo "Expected --version output '$VERSION_OUTPUT' to contain '$VERSION'" >&2
             exit 1
           fi
@@ -177,7 +184,7 @@ jobs:
           )
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
@@ -187,8 +194,12 @@ jobs:
         if: matrix.extra_target != ''
         env:
           TARGET: ${{ matrix.extra_target }}
-          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
-        run: cargo build --release --locked --package grein-cli --target "$TARGET"
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target || '' }}
+        run: |
+          if [ -n "${DEPLOYMENT_TARGET:-}" ]; then
+            export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+          fi
+          cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Package cross-compiled archive and checksum
         if: matrix.extra_target != ''
@@ -223,7 +234,7 @@ jobs:
 
       - name: Upload cross-compiled release artifacts
         if: matrix.extra_target != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-${{ matrix.extra_target }}
           path: dist-extra/*
@@ -234,20 +245,33 @@ jobs:
     needs: [build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve release tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${REF_NAME:-}"
+          if ! [[ "$TAG" =~ ^v[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          {
+            echo "TAG=$TAG"
+            echo "VERSION=${TAG#v}"
+          } >> "$GITHUB_ENV"
 
       - name: Download Linux x86_64 build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: dist-x86_64-unknown-linux-gnu
           path: .tmp-dist
 
       - name: Install built grein binary
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           mkdir -p "$RUNNER_TEMP/grein-extract" "$RUNNER_TEMP/grein-bin"
           tar -xzf ".tmp-dist/grein-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/grein-extract"
@@ -258,7 +282,7 @@ jobs:
           rm -rf .tmp-dist "$RUNNER_TEMP/grein-extract"
 
       - name: Record demo GIF with VHS
-        uses: charmbracelet/vhs-action@v2
+        uses: charmbracelet/vhs-action@49a6123f445f6678ccd64b996188219acd36468a # v2
         with:
           path: docs/demo.tape
           install-fonts: true
@@ -272,7 +296,7 @@ jobs:
           cp docs/demo.gif dist/demo.gif
 
       - name: Upload demo GIF artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-demo
           path: dist/demo.gif
@@ -283,22 +307,37 @@ jobs:
     needs: [build, demo]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Resolve release tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${REF_NAME:-}"
+          if ! [[ "$TAG" =~ ^v[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          {
+            echo "TAG=$TAG"
+            echo "VERSION=${TAG#v}"
+          } >> "$GITHUB_ENV"
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
 
       - name: Download demo GIF artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-demo
           path: dist
@@ -313,8 +352,6 @@ jobs:
           )
 
       - name: Extract release notes from CHANGELOG.md
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           python3 - <<'PY'
@@ -322,8 +359,7 @@ jobs:
           import re
           import sys
 
-          tag = os.environ["TAG"]
-          version = tag.removeprefix("v")
+          version = os.environ["VERSION"]
           header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$)")
           next_re = re.compile(r"^## \[")
 
@@ -351,7 +387,7 @@ jobs:
           PY
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             dist/*.tar.gz
@@ -366,6 +402,7 @@ jobs:
     needs: release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       HAS_HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
 
@@ -376,9 +413,24 @@ jobs:
           echo "::error::HOMEBREW_TAP_TOKEN secret is not configured; cannot update rira/homebrew-tap." >&2
           exit 1
 
+      - name: Resolve release tag
+        if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${REF_NAME:-}"
+          if ! [[ "$TAG" =~ ^v[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          {
+            echo "TAG=$TAG"
+            echo "VERSION=${TAG#v}"
+          } >> "$GITHUB_ENV"
+
       - name: Download build artifacts
         if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: dist-*
           path: dist
@@ -386,7 +438,7 @@ jobs:
 
       - name: Checkout rira/homebrew-tap
         if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: rira/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -394,15 +446,7 @@ jobs:
 
       - name: Update and push Homebrew formula
         if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
-          if ! [[ "$TAG" =~ ^v[A-Za-z0-9._-]+$ ]]; then
-            echo "Invalid release tag: $TAG" >&2
-            exit 1
-          fi
-          VERSION="${TAG#v}"
-
           read_sha() {
             local target="$1"
             local file="dist/grein-${TAG}-${target}.tar.gz.sha256"

@@ -808,7 +808,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             .streaming_assistant_threads
             .contains(display_thread_id)
             || state.ui_prefs.stream_reveal.has_pending_for(display_thread_id))
-        && (state.tick_count / 6) % 2 == 0
+        && (state.tick_count / 6).is_multiple_of(2)
     {
         let cursor_span = Span::styled("█", Style::default().fg(theme.accent));
         if let Some(last) = visible_lines.last_mut() {

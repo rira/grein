@@ -213,7 +213,8 @@ fn test_shared_read_transition_to_lazy_allocation() {
         "worktree directory should not exist in shared read mode"
     );
 
-    assert_eq!(session.working_directory(), repo_root);
+    let canonical_repo_root = fs::canonicalize(repo_root).expect("canonicalize repo_root");
+    assert_eq!(session.working_directory(), canonical_repo_root.as_path());
 
     session
         .transition_to_isolated_worktree()
@@ -224,7 +225,10 @@ fn test_shared_read_transition_to_lazy_allocation() {
         worktree_dir.exists(),
         "isolated worktree directory should be dynamically created"
     );
-    assert_eq!(session.working_directory(), &worktree_dir);
+    let canonical_wt_dir = fs::canonicalize(&worktree_dir).expect("canonicalize worktree_dir");
+    let canonical_session_cwd =
+        fs::canonicalize(session.working_directory()).expect("canonicalize session cwd");
+    assert_eq!(canonical_session_cwd, canonical_wt_dir);
 
     let isolated_file = worktree_dir.join("main.rs");
     fs::write(&isolated_file, "fn main() { println!(\"isolated\"); }\n")

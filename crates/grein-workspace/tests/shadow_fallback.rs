@@ -1,38 +1,10 @@
+mod common;
+
+use common::EnvVarGuard;
 use grein_workspace::diff::{compute_directory_diff, compute_directory_diff_with_excludes};
 use grein_workspace::shadow::{detect_git_environment, ShadowSnapshot, SHADOW_META_FILE};
 use std::fs;
-use std::sync::{Mutex, MutexGuard};
 use tempfile::tempdir;
-
-static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-struct EnvVarGuard {
-    key: &'static str,
-    prev: Option<std::ffi::OsString>,
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl EnvVarGuard {
-    fn set(key: &'static str, val: &std::path::Path) -> Self {
-        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(key);
-        std::env::set_var(key, val);
-        Self {
-            key,
-            prev,
-            _lock: lock,
-        }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        match self.prev.take() {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
 
 #[test]
 fn test_fallback_detection_in_non_git_directory() {

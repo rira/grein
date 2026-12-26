@@ -365,6 +365,7 @@ while IFS= read -r line; do
                 i=$((i + 1))
             done
             printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"other-1"}}}}\n'
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-barrier","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ready"}}}}\n'
             ;;
         *'"method":"session/prompt"'*)
             printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-early","update":{"sessionUpdate":"current_model_update","currentModelId":"model-after"}}}\n'
@@ -383,8 +384,19 @@ done
         .expect("new_session");
     assert_eq!(info.session_id, "sess-early");
 
-    // Allow pump() to ingest all 70 early notifications before subscribe_session() is called.
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    let mut rx_barrier = driver.subscribe_session("sess-barrier");
+    let barrier_ev = timeout(Duration::from_secs(2), rx_barrier.recv())
+        .await
+        .expect("timed out waiting for early-event FIFO barrier")
+        .expect("barrier event expected");
+    assert_eq!(
+        barrier_ev,
+        DriverEvent::StreamChunk {
+            session_id: "sess-barrier".into(),
+            text: "ready".into(),
+            parent_tool_use_id: None,
+        }
+    );
 
     let mut rx = driver.subscribe_session("sess-early");
     let mut replayed = Vec::new();

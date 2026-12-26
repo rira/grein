@@ -12,8 +12,8 @@ use super::protocol::{
     StdioRunnerError, JSONRPC_VERSION,
 };
 
-const STDERR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
-const EXIT_HARVEST_WAIT: Duration = Duration::from_millis(20);
+const STDERR_WAIT_TIMEOUT: Duration = Duration::from_millis(350);
+const EXIT_HARVEST_WAIT: Duration = Duration::from_millis(50);
 const MAX_STDERR_SNIPPET_LINES: usize = 3;
 const MAX_STDERR_SNIPPET_CHARS: usize = 300;
 
