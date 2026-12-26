@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-26
+
+### Added
+- **In-Place Queue Editing & Reliable `Ctrl+Enter` Steer (`grein-tui`, #150):** Clicking a queued item or pressing `Up` on an empty composer now edits the turn in place via `edit_queued_turn`, preserving queue order. Includes `editing_queued` border indicator, `Esc`/`Ctrl+C` cancel without removing the queued item or cancelling the active turn, full `pending_edit_originals` rollback & draft-stash protection (including `QueuedPromptEditSucceeded`, `QueuedPromptEditFailed`, `local-pending-*` re-keying, reconnect preservation, and image-attachment gating during queued edits), `BindableAction::Steer` (`/:steer`), `modifyOtherKeys=2` Kitty-probe fallback bytes declared cleanly on Tier 2 providers (`TerminalProtocolPlan` — `TTC-003`), and `is_thread_busy_or_permission` separation so `Ctrl+Enter` works during `permission_required` without enabling accidental `Ctrl+C`/`Esc` cancellation.
+- **Control Tower `Recent` Default Filter (`grein-tui`, #150):** Defaults Control Tower to `TowerFilter::Recent` (30-minute activity window) cycling `Recent -> All -> Attention -> Active -> Recent`, with `:tower recent`, `+N quiet (f: All)` summary hint, canonical `filter_tower_snapshot` filtering via `TowerRow::is_recent`, monotonic `thread_last_activity_ms` tracking across thread lifecycle & permission events, and cleanup on delete / full re-hydration.
+- **`ThemePreset::Matrix` & `StreamStyle` (`grein-tui`, #150):** Added the 19th theme (`matrix`, dark CRT phosphor green palette passing truecolor and 256-color WCAG AA checks) and `StreamRevealQueue` with `Instant`, `Smooth`, and `Retro` (with blinking `█` cursor) streaming reveal modes configurable via Settings (`Streaming style`), with independent `last_reveal_at` / `reveal_deadline` 60 FPS pacing.
+
+### Changed
+- **README Overhaul (`README.md`, `docs/TERMINALS.md`, #150):** Streamlined `README.md` and extracted terminal capability/setup details into `docs/TERMINALS.md`.
+- **Release CI macOS Runner (`.github/workflows/release.yml`, #150):** Switched macOS builds from retired `macos-14` to `macos-15` and pinned `MACOSX_DEPLOYMENT_TARGET: "13.0"` on both native and cross-compiled macOS build steps.
+
+### Fixed
+- **XDG Worktree Test Parallel Race (`grein-cli`, #150):** Replaced global XDG directory listing assertions in `tests_worktree.rs` with race-free `dir_contains_name` checks.
+
 ## [0.22.0] - 2026-12-26
 
 ### Changed
