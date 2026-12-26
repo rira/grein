@@ -108,7 +108,7 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let raw_parent = {
+        let raw_parent_explicit = {
             #[cfg(unix)]
             {
                 use std::os::unix::ffi::OsStrExt;
@@ -116,16 +116,21 @@ impl UserPrefsStore {
                 bytes
                     .iter()
                     .rposition(|&b| b == b'/' || b == b'\\')
-                    .map(|idx| Path::new(std::ffi::OsStr::from_bytes(&bytes[..idx])))
+                    .is_some_and(|idx| {
+                        has_explicit_final_dir_segment(Path::new(std::ffi::OsStr::from_bytes(
+                            &bytes[..idx],
+                        )))
+                    })
             }
             #[cfg(not(unix))]
             {
                 let s = path.to_string_lossy();
-                s.rfind(['/', '\\']).map(|idx| Path::new(&s[..idx]))
+                s.rfind(['/', '\\'])
+                    .is_some_and(|idx| has_explicit_final_dir_segment(Path::new(&s[..idx])))
             }
         };
         let Some(parent_dir) = path.parent().filter(|p| {
-            raw_parent.is_some_and(has_explicit_final_dir_segment)
+            raw_parent_explicit
                 && has_explicit_final_dir_segment(p)
                 && matches!(
                     p.components().next_back(),
@@ -692,6 +697,9 @@ mod tests {
             "sub/../grein.db",
             "sub/./grein.db",
             "sub/././grein.db",
+            "sub/.//grein.db",
+            "sub/..//grein.db",
+            "//grein.db",
             "/grein.db",
             "/",
         ] {
