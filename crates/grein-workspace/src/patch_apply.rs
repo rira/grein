@@ -51,7 +51,12 @@ pub(crate) fn run_git_capture(
     for (key, value) in extra_env {
         cmd.env(key, value);
     }
-    process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| match err {
+    let options = ProcessRunOptions {
+        timeout: Some(std::time::Duration::from_secs(30)),
+        isolate_process_group: true,
+        ..ProcessRunOptions::default()
+    };
+    process_runner::run_command(cmd, &options).map_err(|err| match err {
         ProcessError::Spawn(io_err) | ProcessError::Wait(io_err) | ProcessError::PipeRead(io_err) => {
             WorkspaceError::Io(io_err)
         }
@@ -342,6 +347,7 @@ pub(crate) fn diff_tree_binary(
             OsStr::new("--binary"),
             OsStr::new(base_ref),
             OsStr::new(racer_tree),
+            OsStr::new("--"),
         ],
         &[],
         true,
@@ -351,6 +357,11 @@ pub(crate) fn diff_tree_binary(
             &out,
             "git diff --binary",
         )));
+    }
+    if out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --binary output truncated".to_string(),
+        ));
     }
     Ok(out.stdout)
 }
@@ -369,6 +380,7 @@ pub(crate) fn count_diff_files_between(
             OsStr::new("--numstat"),
             OsStr::new(base_ref),
             OsStr::new(racer_tree),
+            OsStr::new("--"),
         ],
         &[],
         true,
@@ -378,6 +390,11 @@ pub(crate) fn count_diff_files_between(
             &out,
             "git diff --numstat",
         )));
+    }
+    if out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --numstat output truncated".to_string(),
+        ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let (files_changed, _, _) = parse_numstat_with_files(&stdout);
@@ -538,6 +555,7 @@ pub(crate) fn compute_delta_from_base(
             OsStr::new("--numstat"),
             OsStr::new(&resolved_base),
             OsStr::new(&racer_tree),
+            OsStr::new("--"),
         ],
         &[],
         true,
@@ -619,6 +637,7 @@ pub(crate) fn preview_apply_3way(
             OsStr::new("--quiet"),
             OsStr::new(&base_oid),
             OsStr::new(&racer_tree),
+            OsStr::new("--"),
         ],
         &[],
         true,
@@ -774,6 +793,7 @@ pub(crate) fn apply_winner_3way(
             OsStr::new("diff"),
             OsStr::new("--name-only"),
             OsStr::new("--diff-filter=U"),
+            OsStr::new("--"),
         ],
         &[],
         true,

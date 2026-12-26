@@ -231,8 +231,17 @@ impl WorktreeSession {
         cmd.current_dir(dir)
             .args(args)
             .env("LC_ALL", "C")
-            .env("GIT_TERMINAL_PROMPT", "0");
-        process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| match err {
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE");
+        let options = ProcessRunOptions {
+            timeout: Some(std::time::Duration::from_secs(30)),
+            isolate_process_group: true,
+            ..ProcessRunOptions::default()
+        };
+        process_runner::run_command(cmd, &options).map_err(|err| match err {
             ProcessError::Spawn(io_err)
             | ProcessError::Wait(io_err)
             | ProcessError::PipeRead(io_err) => WorkspaceError::Io(io_err),
@@ -381,7 +390,7 @@ impl WorktreeSession {
 
         let diff_output = Self::git_output(
             self.repo.root(),
-            &["diff", "--name-only", "--diff-filter=U"],
+            &["diff", "--name-only", "--diff-filter=U", "--"],
         )?;
         let files_str = String::from_utf8_lossy(&diff_output.stdout);
         let conflicting_files: Vec<String> = files_str
@@ -427,8 +436,10 @@ impl WorktreeSession {
                     }
 
                     let rev_range = format!("HEAD..refs/heads/{}", self.branch_name);
-                    let rev_output =
-                        Self::git_output(self.repo.root(), &["rev-list", "--count", &rev_range])?;
+                    let rev_output = Self::git_output(
+                        self.repo.root(),
+                        &["rev-list", "--count", &rev_range, "--"],
+                    )?;
                     if !rev_output.status.success() {
                         return Err(WorkspaceError::GitError(git_stderr_or_status(
                             &rev_output,

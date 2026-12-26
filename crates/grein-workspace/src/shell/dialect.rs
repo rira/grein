@@ -87,7 +87,11 @@ fn is_shell_builtin_or_keyword(word: &str) -> bool {
     BUILTINS.contains(&word)
 }
 
-pub(super) fn should_auto_enable_interactive(command: &str) -> bool {
+pub(super) fn should_auto_enable_interactive_with_env(
+    command: &str,
+    env: &ShellExecEnv,
+    cwd: &Path,
+) -> bool {
     let Some(token) = shlex::Shlex::new(command).find(|tok| !is_env_assignment(tok)) else {
         return false;
     };
@@ -101,7 +105,13 @@ pub(super) fn should_auto_enable_interactive(command: &str) -> bool {
     {
         return false;
     }
-    which::which(first_word).is_err()
+    let path_var = env.resolve("PATH").unwrap_or_default();
+    which::which_in(first_word, Some(path_var.as_str()), cwd).is_err()
+}
+
+#[cfg(test)]
+pub(super) fn should_auto_enable_interactive(command: &str) -> bool {
+    should_auto_enable_interactive_with_env(command, &ShellExecEnv::default(), Path::new("."))
 }
 
 pub trait ShellQuoter: Send + Sync {
@@ -235,16 +245,18 @@ fn default_color_wrappers(shell: &str) -> &'static str {
     }
 }
 
-pub(super) fn build_pty_shell_script_with_options(
+pub(super) fn build_pty_shell_script_with_options_and_env(
     shell: &str,
     command: &str,
     rc_file: Option<&Path>,
     interactive: bool,
+    env: &ShellExecEnv,
+    cwd: &Path,
 ) -> String {
     if !is_posix_shell(shell) {
         return command.to_string();
     }
-    let interactive = interactive || should_auto_enable_interactive(command);
+    let interactive = interactive || should_auto_enable_interactive_with_env(command, env, cwd);
     let wrappers = default_color_wrappers(shell);
     if rc_file.is_none() && !interactive {
         if wrappers.is_empty() {
@@ -270,6 +282,23 @@ pub(super) fn build_pty_shell_script_with_options(
     let padded = format!(" {command}");
     parts.push(format!("eval {}", posix_single_quote(&padded)));
     parts.join("; ")
+}
+
+#[cfg(test)]
+pub(super) fn build_pty_shell_script_with_options(
+    shell: &str,
+    command: &str,
+    rc_file: Option<&Path>,
+    interactive: bool,
+) -> String {
+    build_pty_shell_script_with_options_and_env(
+        shell,
+        command,
+        rc_file,
+        interactive,
+        &ShellExecEnv::default(),
+        Path::new("."),
+    )
 }
 
 #[cfg(test)]

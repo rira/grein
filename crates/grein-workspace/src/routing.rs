@@ -74,20 +74,35 @@ impl RoutingWorkspaceIsolator {
         git: Arc<dyn WorkspaceIsolationPort>,
         shadow: Arc<dyn WorkspaceIsolationPort>,
     ) -> Self {
+        let git_driver_arc = git
+            .as_any()
+            .and_then(|a| a.downcast_ref::<GitWorktreeDriver>())
+            .map(|g| Arc::new(g.clone()));
         let shadow_concrete = shadow
             .as_any()
             .and_then(|a| a.downcast_ref::<ShadowCopyIsolator>())
             .cloned();
-        let shadow_snapshot: Arc<dyn WorkspaceSnapshotPort> = shadow_concrete
+        let shadow_driver_arc = shadow_concrete.as_ref().map(|s| Arc::new(s.clone()));
+        let git_patch: Arc<dyn WorktreePatchPort> = git_driver_arc
             .as_ref()
-            .map(|s| Arc::new(s.clone()) as Arc<dyn WorkspaceSnapshotPort>)
+            .map(|g| Arc::clone(g) as Arc<dyn WorktreePatchPort>)
+            .unwrap_or_else(|| Arc::new(GitWorktreeDriver::new()));
+        let git_snapshot: Arc<dyn WorkspaceSnapshotPort> = git_driver_arc
+            .map(|g| g as Arc<dyn WorkspaceSnapshotPort>)
+            .unwrap_or_else(|| Arc::new(GitWorktreeDriver::new()));
+        let shadow_patch: Arc<dyn WorktreePatchPort> = shadow_driver_arc
+            .as_ref()
+            .map(|s| Arc::clone(s) as Arc<dyn WorktreePatchPort>)
+            .unwrap_or_else(|| Arc::new(ShadowCopyIsolator::new()));
+        let shadow_snapshot: Arc<dyn WorkspaceSnapshotPort> = shadow_driver_arc
+            .map(|s| s as Arc<dyn WorkspaceSnapshotPort>)
             .unwrap_or_else(|| Arc::new(ShadowCopyIsolator::new()));
         Self {
             git,
             shadow,
-            git_patch: Arc::new(GitWorktreeDriver::new()),
-            shadow_patch: Arc::new(ShadowCopyIsolator::new()),
-            git_snapshot: Arc::new(GitWorktreeDriver::new()),
+            git_patch,
+            shadow_patch,
+            git_snapshot,
             shadow_snapshot,
             shadow_concrete,
         }
@@ -99,6 +114,11 @@ impl RoutingWorkspaceIsolator {
         git_patch: Arc<dyn WorktreePatchPort>,
         shadow_patch: Arc<dyn WorktreePatchPort>,
     ) -> Self {
+        let git_snapshot: Arc<dyn WorkspaceSnapshotPort> = git
+            .as_any()
+            .and_then(|a| a.downcast_ref::<GitWorktreeDriver>())
+            .map(|g| Arc::new(g.clone()) as Arc<dyn WorkspaceSnapshotPort>)
+            .unwrap_or_else(|| Arc::new(GitWorktreeDriver::new()));
         let shadow_snapshot: Arc<dyn WorkspaceSnapshotPort> = shadow
             .as_any()
             .and_then(|a| a.downcast_ref::<ShadowCopyIsolator>())
@@ -109,7 +129,7 @@ impl RoutingWorkspaceIsolator {
             shadow,
             git_patch,
             shadow_patch,
-            git_snapshot: Arc::new(GitWorktreeDriver::new()),
+            git_snapshot,
             shadow_snapshot,
             shadow_concrete: None,
         }
@@ -146,6 +166,15 @@ impl RoutingWorkspaceIsolator {
             return false;
         }
         detect_git_environment(path)
+    }
+
+    async fn is_git_workspace_async(path: &Path) -> Result<bool, WorkspaceError> {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::is_git_workspace(&path))
+            .await
+            .map_err(|err| {
+                WorkspaceError::GitError(format!("workspace detection task failed: {err}"))
+            })
     }
 }
 
@@ -252,7 +281,7 @@ impl WorktreePatchPort for RoutingWorkspaceIsolator {
         branch_name: &str,
         base_ref: Option<&str>,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
-        if Self::is_git_workspace(primary_root) {
+        if Self::is_git_workspace_async(primary_root).await? {
             self.git_patch
                 .create_worktree_at_ref(primary_root, slug, branch_name, base_ref)
                 .await
@@ -268,7 +297,7 @@ impl WorktreePatchPort for RoutingWorkspaceIsolator {
         worktree_dir: &Path,
         base_ref: Option<&str>,
     ) -> Result<WorktreeDeltaStats, WorkspaceError> {
-        if Self::is_git_workspace(worktree_dir) {
+        if Self::is_git_workspace_async(worktree_dir).await? {
             self.git_patch
                 .compute_delta_from_base(worktree_dir, base_ref)
                 .await
@@ -285,7 +314,7 @@ impl WorktreePatchPort for RoutingWorkspaceIsolator {
         base_ref: Option<&str>,
         racer_dir: &Path,
     ) -> Result<ApplyPreflightReport, WorkspaceError> {
-        if Self::is_git_workspace(target_dir) {
+        if Self::is_git_workspace_async(target_dir).await? {
             self.git_patch
                 .preview_apply_3way(target_dir, base_ref, racer_dir)
                 .await
@@ -303,7 +332,7 @@ impl WorktreePatchPort for RoutingWorkspaceIsolator {
         racer_dir: &Path,
         allow_dirty_target: bool,
     ) -> Result<ApplyOutcome, WorkspaceError> {
-        if Self::is_git_workspace(target_dir) {
+        if Self::is_git_workspace_async(target_dir).await? {
             self.git_patch
                 .apply_winner_3way(target_dir, base_ref, racer_dir, allow_dirty_target)
                 .await
@@ -322,7 +351,7 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         worktree_dir: &Path,
         snapshot_id: &str,
     ) -> Result<CapturedSnapshot, WorkspaceError> {
-        if Self::is_git_workspace(worktree_dir) {
+        if Self::is_git_workspace_async(worktree_dir).await? {
             self.git_snapshot
                 .capture_snapshot(worktree_dir, snapshot_id)
                 .await
@@ -768,5 +797,45 @@ mod tests {
 
         assert_eq!(git_stub.calls.lock().unwrap().len(), 3);
         assert_eq!(shadow_stub.calls.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn with_collaborators_wires_patch_and_snapshot_to_injected_bases() {
+        use crate::port::{WorkspaceSnapshotPort, WorktreePatchPort};
+
+        let temp = TempDir::new().expect("tempdir");
+        let worktrees_base = temp.path().join("custom-worktrees");
+        let shadow_base = temp.path().join("custom-shadow");
+        let git_root = init_git_repo(temp.path(), "git-collab");
+        let plain_root = init_non_git_dir(temp.path(), "plain-collab");
+
+        let git_driver = Arc::new(GitWorktreeDriver::with_worktrees_base(&worktrees_base));
+        let shadow_driver = Arc::new(ShadowCopyIsolator::with_shadow_base(&shadow_base));
+        let router = RoutingWorkspaceIsolator::with_collaborators(git_driver, shadow_driver);
+
+        let git_wt = router
+            .create_worktree_at_ref(&git_root, "wt-collab", "branch-collab", None)
+            .await
+            .expect("create git worktree via with_collaborators");
+        let wt_canon = fs::canonicalize(&worktrees_base).unwrap_or(worktrees_base);
+        assert!(git_wt.path.starts_with(&wt_canon));
+
+        let shadow_wt = router
+            .create_worktree_at_ref(&plain_root, "sh-collab", "ignored", None)
+            .await
+            .expect("create shadow worktree via with_collaborators");
+        let sh_canon = fs::canonicalize(&shadow_base).unwrap_or(shadow_base);
+        assert!(shadow_wt.path.starts_with(&sh_canon));
+
+        let snap = router
+            .capture_snapshot(&plain_root, "sh-collab-snap")
+            .await
+            .expect("capture shadow snapshot via with_collaborators");
+        let expected_snaps = sh_canon.with_file_name("snapshots");
+        assert!(snap
+            .handle
+            .shadow_path
+            .as_deref()
+            .is_some_and(|p| p.starts_with(&expected_snaps)));
     }
 }

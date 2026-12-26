@@ -7,3 +7,6 @@ pub use git::{EnvLookup, GitCliInspector, GitWorktreeDriver};
 pub use pty::UnixPtySpawner;
 pub use shadow::ShadowCopyIsolator;
 pub use shell::PtyShellExecutor;
+
+#[cfg(test)]
+mod tests_shadow_containment;

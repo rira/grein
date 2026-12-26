@@ -499,15 +499,22 @@ fn run_git_mutating_output(
         .arg(repo_root)
         .args(args)
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE");
 
-    let output = process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| {
-        match err {
-            ProcessError::Spawn(io_err) | ProcessError::Wait(io_err) | ProcessError::PipeRead(io_err) => {
-                WorkspaceError::Io(io_err)
-            }
-            other => WorkspaceError::GitError(other.to_string()),
-        }
+    let options = ProcessRunOptions {
+        timeout: Some(std::time::Duration::from_secs(30)),
+        isolate_process_group: true,
+        ..ProcessRunOptions::default()
+    };
+    let output = process_runner::run_command(cmd, &options).map_err(|err| match err {
+        ProcessError::Spawn(io_err)
+        | ProcessError::Wait(io_err)
+        | ProcessError::PipeRead(io_err) => WorkspaceError::Io(io_err),
+        other => WorkspaceError::GitError(other.to_string()),
     })?;
 
     if output.status.success() {

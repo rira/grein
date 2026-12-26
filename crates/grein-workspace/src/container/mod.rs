@@ -16,3 +16,6 @@ pub fn format_mount_arg(mount: &ContainerMount) -> String {
     let mode = if mount.read_only { "ro" } else { "rw" };
     format!("{}:{}:{}", mount.source.display(), mount.target, mode)
 }
+
+#[cfg(test)]
+mod tests_hardening;

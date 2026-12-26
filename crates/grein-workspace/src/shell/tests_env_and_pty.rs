@@ -499,3 +499,36 @@ fn test_bash_auto_interactive_pipe_mode_isolated() {
     .expect("unknown command runs");
     assert_eq!(unknown.exit_code, 127, "stderr: {}", unknown.stderr);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_should_auto_enable_interactive_uses_shell_exec_env_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let custom_bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&custom_bin_dir).expect("mkdir bin");
+    let exe_name = "grein_test_only_env_cmd_xyz";
+    let exe_path = custom_bin_dir.join(exe_name);
+    std::fs::write(&exe_path, "#!/bin/sh\nexit 0\n").expect("write stub exe");
+    std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod stub exe");
+
+    let mut env_with_bin = ShellExecEnv::default();
+    env_with_bin.set("PATH", custom_bin_dir.to_string_lossy().as_ref());
+    assert!(
+        !super::dialect::should_auto_enable_interactive_with_env(
+            exe_name,
+            &env_with_bin,
+            dir.path()
+        ),
+        "command present in ShellExecEnv PATH should not force interactive mode"
+    );
+
+    let mut env_empty = ShellExecEnv::default();
+    env_empty.set("PATH", "");
+    assert!(
+        super::dialect::should_auto_enable_interactive_with_env(exe_name, &env_empty, dir.path()),
+        "command absent from ShellExecEnv PATH should enable interactive mode"
+    );
+}

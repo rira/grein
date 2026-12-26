@@ -45,6 +45,8 @@ pub(crate) struct ProcessOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
 }
 
 #[derive(Debug)]
@@ -70,16 +72,22 @@ fn read_bounded<R: Read>(
     reader: &mut R,
     max_bytes: usize,
     out: &Mutex<Vec<u8>>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let mut buf = [0u8; 8192];
+    let mut truncated = false;
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(truncated),
             Ok(n) => {
                 let mut guard = out.lock().unwrap_or_else(PoisonError::into_inner);
                 if guard.len() < max_bytes {
                     let take = (max_bytes - guard.len()).min(n);
                     guard.extend_from_slice(&buf[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else if n > 0 {
+                    truncated = true;
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -90,7 +98,7 @@ fn read_bounded<R: Read>(
 
 struct PipeReaderHandle {
     handle: JoinHandle<()>,
-    rx: mpsc::Receiver<io::Result<()>>,
+    rx: mpsc::Receiver<io::Result<bool>>,
     captured: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -116,14 +124,14 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(
 fn collect_pipe(
     reader: Option<PipeReaderHandle>,
     timeout: Option<Duration>,
-) -> Result<Vec<u8>, ProcessError> {
+) -> Result<(Vec<u8>, bool), ProcessError> {
     let Some(PipeReaderHandle {
         handle,
         rx,
         captured,
     }) = reader
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let take_captured = || {
         let mut guard = captured.lock().unwrap_or_else(PoisonError::into_inner);
@@ -131,22 +139,21 @@ fn collect_pipe(
     };
     match timeout {
         Some(limit) => match rx.recv_timeout(limit) {
-            Ok(Ok(())) => {
+            Ok(Ok(truncated)) => {
                 let _ = handle.join();
-                Ok(take_captured())
+                Ok((take_captured(), truncated))
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
-            Err(mpsc::RecvTimeoutError::Timeout) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Ok(take_captured())
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok((take_captured(), true)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok((take_captured(), false)),
         },
         None => match rx.recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(truncated)) => {
                 let _ = handle.join();
-                Ok(take_captured())
+                Ok((take_captured(), truncated))
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
-            Err(_) => Ok(take_captured()),
+            Err(_) => Ok((take_captured(), false)),
         },
     }
 }
@@ -243,23 +250,27 @@ pub(crate) fn run_command(
     };
 
     let drain_started = Instant::now();
-    let stderr = collect_pipe(stderr_reader, options.stderr_drain_timeout).unwrap_or_default();
+    let (stderr, stderr_truncated) = collect_pipe(stderr_reader, options.stderr_drain_timeout)?;
     if !status.success() && !options.collect_stdout_on_failure {
         return Ok(ProcessOutput {
             status,
             stdout: Vec::new(),
             stderr,
+            stdout_truncated: false,
+            stderr_truncated,
         });
     }
 
     let remaining_stdout_timeout = options
         .stdout_drain_timeout
         .map(|limit| limit.saturating_sub(drain_started.elapsed()));
-    let stdout = collect_pipe(stdout_reader, remaining_stdout_timeout)?;
+    let (stdout, stdout_truncated) = collect_pipe(stdout_reader, remaining_stdout_timeout)?;
     Ok(ProcessOutput {
         status,
         stdout,
         stderr,
+        stdout_truncated,
+        stderr_truncated,
     })
 }
 
@@ -296,5 +307,28 @@ mod tests {
                 libc::kill(pid, libc::SIGKILL);
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_stdout_and_stderr_truncation_flags() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf '0123456789'; printf 'abcdefghij' >&2"]);
+        let opts = ProcessRunOptions {
+            max_output_bytes: 5,
+            ..ProcessRunOptions::default()
+        };
+        let out = run_command(cmd, &opts).expect("run bounded command");
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"01234");
+        assert_eq!(out.stderr, b"abcde");
+        assert!(out.stdout_truncated);
+        assert!(out.stderr_truncated);
+
+        let mut exact_cmd = Command::new("/bin/sh");
+        exact_cmd.args(["-c", "printf '12345'; printf 'abcde' >&2"]);
+        let exact = run_command(exact_cmd, &opts).expect("run exact command");
+        assert!(!exact.stdout_truncated);
+        assert!(!exact.stderr_truncated);
     }
 }
