@@ -12,11 +12,9 @@ use std::time::{Duration, Instant};
 use super::scanner::{ScannerEvent, TerminalScanner};
 use super::state::PtyState;
 #[cfg(unix)]
-use super::unix::{write_all_to_fd, ChildProcess, POLL_TIMEOUT_MS};
+use super::unix::{try_write_to_fd, ChildProcess, POLL_TIMEOUT_MS};
 
 const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
-#[cfg(unix)]
-const READER_REPLY_TIMEOUT: Duration = Duration::from_millis(150);
 
 #[cfg(unix)]
 const READ_CHUNK_SIZE: usize = 4096;
@@ -159,6 +157,8 @@ pub(super) fn spawn_reader_thread(
                 ];
 
                 let poll_timeout = sync.poll_timeout_ms(POLL_TIMEOUT_MS, Instant::now());
+                // SAFETY: `fds` contains 2 initialized `libc::pollfd` entries matching `nfds = 2`
+                // and both `ctx.master` and `wake_read` are live `OwnedFd`s.
                 let prc = unsafe { libc::poll(fds.as_mut_ptr(), 2, poll_timeout) };
                 if prc < 0 {
                     let err = io::Error::last_os_error();
@@ -180,6 +180,9 @@ pub(super) fn spawn_reader_thread(
                 if (fds[0].revents & libc::POLLIN) != 0 {
                     batch.clear();
                     while batch.len() < MAX_BATCH_BYTES {
+                        // SAFETY: `ctx.master` is a live `OwnedFd` and `read_buf` is a writable
+                        // stack buffer of length `read_buf.len()`; returned `n > 0` is sliced
+                        // strictly within `..n as usize`.
                         let n = unsafe {
                             libc::read(
                                 ctx.master.as_raw_fd(),
@@ -227,16 +230,17 @@ pub(super) fn spawn_reader_thread(
                 }
 
                 if prc == 0 {
-                    let maybe_exit = {
-                        let mut child_guard =
+                    if ctx.shutdown.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let is_exited = {
+                        let child_guard =
                             ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-                        child_guard.try_wait().map(|code| (true, Some(code)))
+                        child_guard.is_child_exited_nowait()
                     };
-                    if let Some((is_exited, exit_code)) = maybe_exit {
-                        if is_exited {
-                            ctx.exited.store(true, Ordering::Release);
-                        }
-                        mark_exited(&ctx.state, is_exited, exit_code, &ctx.on_update);
+                    if is_exited {
+                        ctx.exited.store(true, Ordering::Release);
+                        mark_exited(&ctx.state, true, None, &ctx.on_update);
                     }
                 }
             }
@@ -329,7 +333,7 @@ pub(super) fn process_pty_batch_with_sync(
 }
 
 #[cfg(unix)]
-fn process_pty_chunk(
+pub(super) fn process_pty_chunk(
     ctx: &PtyReaderContext,
     data: &[u8],
     scanner: &mut TerminalScanner,
@@ -343,17 +347,15 @@ fn process_pty_chunk(
     };
 
     for reply in responses {
-        if write_all_to_fd(
+        match try_write_to_fd(
             ctx.master.as_raw_fd(),
             &ctx.write_lock,
             &ctx.shutdown,
             &ctx.exited,
             &reply,
-            READER_REPLY_TIMEOUT,
-        )
-        .is_err()
-        {
-            break;
+        ) {
+            Ok(written) if written == reply.len() => {}
+            Ok(_) | Err(_) => break,
         }
     }
     if sync.finish_batch(saw_sync_end, now) {
@@ -364,20 +366,38 @@ fn process_pty_chunk(
 #[cfg(unix)]
 fn reap_child_on_eof(ctx: &PtyReaderContext) {
     let mut exit_code = None;
+    let mut exited_unreaped: Option<libc::pid_t> = None;
     for _ in 0..50 {
         if ctx.shutdown.load(Ordering::Acquire) {
             return;
         }
-        let (reaped, code) = {
-            let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-            let code = guard.try_wait();
-            (guard.reaped, code)
+        let (reaped, pid, is_exited) = {
+            let guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+            (guard.reaped, guard.pid, guard.is_child_exited_nowait())
         };
         if reaped {
-            exit_code = code;
+            let guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+            exit_code = guard.exit_code;
+            break;
+        }
+        if is_exited {
+            if pid > 1 {
+                exited_unreaped = Some(pid);
+            }
             break;
         }
         thread::sleep(Duration::from_millis(2));
+    }
+
+    if let Some(pid) = exited_unreaped {
+        if ctx.shutdown.load(Ordering::Acquire) {
+            return;
+        }
+        super::signal_process_group_only(pid, libc::SIGHUP);
+        thread::sleep(Duration::from_millis(20));
+        super::signal_process_group_only(pid, libc::SIGKILL);
+        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+        exit_code = guard.try_wait();
     }
 
     if !ctx.shutdown.load(Ordering::Acquire) {

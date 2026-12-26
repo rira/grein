@@ -1041,9 +1041,9 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
         .expect("GC_PID printed in PTY output");
     assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
     assert_eq!(
-        unsafe { libc::kill(gc_pid, 0) },
-        0,
-        "expected SIGHUP-immune grandchild {gc_pid} alive before Drop"
+        snap.exit_code,
+        Some(0),
+        "pre-reap orphan cleanup must preserve the shell leader exit code"
     );
 
     drop(session);

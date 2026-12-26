@@ -5,6 +5,8 @@ pub(crate) mod scanner;
 pub(crate) mod state;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ws5;
 #[cfg(unix)]
 pub(crate) mod unix;
 pub(crate) mod vt_tracker;
@@ -51,19 +53,81 @@ const DROP_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(unix)]
+pub(super) fn should_signal_pgid(
+    pgid: libc::pid_t,
+    reaped: bool,
+    live_fg: Option<libc::pid_t>,
+) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    !reaped || live_fg == Some(pgid)
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DropSignalTarget {
+    pub(super) pgid: libc::pid_t,
+    pub(super) include_leader: bool,
+}
+
+#[cfg(unix)]
+pub(super) fn collect_drop_signal_targets(
+    pid: libc::pid_t,
+    reaped: bool,
+    live_fg: Option<libc::pid_t>,
+) -> Vec<DropSignalTarget> {
+    let mut targets = Vec::with_capacity(2);
+    if should_signal_pgid(pid, reaped, live_fg) {
+        targets.push(DropSignalTarget {
+            pgid: pid,
+            include_leader: !reaped,
+        });
+    }
+    if let Some(fg) = live_fg {
+        if fg > 1 && fg != pid {
+            targets.push(DropSignalTarget {
+                pgid: fg,
+                include_leader: false,
+            });
+        }
+    }
+    targets
+}
+
+#[cfg(unix)]
+fn live_fg_pgid(fd: libc::c_int) -> Option<libc::pid_t> {
+    loop {
+        // SAFETY: `fd` is a live open PTY master file descriptor owned by `self.master`.
+        let pgid = unsafe { libc::tcgetpgrp(fd) };
+        if pgid >= 0 {
+            return (pgid > 1).then_some(pgid);
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+#[cfg(unix)]
 fn process_group_alive(pgid: libc::pid_t) -> bool {
     if pgid <= 1 {
         return false;
     }
+    // SAFETY: `pgid > 1` ensures `-pgid` probes only that process group (never 0 or -1), and
+    // callers guard invocation via `should_signal_pgid`.
     let rc = unsafe { libc::kill(-pgid, 0) };
     rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(unix)]
-fn signal_process_group_only(pgid: libc::pid_t, sig: libc::c_int) {
-    if pgid > 1 {
-        let _ = unsafe { libc::kill(-pgid, sig) };
+pub(super) fn signal_process_group_only(pgid: libc::pid_t, sig: libc::c_int) {
+    if pgid <= 1 {
+        return;
     }
+    // SAFETY: `pgid > 1` ensures `-pgid` targets only that process group (never 0 or -1), and
+    // callers invoke this only for a live foreground group reported by `tcgetpgrp`.
+    let _ = unsafe { libc::kill(-pgid, sig) };
 }
 
 /// Reads the current working directory of an OS process ID when supported.
@@ -188,14 +252,24 @@ impl InteractivePtySession {
             let slave_raw_fd = slave_fd.as_raw_fd();
             let mut cmd = build_pty_command(&shell, cwd, extra_env);
 
+            // SAFETY: The `pre_exec` closure runs post-fork in the child and performs only
+            // async-signal-safe libc calls (`setsid`, `ioctl`, `signal`, `tcsetpgrp`, `fcntl`,
+            // `dup2`, `close`, and `reset_child_signals`) with no heap allocation, locks, or
+            // unwinding. `slave_fd` remains open in the parent until after `cmd.spawn()` returns.
             unsafe {
                 cmd.pre_exec(move || {
                     if libc::setsid() < 0 {
                         return Err(io::Error::last_os_error());
                     }
-                    #[allow(clippy::unnecessary_cast)]
-                    if libc::ioctl(slave_raw_fd, libc::TIOCSCTTY as _, 0) < 0 {
-                        return Err(io::Error::last_os_error());
+                    loop {
+                        #[allow(clippy::unnecessary_cast)]
+                        if libc::ioctl(slave_raw_fd, libc::TIOCSCTTY as _, 0) >= 0 {
+                            break;
+                        }
+                        let err = io::Error::last_os_error();
+                        if err.kind() != io::ErrorKind::Interrupted {
+                            return Err(err);
+                        }
                     }
                     let _ = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
                     let _ = libc::tcsetpgrp(slave_raw_fd, libc::getpid());
@@ -204,12 +278,20 @@ impl InteractivePtySession {
                             if libc::fcntl(target, libc::F_SETFD, 0) < 0 {
                                 return Err(io::Error::last_os_error());
                             }
-                        } else if libc::dup2(slave_raw_fd, target) < 0 {
-                            return Err(io::Error::last_os_error());
+                        } else {
+                            loop {
+                                if libc::dup2(slave_raw_fd, target) >= 0 {
+                                    break;
+                                }
+                                let err = io::Error::last_os_error();
+                                if err.kind() != io::ErrorKind::Interrupted {
+                                    return Err(err);
+                                }
+                            }
                         }
                     }
                     if slave_raw_fd > 2 {
-                        libc::close(slave_raw_fd);
+                        let _ = libc::close(slave_raw_fd);
                     }
                     reset_child_signals()
                 });
@@ -386,10 +468,10 @@ impl InteractivePtySession {
     pub fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
         let rows = rows.max(MIN_PTY_ROWS);
         let cols = cols.max(MIN_PTY_COLS);
-        #[cfg(unix)]
-        set_pty_winsize(self.master.as_raw_fd(), rows, cols)?;
         {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            #[cfg(unix)]
+            set_pty_winsize(self.master.as_raw_fd(), rows, cols)?;
             guard.resize(rows, cols);
         }
         (self.on_update)();
@@ -517,27 +599,32 @@ impl Drop for InteractivePtySession {
         {
             if let Some(wake_write) = self.wake_write.take() {
                 let byte = [1u8; 1];
+                // SAFETY: `wake_write` is a live owned pipe write-end FD and `byte` is a valid
+                // 1-byte readable buffer.
                 let _ = unsafe {
                     libc::write(wake_write.as_raw_fd(), byte.as_ptr().cast(), byte.len())
                 };
                 drop(wake_write);
             }
 
-            let fg_pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-            let (pid, mut already_reaped) = {
-                let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                let reaped = child.reaped || child.try_wait().is_some();
-                (child.pid, reaped)
+            let dispatch_signals = |targets: Vec<DropSignalTarget>, sig: libc::c_int| {
+                for target in targets {
+                    if target.include_leader {
+                        send_signal_to_process_group(target.pgid, sig);
+                    } else {
+                        signal_process_group_only(target.pgid, sig);
+                    }
+                }
             };
 
-            if !already_reaped {
-                send_signal_to_process_group(pid, libc::SIGHUP);
-            } else {
-                signal_process_group_only(pid, libc::SIGHUP);
-            }
-            if fg_pgid > 1 && fg_pgid != pid {
-                signal_process_group_only(fg_pgid, libc::SIGHUP);
-            }
+            let master_fd = self.master.as_raw_fd();
+            let (pid, mut already_reaped) = {
+                let child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+                let live_fg = live_fg_pgid(master_fd);
+                let targets = collect_drop_signal_targets(child.pid, child.reaped, live_fg);
+                dispatch_signals(targets, libc::SIGHUP);
+                (child.pid, child.reaped)
+            };
 
             let wait_for_teardown = |reaped: &mut bool, timeout: Duration| {
                 let deadline = Instant::now() + timeout;
@@ -546,9 +633,12 @@ impl Drop for InteractivePtySession {
                         let mut guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
                         *reaped = guard.reaped || guard.try_wait().is_some();
                     }
-                    let group_alive = process_group_alive(pid)
-                        || (fg_pgid != pid && process_group_alive(fg_pgid));
-                    if *reaped && !group_alive {
+                    let live_fg = live_fg_pgid(master_fd);
+                    let pid_group_alive =
+                        should_signal_pgid(pid, *reaped, live_fg) && process_group_alive(pid);
+                    let fg_group_alive =
+                        live_fg.is_some_and(|fg| fg != pid && process_group_alive(fg));
+                    if *reaped && !pid_group_alive && !fg_group_alive {
                         return true;
                     }
                     if Instant::now() >= deadline {
@@ -559,13 +649,12 @@ impl Drop for InteractivePtySession {
             };
 
             if !wait_for_teardown(&mut already_reaped, DROP_SIGHUP_GRACE) {
-                if !already_reaped {
-                    send_signal_to_process_group(pid, libc::SIGKILL);
-                } else {
-                    signal_process_group_only(pid, libc::SIGKILL);
-                }
-                if fg_pgid > 1 && fg_pgid != pid {
-                    signal_process_group_only(fg_pgid, libc::SIGKILL);
+                {
+                    let child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+                    already_reaped = child.reaped;
+                    let live_fg = live_fg_pgid(master_fd);
+                    let targets = collect_drop_signal_targets(child.pid, already_reaped, live_fg);
+                    dispatch_signals(targets, libc::SIGKILL);
                 }
                 let _ = wait_for_teardown(&mut already_reaped, DROP_SIGKILL_GRACE);
             }

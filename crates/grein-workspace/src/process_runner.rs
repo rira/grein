@@ -349,8 +349,12 @@ mod tests {
             .find_map(|l| l.strip_prefix("PID="))
             .and_then(|s| s.trim().parse::<libc::pid_t>().ok())
         {
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
+            if pid > 1 {
+                // SAFETY: `pid > 1` comes from the backgrounded `sleep` spawned by this test
+                // command, targeting only that single process for teardown.
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
             }
         }
     }

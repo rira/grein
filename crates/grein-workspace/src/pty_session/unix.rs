@@ -61,11 +61,13 @@ pub(super) struct ChildProcess {
 
 impl ChildProcess {
     pub(super) fn try_wait(&mut self) -> Option<i32> {
-        if self.reaped {
+        if self.reaped || self.pid <= 1 {
             return self.exit_code;
         }
         let mut status: libc::c_int = 0;
         loop {
+            // SAFETY: `self.pid > 1` identifies a spawned child owned by this struct and
+            // `&mut status` points to valid, writable stack memory for `waitpid`.
             let rc = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
             if rc == self.pid {
                 let code = decode_wait_status(status);
@@ -84,6 +86,36 @@ impl ChildProcess {
                 self.reaped = true;
             }
             return self.exit_code;
+        }
+    }
+
+    pub(super) fn is_child_exited_nowait(&self) -> bool {
+        if self.reaped || self.pid <= 1 {
+            return self.reaped;
+        }
+        loop {
+            // SAFETY: `libc::siginfo_t` is a C POD struct where all-zeros is a valid initial state
+            // before passing `&mut info` to `waitid`.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `self.pid > 1` identifies a spawned child owned by this struct, `&mut info`
+            // points to valid writable stack memory, and `WNOWAIT` leaves the child unreaped so
+            // the PID cannot be recycled before signaling `-pid` and calling `waitpid`.
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    self.pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if rc == 0 {
+                return info.si_signo == libc::SIGCHLD;
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return false;
         }
     }
 }
@@ -115,6 +147,9 @@ pub(super) fn build_pty_command(shell: &str, cwd: &Path, extra_env: &[(&str, &st
     cmd
 }
 
+// SAFETY: Must only be called in a post-fork child (`pre_exec`) context where async-signal-safe
+// libc calls (`sigemptyset`, `sigprocmask`, `signal`) are valid and no locks or heap allocations
+// occur.
 pub(crate) unsafe fn reset_child_signals() -> io::Result<()> {
     let mut set = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
     if libc::sigemptyset(set.as_mut_ptr()) < 0 {
@@ -133,6 +168,8 @@ pub(crate) unsafe fn reset_child_signals() -> io::Result<()> {
 }
 
 fn set_cloexec(fd: RawFd) -> io::Result<()> {
+    // SAFETY: `fd` is an open file descriptor owned by the caller; `F_SETFD` with `FD_CLOEXEC`
+    // takes an integer flag and accesses no Rust memory.
     let rc = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     if rc < 0 {
         return Err(io::Error::last_os_error());
@@ -141,10 +178,13 @@ fn set_cloexec(fd: RawFd) -> io::Result<()> {
 }
 
 pub(crate) fn set_nonblocking(fd: RawFd) -> io::Result<()> {
+    // SAFETY: `fd` is an open file descriptor owned by the caller; `F_GETFL` takes no pointer.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `fd` is an open file descriptor owned by the caller; `F_SETFL` sets integer status
+    // flags preserving existing flags returned by `F_GETFL`.
     if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -154,19 +194,25 @@ pub(crate) fn set_nonblocking(fd: RawFd) -> io::Result<()> {
 fn open_master_fd() -> io::Result<OwnedFd> {
     #[cfg(target_os = "linux")]
     let raw_fd = {
+        // SAFETY: `posix_openpt` takes only integer open flags and accesses no Rust memory.
         let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
         if fd < 0 && io::Error::last_os_error().kind() == io::ErrorKind::InvalidInput {
+            // SAFETY: Fallback retry without `O_CLOEXEC` takes only integer flags; `set_cloexec`
+            // is applied immediately after wrapping the returned FD.
             unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) }
         } else {
             fd
         }
     };
     #[cfg(not(target_os = "linux"))]
+    // SAFETY: `posix_openpt` takes only integer open flags; `set_cloexec` is applied immediately
+    // after wrapping the returned FD.
     let raw_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
 
     if raw_fd < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `posix_openpt` returned a newly allocated, valid, uniquely owned FD (`raw_fd >= 0`).
     let owned = unsafe { OwnedFd::from_raw_fd(raw_fd) };
     set_cloexec(owned.as_raw_fd())?;
     Ok(owned)
@@ -176,6 +222,8 @@ fn slave_pty_path(master_fd: &OwnedFd) -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let mut buf = [0 as c_char; 256];
+        // SAFETY: `master_fd` is a live owned PTY master FD and `buf` is a writable stack buffer
+        // of length `buf.len()` for `ptsname_r` to populate with a NUL-terminated path.
         let rc = unsafe { libc::ptsname_r(master_fd.as_raw_fd(), buf.as_mut_ptr(), buf.len()) };
         if rc != 0 {
             return Err(if rc > 0 {
@@ -184,6 +232,8 @@ fn slave_pty_path(master_fd: &OwnedFd) -> io::Result<PathBuf> {
                 io::Error::last_os_error()
             });
         }
+        // SAFETY: `ptsname_r` returned 0, guaranteeing `buf` contains a valid NUL-terminated C
+        // string that remains live for the duration of the borrow.
         let path = unsafe { CStr::from_ptr(buf.as_ptr()) }
             .to_str()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -194,10 +244,14 @@ fn slave_pty_path(master_fd: &OwnedFd) -> io::Result<PathBuf> {
         let _guard = PTSNAME_LOCK
             .lock()
             .map_err(|_| io::Error::other("ptsname lock poisoned"))?;
+        // SAFETY: `PTSNAME_LOCK` serializes access to `ptsname`'s static buffer and `master_fd`
+        // is a live owned PTY master FD.
         let ptr = unsafe { libc::ptsname(master_fd.as_raw_fd()) };
         if ptr.is_null() {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: `ptr` is non-null, NUL-terminated, and protected by `_guard` until copied into
+        // `PathBuf`.
         let path = unsafe { CStr::from_ptr(ptr) }
             .to_str()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -212,47 +266,79 @@ pub(super) fn set_pty_winsize(fd: RawFd, rows: u16, cols: u16) -> io::Result<()>
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    #[allow(clippy::unnecessary_cast)]
-    let rc = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) };
-    if rc < 0 {
-        return Err(io::Error::last_os_error());
+    loop {
+        // SAFETY: `fd` is a valid open PTY descriptor provided by the caller and `&ws` points to a
+        // live, initialized `libc::winsize` for `TIOCSWINSZ`.
+        #[allow(clippy::unnecessary_cast)]
+        let rc = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) };
+        if rc >= 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
     }
-    Ok(())
 }
 
 fn disable_pty_ixon(fd: RawFd) {
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) } != 0 {
-        tracing::warn!(
-            error = %io::Error::last_os_error(),
-            "failed to read PTY termios attributes to clear IXON"
-        );
-        return;
+    loop {
+        // SAFETY: `fd` is a live open PTY slave FD and `termios.as_mut_ptr()` points to writable,
+        // properly aligned storage for `tcgetattr`.
+        if unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) } == 0 {
+            break;
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            tracing::warn!(
+                error = %err,
+                "failed to read PTY termios attributes to clear IXON"
+            );
+            return;
+        }
     }
+    // SAFETY: `tcgetattr` returned 0 above, so `termios` is fully initialized.
     let mut termios = unsafe { termios.assume_init() };
     termios.c_iflag &= !libc::IXON;
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &termios) } != 0 {
-        tracing::warn!(
-            error = %io::Error::last_os_error(),
-            "failed to clear IXON on PTY termios"
-        );
+    loop {
+        // SAFETY: `fd` is a live open PTY slave FD and `&termios` points to a fully initialized
+        // `libc::termios` value.
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &termios) } == 0 {
+            return;
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            tracing::warn!(
+                error = %err,
+                "failed to clear IXON on PTY termios"
+            );
+            return;
+        }
     }
 }
 
 pub(crate) fn open_pty_pair(rows: u16, cols: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     let master_fd = open_master_fd()?;
+    // SAFETY: `master_fd` is a live owned PTY master FD returned by `posix_openpt`.
     if unsafe { libc::grantpt(master_fd.as_raw_fd()) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `master_fd` is a live owned PTY master FD returned by `posix_openpt`.
     if unsafe { libc::unlockpt(master_fd.as_raw_fd()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     let slave_path = slave_pty_path(&master_fd)?;
 
+    #[cfg(target_os = "linux")]
+    let slave_flags = libc::O_NOCTTY | libc::O_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let slave_flags = libc::O_NOCTTY;
+
     let slave_file = OpenOptions::new()
         .read(true)
         .write(true)
-        .custom_flags(libc::O_NOCTTY)
+        .custom_flags(slave_flags)
         .open(&slave_path)?;
     let slave_fd = OwnedFd::from(slave_file);
     set_cloexec(slave_fd.as_raw_fd())?;
@@ -266,19 +352,26 @@ pub(crate) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: `fds` is a valid writable 2-element `c_int` array for `pipe2`.
         if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } < 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: `pipe2` returned 0, so `fds[0]` and `fds[1]` are distinct, newly created, valid
+        // uniquely owned file descriptors.
         let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        // SAFETY: `fds[1]` is the distinct write end returned by `pipe2`.
         let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
         Ok((read_fd, write_fd))
     }
     #[cfg(not(target_os = "linux"))]
     {
+        // SAFETY: `fds` is a valid writable 2-element `c_int` array for `pipe`.
         if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: `pipe` returned 0, so `fds[0]` is a valid uniquely owned read-end FD.
         let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        // SAFETY: `pipe` returned 0, so `fds[1]` is a distinct valid uniquely owned write-end FD.
         let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
         set_cloexec(read_fd.as_raw_fd())?;
         set_cloexec(write_fd.as_raw_fd())?;
@@ -289,8 +382,15 @@ pub(crate) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 pub(super) fn send_signal_to_process_group(pid: libc::pid_t, sig: libc::c_int) {
+    if pid <= 1 {
+        return;
+    }
+    // SAFETY: `pid > 1` ensures `-pid` targets only the child's isolated process group (never
+    // process group 0 or all processes via -1), and callers only invoke this while the session
+    // leader has not been reaped.
     let pgid_rc = unsafe { libc::kill(-pid, sig) };
     if pgid_rc < 0 || sig == libc::SIGKILL {
+        // SAFETY: `pid > 1` targets only the single unreaped child process ID.
         let _ = unsafe { libc::kill(pid, sig) };
     }
 }
@@ -364,6 +464,8 @@ pub(super) fn write_all_to_fd(
             ));
         }
         let slice = &bytes[offset..];
+        // SAFETY: `fd` is a valid open PTY master FD kept alive by the caller and `slice` is a
+        // live readable byte slice of length `slice.len()`.
         let written = unsafe { libc::write(fd, slice.as_ptr().cast(), slice.len()) };
         if written > 0 {
             offset += written as usize;
@@ -388,6 +490,8 @@ pub(super) fn write_all_to_fd(
                 events: libc::POLLOUT,
                 revents: 0,
             };
+            // SAFETY: `&mut pfd` points to a single initialized `libc::pollfd` matching `nfds = 1`
+            // and `fd` is a valid open PTY master FD.
             let prc = unsafe { libc::poll(&mut pfd, 1, poll_ms) };
             if prc < 0 {
                 let perr = io::Error::last_os_error();
@@ -455,6 +559,8 @@ pub(super) fn try_write_to_fd(
     let mut offset = 0usize;
     while offset < bytes.len() {
         let slice = &bytes[offset..];
+        // SAFETY: `fd` is a valid open PTY master FD kept alive by the caller and `slice` is a
+        // live readable byte slice of length `slice.len()`.
         let written = unsafe { libc::write(fd, slice.as_ptr().cast(), slice.len()) };
         if written > 0 {
             offset += written as usize;
