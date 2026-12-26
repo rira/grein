@@ -7,6 +7,12 @@ pub(super) const EVENT_BUS_CHANNEL_CAPACITY: usize = 1024;
 
 type EventTap = Arc<dyn Fn(&EngineStreamEvent) + Send + Sync>;
 
+/// Bounded in-process fan-out bus for [`EngineStreamEvent`] notifications.
+///
+/// Each subscriber gets a channel bounded to [`EVENT_BUS_CHANNEL_CAPACITY`] events.
+/// Slow consumers whose channel fills are intentionally evicted (their sender is dropped)
+/// rather than blocking producers or growing memory unboundedly; affected clients observe
+/// disconnect and must reconnect and re-hydrate authoritative state from the engine.
 #[derive(Default)]
 pub(super) struct EventBus {
     subscribers: Arc<Mutex<Vec<mpsc::Sender<EngineStreamEvent>>>>,
@@ -34,37 +40,47 @@ impl EventBus {
         event: EngineStreamEvent,
     ) {
         let has_taps = taps.is_some();
-        let (evicted, tap_event) = {
+        let (evicted, dropped_senders, tap_event) = {
             let mut subs = subscribers.lock().unwrap_or_else(|e| e.into_inner());
             let mut evicted = 0usize;
+            let mut dropped_senders = Vec::new();
             let mut idx = 0usize;
-            let len = subs.len();
+            let mut remaining = subs.len();
             let mut event_opt = Some(event);
-            subs.retain(|tx| {
-                let is_last = idx + 1 == len;
-                idx += 1;
+            while idx < subs.len() {
+                let is_last = remaining == 1;
+                remaining -= 1;
                 let payload = if is_last && !has_taps {
                     match event_opt.take() {
                         Some(ev) => ev,
-                        None => return false,
+                        None => {
+                            dropped_senders.push(subs.swap_remove(idx));
+                            continue;
+                        }
                     }
                 } else {
                     match event_opt.as_ref() {
                         Some(ev) => ev.clone(),
-                        None => return false,
+                        None => {
+                            dropped_senders.push(subs.swap_remove(idx));
+                            continue;
+                        }
                     }
                 };
-                match tx.try_send(payload) {
-                    Ok(()) => true,
+                match subs[idx].try_send(payload) {
+                    Ok(()) => idx += 1,
                     Err(mpsc::error::TrySendError::Full(_)) => {
                         evicted += 1;
-                        false
+                        dropped_senders.push(subs.swap_remove(idx));
                     }
-                    Err(mpsc::error::TrySendError::Closed(_)) => false,
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        dropped_senders.push(subs.swap_remove(idx));
+                    }
                 }
-            });
-            (evicted, event_opt)
+            }
+            (evicted, dropped_senders, event_opt)
         };
+        drop(dropped_senders);
         if evicted > 0 {
             tracing::warn!(
                 evicted,
@@ -110,8 +126,11 @@ impl EventBus {
     }
 
     pub(super) fn clear(&self) {
-        let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        subs.clear();
+        let cleared = {
+            let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *subs)
+        };
+        drop(cleared);
     }
 }
 

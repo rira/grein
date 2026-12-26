@@ -389,11 +389,22 @@ impl AcpProviderRuntime {
             let mut guard = self.acp_drivers.lock().await;
             guard.drain().map(|(_, s)| s).collect()
         };
+        let mut tasks = tokio::task::JoinSet::new();
         for slot in slots {
             if slot.driver.is_running() {
-                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, slot.driver.shutdown()).await;
+                let driver = slot.driver;
+                tasks.spawn(async move {
+                    let _ = driver.shutdown().await;
+                });
             }
         }
+        if tasks.is_empty() {
+            return;
+        }
+        let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await;
     }
 }
 

@@ -206,17 +206,16 @@ fn open_log_stdio(log_path: &Path) -> (Stdio, Stdio) {
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     match opts.open(log_path) {
         Ok(file) => {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                if let Ok(meta) = file.metadata() {
-                    if !meta.is_file() || meta.uid() != crate::daemon::current_euid() {
-                        return (Stdio::null(), Stdio::null());
-                    }
+                match file.metadata() {
+                    Ok(meta) if meta.is_file() && meta.uid() == crate::daemon::current_euid() => {}
+                    _ => return (Stdio::null(), Stdio::null()),
                 }
             }
             match file.try_clone() {
@@ -234,7 +233,7 @@ fn read_log_tail(log_path: &Path) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let Ok(mut file) = opts.open(log_path) else {
         return String::new();

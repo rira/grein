@@ -258,7 +258,28 @@ fn send_sigterm(pid: u32) -> io::Result<()> {
     LibcProcessControl.terminate(pid)
 }
 
-fn is_owned_non_symlink_socket_meta(meta: &std::fs::Metadata) -> bool {
+#[cfg(unix)]
+pub(crate) fn verify_peer_euid(stream: &tokio::net::UnixStream) -> io::Result<()> {
+    let cred = stream.peer_cred()?;
+    let peer_uid = cred.uid();
+    let expected_uid = current_euid();
+    if peer_uid != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn verify_peer_euid(_stream: &tokio::net::UnixStream) -> io::Result<()> {
+    Ok(())
+}
+
+pub(crate) fn is_owned_non_symlink_socket_meta(meta: &std::fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return false;
     }
@@ -282,14 +303,17 @@ pub(crate) async fn is_live_non_symlink_socket_async(socket_path: &Path) -> bool
     if !is_non_symlink_socket_async(socket_path).await {
         return false;
     }
-    matches!(
-        tokio::time::timeout(
-            SOCKET_CONNECT_TIMEOUT,
-            tokio::net::UnixStream::connect(socket_path),
-        )
-        .await,
-        Ok(Ok(_))
+    match tokio::time::timeout(
+        SOCKET_CONNECT_TIMEOUT,
+        tokio::net::UnixStream::connect(socket_path),
     )
+    .await
+    {
+        Ok(Ok(stream)) => verify_peer_euid(&stream).is_ok(),
+        Ok(Err(err)) if err.kind() == io::ErrorKind::TimedOut => true,
+        Err(_) => true,
+        Ok(Err(_)) => false,
+    }
 }
 
 async fn path_exists_or_symlink_async(path: &Path) -> bool {
@@ -369,20 +393,42 @@ pub fn handle_daemon_status(
     Ok(())
 }
 
-async fn cleanup_stale_socket_async(socket_path: &Path) {
-    if let Ok(meta) = tokio::fs::symlink_metadata(socket_path).await {
-        let reachable = !meta.file_type().is_symlink()
-            && matches!(
-                tokio::time::timeout(
-                    SOCKET_CONNECT_TIMEOUT,
-                    tokio::net::UnixStream::connect(socket_path),
-                )
-                .await,
-                Ok(Ok(_))
-            );
-        if meta.file_type().is_symlink() || !reachable {
-            let _ = tokio::fs::remove_file(socket_path).await;
+async fn cleanup_stale_socket_async(socket_path: &Path) -> bool {
+    let Ok(meta) = tokio::fs::symlink_metadata(socket_path).await else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != current_euid() {
+                return false;
+            }
         }
+        return tokio::fs::remove_file(socket_path).await.is_ok();
+    }
+    if !is_owned_non_symlink_socket_meta(&meta) {
+        return false;
+    }
+    match tokio::time::timeout(
+        SOCKET_CONNECT_TIMEOUT,
+        tokio::net::UnixStream::connect(socket_path),
+    )
+    .await
+    {
+        Ok(Err(err))
+            if matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            ) =>
+        {
+            tokio::fs::remove_file(socket_path).await.is_ok()
+        }
+        Ok(Ok(stream)) => {
+            let _ = verify_peer_euid(&stream);
+            false
+        }
+        Ok(Err(_)) | Err(_) => false,
     }
 }
 
@@ -391,8 +437,10 @@ pub async fn stop_daemon(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pid_path = pid_path_for_socket(socket_path);
     if !path_exists_or_symlink_async(&pid_path).await {
-        if tokio::fs::symlink_metadata(socket_path).await.is_ok() {
-            if is_live_non_symlink_socket_async(socket_path).await {
+        if let Ok(meta) = tokio::fs::symlink_metadata(socket_path).await {
+            if !meta.file_type().is_symlink()
+                && is_live_non_symlink_socket_async(socket_path).await
+            {
                 return Err(io::Error::other(format!(
                     "daemon socket {} is reachable, but PID file {} is missing",
                     socket_path.display(),
@@ -400,11 +448,18 @@ pub async fn stop_daemon(
                 ))
                 .into());
             }
-            let _ = tokio::fs::remove_file(socket_path).await;
-            println!(
-                "Removed stale daemon socket {}.",
-                socket_path.display()
-            );
+            if cleanup_stale_socket_async(socket_path).await {
+                println!(
+                    "Removed stale daemon socket {}.",
+                    socket_path.display()
+                );
+            } else {
+                return Err(io::Error::other(format!(
+                    "refusing to remove daemon socket {} without confirming it is stale and owned by current user",
+                    socket_path.display()
+                ))
+                .into());
+            }
             return Ok(());
         }
         println!("Daemon is not running.");
@@ -413,26 +468,36 @@ pub async fn stop_daemon(
 
     if is_symlink_path_async(&pid_path).await {
         let _ = tokio::fs::remove_file(&pid_path).await;
-        cleanup_stale_socket_async(socket_path).await;
+        let _ = cleanup_stale_socket_async(socket_path).await;
         println!("Removed symlink daemon PID file.");
         return Ok(());
     }
 
-    let Some(pid) = read_pid_file(&pid_path) else {
+    let pid_path_for_read = pid_path.clone();
+    let pid_opt = tokio::task::spawn_blocking(move || read_pid_file(&pid_path_for_read))
+        .await
+        .map_err(|e| io::Error::other(format!("read_pid_file task failed: {e}")))?;
+    let Some(pid) = pid_opt else {
         let _ = tokio::fs::remove_file(&pid_path).await;
-        cleanup_stale_socket_async(socket_path).await;
+        let _ = cleanup_stale_socket_async(socket_path).await;
         println!("Removed invalid daemon PID file.");
         return Ok(());
     };
 
-    if !is_pid_alive(pid) {
+    let alive = tokio::task::spawn_blocking(move || is_pid_alive(pid))
+        .await
+        .map_err(|e| io::Error::other(format!("is_pid_alive task failed: {e}")))?;
+    if !alive {
         let _ = tokio::fs::remove_file(&pid_path).await;
-        cleanup_stale_socket_async(socket_path).await;
+        let _ = cleanup_stale_socket_async(socket_path).await;
         println!("Cleaned up stale daemon PID file (pid {pid} not running).");
         return Ok(());
     }
 
-    if !is_grein_process(pid) {
+    let is_grein = tokio::task::spawn_blocking(move || is_grein_process(pid))
+        .await
+        .map_err(|e| io::Error::other(format!("is_grein_process task failed: {e}")))?;
+    if !is_grein {
         if is_live_non_symlink_socket_async(socket_path).await {
             return Err(io::Error::other(format!(
                 "refusing to signal pid {pid} (not a grein process), and daemon socket {} is reachable",
@@ -441,7 +506,7 @@ pub async fn stop_daemon(
             .into());
         }
         let _ = tokio::fs::remove_file(&pid_path).await;
-        cleanup_stale_socket_async(socket_path).await;
+        let _ = cleanup_stale_socket_async(socket_path).await;
         println!("Refused to signal non-grein pid {pid}; cleaned up stale daemon PID file.");
         return Ok(());
     }
@@ -449,7 +514,10 @@ pub async fn stop_daemon(
     send_sigterm(pid)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
-        if !is_pid_alive(pid) {
+        let alive = tokio::task::spawn_blocking(move || is_pid_alive(pid))
+            .await
+            .map_err(|e| io::Error::other(format!("is_pid_alive task failed: {e}")))?;
+        if !alive {
             break;
         }
         if Instant::now() >= deadline {
@@ -464,7 +532,7 @@ pub async fn stop_daemon(
     if path_exists_or_symlink_async(&pid_path).await {
         let _ = tokio::fs::remove_file(&pid_path).await;
     }
-    cleanup_stale_socket_async(socket_path).await;
+    let _ = cleanup_stale_socket_async(socket_path).await;
     println!("Stopped grein daemon (pid {pid}).");
     Ok(())
 }

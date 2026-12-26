@@ -12,7 +12,7 @@ use tokio::net::UnixStream;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::reconnect;
-use super::types::{parse_typed_id, EngineError};
+use super::types::{parse_typed_id, EngineError, ThreadSummary};
 
 struct SocketIo {
     reader: BufReader<OwnedReadHalf>,
@@ -64,6 +64,73 @@ impl UnixSocketEngineClient {
             pty_write_io: Arc::new(AsyncMutex::new(None)),
             next_id: AtomicU64::new(1),
         })
+    }
+
+    pub(crate) fn from_verified_stream(
+        socket_path: PathBuf,
+        stream: UnixStream,
+    ) -> Result<Self, EngineError> {
+        crate::daemon_ctl::verify_peer_euid(&stream)
+            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        let (read, writer) = stream.into_split();
+        let io = SocketIo {
+            reader: BufReader::new(read),
+            writer,
+        };
+        Ok(Self {
+            socket_path,
+            io: AsyncMutex::new(Some(io)),
+            pty_write_io: Arc::new(AsyncMutex::new(None)),
+            next_id: AtomicU64::new(1),
+        })
+    }
+
+    pub(crate) async fn call_once_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, EngineError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let payload = format!("{request}\n");
+        let mut io_guard = self.io.lock().await;
+        let io = io_guard
+            .as_mut()
+            .ok_or_else(|| EngineError::Transport("daemon socket is not connected".into()))?;
+        let mut line = String::new();
+        let read_res = tokio::time::timeout(timeout, async {
+            io.write_request(payload.as_bytes()).await?;
+            io.read_line(&mut line).await
+        })
+        .await;
+        match read_res {
+            Ok(Ok(0)) => {
+                *io_guard = None;
+                Err(EngineError::Transport("daemon closed connection".into()))
+            }
+            Ok(Ok(_)) => Self::parse_rpc_response(method, &line),
+            Ok(Err(err)) => {
+                *io_guard = None;
+                Err(EngineError::Transport(err.to_string()))
+            }
+            Err(_) => {
+                *io_guard = None;
+                Err(EngineError::Transport(format!(
+                    "daemon RPC `{method}` timed out"
+                )))
+            }
+        }
+    }
+
+    pub(crate) async fn list_threads_single_conn(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Vec<ThreadSummary>, EngineError> {
+        let value = self
+            .call_once_with_timeout("session.list_threads", json!({}), timeout)
+            .await?;
+        serde_json::from_value(value).map_err(|e| EngineError::Protocol(e.to_string()))
     }
 
     fn is_optional_stale_empty_list_rpc(method: &str) -> bool {

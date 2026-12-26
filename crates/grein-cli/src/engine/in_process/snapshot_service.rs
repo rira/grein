@@ -205,13 +205,16 @@ impl SnapshotService {
             match self.runtime.storage.get_thread(&snapshot.thread_id).map_err(storage_err)? {
                 Some(thread) => {
                     let dir = self.runtime.effective_thread_dir(&thread).await;
-                    if dir.is_dir()
-                        && self.runtime.resolve_canonical_workspace_root_str(&dir) == snapshot.workspace_root
-                    {
-                        dir
+                    let is_dir = tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir());
+                    let matches_root = if is_dir {
+                        let (rt, d) = (Arc::clone(&self.runtime), dir.clone());
+                        tokio::task::spawn_blocking(move || rt.resolve_canonical_workspace_root_str(&d))
+                            .await
+                            .is_ok_and(|r| r == snapshot.workspace_root)
                     } else {
-                        self.runtime.resolve_snapshot_anchor_dir(&snapshot)
-                    }
+                        false
+                    };
+                    if matches_root { dir } else { self.runtime.resolve_snapshot_anchor_dir(&snapshot) }
                 }
                 None => self.runtime.resolve_snapshot_anchor_dir(&snapshot),
             }

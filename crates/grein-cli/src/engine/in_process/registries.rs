@@ -674,6 +674,11 @@ impl DriverRegistry {
         }
     }
 
+    /// Best-effort teardown invoked from `Drop`, where async `.await` is unavailable.
+    /// Detaches a `JoinSet` bounded by [`DRIVER_SHUTDOWN_TIMEOUT`] (on the current Tokio
+    /// runtime when present, or a temporary OS thread otherwise) to shut down live ACP
+    /// drivers without blocking `Drop`. Callers should prefer explicit `engine.shutdown().await`
+    /// for deterministic, awaited teardown.
     pub(super) fn shutdown_all_drivers_on_drop(&self) {
         let mut live_drivers = Vec::new();
         let mut contended_providers = Vec::new();

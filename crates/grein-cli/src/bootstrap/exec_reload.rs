@@ -283,6 +283,9 @@ mod tests {
         };
 
         std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");
+        #[cfg(unix)]
+        drop(std::os::unix::net::UnixListener::bind(&default_sock).expect("seed stale default sock"));
+        #[cfg(not(unix))]
         std::fs::write(&default_sock, "stale").expect("seed stale default sock");
         let mut captured_default = None;
         let disp_default = handle_attach_exit_reason_with(
@@ -305,6 +308,9 @@ mod tests {
         assert_eq!(captured_default, Some((default_sock, default_db)));
 
         std::fs::create_dir_all(custom_sock.parent().unwrap()).expect("mkdir custom");
+        #[cfg(unix)]
+        drop(std::os::unix::net::UnixListener::bind(&custom_sock).expect("seed stale custom sock"));
+        #[cfg(not(unix))]
         std::fs::write(&custom_sock, "stale").expect("seed stale custom sock");
         let mut captured_custom = None;
         let disp_custom = handle_attach_exit_reason_with(

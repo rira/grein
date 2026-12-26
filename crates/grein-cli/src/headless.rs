@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::args::{AgentsArgs, StatusArgs, ThreadsArgs};
 use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
-use crate::daemon_ctl::is_non_symlink_socket_async;
+use crate::daemon_ctl::{is_owned_non_symlink_socket_meta, verify_peer_euid};
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
-use crate::engine::{EngineError, ThreadSummary, ThreadUseCasePort, UnixSocketEngineClient};
+use crate::engine::{EngineError, ThreadSummary, UnixSocketEngineClient};
 
 const DAEMON_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const DAEMON_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThreadOutput {
@@ -93,25 +94,69 @@ pub(crate) fn read_threads_read_only(db_path: &Path) -> Result<Vec<ThreadOutput>
     Ok(threads.into_iter().map(thread_output_from_model).collect())
 }
 
-async fn connect_live_daemon(socket_path: &Path) -> Option<UnixSocketEngineClient> {
-    if !is_non_symlink_socket_async(socket_path).await {
-        return None;
+async fn connect_live_daemon(
+    socket_path: &Path,
+) -> Result<Option<UnixSocketEngineClient>, EngineError> {
+    let meta = match tokio::fs::symlink_metadata(socket_path).await {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            return Err(EngineError::Transport(format!(
+                "permission denied inspecting daemon socket {}: {err}",
+                socket_path.display()
+            )));
+        }
+        Err(_) => return Ok(None),
+    };
+    if !is_owned_non_symlink_socket_meta(&meta) {
+        return Err(EngineError::Transport(format!(
+            "refusing untrusted or non-socket daemon path {}",
+            socket_path.display()
+        )));
     }
-    match tokio::time::timeout(
+    let stream = match tokio::time::timeout(
         DAEMON_CONNECT_TIMEOUT,
-        UnixSocketEngineClient::connect(socket_path),
+        tokio::net::UnixStream::connect(socket_path),
     )
     .await
     {
-        Ok(Ok(client)) => Some(client),
-        Ok(Err(_)) | Err(_) => None,
-    }
+        Ok(Ok(stream)) => stream,
+        Ok(Err(err))
+            if matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            ) =>
+        {
+            return Ok(None);
+        }
+        Ok(Err(err)) => {
+            return Err(EngineError::Transport(format!(
+                "failed to connect to daemon socket {}: {err}",
+                socket_path.display()
+            )));
+        }
+        Err(_) => {
+            return Err(EngineError::Transport(format!(
+                "timed out connecting to daemon socket {}",
+                socket_path.display()
+            )));
+        }
+    };
+    verify_peer_euid(&stream).map_err(|err| {
+        EngineError::Transport(format!(
+            "daemon socket {} peer verification failed: {err}",
+            socket_path.display()
+        ))
+    })?;
+    UnixSocketEngineClient::from_verified_stream(socket_path.to_path_buf(), stream).map(Some)
 }
 
 async fn query_client_threads(
     client: &UnixSocketEngineClient,
 ) -> Result<Vec<ThreadOutput>, EngineError> {
-    let summaries = client.list_threads().await?;
+    let summaries = client
+        .list_threads_single_conn(DAEMON_REQUEST_TIMEOUT)
+        .await?;
     Ok(summaries
         .into_iter()
         .map(thread_output_from_summary)
@@ -142,12 +187,31 @@ pub async fn collect_threads_output_with(
         .unwrap_or_else(|| deps.default_db_path.clone());
     let wants_daemon_socket =
         args.db.is_none() || args.db.as_deref() == Some(deps.default_db_path.as_path());
+    let db_exists = tokio::fs::try_exists(&db_path).await.unwrap_or(false);
     if wants_daemon_socket {
-        if let Some(client) = connect_live_daemon(&deps.default_socket_path).await {
+        let client_opt = match connect_live_daemon(&deps.default_socket_path).await {
+            Ok(opt) => opt,
+            Err(err) => {
+                if !db_exists {
+                    return Err(io::Error::other(format!(
+                        "failed to connect to daemon socket {}: {err}",
+                        deps.default_socket_path.display()
+                    ))
+                    .into());
+                }
+                tracing::warn!(
+                    socket = %deps.default_socket_path.display(),
+                    error = %err,
+                    "failed to connect to daemon socket; falling back to read-only db"
+                );
+                None
+            }
+        };
+        if let Some(client) = client_opt {
             match query_client_threads(&client).await {
                 Ok(threads) => return Ok(threads),
                 Err(err) => {
-                    if !db_path.exists() {
+                    if !db_exists {
                         return Err(io::Error::other(format!(
                             "failed to list threads via daemon socket {}: {err}",
                             deps.default_socket_path.display()
@@ -163,7 +227,7 @@ pub async fn collect_threads_output_with(
             }
         }
     }
-    if !db_path.exists() {
+    if !db_exists {
         return Ok(Vec::new());
     }
     let reader = Arc::clone(&deps.list_threads_read_only);
@@ -233,7 +297,17 @@ pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) 
 
     let explicit_socket = args.socket.is_some();
     let explicit_db = args.db.is_some();
-    let daemon_client = connect_live_daemon(&socket_path).await;
+    let daemon_client = match connect_live_daemon(&socket_path).await {
+        Ok(client) => client,
+        Err(err) => {
+            tracing::warn!(
+                socket = %socket_path.display(),
+                error = %err,
+                "failed to connect to daemon socket"
+            );
+            None
+        }
+    };
     let socket_reachable = daemon_client.is_some();
     let use_daemon_socket =
         !explicit_db || args.db.as_deref() == Some(deps.default_db_path.as_path());
@@ -259,9 +333,14 @@ pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) 
     };
 
     let skip_default_db_fallback = explicit_socket && !explicit_db;
+    let db_exists = if thread_count.is_none() && !skip_default_db_fallback {
+        tokio::fs::try_exists(&db_path).await.unwrap_or(false)
+    } else {
+        false
+    };
     let thread_count = match thread_count {
         Some(count) => count,
-        None if !skip_default_db_fallback && db_path.exists() => {
+        None if !skip_default_db_fallback && db_exists => {
             let reader = Arc::clone(&deps.list_threads_read_only);
             let db_for_task = db_path.clone();
             match tokio::task::spawn_blocking(move || (reader)(&db_for_task)).await {
@@ -363,7 +442,7 @@ pub async fn handle_agents(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::InProcessEngine;
+    use crate::engine::{InProcessEngine, ThreadUseCasePort};
 
     #[tokio::test]
     async fn test_headless_threads_and_status_reflect_hydrated_sqlite_state() {
