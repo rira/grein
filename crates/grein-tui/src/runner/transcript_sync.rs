@@ -11,15 +11,12 @@ use crate::transcript::{ThreadTranscript, TranscriptBlock, UserTurnStatus};
 
 use super::tree_order::rebuild_tree_nodes;
 
-pub(super) const USER_PREFIX: &str = "# User: ";
-pub(super) const USER_EMPTY_MARKER: &str = "# User:";
-pub(super) const AGENT_HEADER: &str = "## Agent (agy)";
-pub(super) const ASSISTANT_HEADER: &str = "## Assistant";
-
-fn strip_user_marker(line: &str) -> Option<&str> {
-    line.strip_prefix(USER_PREFIX)
-        .or_else(|| (line.trim() == USER_EMPTY_MARKER).then_some(""))
-}
+pub use crate::app::sync_thread_blocks_md;
+pub(super) use crate::app::ensure_paragraph_break;
+pub use crate::transcript::collect_turns;
+pub(super) use crate::transcript::{
+    strip_user_marker, AGENT_HEADER, ASSISTANT_HEADER, USER_EMPTY_MARKER, USER_PREFIX,
+};
 
 fn has_open_agent_turn(transcript: &str) -> bool {
     let mut active_fence: Option<(char, usize)> = None;
@@ -46,55 +43,6 @@ fn has_open_agent_turn(transcript: &str) -> bool {
         }
     }
     last_is_agent
-}
-
-/// Structured view of the transcript: ordered (role, content) turns.
-pub fn collect_turns(transcript: &str) -> Vec<(AuthorRole, String)> {
-    let mut turns: Vec<(AuthorRole, String)> = Vec::new();
-    let mut current: Option<(AuthorRole, String)> = None;
-    let mut active_fence: Option<(char, usize)> = None;
-
-    for line in transcript.lines() {
-        if let Some((fc, fl)) = active_fence {
-            if let Some((_, content)) = current.as_mut() {
-                if !content.is_empty() {
-                    content.push('\n');
-                }
-                content.push_str(line);
-            }
-            if crate::markdown::is_closing_fence_for(line.trim(), fc, fl) {
-                active_fence = None;
-            }
-            continue;
-        }
-
-        if let Some(rest) = strip_user_marker(line) {
-            if let Some((role, content)) = current.take() {
-                turns.push((role, content.trim().to_string()));
-            }
-            current = Some((AuthorRole::User, rest.to_string()));
-            if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(rest) {
-                active_fence = Some((fc, fl));
-            }
-        } else if line == AGENT_HEADER || line == ASSISTANT_HEADER {
-            if let Some((role, content)) = current.take() {
-                turns.push((role, content.trim().to_string()));
-            }
-            current = Some((AuthorRole::Assistant, String::new()));
-        } else if let Some((_, content)) = current.as_mut() {
-            if !content.is_empty() {
-                content.push('\n');
-            }
-            content.push_str(line);
-            if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(line) {
-                active_fence = Some((fc, fl));
-            }
-        }
-    }
-    if let Some((role, content)) = current.take() {
-        turns.push((role, content.trim().to_string()));
-    }
-    turns
 }
 
 pub fn render_node(role: &AuthorRole, content: &str) -> String {
@@ -171,17 +119,6 @@ pub(super) fn prune_split_for_threads(
     split
 }
 
-pub(super) fn ensure_paragraph_break(buf: &mut String) {
-    if !buf.is_empty() {
-        if !buf.ends_with('\n') {
-            buf.push('\n');
-        }
-        if !buf.ends_with("\n\n") {
-            buf.push('\n');
-        }
-    }
-}
-
 pub(super) fn strip_trailing_shell_stub(buf: &mut String, command: &str) {
     let trimmed_end = buf.trim_end();
     let stub = format!("> $ {command}");
@@ -229,114 +166,6 @@ where
             .or_default();
         f(entry);
     }
-}
-
-pub(super) fn append_stream_chunk_md(
-    app: &mut App,
-    thread_id: &str,
-    is_first: bool,
-    delta: &str,
-) {
-    if thread_id == app.thread_store.active_thread_id {
-        let old_len = app.thread_store.active_transcript_md.len();
-        if is_first {
-            ensure_paragraph_break(&mut app.thread_store.active_transcript_md);
-            app.thread_store
-                .active_transcript_md
-                .push_str(ASSISTANT_HEADER);
-            app.thread_store.active_transcript_md.push('\n');
-        }
-        app.thread_store.active_transcript_md.push_str(delta);
-
-        let updated_transcript = !is_first
-            && app
-                .thread_store
-                .thread_transcripts
-                .get_mut(thread_id)
-                .is_some_and(|existing| {
-                    if existing.len() == old_len
-                        && existing.as_bytes()
-                            == &app.thread_store.active_transcript_md.as_bytes()[..old_len]
-                    {
-                        existing.push_str(delta);
-                        true
-                    } else {
-                        false
-                    }
-                });
-        if !updated_transcript {
-            app.thread_store.thread_transcripts.insert(
-                thread_id.to_string(),
-                app.thread_store.active_transcript_md.clone(),
-            );
-        }
-
-        let updated_synced = !is_first
-            && app
-                .thread_store
-                .thread_blocks_synced_md
-                .get_mut(thread_id)
-                .is_some_and(|synced| {
-                    if synced.len() == old_len
-                        && synced.as_bytes()
-                            == &app.thread_store.active_transcript_md.as_bytes()[..old_len]
-                    {
-                        synced.push_str(delta);
-                        true
-                    } else {
-                        false
-                    }
-                });
-        if !updated_synced {
-            app.thread_store.thread_blocks_synced_md.insert(
-                thread_id.to_string(),
-                app.thread_store.active_transcript_md.clone(),
-            );
-        }
-    } else {
-        let should_push_synced = !is_first
-            && match (
-                app.thread_store.thread_transcripts.get(thread_id),
-                app.thread_store.thread_blocks_synced_md.get(thread_id),
-            ) {
-                (Some(existing), Some(synced)) => existing == synced,
-                _ => false,
-            };
-        let entry = app
-            .thread_store
-            .thread_transcripts
-            .entry(thread_id.to_string())
-            .or_default();
-        if is_first {
-            ensure_paragraph_break(entry);
-            entry.push_str(ASSISTANT_HEADER);
-            entry.push('\n');
-        }
-        entry.push_str(delta);
-        if should_push_synced {
-            if let Some(synced) = app.thread_store.thread_blocks_synced_md.get_mut(thread_id) {
-                synced.push_str(delta);
-            }
-        } else {
-            let cloned = entry.clone();
-            app.thread_store
-                .thread_blocks_synced_md
-                .insert(thread_id.to_string(), cloned);
-        }
-    }
-}
-
-pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
-    let md = if thread_id == app.thread_store.active_thread_id {
-        app.thread_store.active_transcript_md.clone()
-    } else {
-        app.thread_store.thread_transcripts
-            .get(thread_id)
-            .cloned()
-            .unwrap_or_default()
-    };
-    app.thread_store.thread_blocks_synced_md
-        .insert(thread_id.to_string(), md);
 }
 
 pub(super) fn format_user_display_prompt(prompt: &str, attachment_count: usize) -> String {

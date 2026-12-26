@@ -11,7 +11,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::autocomplete::host::AutocompleteHost;
-use crate::autocomplete::spi::{CompletionMode, CompletionProvider, PopupCandidate};
+use crate::autocomplete::spi::{
+    ActiveCompletion, AutocompleteContext, CompletionMode, CompletionProvider, PopupCandidate,
+};
 
 use self::agent_slash::AgentSlashProvider;
 use self::english_dict::EnglishDictionaryProvider;
@@ -63,4 +65,18 @@ impl AutocompleteFactory {
     ) -> Vec<PopupCandidate> {
         ShellPathProvider::popup_candidates(input, cursor, cwd, home, path_env, recent_prompts)
     }
+}
+
+#[must_use]
+pub fn compute_completions(
+    input: &str,
+    cursor: usize,
+    ctx: &AutocompleteContext,
+) -> Option<ActiveCompletion> {
+    AutocompleteFactory::for_mode(CompletionMode::LlmPlusShell).complete_from_context(
+        CompletionMode::LlmPlusShell,
+        input,
+        cursor,
+        ctx,
+    )
 }

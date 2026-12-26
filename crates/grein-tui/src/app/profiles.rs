@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::engine_port::ProfileSummary;
-use crate::runner::compute_ordered_thread_entries;
+use crate::ui::compute_ordered_thread_entries;
 
 use super::types::{App, AppAction, FocusedPane, OverlayModal, SidebarView, UrgentModal};
 use super::workspace_label::effective_thread_workspace_path;

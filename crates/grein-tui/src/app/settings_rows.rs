@@ -451,7 +451,7 @@ impl App {
                 let next = self.ui_prefs.stream_style.next();
                 self.ui_prefs.stream_style = next;
                 if next == crate::app::StreamStyle::Instant {
-                    crate::runner::flush_all_stream_reveal(self);
+                    super::transcript_helpers::flush_all_stream_reveal(self);
                 }
                 self.pending_actions.push_back(AppAction::SaveUiPreference {
                     key: "stream_style".to_string(),

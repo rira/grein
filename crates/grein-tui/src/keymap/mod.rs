@@ -318,12 +318,6 @@ pub struct Keymap {
     bindings: BTreeMap<BindableAction, Vec<KeyChord>>,
 }
 
-impl Default for Keymap {
-    fn default() -> Self {
-        Self::with_preset(KeymapPreset::Standard)
-    }
-}
-
 impl Keymap {
     pub fn from_provider(provider: &dyn KeymapProfileProvider) -> Self {
         let mut bindings = BTreeMap::new();
@@ -358,23 +352,10 @@ impl Keymap {
         next
     }
 
-    pub fn with_preset(preset: KeymapPreset) -> Self {
-        let resolved = provider::resolve_provider(Some(preset.as_str()));
-        Self::from_provider(&*resolved)
-    }
-
-    pub fn set_preset(&mut self, preset: KeymapPreset) {
-        let resolved = provider::resolve_provider(Some(preset.as_str()));
-        *self = self.with_provider_preserving_custom(&*resolved);
-    }
-
-    pub fn from_prefs<P: KeymapPrefs + ?Sized>(prefs: &P) -> Self {
-        Self::from_prefs_with_default(prefs, KeymapPreset::Standard)
-    }
-
-    pub fn from_prefs_with_default<P: KeymapPrefs + ?Sized>(
+    pub(crate) fn from_prefs_with_resolver<P: KeymapPrefs + ?Sized>(
         prefs: &P,
         default_preset: KeymapPreset,
+        resolve: impl FnOnce(KeymapPreset) -> Box<dyn KeymapProfileProvider>,
     ) -> Self {
         let entries = prefs.collect_prefs();
         let mut preset = default_preset;
@@ -385,7 +366,8 @@ impl Keymap {
                 }
             }
         }
-        let mut keymap = Self::with_preset(preset);
+        let provider = resolve(preset);
+        let mut keymap = Self::from_provider(&*provider);
         for (action_name, spec) in entries {
             if let Some(action) = BindableAction::from_str(action_name) {
                 let _ = keymap.bind(action, spec);
@@ -394,13 +376,18 @@ impl Keymap {
         keymap
     }
 
-    pub fn apply_keymap_command(&mut self, rest: &str) -> Result<Option<KeymapPreset>, String> {
+    pub(crate) fn apply_keymap_command_with_resolver(
+        &mut self,
+        rest: &str,
+        resolve: impl FnOnce(KeymapPreset) -> Box<dyn KeymapProfileProvider>,
+    ) -> Result<Option<KeymapPreset>, String> {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
             return Ok(None);
         }
         let preset = KeymapPreset::from_str(trimmed)?;
-        self.set_preset(preset);
+        let provider = resolve(preset);
+        *self = self.with_provider_preserving_custom(&*provider);
         Ok(Some(preset))
     }
 

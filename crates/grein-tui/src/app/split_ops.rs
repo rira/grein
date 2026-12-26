@@ -223,7 +223,7 @@ impl App {
             Ok(()) => {
                 self.split.rendered_panes.clear();
                 self.sync_focus_from_split_focused_pane();
-                crate::runner::rebuild_tree_nodes(self);
+                super::tree_order::rebuild_tree_nodes(self);
                 self.maybe_request_pty_snapshot(target_id);
                 self.maybe_queue_terminal_resize();
                 self.set_positive_toast(format!("✓ Pinned {display_title} ({})", option.title));
@@ -246,7 +246,7 @@ impl App {
         if self.split.unpin(target_id) {
             self.split.rendered_panes.clear();
             self.sync_focus_from_split_focused_pane();
-            crate::runner::rebuild_tree_nodes(self);
+            super::tree_order::rebuild_tree_nodes(self);
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned {display_title}"));
             true
@@ -717,7 +717,7 @@ impl App {
         } else {
             self.split.rendered_panes.clear();
             self.sync_focus_from_split_focused_pane();
-            crate::runner::rebuild_tree_nodes(self);
+            super::tree_order::rebuild_tree_nodes(self);
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned all ({removed}) pane(s)"));
         }

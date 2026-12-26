@@ -3,6 +3,7 @@ mod checklist;
 mod chrome;
 mod chrome_stage;
 mod composer;
+mod composer_layout;
 mod group_pane;
 mod help_modal;
 mod layout;
@@ -38,9 +39,13 @@ pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_extra;
+#[cfg(test)]
 mod tests_race_pane;
 #[cfg(test)]
 mod tests_snapshots_pane;
+#[cfg(test)]
+mod tests_subagent_pane;
 #[cfg(test)]
 mod tests_tower_pane;
 #[cfg(test)]

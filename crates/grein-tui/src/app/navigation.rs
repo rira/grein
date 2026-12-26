@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::runner::{compute_ordered_thread_entries, OrderedThreadEntry};
+use crate::ui::{compute_ordered_thread_entries, OrderedThreadEntry};
 
 use super::types::{App, FocusedPane, SidebarView, ThreadItem, TreeAction};
 
@@ -129,7 +129,7 @@ impl App {
                 .expanded_subagent_groups
                 .remove(parent_thread_id);
         }
-        crate::runner::rebuild_tree_nodes(self);
+        super::tree_order::rebuild_tree_nodes(self);
         true
     }
 
@@ -140,7 +140,7 @@ impl App {
         if !self.thread_store.collapsed_threads.insert(thread_id.to_string()) {
             self.thread_store.collapsed_threads.remove(thread_id);
         }
-        crate::runner::rebuild_tree_nodes(self);
+        super::tree_order::rebuild_tree_nodes(self);
         true
     }
 
@@ -178,7 +178,7 @@ impl App {
                     && !self.thread_store.collapsed_threads.contains(&thread.id)
                 {
                     self.thread_store.collapsed_threads.insert(thread.id);
-                    crate::runner::rebuild_tree_nodes(self);
+                    super::tree_order::rebuild_tree_nodes(self);
                     return true;
                 }
                 if let Some(parent_id) = self
@@ -210,7 +210,7 @@ impl App {
             _ => return false,
         };
         if self.thread_store.collapsed_threads.remove(&sel_id) {
-            crate::runner::rebuild_tree_nodes(self);
+            super::tree_order::rebuild_tree_nodes(self);
             return true;
         }
         match self.thread_store.tree.nodes.get(curr + 1) {
@@ -294,7 +294,7 @@ impl App {
         for id in parent_ids {
             self.thread_store.collapsed_threads.insert(id);
         }
-        crate::runner::rebuild_tree_nodes(self);
+        super::tree_order::rebuild_tree_nodes(self);
         if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
             matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == cur)
         }) {
@@ -309,7 +309,7 @@ impl App {
     pub fn expand_all_in_tree(&mut self) {
         let (sel_id, _) = self.selected_tree_thread_info();
         self.thread_store.collapsed_threads.clear();
-        crate::runner::rebuild_tree_nodes(self);
+        super::tree_order::rebuild_tree_nodes(self);
         if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
             matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == sel_id)
         }) {

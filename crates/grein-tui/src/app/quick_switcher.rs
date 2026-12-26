@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
 
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
-use crate::runner::compute_ordered_thread_indices;
+use crate::ui::compute_ordered_thread_indices;
 use crate::split::SlotId;
 
 use super::dopamine::UnreadBadge;

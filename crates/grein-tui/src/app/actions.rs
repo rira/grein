@@ -3,17 +3,17 @@ use std::io;
 use std::sync::Arc;
 use thiserror::Error;
 
-use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
+use crate::clipboard::ClipboardPort;
 use crate::engine_port::{
     PermissionDecisionPayload, PreferencesPort, SideQuestionContextMode, UserPreferencesSnapshot,
 };
 use crate::link_opener::LinkOpenerPort;
-use crate::pager::{DefaultPagerRunner, PagerRunner};
-use crate::terminal::{TerminalAdapter, TerminalEnv};
+use crate::pager::PagerRunner;
+use crate::terminal::TerminalAdapter;
 
 use super::interaction::FocusedPane;
 
-struct NoopPreferencesPort;
+pub(crate) struct NoopPreferencesPort;
 
 #[async_trait::async_trait]
 impl PreferencesPort for NoopPreferencesPort {
@@ -61,13 +61,19 @@ pub struct TuiServices {
 }
 
 impl TuiServices {
-    pub fn new(clipboard: Arc<dyn ClipboardPort>, pager: Arc<dyn PagerRunner>) -> Self {
+    pub(crate) fn from_parts(
+        clipboard: Arc<dyn ClipboardPort>,
+        pager: Arc<dyn PagerRunner>,
+        link_opener: Arc<dyn LinkOpenerPort>,
+        preferences: Arc<dyn PreferencesPort>,
+        terminal: Arc<dyn TerminalAdapter>,
+    ) -> Self {
         Self {
             clipboard,
             pager,
-            link_opener: crate::link_opener::providers::default_link_opener(),
-            preferences: Arc::new(NoopPreferencesPort),
-            terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
+            link_opener,
+            preferences,
+            terminal,
             sandbox_mode: false,
             attached_to_daemon: false,
             server_version_mismatch: None,
@@ -75,7 +81,6 @@ impl TuiServices {
             has_custom_preferences: false,
         }
     }
-
     pub fn with_clipboard(mut self, clipboard: Arc<dyn ClipboardPort>) -> Self {
         self.clipboard = clipboard;
         self
@@ -127,23 +132,6 @@ impl TuiServices {
 
     pub(crate) fn has_custom_preferences(&self) -> bool {
         self.has_custom_preferences
-    }
-}
-
-impl Default for TuiServices {
-    fn default() -> Self {
-        Self {
-            clipboard: Arc::new(ChainedClipboardDriver::default()),
-            pager: Arc::new(DefaultPagerRunner::new()),
-            link_opener: crate::link_opener::providers::default_link_opener(),
-            preferences: Arc::new(NoopPreferencesPort),
-            terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
-            sandbox_mode: false,
-            attached_to_daemon: false,
-            server_version_mismatch: None,
-            preference_repo: None,
-            has_custom_preferences: false,
-        }
     }
 }
 

@@ -20,6 +20,7 @@ pub mod render;
 pub mod runner;
 pub mod search;
 pub mod selection;
+mod service_wiring;
 pub mod split;
 pub mod stage_views;
 pub mod state;

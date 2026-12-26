@@ -16,7 +16,6 @@ pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapsh
 pub(in crate::runner) use lifecycle::apply_thread_metadata;
 use lifecycle::{activate_fallback_thread_after_removal, cleanup_removed_thread_state};
 pub use subagent::apply_subagent_transcript_updated;
-pub(crate) use subagent::merge_entries_into_snapshot;
 
 use grein_core::model::AuthorRole;
 
@@ -27,8 +26,11 @@ use crate::app::{
 use crate::engine_port::{SubagentStatus, ThreadMeta, TuiEngineEvent};
 use crate::transcript::UserTurnStatus;
 
+pub(crate) use crate::app::{
+    apply_stream_chunk_immediate, flush_all_stream_reveal, flush_thread_stream_reveal,
+};
 use super::transcript_sync::{
-    append_stream_chunk_md, build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
+    build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
     format_user_display_prompt, now_epoch_ms, parse_anchors_for_transcript, render_node,
     strip_trailing_shell_stub, sync_thread_blocks_md, with_thread_transcript_mut,
 };
@@ -143,67 +145,6 @@ pub(super) fn apply_user_turn_started(
             thread.anchors = anchors;
         }
         rebuild_tree_nodes(app);
-    }
-}
-
-pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
-    app.thread_store.thread_thoughts.remove(&thread_id);
-    if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
-        app.thread_store
-            .thread_turn_started_ms
-            .insert(thread_id.clone(), now_epoch_ms());
-    }
-    let base_ctx = app
-        .thread_store
-        .thread_context_usage
-        .get(&thread_id)
-        .map_or(0, |u| u.used_tokens);
-    app.dopamine
-        .turn_metrics
-        .record_turn_start_ctx(&thread_id, base_ctx);
-    if !content.is_empty() {
-        app.dopamine.turn_metrics.record_assistant_output(&thread_id);
-    }
-    if app
-        .thread_store
-        .thread_statuses
-        .get(&thread_id)
-        .map(String::as_str)
-        != Some("streaming")
-    {
-        app.thread_store
-            .thread_statuses
-            .insert(thread_id.clone(), "streaming".to_string());
-    }
-    let is_first = !app
-        .thread_store
-        .streaming_assistant_threads
-        .contains(&thread_id)
-        && app
-            .thread_store
-            .streaming_assistant_threads
-            .insert(thread_id.clone());
-    append_stream_chunk_md(app, &thread_id, is_first, &content);
-    if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
-        blocks.append_assistant_chunk(&content);
-    } else {
-        let mut blocks = crate::transcript::ThreadTranscript::new();
-        blocks.append_assistant_chunk(&content);
-        app.thread_store
-            .thread_blocks
-            .insert(thread_id.clone(), blocks);
-    }
-}
-
-pub(crate) fn flush_thread_stream_reveal(app: &mut App, thread_id: &str) {
-    if let Some(remaining) = app.ui_prefs.stream_reveal.flush_thread(thread_id) {
-        apply_stream_chunk_immediate(app, thread_id.to_string(), remaining);
-    }
-}
-
-pub(crate) fn flush_all_stream_reveal(app: &mut App) {
-    for (thread_id, remaining) in app.ui_prefs.stream_reveal.flush_all() {
-        apply_stream_chunk_immediate(app, thread_id, remaining);
     }
 }
 

@@ -28,10 +28,6 @@ impl KeymapPreset {
         }
     }
 
-    pub fn platform_default() -> Self {
-        super::provider::default_platform_preset()
-    }
-
     pub fn status_notice(self) -> String {
         match self {
             Self::Standard => "Keymap preset: standard (Shift+Arrows & Ctrl+G hints)".to_string(),
