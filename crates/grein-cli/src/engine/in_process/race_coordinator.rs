@@ -35,6 +35,7 @@ struct RaceCoordinatorShared {
     state: Mutex<RaceCoordinatorState>,
     notify: Arc<Notify>,
     urgent: AtomicBool,
+    has_active_races: AtomicBool,
     shutdown: AtomicBool,
 }
 
@@ -68,6 +69,8 @@ impl RaceCoordinatorHost {
             }
         }
 
+        let has_active_races = initial.races.values().any(|r| !r.status.is_terminal());
+
         Self {
             shared: Arc::new(RaceCoordinatorShared {
                 storage,
@@ -76,6 +79,7 @@ impl RaceCoordinatorHost {
                 state: Mutex::new(initial),
                 notify: Arc::new(Notify::new()),
                 urgent: AtomicBool::new(false),
+                has_active_races: AtomicBool::new(has_active_races),
                 shutdown: AtomicBool::new(false),
             }),
             worker: Mutex::new(None),
@@ -107,6 +111,7 @@ impl RaceCoordinatorHost {
                 .insert(racer.thread_id.0.to_string(), persisted.id);
         }
         guard.races.insert(persisted.id, persisted.clone());
+        sync_has_active_races(&self.shared, &guard);
         Some(persisted)
     }
 
@@ -125,6 +130,7 @@ impl RaceCoordinatorHost {
             }
         }
         let guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        sync_has_active_races(&self.shared, &guard);
         let mut out: Vec<RaceSnapshot> = guard.races.values().cloned().collect();
         out.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
         out
@@ -139,6 +145,7 @@ impl RaceCoordinatorHost {
                     .insert(racer.thread_id.0.to_string(), race.id);
             }
             guard.races.insert(race.id, race.clone());
+            sync_has_active_races(&self.shared, &guard);
         }
         if let Err(err) = self.shared.storage.upsert_race(&race) {
             tracing::warn!(error = %err, race_id = %race.id, "failed to persist race snapshot");
@@ -186,6 +193,7 @@ impl RaceCoordinatorHost {
                         .insert(racer.thread_id.0.to_string(), snapshot.id);
                 }
             }
+            sync_has_active_races(&self.shared, &guard);
             (snapshot, changed)
         };
 
@@ -203,6 +211,13 @@ impl RaceCoordinatorHost {
 
     pub fn on_stream_event(&self, event: &EngineStreamEvent) {
         if matches!(event, EngineStreamEvent::RaceUpdated { .. }) {
+            return;
+        }
+        if matches!(
+            event,
+            EngineStreamEvent::StreamChunk { .. } | EngineStreamEvent::ThoughtChunk { .. }
+        ) && !self.shared.has_active_races.load(Ordering::Acquire)
+        {
             return;
         }
 
@@ -275,13 +290,13 @@ impl RaceCoordinatorHost {
                         if !race.status.is_terminal() {
                             let racer = &mut race.racers[idx];
                             if !racer.status.is_finished() {
-                                let snippet = concise_snippet(content);
                                 let should_emit = racer.status != RacerStatus::Running
                                     || !matches!(
                                         racer.live_phase,
                                         Some(LiveThreadPhase::Thinking { .. })
                                     );
                                 if should_emit {
+                                    let snippet = concise_snippet(content);
                                     racer.status = RacerStatus::Running;
                                     if racer.started_at_ms.is_none() {
                                         racer.started_at_ms = Some(now);
@@ -433,6 +448,9 @@ impl RaceCoordinatorHost {
                 }
                 _ => {}
             }
+            if persist_emit.is_some() {
+                sync_has_active_races(&self.shared, &guard);
+            }
         }
 
         if let Some(race) = persist_emit {
@@ -500,6 +518,11 @@ pub(super) fn recompute_race_status(race: &mut RaceSnapshot) {
             race.status = RaceStatus::Cancelled;
         }
     }
+}
+
+fn sync_has_active_races(shared: &RaceCoordinatorShared, state: &RaceCoordinatorState) {
+    let active = state.races.values().any(|r| !r.status.is_terminal());
+    shared.has_active_races.store(active, Ordering::Release);
 }
 
 fn now_epoch_ms_i64() -> i64 {

@@ -244,7 +244,6 @@ impl ListenerContext {
     fn push_stream_text(&mut self, text: String) {
         self.awaiting_permission = false;
         self.record_unsolicited_wakeup();
-        let timeout = self.runtime.quiet_timeout();
         match &mut self.phase {
             TurnPhase::Solicited {
                 accumulated_text,
@@ -281,6 +280,7 @@ impl ListenerContext {
                         status: "streaming".to_string(),
                     });
                 }
+                let timeout = self.runtime.quiet_timeout();
                 *quiet_deadline = Some(tokio::time::Instant::now() + timeout);
                 accumulated_text.push_str(&text);
             }

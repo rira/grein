@@ -11,6 +11,8 @@ use super::super::super::types::{now_epoch_ms, truncate_chars_with_ellipsis};
 
 pub(super) const MAX_DETAIL_BYTES: usize = 16 * 1024;
 pub(super) const MAX_SUMMARY_CHARS: usize = 120;
+pub(super) const MAX_SUMMARY_SCAN_BYTES: usize = 512;
+pub(super) const DETAIL_EMIT_THROTTLE_MS: u64 = 250;
 pub(super) const MAX_ERROR_CHARS: usize = 240;
 
 pub(super) enum StatusTransition {
@@ -51,6 +53,7 @@ pub(in crate::engine::in_process) struct ThreadSpanTracker {
     pub(super) subagent_transcript_seq: HashMap<String, u64>,
     pub(super) subagent_child_next_idx: HashMap<String, u64>,
     pub(super) subagent_last_child_id: HashMap<String, String>,
+    pub(super) last_detail_emit_ms: HashMap<String, u64>,
     pub(super) turn_order: VecDeque<String>,
     pub(in crate::engine::in_process) spans: HashMap<String, ExecutionSpan>,
 }
@@ -108,6 +111,7 @@ impl ThreadSpanTracker {
                 if error.is_some() && span.error.is_none() {
                     span.error = error;
                 }
+                self.last_detail_emit_ms.remove(span_id);
                 fx.persist_and_emit(span.clone());
             }
         }
@@ -209,6 +213,7 @@ impl ThreadSpanTracker {
         span.summary = summary;
         span.detail = detail;
         self.active_phase_span_id = Some(span_id.clone());
+        self.last_detail_emit_ms.insert(span_id.clone(), now);
         self.spans.insert(span_id, span.clone());
         fx.emit_only(span);
 
@@ -267,6 +272,7 @@ impl ThreadSpanTracker {
         self.pending_usage = None;
         self.perm_to_tool_call.clear();
         self.pending_tool_file_paths.clear();
+        self.last_detail_emit_ms.clear();
     }
 
     pub(super) fn trim_in_memory_turns(&mut self) {
@@ -306,6 +312,8 @@ impl ThreadSpanTracker {
                     self.subagent_child_next_idx.remove(&sid);
                     self.subagent_last_child_id.remove(&sid);
                 }
+                self.last_detail_emit_ms
+                    .retain(|id, _| self.spans.contains_key(id));
             }
         }
 
@@ -327,6 +335,7 @@ impl ThreadSpanTracker {
                     break;
                 };
                 if let Some(removed) = self.spans.remove(&span_id) {
+                    self.last_detail_emit_ms.remove(&span_id);
                     if let Some(parent_id) = removed.parent_span_id {
                         if let Some(cnt) = child_counts.get_mut(&parent_id) {
                             *cnt -= 1;
@@ -397,15 +406,28 @@ impl ThreadSpanTracker {
     }
 
     pub(super) fn on_thought_chunk(&mut self, thread_id: &str, content: &str, now: u64, fx: &mut PendingEffects) {
-        if let Some(cur) = self.active_phase_span_id.clone().and_then(|id| self.spans.get_mut(&id)) {
-            if !cur.phase.is_terminal() && cur.phase == SpanPhase::Thinking {
-                let mut combined = cur.detail.take().unwrap_or_default();
-                combined.push_str(content);
-                let bounded = truncate_bytes_utf8(&combined, MAX_DETAIL_BYTES);
-                cur.summary = concise_summary(&bounded);
-                cur.detail = (!bounded.is_empty()).then_some(bounded);
-                fx.emit_only(cur.clone());
-                return;
+        if let Some(span_id) = self.active_phase_span_id.clone() {
+            if let Some(cur) = self.spans.get_mut(&span_id) {
+                if !cur.phase.is_terminal() && cur.phase == SpanPhase::Thinking {
+                    let mut combined = cur.detail.take().unwrap_or_default();
+                    if combined.len() < MAX_DETAIL_BYTES {
+                        combined.push_str(content);
+                        let bounded = truncate_bytes_utf8(&combined, MAX_DETAIL_BYTES);
+                        cur.summary = concise_summary(&bounded);
+                        cur.detail = (!bounded.is_empty()).then_some(bounded);
+                    } else {
+                        cur.detail = Some(combined);
+                    }
+                    let should_emit = self
+                        .last_detail_emit_ms
+                        .get(&span_id)
+                        .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
+                    if should_emit {
+                        self.last_detail_emit_ms.insert(span_id, now);
+                        fx.emit_only(cur.clone());
+                    }
+                    return;
+                }
             }
         }
         let detail = (!content.trim().is_empty())
@@ -633,8 +655,20 @@ pub(super) fn format_scope_label(scope: PermissionDecisionScope) -> &'static str
     }
 }
 
+pub(super) fn utf8_prefix_slice(raw: &str, max_bytes: usize) -> &str {
+    if raw.len() <= max_bytes {
+        return raw;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    &raw[..end]
+}
+
 pub(super) fn concise_summary(raw: &str) -> Option<String> {
-    let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let prefix = utf8_prefix_slice(raw.trim_start(), MAX_SUMMARY_SCAN_BYTES);
+    let single = prefix.split_whitespace().collect::<Vec<_>>().join(" ");
     (!single.is_empty()).then(|| truncate_chars_with_ellipsis(&single, MAX_SUMMARY_CHARS))
 }
 
@@ -818,5 +852,59 @@ mod tests {
             .expect("thinking span emitted");
         assert_eq!(thinking.detail.as_deref(), Some("first thought"));
         assert_eq!(thinking.summary.as_deref(), Some("first thought"));
+    }
+
+    #[test]
+    fn on_thought_chunk_throttles_intermediate_emits_and_preserves_detail_on_close() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+        tracker.open_turn("t-1", "u-1".into(), None, 10, &mut fx);
+        fx.emit.clear();
+        fx.persist.clear();
+
+        tracker.on_thought_chunk("t-1", "part1 ", 100, &mut fx);
+        let phase_id = tracker.active_phase_span_id.clone().expect("active phase");
+        let phase_emits = |fx: &PendingEffects| -> Vec<&ExecutionSpan> {
+            fx.emit.iter().filter(|s| s.span_id == phase_id).collect()
+        };
+        assert_eq!(phase_emits(&fx).len(), 1);
+        tracker.on_thought_chunk("t-1", "part2 ", 150, &mut fx);
+        tracker.on_thought_chunk("t-1", "part3 ", 349, &mut fx);
+        assert_eq!(phase_emits(&fx).len(), 1);
+
+        tracker.on_thought_chunk("t-1", "part4 ", 350, &mut fx);
+        let emits = phase_emits(&fx);
+        assert_eq!(emits.len(), 2);
+        assert_eq!(emits[1].detail.as_deref(), Some("part1 part2 part3 part4 "));
+
+        tracker.on_thought_chunk("t-1", "part5", 400, &mut fx);
+        assert_eq!(phase_emits(&fx).len(), 2);
+
+        tracker.close_active_phase(SpanPhase::Completed, 420, &mut fx);
+        let emits = phase_emits(&fx);
+        assert_eq!(emits.len(), 3);
+        assert_eq!(emits[2].phase, SpanPhase::Completed);
+        assert_eq!(emits[2].detail.as_deref(), Some("part1 part2 part3 part4 part5"));
+        assert_eq!(
+            fx.persist
+                .iter()
+                .find(|s| s.span_id == phase_id)
+                .and_then(|s| s.detail.as_deref()),
+            Some("part1 part2 part3 part4 part5")
+        );
+        assert!(tracker.last_detail_emit_ms.is_empty());
+    }
+
+    #[test]
+    fn concise_summary_slices_long_multibyte_utf8_prefix_cleanly() {
+        let mut mid_boundary = "a".repeat(MAX_SUMMARY_SCAN_BYTES - 1);
+        mid_boundary.push('é');
+        mid_boundary.push_str("tail");
+        assert_eq!(utf8_prefix_slice(&mid_boundary, MAX_SUMMARY_SCAN_BYTES).len(), MAX_SUMMARY_SCAN_BYTES - 1);
+        assert!(concise_summary(&mid_boundary).is_some_and(|s| s.chars().count() <= MAX_SUMMARY_CHARS));
+
+        let emojis = "😀".repeat(200);
+        assert!(utf8_prefix_slice(&emojis, MAX_SUMMARY_SCAN_BYTES).len() <= MAX_SUMMARY_SCAN_BYTES);
+        assert_eq!(concise_summary(&emojis).map(|s| s.chars().count()), Some(MAX_SUMMARY_CHARS));
     }
 }

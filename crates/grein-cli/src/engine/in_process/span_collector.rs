@@ -43,7 +43,11 @@ impl SpanCollectorHost {
     }
 
     pub fn on_stream_event(&self, ev: &EngineStreamEvent) {
-        if matches!(ev, EngineStreamEvent::ExecutionSpanUpdated { .. }) {
+        if matches!(
+            ev,
+            EngineStreamEvent::ExecutionSpanUpdated { .. }
+                | EngineStreamEvent::StreamChunk { .. }
+        ) {
             return;
         }
         let now = now_epoch_ms();

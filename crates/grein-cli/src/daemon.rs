@@ -9,6 +9,9 @@ use tokio::net::UnixListener;
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
 pub(crate) const MAX_NDJSON_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const NDJSON_BURST_INITIAL_CAP: usize = 16 * 1024;
+const NDJSON_BURST_MAX_RETAINED_CAP: usize = 256 * 1024;
+const NDJSON_BURST_MAX_EVENTS: usize = 64;
 pub(crate) const SPAWN_LOCK_PPID_ENV: &str = "GREIN_DAEMON_LOCK_PPID";
 
 pub(crate) async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
@@ -491,14 +494,33 @@ where
                                                 {
                                                     break;
                                                 }
-                                                while let Some(ev) = rx.recv().await {
-                                                    let Ok(encoded) = serde_json::to_string(&ev) else {
-                                                        continue;
-                                                    };
-                                                    if writer.write_all(format!("{encoded}\n").as_bytes()).await.is_err()
-                                                        || writer.flush().await.is_err()
+                                                let mut buf = Vec::with_capacity(NDJSON_BURST_INITIAL_CAP);
+                                                while let Some(first) = rx.recv().await {
+                                                    if serde_json::to_writer(&mut buf, &first).is_ok() {
+                                                        buf.push(b'\n');
+                                                    } else {
+                                                        buf.clear();
+                                                    }
+                                                    for _ in 0..NDJSON_BURST_MAX_EVENTS {
+                                                        let Ok(ev) = rx.try_recv() else {
+                                                            break;
+                                                        };
+                                                        let start = buf.len();
+                                                        if serde_json::to_writer(&mut buf, &ev).is_ok() {
+                                                            buf.push(b'\n');
+                                                        } else {
+                                                            buf.truncate(start);
+                                                        }
+                                                    }
+                                                    if !buf.is_empty()
+                                                        && (writer.write_all(&buf).await.is_err()
+                                                            || writer.flush().await.is_err())
                                                     {
                                                         break;
+                                                    }
+                                                    buf.clear();
+                                                    if buf.capacity() > NDJSON_BURST_MAX_RETAINED_CAP {
+                                                        buf.shrink_to(NDJSON_BURST_INITIAL_CAP);
                                                     }
                                                 }
                                             }

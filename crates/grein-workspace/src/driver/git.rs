@@ -227,7 +227,13 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         worktree_dir: &Path,
         snapshot_id: &str,
     ) -> Result<CapturedSnapshot, WorkspaceError> {
-        crate::snapshot_git::capture_git_snapshot(worktree_dir, snapshot_id)
+        let dir = worktree_dir.to_path_buf();
+        let id = snapshot_id.to_string();
+        tokio::task::spawn_blocking(move || crate::snapshot_git::capture_git_snapshot(&dir, &id))
+            .await
+            .map_err(|err| {
+                WorkspaceError::GitError(format!("snapshot capture task failed: {err}"))
+            })?
     }
 
     async fn restore_snapshot_in_place(

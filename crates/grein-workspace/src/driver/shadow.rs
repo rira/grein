@@ -543,54 +543,59 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
         worktree_dir: &Path,
         snapshot_id: &str,
     ) -> Result<CapturedSnapshot, WorkspaceError> {
-        let snapshot_id = crate::snapshot_git::validate_snapshot_id(snapshot_id)?;
-        if !worktree_dir.is_dir() {
-            return Err(WorkspaceError::GitError(format!(
-                "Workspace directory not found: {}",
-                worktree_dir.display()
-            )));
-        }
-        let worktree_canon =
-            fs::canonicalize(worktree_dir).unwrap_or_else(|_| worktree_dir.to_path_buf());
-        let primary_root = Self::resolve_shadow_pair(&worktree_canon)
-            .map(|(primary, _)| primary)
-            .unwrap_or_else(|| worktree_canon.clone());
-        let snapshots_dir = self.snapshots_dir_for_workspace(&primary_root);
-
-        let cache_base = self.resolve_cache_base_dir();
-        let snap = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
-            &worktree_canon,
-            &primary_root,
-            &snapshots_dir,
-            snapshot_id,
-            &cache_base,
-        )?;
-        let snap_path =
-            fs::canonicalize(snap.shadow_path()).unwrap_or_else(|_| snap.shadow_path().to_path_buf());
-
-        let (files_changed, insertions, deletions) = if worktree_canon != primary_root {
-            let excludes =
-                build_diff_exclude_paths_with_cache_base(&primary_root, &snap_path, &cache_base);
-            compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
-        } else {
-            (0, 0, 0)
-        };
-
-        Ok(CapturedSnapshot {
-            handle: SnapshotHandle {
-                snapshot_id: snapshot_id.to_string(),
-                backend_is_git: false,
-                git_ref: None,
-                commit_oid: None,
-                tree_oid: None,
-                shadow_path: Some(snap_path),
-            },
-            base_head_oid: None,
-            base_branch: None,
-            files_changed,
-            insertions,
-            deletions,
+        let dir = worktree_dir.to_path_buf();
+        let id = snapshot_id.to_string();
+        let isolator = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let snapshot_id = crate::snapshot_git::validate_snapshot_id(&id)?;
+            if !dir.is_dir() {
+                return Err(WorkspaceError::GitError(format!(
+                    "Workspace directory not found: {}",
+                    dir.display()
+                )));
+            }
+            let worktree_canon = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            let primary_root = Self::resolve_shadow_pair(&worktree_canon)
+                .map(|(primary, _)| primary)
+                .unwrap_or_else(|| worktree_canon.clone());
+            let snapshots_dir = isolator.snapshots_dir_for_workspace(&primary_root);
+            let cache_base = isolator.resolve_cache_base_dir();
+            let snap = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
+                &worktree_canon,
+                &primary_root,
+                &snapshots_dir,
+                snapshot_id,
+                &cache_base,
+            )?;
+            let snap_path = fs::canonicalize(snap.shadow_path())
+                .unwrap_or_else(|_| snap.shadow_path().to_path_buf());
+            let (files_changed, insertions, deletions) = if worktree_canon != primary_root {
+                let excludes =
+                    build_diff_exclude_paths_with_cache_base(&primary_root, &snap_path, &cache_base);
+                compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
+            } else {
+                (0, 0, 0)
+            };
+            Ok(CapturedSnapshot {
+                handle: SnapshotHandle {
+                    snapshot_id: snapshot_id.to_string(),
+                    backend_is_git: false,
+                    git_ref: None,
+                    commit_oid: None,
+                    tree_oid: None,
+                    shadow_path: Some(snap_path),
+                },
+                base_head_oid: None,
+                base_branch: None,
+                files_changed,
+                insertions,
+                deletions,
+            })
         })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("shadow snapshot capture task failed: {err}"))
+        })?
     }
 
     async fn restore_snapshot_in_place(

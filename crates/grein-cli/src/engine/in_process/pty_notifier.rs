@@ -110,7 +110,7 @@ impl EngineRuntime {
                 let Some(rt) = weak_rt.upgrade() else {
                     break;
                 };
-                rt.flush_dirty_pty_threads(dirty);
+                rt.flush_dirty_pty_threads(dirty).await;
                 last_flush = Some(tokio::time::Instant::now());
             }
         });
@@ -126,7 +126,7 @@ impl EngineRuntime {
         })
     }
 
-    fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
+    async fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
         let mut cwd_updated = false;
         let now = std::time::Instant::now();
         for thread_id in dirty {
@@ -176,10 +176,23 @@ impl EngineRuntime {
                 drop(tokio::task::spawn_blocking(move || drop(session)));
                 continue;
             };
-            if should_poll_os {
-                let _ = session.poll_os_cwd();
-            }
-            let snap = session.snapshot();
+            let snap = if should_poll_os {
+                let sess = Arc::clone(&session);
+                match tokio::task::spawn_blocking(move || {
+                    let _ = sess.poll_os_cwd();
+                    sess.snapshot()
+                })
+                .await
+                {
+                    Ok(snap) => snap,
+                    Err(_) => {
+                        drop(tokio::task::spawn_blocking(move || drop(session)));
+                        continue;
+                    }
+                }
+            } else {
+                session.snapshot()
+            };
             if !self.is_pty_session_current(&thread_id, &session) {
                 drop(tokio::task::spawn_blocking(move || drop(session)));
                 continue;
@@ -192,7 +205,16 @@ impl EngineRuntime {
                 snapshot: snap,
             });
             if raw_cwd.is_some() && raw_cwd != prev_synced_cwd {
-                if self.sync_pty_cwd_to_storage(&thread_id, &session, raw_cwd.as_deref()) {
+                let rt = Arc::clone(self);
+                let tid = thread_id.clone();
+                let sess = Arc::clone(&session);
+                let cwd_arg = raw_cwd.clone();
+                let synced = tokio::task::spawn_blocking(move || {
+                    rt.sync_pty_cwd_to_storage(&tid, &sess, cwd_arg.as_deref())
+                })
+                .await
+                .unwrap_or(false);
+                if synced {
                     cwd_updated = true;
                 }
                 if let Ok(map) = self.active_pty_sessions.lock() {
