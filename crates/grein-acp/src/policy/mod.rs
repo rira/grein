@@ -495,8 +495,8 @@ impl PermissionPolicyPort for PolicyGate {
 }
 
 fn is_denied_by_policy(policy: &SecurityPolicy, request: &ToolInvocationRequest) -> bool {
-    if let Some(cmd) = request.command_line().map(str::trim) {
-        if is_command_denied(policy.deny_commands(), cmd, true) {
+    if let Some(cmd) = request.extracted_command_text() {
+        if is_command_denied(policy.deny_commands(), &cmd, true) {
             return true;
         }
     } else if let Some(title) = request.title().map(str::trim).filter(|s| !s.is_empty()) {
@@ -573,12 +573,16 @@ fn os_str_eq_ci(value: &std::ffi::OsStr, expected: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(expected))
 }
 
-fn is_sensitive_worktree_target(resolved: &Path, canon_root: &Path) -> bool {
-    let Ok(rel) = resolved.strip_prefix(canon_root) else {
+fn is_sensitive_worktree_target(path: &Path, canon_root: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(canon_root) else {
         return true;
     };
     let parts: Vec<&std::ffi::OsStr> = rel.components().map(Component::as_os_str).collect();
-    if parts.is_empty() || parts.iter().any(|part| os_str_eq_ci(part, ".git")) {
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|part| os_str_eq_ci(part, ".git") || os_str_eq_ci(part, ".grein"))
+    {
         return true;
     }
     parts.windows(2).any(|w| {
@@ -610,14 +614,22 @@ fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bo
         canon_root.join(target_path)
     };
 
+    let mut normalized = PathBuf::new();
     let mut resolved = PathBuf::new();
     for comp in joined.components() {
         match comp {
-            Component::Prefix(p) => resolved.push(p.as_os_str()),
-            Component::RootDir => resolved.push(comp.as_os_str()),
+            Component::Prefix(p) => {
+                normalized.push(p.as_os_str());
+                resolved.push(p.as_os_str());
+            }
+            Component::RootDir => {
+                normalized.push(comp.as_os_str());
+                resolved.push(comp.as_os_str());
+            }
             Component::CurDir => {}
             Component::ParentDir => return false,
             Component::Normal(part) => {
+                normalized.push(part);
                 resolved.push(part);
                 match std::fs::canonicalize(&resolved) {
                     Ok(canon) => resolved = canon,
@@ -633,8 +645,17 @@ fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bo
         }
     }
 
+    let normalized_root = if target_path.is_absolute()
+        && !normalized.starts_with(&canon_root)
+        && normalized.starts_with(worktree_root)
+    {
+        worktree_root
+    } else {
+        &canon_root
+    };
     resolved != canon_root
         && resolved.starts_with(&canon_root)
+        && !is_sensitive_worktree_target(&normalized, normalized_root)
         && !is_sensitive_worktree_target(&resolved, &canon_root)
 }
 
@@ -718,22 +739,30 @@ fn normalized_tool_name(request: &ToolInvocationRequest) -> String {
 
 fn request_key(request: &ToolInvocationRequest) -> String {
     let tool = normalized_tool_name(request);
-    if !request.is_command_tool() && request.command_line().is_none() {
+    let extracted = request.extracted_command_text();
+    if !request.is_command_tool() && extracted.is_none() {
         return tool;
     }
-    let Some(cmd) = request
-        .command_line()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
+    let cmd_owned = extracted.or_else(|| {
+        request
+            .is_command_tool()
+            .then(|| {
+                request
+                    .title()
+                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|s| !s.is_empty())
+            })
+            .flatten()
+    });
+    let Some(cmd) = cmd_owned else {
         return tool;
     };
-    if has_forbidden_shell_operator(cmd)
-        || split_top_level_pipes(cmd).is_none_or(|segments| segments.len() != 1)
+    if has_forbidden_shell_operator(&cmd)
+        || split_top_level_pipes(&cmd).is_none_or(|segments| segments.len() != 1)
     {
         return format!("{tool}:{cmd}");
     }
-    format!("{tool}:{}", extract_base_command(cmd))
+    format!("{tool}:{}", extract_base_command(&cmd))
 }
 
 fn canonicalize_json(value: &serde_json::Value) -> String {
@@ -767,12 +796,9 @@ fn exact_request_key(request: &ToolInvocationRequest) -> String {
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
         .unwrap_or_default();
-    if let Some(cmd) = request
-        .command_line()
+    let cmd = request
+        .extracted_command_text()
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty())
-    {
-        return format!("{tool}:cmd:{cmd}:title:{title}:params:{params}");
-    }
-    format!("{tool}:title:{title}:params:{params}")
+        .filter(|s| !s.is_empty());
+    serde_json::to_string(&(tool, cmd, title, params)).unwrap_or_default()
 }

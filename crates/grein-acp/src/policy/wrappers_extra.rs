@@ -2,6 +2,14 @@ use super::wrappers::{
     short_bundle_takes_next_arg, word_basename, FlagSkipWrapper, WrapperUnwrap, WrapperUnwrapper,
 };
 
+fn wrap_reparse_many(mut payloads: Vec<String>) -> Option<WrapperUnwrap> {
+    match payloads.len() {
+        0 => None,
+        1 => payloads.pop().map(WrapperUnwrap::Reparse),
+        _ => Some(WrapperUnwrap::ReparseMany(payloads)),
+    }
+}
+
 pub(super) struct SuUnwrapper;
 
 impl WrapperUnwrapper for SuUnwrapper {
@@ -11,6 +19,7 @@ impl WrapperUnwrapper for SuUnwrapper {
         }
         let mut cur = idx + 1;
         let mut double_dash_idx: Option<usize> = None;
+        let mut payloads: Vec<String> = Vec::new();
         while cur < words.len() {
             let tok = words[cur].as_str();
             if tok == "--" && double_dash_idx.is_none() {
@@ -19,30 +28,38 @@ impl WrapperUnwrapper for SuUnwrapper {
                 continue;
             }
             if matches!(tok, "-c" | "--command" | "--session-command") {
-                return match words.get(cur + 1) {
-                    Some(payload) => Some(WrapperUnwrap::Reparse(payload.clone())),
-                    None if double_dash_idx.is_none_or(|dd| cur == dd + 1) => {
-                        Some(WrapperUnwrap::FailClosed)
+                match words.get(cur + 1) {
+                    Some(payload) => {
+                        payloads.push(payload.clone());
+                        cur += 2;
+                        continue;
                     }
-                    None => None,
-                };
+                    None if double_dash_idx.is_none_or(|dd| cur == dd + 1) => {
+                        return Some(WrapperUnwrap::FailClosed);
+                    }
+                    None => break,
+                }
             }
             if let Some(payload) = tok
                 .strip_prefix("--command=")
                 .or_else(|| tok.strip_prefix("--session-command="))
             {
-                return Some(WrapperUnwrap::Reparse(payload.to_string()));
+                payloads.push(payload.to_string());
+                cur += 1;
+                continue;
             }
-            if matches!(
-                tok,
-                "-s" | "--shell"
-                    | "-g"
-                    | "--group"
-                    | "-G"
-                    | "--supp-group"
-                    | "-w"
-                    | "--whitelist-environment"
-            ) {
+            if double_dash_idx.is_none()
+                && matches!(
+                    tok,
+                    "-s" | "--shell"
+                        | "-g"
+                        | "--group"
+                        | "-G"
+                        | "--supp-group"
+                        | "-w"
+                        | "--whitelist-environment"
+                )
+            {
                 cur += 2;
                 continue;
             }
@@ -52,19 +69,23 @@ impl WrapperUnwrapper for SuUnwrapper {
                 while let Some(ch) = chars.next() {
                     if ch == 'c' {
                         let after = chars.as_str();
-                        return if !after.is_empty() {
-                            Some(WrapperUnwrap::Reparse(after.to_string()))
+                        if !after.is_empty() {
+                            payloads.push(after.to_string());
                         } else {
                             match words.get(cur + 1) {
-                                Some(payload) => Some(WrapperUnwrap::Reparse(payload.clone())),
-                                None if double_dash_idx.is_none_or(|dd| cur == dd + 1) => {
-                                    Some(WrapperUnwrap::FailClosed)
+                                Some(payload) => {
+                                    payloads.push(payload.clone());
+                                    consumed_next = true;
                                 }
-                                None => None,
+                                None if double_dash_idx.is_none_or(|dd| cur == dd + 1) => {
+                                    return Some(WrapperUnwrap::FailClosed);
+                                }
+                                None => return wrap_reparse_many(payloads),
                             }
-                        };
+                        }
+                        break;
                     }
-                    if matches!(ch, 's' | 'g' | 'G' | 'w') {
+                    if double_dash_idx.is_none() && matches!(ch, 's' | 'g' | 'G' | 'w') {
                         consumed_next = chars.as_str().is_empty();
                         break;
                     }
@@ -74,7 +95,7 @@ impl WrapperUnwrapper for SuUnwrapper {
             }
             cur += 1;
         }
-        None
+        wrap_reparse_many(payloads)
     }
 }
 
@@ -98,7 +119,10 @@ impl WrapperUnwrapper for WatchUnwrapper {
                 cur += 1;
                 continue;
             }
-            if matches!(tok, "-n" | "--interval") {
+            if matches!(
+                tok,
+                "-n" | "--interval" | "-q" | "--equexit" | "-s" | "--shotsdir"
+            ) {
                 cur += 2;
                 continue;
             }
@@ -108,7 +132,7 @@ impl WrapperUnwrapper for WatchUnwrapper {
                 while let Some(ch) = chars.next() {
                     if ch == 'x' {
                         exec_mode = true;
-                    } else if ch == 'n' {
+                    } else if matches!(ch, 'n' | 'q' | 's') {
                         consumed_next = chars.as_str().is_empty();
                         break;
                     }
@@ -241,27 +265,59 @@ pub(super) static PKEXEC_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     short_value_flags: &[],
     skip_positional_count: 0,
 };
-pub(super) static XARGS_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
-    names: &["xargs"],
-    value_flags: &[
-        "-a",
-        "--arg-file",
-        "-d",
-        "--delimiter",
-        "-E",
-        "-I",
-        "-L",
-        "-n",
-        "--max-args",
-        "-P",
-        "--max-procs",
-        "-s",
-        "--max-chars",
-        "--process-slot-var",
-    ],
-    short_value_flags: &['a', 'd', 'E', 'I', 'L', 'n', 'P', 's'],
-    skip_positional_count: 0,
-};
+pub(super) struct XargsUnwrapper;
+
+impl WrapperUnwrapper for XargsUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        if word_basename(words[idx].as_str()) != "xargs" {
+            return None;
+        }
+        const VALUE_FLAGS: &[&str] = &[
+            "-a",
+            "--arg-file",
+            "-d",
+            "--delimiter",
+            "-E",
+            "-I",
+            "-L",
+            "-n",
+            "--max-args",
+            "-P",
+            "--max-procs",
+            "-s",
+            "--max-chars",
+            "--process-slot-var",
+        ];
+        const SHORT_VALUE_FLAGS: &[char] = &['a', 'd', 'E', 'I', 'L', 'n', 'P', 's'];
+        let mut cur = idx + 1;
+        while cur < words.len() {
+            let tok = words[cur].as_str();
+            if tok == "--" {
+                cur += 1;
+                break;
+            }
+            if tok == "--max-lines" {
+                let consume_num = words.get(cur + 1).is_some_and(|next| {
+                    !next.is_empty() && next.bytes().all(|b| b.is_ascii_digit())
+                });
+                cur += if consume_num { 2 } else { 1 };
+                continue;
+            }
+            if VALUE_FLAGS.contains(&tok) || short_bundle_takes_next_arg(tok, SHORT_VALUE_FLAGS) {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with('-') {
+                cur += 1;
+                continue;
+            }
+            break;
+        }
+        Some(WrapperUnwrap::Advance(cur))
+    }
+}
+
+pub(super) static XARGS_UNWRAPPER: XargsUnwrapper = XargsUnwrapper;
 pub(super) static SETSID_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["setsid"],
     value_flags: &[],
@@ -312,9 +368,9 @@ pub(super) static STRACE_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
         "-I",
         "--interruptible",
         "-O",
-        "--syscall-times",
         "-X",
         "--const-printing-style",
+        "--argv0",
         "--trace",
         "--signal",
         "--status",
@@ -322,9 +378,7 @@ pub(super) static STRACE_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
         "--write",
         "--fault",
         "--inject",
-        "--decode-fds",
         "--decode-pids",
-        "--tips",
     ],
     short_value_flags: &[
         'e', 'o', 'p', 'P', 's', 'S', 'U', 'u', 'E', 'a', 'b', 'I', 'O', 'X',

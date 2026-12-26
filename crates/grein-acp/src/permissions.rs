@@ -58,6 +58,14 @@ const WRITE_TOOL_ALIASES: &[&str] = &[
 
 const COMMAND_KINDS: &[&str] = &["execute"];
 const COMMAND_TOOL_ALIASES: &[&str] = &["run_command", "bash", "execute", "shell", "terminal"];
+const COMMAND_PARAM_KEYS: &[&str] = &[
+    "CommandLine",
+    "command",
+    "cmd",
+    "script",
+    "shell_command",
+    "code",
+];
 
 fn matches_any_ci(value: &str, candidates: &[&str]) -> bool {
     let trimmed = value.trim();
@@ -140,14 +148,6 @@ impl ToolInvocationRequest {
     }
 
     fn has_command_like_param(&self) -> bool {
-        const COMMAND_PARAM_KEYS: &[&str] = &[
-            "CommandLine",
-            "command",
-            "cmd",
-            "script",
-            "shell_command",
-            "code",
-        ];
         COMMAND_PARAM_KEYS
             .iter()
             .any(|key| match self.parameters.get(*key) {
@@ -167,7 +167,8 @@ impl ToolInvocationRequest {
     }
 
     pub fn is_read_tool(&self) -> bool {
-        if self.name_matches_any(COMMAND_TOOL_ALIASES)
+        if self.is_mcp_tool()
+            || self.name_matches_any(COMMAND_TOOL_ALIASES)
             || self.name_matches_any(WRITE_TOOL_ALIASES)
             || self.kind_matches_any(COMMAND_KINDS)
             || self.kind_matches_any(WRITE_KINDS)
@@ -175,19 +176,18 @@ impl ToolInvocationRequest {
         {
             return false;
         }
-        self.name_matches_any(READ_TOOL_ALIASES)
-            || (!self.is_mcp_tool() && self.kind_matches_any(READ_KINDS))
+        self.name_matches_any(READ_TOOL_ALIASES) || self.kind_matches_any(READ_KINDS)
     }
 
     pub fn is_write_tool(&self) -> bool {
-        if self.name_matches_any(COMMAND_TOOL_ALIASES)
+        if self.is_mcp_tool()
+            || self.name_matches_any(COMMAND_TOOL_ALIASES)
             || self.kind_matches_any(COMMAND_KINDS)
             || self.has_command_like_param()
         {
             return false;
         }
-        self.name_matches_any(WRITE_TOOL_ALIASES)
-            || (!self.is_mcp_tool() && self.kind_matches_any(WRITE_KINDS))
+        self.name_matches_any(WRITE_TOOL_ALIASES) || self.kind_matches_any(WRITE_KINDS)
     }
 
     pub fn is_write_or_edit_tool(&self) -> bool {
@@ -204,6 +204,34 @@ impl ToolInvocationRequest {
 
     pub fn parameters(&self) -> &Value {
         &self.parameters
+    }
+
+    pub(crate) fn extracted_command_text(&self) -> Option<String> {
+        for key in COMMAND_PARAM_KEYS {
+            match self.parameters.get(*key) {
+                Some(Value::String(s)) => {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+                Some(Value::Array(arr)) => {
+                    let parts: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
+                    if !parts.is_empty() {
+                        let joined = parts
+                            .into_iter()
+                            .map(|arg| shell_words::quote(arg))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !joined.trim().is_empty() {
+                            return Some(joined);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     pub fn command_line(&self) -> Option<&str> {

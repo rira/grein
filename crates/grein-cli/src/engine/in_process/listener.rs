@@ -566,17 +566,15 @@ impl ListenerContext {
                 if let Some(ref cn) = claude_tool_name {
                     tool_request = tool_request.with_claude_tool_name(cn);
                 }
-                let policy_gate = self.runtime.resolve_policy_port_for_thread(self.tid);
-                let decision = match policy_gate {
-                    Some(ref policy) => {
-                        let policy = Arc::clone(policy);
-                        let (sid, tid, req) = (AcpSessionId::new(&self.session_id), AcpThreadId::new(&self.thread_id), tool_request.clone());
-                        tokio::task::spawn_blocking(move || policy.evaluate_scoped(&sid, &tid, &req))
-                            .await
-                            .unwrap_or(PolicyDecision::PromptUser)
-                    }
-                    None => PolicyDecision::PromptUser,
-                };
+                let (rt_for_pol, tid_for_pol) = (Arc::clone(&self.runtime), self.tid);
+                let (sid, tid, req) = (AcpSessionId::new(&self.session_id), AcpThreadId::new(&self.thread_id), tool_request.clone());
+                let (policy_gate, decision) = tokio::task::spawn_blocking(move || {
+                    let gate = rt_for_pol.resolve_policy_port_for_thread(tid_for_pol);
+                    let dec = gate.as_ref().map_or(PolicyDecision::PromptUser, |p| p.evaluate_scoped(&sid, &tid, &req));
+                    (gate, dec)
+                })
+                .await
+                .unwrap_or((None, PolicyDecision::Deny));
                 if !matches!(decision, PolicyDecision::Deny) {
                     self.runtime
                         .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &tool_name, kind.as_deref(), claude_tool_name.as_deref(), &args)

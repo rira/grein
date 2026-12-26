@@ -507,22 +507,29 @@ fn try_collect_command_substitution(
     idx: usize,
     out: &mut Vec<String>,
     depth: usize,
+    in_double: bool,
 ) -> SubParse {
     let rest = &input[idx..];
-    let extracted = if rest.starts_with("$(") {
-        extract_dollar_paren(input, idx + 2, depth + 1)
-    } else if rest.starts_with('`') {
-        extract_backtick(input, idx + 1)
-    } else {
-        return SubParse::None;
-    };
-    let Some((inner, next_idx)) = extracted else {
-        return SubParse::Invalid;
-    };
-    if collect_subcommands_inner(inner, out, depth + 1).is_none() {
-        return SubParse::Invalid;
+    if rest.starts_with("$(") {
+        let Some((inner, next_idx)) = extract_dollar_paren(input, idx + 2, depth + 1) else {
+            return SubParse::Invalid;
+        };
+        if collect_subcommands_inner(inner, out, depth + 1).is_none() {
+            return SubParse::Invalid;
+        }
+        return SubParse::Consumed(next_idx);
     }
-    SubParse::Consumed(next_idx)
+    if rest.starts_with('`') {
+        let Some((inner, next_idx)) = extract_backtick(input, idx + 1) else {
+            return SubParse::Invalid;
+        };
+        let unescaped = unescape_backtick(inner, in_double);
+        if collect_subcommands_inner(&unescaped, out, depth + 1).is_none() {
+            return SubParse::Invalid;
+        }
+        return SubParse::Consumed(next_idx);
+    }
+    SubParse::None
 }
 
 enum RedirParse {
@@ -592,7 +599,7 @@ fn consume_leading_redirection(
             pos += ch_len;
             continue;
         }
-        match try_collect_command_substitution(input, pos, out, depth) {
+        match try_collect_command_substitution(input, pos, out, depth, in_double) {
             SubParse::Consumed(next_idx) => {
                 consumed_target = true;
                 pos = next_idx;
@@ -707,7 +714,7 @@ pub(super) fn collect_subcommands_inner(
                 current.push(ch);
                 idx += ch_len;
             } else {
-                match try_collect_command_substitution(input, idx, out, depth) {
+                match try_collect_command_substitution(input, idx, out, depth, true) {
                     SubParse::Consumed(next_idx) => {
                         current.push_str(&input[idx..next_idx]);
                         idx = next_idx;
@@ -747,7 +754,7 @@ pub(super) fn collect_subcommands_inner(
             }
         }
 
-        match try_collect_command_substitution(input, idx, out, depth) {
+        match try_collect_command_substitution(input, idx, out, depth, false) {
             SubParse::Consumed(next_idx) => {
                 current.push_str(&input[idx..next_idx]);
                 idx = next_idx;

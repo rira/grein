@@ -364,6 +364,7 @@ fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
 pub(super) enum WrapperUnwrap {
     Advance(usize),
     Reparse(String),
+    ReparseMany(Vec<String>),
     FailClosed,
 }
 
@@ -543,11 +544,25 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                     cur += 1;
                     continue;
                 }
-                if matches!(tok, "-p" | "--profile" | "--profile-startup") {
+                if matches!(
+                    tok,
+                    "-p" | "--profile"
+                        | "--profile-startup"
+                        | "-d"
+                        | "--debug"
+                        | "--debug-output"
+                        | "-f"
+                        | "--features"
+                ) {
                     cur += 2;
                     continue;
                 }
-                if tok.starts_with("--profile=") || tok.starts_with("--profile-startup=") {
+                if tok.starts_with("--profile=")
+                    || tok.starts_with("--profile-startup=")
+                    || tok.starts_with("--debug=")
+                    || tok.starts_with("--debug-output=")
+                    || tok.starts_with("--features=")
+                {
                     cur += 1;
                     continue;
                 }
@@ -590,7 +605,9 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                             init_commands.push(rest.to_string());
                         }
                         break;
-                    } else if (is_fish && is_dash && ch == 'p') || matches!(ch, 'o' | 'O') {
+                    } else if (is_fish && is_dash && matches!(ch, 'p' | 'd' | 'f'))
+                        || matches!(ch, 'o' | 'O')
+                    {
                         if chars.as_str().is_empty() {
                             consumed_next = true;
                         }
@@ -607,7 +624,11 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 init_commands.push(script.clone());
             }
         }
-        (!init_commands.is_empty()).then(|| WrapperUnwrap::Reparse(init_commands.join("; ")))
+        match init_commands.len() {
+            0 => None,
+            1 => init_commands.pop().map(WrapperUnwrap::Reparse),
+            _ => Some(WrapperUnwrap::ReparseMany(init_commands)),
+        }
     }
 }
 
@@ -683,7 +704,19 @@ impl WrapperUnwrapper for SudoUnwrapper {
             break;
         }
         if shell_mode && cur < words.len() {
-            return Some(WrapperUnwrap::Reparse(words[cur..].join(" ")));
+            let quoted = words[cur..]
+                .iter()
+                .map(|arg| shell_words::quote(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if words.len() - cur == 1 {
+                let raw = words[cur].clone();
+                if raw != quoted {
+                    return Some(WrapperUnwrap::ReparseMany(vec![raw, quoted]));
+                }
+                return Some(WrapperUnwrap::Reparse(raw));
+            }
+            return Some(WrapperUnwrap::Reparse(quoted));
         }
         Some(WrapperUnwrap::Advance(cur))
     }
@@ -802,6 +835,16 @@ fn collect_candidates_for_segment(
                 collect_subcommands_inner(&payload, &mut nested, depth + 1)?;
                 for sub in nested {
                     collect_candidates_for_segment(&sub, depth + 1, candidates)?;
+                }
+                break;
+            }
+            WrapperUnwrap::ReparseMany(payloads) => {
+                for payload in payloads {
+                    let mut nested = Vec::new();
+                    collect_subcommands_inner(&payload, &mut nested, depth + 1)?;
+                    for sub in nested {
+                        collect_candidates_for_segment(&sub, depth + 1, candidates)?;
+                    }
                 }
                 break;
             }

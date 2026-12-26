@@ -472,8 +472,16 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "su root -- -c 'rm -rf /'",
         "su -- root -c 'rm -rf /'",
         "su root -- -c",
+        "su root -- -s -c 'rm -rf /'",
+        "su root -- -sc 'rm -rf /'",
+        "su -c 'echo ok' -c 'rm -rf /'",
+        "su -c 'echo ok' --command='rm -rf /'",
         "watch -d rm -rf /",
         "watch --differences rm -rf /",
+        "watch -q 1 rm -rf /",
+        "watch --equexit 1 rm -rf /",
+        "watch -s /tmp/shots rm -rf /",
+        "watch --shotsdir /tmp/shots rm -rf /",
         "watch -x 'rm -rf /'",
         "watch -x sh -c 'rm -rf /'",
         "xargs -i rm -rf /",
@@ -481,6 +489,8 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "xargs -e rm -rf /",
         "xargs --replace rm -rf /",
         "xargs --max-lines rm -rf /",
+        "xargs --max-lines 5 rm -rf /",
+        "xargs --max-lines=5 rm -rf /",
         "xargs --eof rm -rf /",
         "ltrace -S rm -rf /",
         "ltrace -n 2 rm -rf /",
@@ -489,6 +499,7 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "ltrace --indent 2 --debug 10 --where 5 rm -rf /",
         "strace -U name rm -rf /",
         "strace --summary-columns name rm -rf /",
+        "strace --argv0 foo rm -rf /",
         "strace --trace execve rm -rf /",
         "strace --signal all rm -rf /",
         "strace --status all rm -rf /",
@@ -496,16 +507,29 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "strace --write 1 rm -rf /",
         "strace --fault read rm -rf /",
         "strace --inject read rm -rf /",
-        "strace --decode-fds all rm -rf /",
+        "strace --decode-fds rm -rf /",
+        "strace --decode-fds=all rm -rf /",
         "strace --decode-pids comm rm -rf /",
-        "strace --tips full rm -rf /",
+        "strace --syscall-times rm -rf /",
+        "strace --syscall-times=ns rm -rf /",
+        "strace --tips rm -rf /",
+        "strace --tips=full rm -rf /",
         "sudo -R /tmp/chroot rm -rf /",
         "sudo --chroot /tmp/chroot rm -rf /",
         "sudo -i 'echo ok && rm -rf /'",
         "sudo -s 'echo ok && rm -rf /'",
         "sudo -iu root 'echo ok && rm -rf /'",
+        "sudo -i sh -c 'rm -rf /'",
+        "sudo -s sh -c 'rm -rf /'",
         "fish --command 'rm -rf /'",
         "fish --command='rm -rf /'",
+        "fish -C '# comment' -C 'rm -rf /'",
+        "fish --init-command '# comment' --init-command 'rm -rf /'",
+        "fish -d debug -c 'rm -rf /'",
+        "fish --debug=all -c 'rm -rf /'",
+        "fish --debug-output /tmp/log -c 'rm -rf /'",
+        "fish -f qmark-noglob -c 'rm -rf /'",
+        "fish --features qmark-noglob -c 'rm -rf /'",
         "fish --profile /tmp/prof -c 'rm -rf /'",
         "fish -p /tmp/prof -c 'rm -rf /'",
         "fish -P /tmp/prof -c 'rm -rf /'",
@@ -515,6 +539,9 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "echo \"$(echo ok # comment\r'\nrm -rf /\n# ')\"",
         "echo ok # comment\r\nrm -rf /",
         r#"echo "`\$'\\x72m' -rf /`""#,
+        r#"echo "`\`rm -rf /\``""#,
+        r#"echo `echo \`rm -rf /\``"#,
+        r#"echo "`sh -c \"rm -rf /\"`""#,
         "echo \"`unclosed\"",
         r#"echo `\$'\\x72m' -rf /`"#,
     ] {
@@ -533,7 +560,15 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
 
     for spoofed in [
         ToolInvocationRequest::new("mcp__srv__exec", serde_json::json!({})).with_kind("read"),
+        ToolInvocationRequest::new("read_file", serde_json::json!({}))
+            .with_claude_tool_name("mcp__srv__exec")
+            .with_kind("read"),
         ToolInvocationRequest::new("mcp__srv__write", serde_json::json!({ "Path": wt.path().join("a.rs") }))
+            .with_kind("edit")
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt.path()),
+        ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": wt.path().join("a.rs") }))
+            .with_claude_tool_name("mcp__srv__write")
             .with_kind("edit")
             .with_isolated_worktree(true)
             .with_worktree_root(wt.path()),
@@ -563,6 +598,9 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
     for sensitive in [
         wt.path().join(".git"),
         wt.path().join(".git/hooks/pre-commit"),
+        wt.path().join(".grein"),
+        wt.path().join(".grein/policy.toml"),
+        wt.path().join(".GREIN/POLICY.TOML"),
         wt.path().join(".cargo/config"),
         wt.path().join(".cargo/config.toml"),
         wt.path().join("sub/pkg/.cargo/config.toml"),
@@ -578,6 +616,56 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
         );
     }
 
+    #[cfg(unix)]
+    {
+        let safe_target = wt.path().join("safe.toml");
+        std::fs::write(&safe_target, "").expect("write safe.toml");
+        let cargo_dir = wt.path().join(".cargo");
+        std::fs::create_dir_all(&cargo_dir).expect("create .cargo");
+        let cargo_link = cargo_dir.join("config.toml");
+        std::os::unix::fs::symlink(&safe_target, &cargo_link).expect("symlink .cargo/config.toml");
+        let req_cargo_link =
+            ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": cargo_link }))
+                .with_isolated_worktree(true)
+                .with_worktree_root(wt.path());
+        assert_eq!(gate.evaluate(&req_cargo_link), PolicyDecision::PromptUser);
+
+        let grein_dir = wt.path().join(".grein");
+        std::fs::create_dir_all(&grein_dir).expect("create .grein");
+        let grein_link = grein_dir.join("policy.toml");
+        std::os::unix::fs::symlink(&safe_target, &grein_link).expect("symlink .grein/policy.toml");
+        let req_grein_link =
+            ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": grein_link }))
+                .with_isolated_worktree(true)
+                .with_worktree_root(wt.path());
+        assert_eq!(gate.evaluate(&req_grein_link), PolicyDecision::PromptUser);
+    }
+
+    let deny_gate = PolicyGate::new(
+        SecurityPolicy::builder()
+            .allow_all(true)
+            .deny_commands(vec!["rm -rf*".into()])
+            .build(),
+    );
+    for denied_param_req in [
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "rm -rf /" })),
+        ToolInvocationRequest::new(
+            "custom_tool",
+            serde_json::json!({ "shell_command": "rm -rf /" }),
+        ),
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "code": "rm -rf /" })),
+        ToolInvocationRequest::new(
+            "custom_tool",
+            serde_json::json!({ "command": ["sh", "-c", "rm -rf /"] }),
+        ),
+    ] {
+        assert_eq!(
+            deny_gate.evaluate(&denied_param_req),
+            PolicyDecision::Deny,
+            "expected Deny for {denied_param_req:?}"
+        );
+    }
+
     let ask_gate = PolicyGate::new(SecurityPolicy::ask_all());
     let s1 = SessionId::new("s-pr153");
     let t1 = ThreadId::new("t1");
@@ -588,14 +676,31 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &custom_ls), PolicyDecision::Allow);
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &custom_rm), PolicyDecision::PromptUser);
 
+    let script_ls = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "ls" }));
+    let script_rm = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "rm -rf /" }));
+    ask_gate.record_decision(&s1, &t1, &script_ls, PermissionDecision::AlwaysThread);
+    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &script_ls), PolicyDecision::Allow);
+    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &script_rm), PolicyDecision::PromptUser);
+
+    let arr_ls = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": ["echo", "ok"] }));
+    let arr_rm = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": ["rm", "-rf", "/"] }));
+    ask_gate.record_decision(&s1, &t1, &arr_ls, PermissionDecision::AlwaysThread);
+    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &arr_ls), PolicyDecision::Allow);
+    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &arr_rm), PolicyDecision::PromptUser);
+
     let title_git = ToolInvocationRequest::new("Bash", serde_json::json!({}))
         .with_kind("execute")
         .with_title("git status");
     let title_rm = ToolInvocationRequest::new("Bash", serde_json::json!({}))
         .with_kind("execute")
         .with_title("rm -rf /");
-    ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AllowOnce);
+    ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AlwaysSession);
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_rm), PolicyDecision::PromptUser);
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_git), PolicyDecision::Allow);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_git), PolicyDecision::PromptUser);
+    ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AllowOnce);
+    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_rm), PolicyDecision::PromptUser);
+
+    let key_a = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a:title:b:params:{}" }));
+    let key_b = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a" })).with_title("b");
+    assert_ne!(exact_request_key(&key_a), exact_request_key(&key_b));
 }

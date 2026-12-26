@@ -459,6 +459,22 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
         "--env-host",
         "--secret",
         "--oom-kill-disable",
+        "--runtime",
+        "--runtime-flag",
+        "--init-path",
+        "--cdi-spec-dir",
+        "--subuidname",
+        "--subgidname",
+        "--hostuser",
+        "--chrootdirs",
+        "--user",
+        "-u",
+        "--pidfile",
+        "--cidfile",
+        "--conmon-pidfile",
+        "--authfile",
+        "--cgroup-parent",
+        "--log-opt",
     ];
     for arg in extra_args {
         if arg.contains(['\0', '\n', '\r']) {
