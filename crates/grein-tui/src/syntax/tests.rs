@@ -263,6 +263,64 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
         assert!(cache.get(&key_base(0)).is_none());
         assert!(cache.get(&key_base(1)).is_none());
         assert!(cache.get(&key_base(129)).is_some());
+
+        let probe_key = key_base(999);
+        cache.put(probe_key, Arc::new(Vec::new()));
+    }
+    for i in 0..200 {
+        let streaming = format!("fn stream_{i}() {{\n    let v = {i};\n");
+        let _ = hl.highlight_streaming_block_with_palette("rust", &streaming, &syn);
+    }
+    {
+        let mut cache = syntect_adapter::block_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(
+            cache.get(&key_base(999)).is_some(),
+            "streaming fence highlighting must not evict completed BLOCK_CACHE entries"
+        );
+    }
+    {
+        let cache = syntect_adapter::streaming_fence_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(cache.len() <= 8);
+    }
+}
+
+#[test]
+fn test_streaming_fence_matches_full_highlight_token_by_token() {
+    let tokyo = ThemePalette::from_preset(crate::theme::ThemePreset::TokyoNight);
+    let syn = SyntaxPalette::from_theme(&tokyo);
+    let hl = default_highlighter();
+
+    let rust_sample = "/* multi-line\n * block comment\n */\npub fn greet(name: &str) -> String {\n    let s = \"hello\nworld\";\n    let n = 42;\n    format!(\"{s}: {name} {n}\")\n}\n";
+    let python_sample = "\"\"\"module\ndocstring\n\"\"\"\ndef compute(a, b):\n    # trailing comment\n    return a and b or not (a in [1, 2, 3])\n";
+
+    for (lang, sample) in [("rust", rust_sample), ("python", python_sample)] {
+        let mut acc = String::new();
+        for ch in sample.chars() {
+            acc.push(ch);
+            let streaming = hl.highlight_streaming_block_with_palette(lang, &acc, &syn);
+            let full = hl.highlight_block_with_palette(lang, &acc, &syn);
+            assert_eq!(
+                streaming, full,
+                "streaming mismatch for {lang} at prefix len {}: {acc:?}",
+                acc.len()
+            );
+        }
+    }
+
+    let crlf = "fn main() {\r\n    let x = 1;\r\n    /* c\r\n    d */\r\n    let y = x + 2;";
+    let mut crlf_acc = String::new();
+    for ch in crlf.chars() {
+        crlf_acc.push(ch);
+        assert_eq!(
+            hl.highlight_streaming_block_with_palette("rust", &crlf_acc, &syn),
+            hl.highlight_block_with_palette("rust", &crlf_acc, &syn),
+            "CRLF streaming mismatch at len {}",
+            crlf_acc.len()
+        );
     }
 }
 

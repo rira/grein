@@ -537,9 +537,13 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
         }
     } else if !body_lines.is_empty() {
         let syntax_palette = SyntaxPalette::from_theme(ctx.theme);
-        let highlighted = ctx
-            .highlighter
-            .highlight_block_with_palette(&lang, &body_joined, &syntax_palette);
+        let highlighted = if is_closed {
+            ctx.highlighter
+                .highlight_block_with_palette(&lang, &body_joined, &syntax_palette)
+        } else {
+            ctx.highlighter
+                .highlight_streaming_block_with_palette(&lang, &body_joined, &syntax_palette)
+        };
         for mut code_line in highlighted {
             if let Some(base_fg) = ctx.base_style.fg {
                 for span in &mut code_line.spans {

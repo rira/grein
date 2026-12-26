@@ -221,6 +221,16 @@ pub trait CodeSyntaxHighlighter: Send + Sync {
     ) -> Vec<Line<'static>> {
         self.highlight_block(lang_tag, code, palette.comment)
     }
+
+    /// Highlights an unclosed streaming code block using a full [`SyntaxPalette`].
+    fn highlight_streaming_block_with_palette(
+        &self,
+        lang_tag: &str,
+        code: &str,
+        palette: &SyntaxPalette,
+    ) -> Vec<Line<'static>> {
+        self.highlight_block_with_palette(lang_tag, code, palette)
+    }
 }
 
 static DEFAULT_HIGHLIGHTER: SyntectCodeHighlighter = SyntectCodeHighlighter;

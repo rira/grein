@@ -1,11 +1,16 @@
-use std::sync::Arc;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use lru::LruCache;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
+use crate::app::render_cache::theme_fingerprint;
 use crate::app::{AppState, FocusedPane};
 use crate::engine_port::{
     SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
@@ -26,6 +31,120 @@ use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block_styled,
     theme_text_style,
 };
+
+const SUBAGENT_BODY_CACHE_CAPACITY: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SubagentBodyCacheKey {
+    content_fp: u64,
+    content_len: usize,
+    max_width: usize,
+    theme_fp: u64,
+}
+
+type SubagentBodyCacheValue = (Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>);
+type SubagentBodyCache = LruCache<SubagentBodyCacheKey, SubagentBodyCacheValue>;
+
+static SUBAGENT_BODY_CACHE: OnceLock<Mutex<SubagentBodyCache>> = OnceLock::new();
+
+fn subagent_body_cache() -> &'static Mutex<SubagentBodyCache> {
+    SUBAGENT_BODY_CACHE.get_or_init(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(SUBAGENT_BODY_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+        ))
+    })
+}
+
+fn subagent_status_tag(status: SubagentStatus) -> u8 {
+    match status {
+        SubagentStatus::Running => 0,
+        SubagentStatus::Completed => 1,
+        SubagentStatus::Failed => 2,
+    }
+}
+
+fn subagent_entry_kind_tag(kind: SubagentTranscriptEntryKind) -> u8 {
+    match kind {
+        SubagentTranscriptEntryKind::Thought => 0,
+        SubagentTranscriptEntryKind::ToolCall => 1,
+        SubagentTranscriptEntryKind::Message => 2,
+        SubagentTranscriptEntryKind::Error => 3,
+        SubagentTranscriptEntryKind::Status => 4,
+    }
+}
+
+fn subagent_body_cache_key(
+    view: &ResolvedSubagentView<'_>,
+    elapsed: Option<&str>,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> SubagentBodyCacheKey {
+    let mut h = DefaultHasher::new();
+    let mut content_len = 0usize;
+    match view.snapshot {
+        Some(snap) if !snap.entries.is_empty() => {
+            0u8.hash(&mut h);
+            snap.truncated.hash(&mut h);
+            snap.entries.len().hash(&mut h);
+            for entry in &snap.entries {
+                subagent_entry_kind_tag(entry.kind).hash(&mut h);
+                entry.title.hash(&mut h);
+                content_len = content_len.saturating_add(entry.title.len());
+                entry.detail.as_deref().hash(&mut h);
+                if let Some(detail) = entry.detail.as_deref() {
+                    content_len = content_len.saturating_add(detail.len());
+                }
+            }
+        }
+        Some(snap) if snap.has_rich_log => {
+            1u8.hash(&mut h);
+            (view.status == SubagentStatus::Running).hash(&mut h);
+        }
+        _ => {
+            2u8.hash(&mut h);
+            view.snapshot.is_some().hash(&mut h);
+            view.role.hash(&mut h);
+            view.agent_type.hash(&mut h);
+            view.model.hash(&mut h);
+            subagent_status_tag(view.status).hash(&mut h);
+            elapsed.hash(&mut h);
+            view.activity.hash(&mut h);
+            content_len = view.role.len()
+                + view.agent_type.len()
+                + view.model.len()
+                + view.activity.map_or(0, str::len)
+                + elapsed.map_or(0, str::len);
+        }
+    }
+    SubagentBodyCacheKey {
+        content_fp: h.finish(),
+        content_len,
+        max_width,
+        theme_fp: theme_fingerprint(theme),
+    }
+}
+
+fn build_subagent_wrapped_cached_in(
+    cache: &Mutex<SubagentBodyCache>,
+    view: &ResolvedSubagentView<'_>,
+    elapsed: Option<&str>,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> SubagentBodyCacheValue {
+    let key = subagent_body_cache_key(view, elapsed, max_width, theme);
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((lines, meta)) = guard.get(&key) {
+            return (Arc::clone(lines), Arc::clone(meta));
+        }
+    }
+    let raw_lines = build_subagent_body_lines(view, elapsed, max_width, theme);
+    let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, max_width);
+    let value = (Arc::new(wrapped), Arc::new(meta));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.put(key, (Arc::clone(&value.0), Arc::clone(&value.1)));
+    value
+}
 
 pub(super) struct SubagentPaneRenderResult {
     pub(super) scroll_y: usize,
@@ -482,8 +601,13 @@ pub(super) fn render_subagent_inspector_pane(
         };
     }
 
-    let raw_lines = build_subagent_body_lines(&view, elapsed.as_deref(), inner.width as usize, theme);
-    let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, inner.width as usize);
+    let (wrapped, meta) = build_subagent_wrapped_cached_in(
+        subagent_body_cache(),
+        &view,
+        elapsed.as_deref(),
+        inner.width as usize,
+        theme,
+    );
     let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
     let scroll_y = if state.interaction.subagent_inspector_scroll.auto_follow {
         max_scroll
@@ -501,12 +625,12 @@ pub(super) fn render_subagent_inspector_pane(
         .min(wrapped.len());
     let visible_lines = wrapped[start..end].to_vec();
     let cached_lines = if opts.capture_lines {
-        Arc::new(wrapped)
+        wrapped
     } else {
         Arc::new(Vec::new())
     };
     let cached_meta = if opts.capture_lines {
-        Arc::new(meta)
+        meta
     } else {
         Arc::new(Vec::new())
     };
@@ -783,5 +907,49 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("Elapsed:  1m 05s"), "{out}");
+    }
+
+    #[test]
+    fn subagent_body_cache_ignores_elapsed_for_rich_logs_and_invalidates_on_change() {
+        let cache = Mutex::new(LruCache::new(
+            NonZeroUsize::new(SUBAGENT_BODY_CACHE_CAPACITY).unwrap(),
+        ));
+        let theme = ThemePalette::default();
+        let snap = SubagentTranscriptSnapshot {
+            thread_id: "a1".to_string(),
+            subagent_id: "sa-cache".to_string(),
+            role: "Worker".to_string(),
+            agent_type: "research".to_string(),
+            model: Some("sonnet".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 0,
+            completed_at_ms: None,
+            activity: None,
+            has_rich_log: true,
+            seq: 1,
+            truncated: false,
+            entries: vec![mk_entry(
+                SubagentTranscriptEntryKind::Message,
+                "Working",
+                Some("```rust\nlet n = 42;\n```"),
+            )],
+        };
+        let view = ResolvedSubagentView {
+            role: "Worker",
+            agent_type: "research",
+            model: "sonnet",
+            status: SubagentStatus::Running,
+            started_at_ms: 0,
+            completed_at_ms: None,
+            activity: None,
+            snapshot: Some(&snap),
+        };
+        let (l1, m1) = build_subagent_wrapped_cached_in(&cache, &view, Some("1s"), 60, &theme);
+        let (l2, m2) = build_subagent_wrapped_cached_in(&cache, &view, Some("2s"), 60, &theme);
+        assert!(Arc::ptr_eq(&l1, &l2));
+        assert!(Arc::ptr_eq(&m1, &m2));
+
+        let (l3, _) = build_subagent_wrapped_cached_in(&cache, &view, Some("2s"), 40, &theme);
+        assert!(!Arc::ptr_eq(&l1, &l3));
     }
 }
