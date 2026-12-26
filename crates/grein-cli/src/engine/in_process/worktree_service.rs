@@ -55,8 +55,8 @@ impl EngineRuntime {
         paths
     }
 
-    pub(super) fn effective_thread_dir(&self, thread: &Thread) -> PathBuf {
-        let raw = thread
+    pub(super) fn raw_thread_dir(&self, thread: &Thread) -> PathBuf {
+        thread
             .cwd
             .as_deref()
             .map(str::trim)
@@ -69,8 +69,12 @@ impl EngineRuntime {
                     .filter(|s| !s.is_empty())
             })
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.cwd.clone());
-        std::fs::canonicalize(&raw).unwrap_or(raw)
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    pub(super) async fn effective_thread_dir(&self, thread: &Thread) -> PathBuf {
+        let raw = self.raw_thread_dir(thread);
+        tokio::fs::canonicalize(&raw).await.unwrap_or(raw)
     }
 
     pub(super) fn longest_matching_worktree_index(
@@ -211,7 +215,7 @@ impl WorktreeService {
         let thread_dirs: Vec<(String, PathBuf)> = threads
             .iter()
             .filter(|t| t.kind != ThreadKind::Group)
-            .map(|t| (t.id.0.to_string(), self.runtime.effective_thread_dir(t)))
+            .map(|t| (t.id.0.to_string(), self.runtime.raw_thread_dir(t)))
             .collect();
         let workspace = Arc::clone(&self.runtime.workspace);
         let git_inspector = Arc::clone(&self.runtime.git_inspector);
@@ -219,9 +223,14 @@ impl WorktreeService {
         tokio::task::spawn_blocking(move || {
             let discovered = workspace.list_worktrees(&search_paths, Some(&preferred_hint));
             let mut attached: Vec<Vec<String>> = vec![Vec::new(); discovered.len()];
+            let mut canon_cache: HashMap<PathBuf, PathBuf> = HashMap::new();
             let mut toplevel_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
 
-            for (tid_str, t_dir) in thread_dirs {
+            for (tid_str, raw_dir) in thread_dirs {
+                let t_dir = canon_cache
+                    .entry(raw_dir.clone())
+                    .or_insert_with(|| std::fs::canonicalize(&raw_dir).unwrap_or(raw_dir))
+                    .clone();
                 let toplevel = toplevel_cache
                     .entry(t_dir.clone())
                     .or_insert_with(|| {

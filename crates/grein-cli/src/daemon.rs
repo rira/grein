@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -15,6 +16,7 @@ const NDJSON_BURST_INITIAL_CAP: usize = 16 * 1024;
 const NDJSON_BURST_MAX_RETAINED_CAP: usize = 256 * 1024;
 const NDJSON_BURST_MAX_EVENTS: usize = 64;
 const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+const SUBSCRIBER_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const SPAWN_LOCK_PPID_ENV: &str = "GREIN_DAEMON_LOCK_PPID";
 
 static CAPTURED_SPAWN_LOCK_PPID: OnceLock<Option<u32>> = OnceLock::new();
@@ -401,10 +403,27 @@ fn is_spawned_under_parent_lock() -> bool {
     false
 }
 
+async fn write_frame_with_timeout<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    tokio::time::timeout(SUBSCRIBER_WRITE_TIMEOUT, async {
+        writer.write_all(bytes).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "timed out writing daemon socket response",
+        )
+    })?
+}
+
 fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<UnixListener> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let parent = socket_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -418,17 +437,28 @@ fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<U
             std::fs::rename(&staged_sock, socket_path)?;
             return Ok(listener);
         }
-        if let Ok(meta) = std::fs::metadata(parent) {
-            if is_shared_sticky_temp_dir(parent, &meta) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!(
-                        "refusing to bind long socket path {} directly in shared directory {}",
-                        socket_path.display(),
-                        parent.display()
-                    ),
-                ));
-            }
+        let meta = std::fs::metadata(parent).map_err(|err| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to bind long socket path {} without verifying parent directory {}: {err}",
+                    socket_path.display(),
+                    parent.display()
+                ),
+            )
+        })?;
+        if is_shared_sticky_temp_dir(parent, &meta)
+            || meta.uid() != current_euid()
+            || (meta.permissions().mode() & 0o077) != 0
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to bind long socket path {} directly in non-private directory {}",
+                    socket_path.display(),
+                    parent.display()
+                ),
+            ));
         }
         let listener = UnixListener::bind(socket_path)?;
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
@@ -517,8 +547,7 @@ where
                                                 "id": Value::Null,
                                                 "error": {"code": -32600, "message": err.to_string()}
                                             });
-                                            let _ = writer.write_all(format!("{resp}\n").as_bytes()).await;
-                                            let _ = writer.flush().await;
+                                            let _ = write_frame_with_timeout(&mut writer, format!("{resp}\n").as_bytes()).await;
                                         }
                                         break;
                                     }
@@ -536,9 +565,7 @@ where
                                                     "id": id,
                                                     "result": {"subscribed": true}
                                                 });
-                                                if writer.write_all(format!("{ack}\n").as_bytes()).await.is_err()
-                                                    || writer.flush().await.is_err()
-                                                {
+                                                if write_frame_with_timeout(&mut writer, format!("{ack}\n").as_bytes()).await.is_err() {
                                                     break;
                                                 }
                                                 let mut buf = Vec::with_capacity(NDJSON_BURST_INITIAL_CAP);
@@ -571,8 +598,7 @@ where
                                                         }
                                                     }
                                                     if !buf.is_empty()
-                                                        && (writer.write_all(&buf).await.is_err()
-                                                            || writer.flush().await.is_err())
+                                                        && write_frame_with_timeout(&mut writer, &buf).await.is_err()
                                                     {
                                                         break;
                                                     }
@@ -588,8 +614,9 @@ where
                                                     "id": id,
                                                     "error": {"code": -32000, "message": "event stream unavailable"}
                                                 });
-                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
-                                                let _ = writer.flush().await;
+                                                if write_frame_with_timeout(&mut writer, format!("{err}\n").as_bytes()).await.is_err() {
+                                                    break;
+                                                }
                                             }
                                             Err(e) => {
                                                 let code = match e {
@@ -604,23 +631,20 @@ where
                                                     "id": id,
                                                     "error": {"code": code, "message": e.to_string()}
                                                 });
-                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
-                                                let _ = writer.flush().await;
+                                                if write_frame_with_timeout(&mut writer, format!("{err}\n").as_bytes()).await.is_err() {
+                                                    break;
+                                                }
                                             }
                                         }
                                         break;
                                     }
                                     let response = format!("{}\n", dispatch_json_rpc(engine.as_ref(), trimmed).await);
-                                    if writer.write_all(response.as_bytes()).await.is_err()
-                                        || writer.flush().await.is_err()
-                                    {
+                                    if write_frame_with_timeout(&mut writer, response.as_bytes()).await.is_err() {
                                         break;
                                     }
                                 } else {
                                     let response = handle_legacy(engine.as_ref(), trimmed).await;
-                                    if writer.write_all(response.as_bytes()).await.is_err()
-                                        || writer.flush().await.is_err()
-                                    {
+                                    if write_frame_with_timeout(&mut writer, response.as_bytes()).await.is_err() {
                                         break;
                                     }
                                 }
@@ -734,5 +758,26 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_socket_refuses_long_path_in_sticky_shared_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::Builder::new()
+            .prefix("gs-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
+        let sticky_dir = temp.path().join("a".repeat(95));
+        std::fs::create_dir(&sticky_dir).expect("mkdir sticky");
+        std::fs::set_permissions(&sticky_dir, std::fs::Permissions::from_mode(0o1777))
+            .expect("chmod 1777");
+        let sock_path = sticky_dir.join("daemon.sock");
+        assert!(sock_path.as_os_str().len() > 100);
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("long socket path in sticky dir must fail closed");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 }

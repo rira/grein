@@ -33,27 +33,52 @@ impl EventBus {
         taps: Option<&Mutex<Vec<EventTap>>>,
         event: EngineStreamEvent,
     ) {
-        {
+        let has_taps = taps.is_some();
+        let (evicted, tap_event) = {
             let mut subs = subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            subs.retain(|tx| match tx.try_send(event.clone()) {
-                Ok(()) => true,
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    tracing::warn!(
-                        capacity = EVENT_BUS_CHANNEL_CAPACITY,
-                        "evicting slow event stream subscriber (channel full)"
-                    );
-                    false
+            let mut evicted = 0usize;
+            let mut idx = 0usize;
+            let len = subs.len();
+            let mut event_opt = Some(event);
+            subs.retain(|tx| {
+                let is_last = idx + 1 == len;
+                idx += 1;
+                let payload = if is_last && !has_taps {
+                    match event_opt.take() {
+                        Some(ev) => ev,
+                        None => return false,
+                    }
+                } else {
+                    match event_opt.as_ref() {
+                        Some(ev) => ev.clone(),
+                        None => return false,
+                    }
+                };
+                match tx.try_send(payload) {
+                    Ok(()) => true,
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        evicted += 1;
+                        false
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => false,
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => false,
             });
+            (evicted, event_opt)
+        };
+        if evicted > 0 {
+            tracing::warn!(
+                evicted,
+                capacity = EVENT_BUS_CHANNEL_CAPACITY,
+                "evicting slow event stream subscriber(s) (channel full)"
+            );
         }
-        if let Some(taps_lock) = taps {
+        if let (Some(taps_lock), Some(ev)) = (taps, tap_event) {
             let tap_fns: Vec<EventTap> = {
                 let guard = taps_lock.lock().unwrap_or_else(|e| e.into_inner());
                 guard.clone()
             };
             for cb in tap_fns {
-                cb(&event);
+                cb(&ev);
             }
         }
     }

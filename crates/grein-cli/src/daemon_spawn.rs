@@ -229,10 +229,31 @@ fn open_log_stdio(log_path: &Path) -> (Stdio, Stdio) {
 }
 
 fn read_log_tail(log_path: &Path) -> String {
-    let Ok(mut file) = File::open(log_path) else {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let Ok(mut file) = opts.open(log_path) else {
         return String::new();
     };
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let Ok(meta) = file.metadata() else {
+        return String::new();
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if !meta.is_file() || meta.uid() != crate::daemon::current_euid() {
+            return String::new();
+        }
+    }
+    #[cfg(not(unix))]
+    if !meta.is_file() {
+        return String::new();
+    }
+    let len = meta.len();
     let max_bytes = LOG_TAIL_MAX_BYTES as u64;
     let start_pos = len.saturating_sub(max_bytes);
     if file.seek(SeekFrom::Start(start_pos)).is_err() {
@@ -763,5 +784,17 @@ mod tests {
         assert!(tail.contains("final-boot-marker"));
         assert!(!tail.contains("line-0000"));
         assert!(tail.len() <= LOG_TAIL_MAX_BYTES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_log_tail_rejects_symlink() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("real.log");
+        fs::write(&target, "secret-log-line\n").expect("write target");
+        let link = temp.path().join("link.log");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        assert_eq!(read_log_tail(&link), "");
     }
 }

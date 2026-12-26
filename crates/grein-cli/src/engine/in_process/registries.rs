@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, OwnedMutexG
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
 use super::super::types::EngineError;
-use super::providers::{build_provider_registry, AcpProviderRuntime};
+use super::providers::{build_provider_registry, AcpProviderRuntime, DRIVER_SHUTDOWN_TIMEOUT};
 use super::{EngineDependencies, EventBus};
 use crate::subagent_watch::SubagentObserverPort;
 
@@ -695,12 +695,21 @@ impl DriverRegistry {
             return;
         }
         let shutdown_fut = async move {
-            for driver in live_drivers {
-                let _ = driver.shutdown().await;
-            }
-            for provider in contended_providers {
-                provider.shutdown_driver().await;
-            }
+            let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, async move {
+                let mut tasks = tokio::task::JoinSet::new();
+                for driver in live_drivers {
+                    tasks.spawn(async move {
+                        let _ = driver.shutdown().await;
+                    });
+                }
+                for provider in contended_providers {
+                    tasks.spawn(async move {
+                        provider.shutdown_driver().await;
+                    });
+                }
+                while tasks.join_next().await.is_some() {}
+            })
+            .await;
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(shutdown_fut);

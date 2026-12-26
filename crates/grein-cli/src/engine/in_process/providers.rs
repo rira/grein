@@ -10,7 +10,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 const ACP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const ACP_SESSION_RPC_TIMEOUT: Duration = Duration::from_secs(20);
-const DRIVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
+pub(super) const DRIVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
 
 use super::super::ports::ProviderQuotaPort;
 use super::super::types::{
@@ -391,7 +391,7 @@ impl AcpProviderRuntime {
         };
         for slot in slots {
             if slot.driver.is_running() {
-                let _ = slot.driver.shutdown().await;
+                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, slot.driver.shutdown()).await;
             }
         }
     }

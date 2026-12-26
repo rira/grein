@@ -87,7 +87,7 @@ impl RaceService {
         }
 
         let resolved_specs = self.validate_and_resolve_specs(&req.racers, parent.agent_provider.as_deref())?;
-        let base_cwd = self.runtime.effective_thread_dir(&parent);
+        let base_cwd = self.runtime.effective_thread_dir(&parent).await;
         let base_cwd_str = base_cwd.to_string_lossy().into_owned();
         let workspace_root = self.runtime.resolve_thread_workspace_root_str(&parent);
 

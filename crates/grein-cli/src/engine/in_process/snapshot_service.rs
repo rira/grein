@@ -113,7 +113,7 @@ impl SnapshotService {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
-        let cwd = self.runtime.effective_thread_dir(&thread);
+        let cwd = self.runtime.effective_thread_dir(&thread).await;
         let workspace_root = self.runtime.resolve_thread_workspace_root_str(&thread);
         let snapshot_id = SnapshotId::new_v7();
         let id_str = snapshot_id.0.to_string();
@@ -202,17 +202,19 @@ impl SnapshotService {
         }
 
         let cwd = if compare_to.is_none() {
-            self.runtime
-                .storage
-                .get_thread(&snapshot.thread_id)
-                .map_err(storage_err)?
-                .map(|thread| self.runtime.effective_thread_dir(&thread))
-                .filter(|dir| {
-                    dir.is_dir()
-                        && self.runtime.resolve_canonical_workspace_root_str(dir)
-                            == snapshot.workspace_root
-                })
-                .unwrap_or_else(|| self.runtime.resolve_snapshot_anchor_dir(&snapshot))
+            match self.runtime.storage.get_thread(&snapshot.thread_id).map_err(storage_err)? {
+                Some(thread) => {
+                    let dir = self.runtime.effective_thread_dir(&thread).await;
+                    if dir.is_dir()
+                        && self.runtime.resolve_canonical_workspace_root_str(&dir) == snapshot.workspace_root
+                    {
+                        dir
+                    } else {
+                        self.runtime.resolve_snapshot_anchor_dir(&snapshot)
+                    }
+                }
+                None => self.runtime.resolve_snapshot_anchor_dir(&snapshot),
+            }
         } else {
             self.runtime.resolve_snapshot_anchor_dir(&snapshot)
         };
@@ -345,22 +347,28 @@ impl SnapshotService {
         })
     }
 
-    fn collect_same_dir_lock_ids(
+    async fn collect_same_dir_lock_ids(
         &self,
         threads: &[Thread],
         target_thread_id: &ThreadId,
         canon_cwd: &Path,
     ) -> Vec<String> {
-        let mut lock_ids: Vec<String> = threads
-            .iter()
-            .filter(|t| t.kind != ThreadKind::Group)
-            .filter(|t| {
-                let dir = self.runtime.effective_thread_dir(t);
-                let dir_canon = std::fs::canonicalize(&dir).unwrap_or(dir);
-                dir_canon == canon_cwd
-            })
-            .map(|t| t.id.0.to_string())
-            .collect();
+        let mut canon_cache: HashMap<PathBuf, PathBuf> = HashMap::new();
+        let mut lock_ids = Vec::new();
+        for t in threads.iter().filter(|t| t.kind != ThreadKind::Group) {
+            let raw = self.runtime.raw_thread_dir(t);
+            let matched = if let Some(cached) = canon_cache.get(&raw) {
+                cached == canon_cwd
+            } else {
+                let resolved = tokio::fs::canonicalize(&raw).await.unwrap_or_else(|_| raw.clone());
+                let is_eq = resolved == canon_cwd;
+                canon_cache.insert(raw, resolved);
+                is_eq
+            };
+            if matched {
+                lock_ids.push(t.id.0.to_string());
+            }
+        }
         let target_str = target_thread_id.0.to_string();
         if !lock_ids.contains(&target_str) {
             lock_ids.push(target_str);
@@ -389,16 +397,15 @@ impl SnapshotService {
                 .ok_or_else(|| {
                     EngineError::NotFound(format!("thread {}", initial_snapshot.thread_id))
                 })?;
-            let initial_cwd = self.runtime.effective_thread_dir(&initial_thread);
-            let initial_canon_cwd = tokio::fs::canonicalize(&initial_cwd)
-                .await
-                .unwrap_or_else(|_| initial_cwd.clone());
+            let initial_canon_cwd = self.runtime.effective_thread_dir(&initial_thread).await;
             let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-            let lock_ids = self.collect_same_dir_lock_ids(
-                &initial_threads,
-                &initial_snapshot.thread_id,
-                &initial_canon_cwd,
-            );
+            let lock_ids = self
+                .collect_same_dir_lock_ids(
+                    &initial_threads,
+                    &initial_snapshot.thread_id,
+                    &initial_canon_cwd,
+                )
+                .await;
             let mut guards = Vec::with_capacity(lock_ids.len());
             for id in &lock_ids {
                 guards.push(self.runtime.acquire_thread_turn_lock(id).await?);
@@ -418,16 +425,15 @@ impl SnapshotService {
                 .ok_or_else(|| {
                     EngineError::NotFound(format!("thread {}", fresh_snapshot.thread_id))
                 })?;
-            let fresh_cwd = self.runtime.effective_thread_dir(&fresh_thread);
-            let fresh_canon_cwd = tokio::fs::canonicalize(&fresh_cwd)
-                .await
-                .unwrap_or_else(|_| fresh_cwd.clone());
+            let fresh_canon_cwd = self.runtime.effective_thread_dir(&fresh_thread).await;
             let fresh_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-            let fresh_lock_ids = self.collect_same_dir_lock_ids(
-                &fresh_threads,
-                &fresh_snapshot.thread_id,
-                &fresh_canon_cwd,
-            );
+            let fresh_lock_ids = self
+                .collect_same_dir_lock_ids(
+                    &fresh_threads,
+                    &fresh_snapshot.thread_id,
+                    &fresh_canon_cwd,
+                )
+                .await;
             if fresh_lock_ids == lock_ids {
                 break (guards, fresh_snapshot, fresh_thread, fresh_canon_cwd);
             }
@@ -642,7 +648,7 @@ impl EngineRuntime {
         if thread.kind == ThreadKind::Group {
             return;
         }
-        let cwd = self.effective_thread_dir(thread);
+        let cwd = self.effective_thread_dir(thread).await;
         let workspace_root = self.resolve_thread_workspace_root_str(thread);
         let snapshot_id = SnapshotId::new_v7();
         let captured = match self
@@ -719,7 +725,7 @@ impl EngineRuntime {
             return;
         }
 
-        let cwd = self.effective_thread_dir(&thread);
+        let cwd = self.effective_thread_dir(&thread).await;
         let workspace_root = self.resolve_thread_workspace_root_str(&thread);
         let snapshot_id = SnapshotId::new_v7();
         let captured = match self
