@@ -225,15 +225,12 @@ impl SessionRouter {
         let Some((_, events)) = state.temp_loads.remove(&canonical) else {
             return;
         };
-        if state.sinks.contains_key(&canonical) {
-            deliver_or_buffer(&mut state, &canonical, events);
-            if let Some(existing_early) = state.early_events.remove(&canonical) {
-                deliver_or_buffer(&mut state, &canonical, existing_early);
-            }
-        } else {
-            let existing_early = state.early_events.remove(&canonical).unwrap_or_default();
-            deliver_or_buffer(&mut state, &canonical, events.into_iter().chain(existing_early));
-        }
+        let existing_early = state.early_events.remove(&canonical).unwrap_or_default();
+        deliver_or_buffer(
+            &mut state,
+            &canonical,
+            events.into_iter().chain(existing_early),
+        );
     }
 
     pub(super) fn discard_temp_load_sink(&self, session_id: &str, temp: Option<u64>) {
@@ -365,7 +362,7 @@ impl SessionRouter {
         }
     }
 
-    fn send_or_prune_persistent(
+    pub(super) fn send_or_prune_persistent(
         &self,
         session_id: &str,
         tx: &mpsc::UnboundedSender<DriverEvent>,

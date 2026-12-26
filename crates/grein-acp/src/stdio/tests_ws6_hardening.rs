@@ -673,6 +673,15 @@ fn router_finish_temp_load_preserves_order_and_protects_prompt_completed_from_ev
     while let Ok(ev) = rx.try_recv() {
         events.push(ev);
     }
+    assert_eq!(events.len(), 64, "early_events buffer should be capped at 64");
+    assert!(
+        matches!(
+            events.get(62),
+            Some(DriverEvent::StreamChunk { ref text, .. }) if text == "c69"
+        ),
+        "latest replay chunk must precede PromptCompleted: {:?}",
+        events.get(62)
+    );
     assert!(
         matches!(events.last(), Some(DriverEvent::PromptCompleted { .. })),
         "PromptCompleted must survive >=64 replay chunks and remain last"
@@ -690,11 +699,12 @@ fn router_send_or_prune_buffers_event_when_concurrent_resubscribe_races() {
     let router = SessionRouter::new();
     let (sender_tx, _sender_rx) = mpsc::channel(1);
     let sender_lock = Mutex::new(Some(sender_tx));
-    let sub1 = router.subscribe_session("s-race", &sender_lock);
+    let (stale_tx, stale_rx) = mpsc::unbounded_channel();
+    drop(stale_rx);
     let mut sub2 = router.subscribe_session("s-race", &sender_lock);
-    drop(sub1);
-    router.dispatch_to_persistent(
+    router.send_or_prune_persistent(
         "s-race",
+        &stale_tx,
         DriverEvent::PromptCompleted {
             session_id: "s-race".into(),
             stop_reason: "end_turn".into(),
@@ -719,6 +729,7 @@ printf '{"jsonrpc":"2.0","id":"big-1","result":"'
 head -c 17000000 /dev/zero | tr '\0' 'x'
 printf '"}\n'
 printf '{"jsonrpc":"2.0","id":"ok-2","result":{"ok":true}}\n'
+IFS= read -r _hold
 "#;
     let mut runner = SubprocessRunner::spawn(SubprocessConfig::new(
         "/bin/sh",

@@ -137,9 +137,9 @@ impl SubprocessRunner {
                                 crate::stdio::parser::extract_oversized_response_id(&head, &tail)
                             {
                                 let mut pending = pending_requests_clone.lock().await;
-                                match id_opt.and_then(|v| v.as_str().map(str::to_string)) {
+                                match id_opt.as_ref().and_then(|v| v.as_str()) {
                                     Some(id) => {
-                                        pending.remove(&id);
+                                        pending.remove(id);
                                     }
                                     None => {
                                         pending.clear();
