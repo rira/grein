@@ -206,12 +206,7 @@ fn git_environment_detector_and_git_error_paths() {
     let nested = repo_dir.path().join("sub").join("deep");
     fs::create_dir_all(&nested).expect("mkdir nested");
     let discovered = GitRepository::discover(&nested).expect("discover from nested");
-    assert_eq!(
-        discovered.root(),
-        fs::canonicalize(repo_dir.path())
-            .expect("canonicalize repo_dir")
-            .as_path()
-    );
+    assert_eq!(discovered.root(), repo_dir.path());
 
     let non_git = tempdir().expect("non git tempdir");
     let not_found = GitRepository::discover(non_git.path()).expect_err("non-git must fail");

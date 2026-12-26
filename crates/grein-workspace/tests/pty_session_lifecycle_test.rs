@@ -249,6 +249,9 @@ fn test_drop_kills_sighup_immune_grandchild_holding_slave_open() {
         .expect("GC_PID printed in PTY output");
     assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
     assert_eq!(snap.exit_code, Some(0), "exited_status_nowait must surface exit code 0 before Drop");
+    // Linux keeps slave PTY open while a grandchild holds it; macOS raises POLLHUP on session-leader exit
+    // and reap_child_on_eof may already kill the orphan process group before Drop runs.
+    #[cfg(target_os = "linux")]
     assert_eq!(
         unsafe { libc::kill(gc_pid, 0) },
         0,

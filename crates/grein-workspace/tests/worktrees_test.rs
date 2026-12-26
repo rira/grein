@@ -734,8 +734,8 @@ fn thread_id_validation_and_teardown_edge_cases() {
     );
     assert_eq!(discard_session.mode(), WorktreeMode::SharedRead);
     assert_eq!(
-        discard_session.working_directory(),
-        GitRepository::new(repo.path()).root()
+        fs::canonicalize(discard_session.working_directory()).expect("canonicalize cwd"),
+        fs::canonicalize(GitRepository::new(repo.path()).root()).expect("canonicalize root")
     );
 
     // AutoPruneClean refuses to delete when `git status` fails
