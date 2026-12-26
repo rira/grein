@@ -985,9 +985,22 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
     assert!(!sock.exists(), "socket must be removed after stop");
     assert!(!pid_file.exists(), "pid file must be removed after stop");
 
-    // 5. Stale pid + stale socket cleanup
+    // 5. Stale pid + real stale Unix socket cleanup (regular file at socket path is refused)
     std::fs::write(&pid_file, "9999999\n").unwrap();
-    std::fs::write(&sock, "stale").unwrap();
+    std::fs::write(&sock, "not-a-socket").unwrap();
+    let mut untrusted_stop = grein_bin();
+    configure_isolated_env(&mut untrusted_stop, temp.path(), &prefs_db);
+    let untrusted_out = untrusted_stop
+        .args(["daemon", "stop", "--socket"])
+        .arg(&sock)
+        .output()
+        .expect("untrusted stop");
+    assert!(!untrusted_out.status.success(), "must refuse removing regular file at socket path");
+    assert!(sock.exists(), "regular file at socket path must be preserved");
+    assert!(pid_file.exists(), "pid file must be preserved when socket path is untrusted");
+    std::fs::remove_file(&sock).unwrap();
+
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
     let mut stale_stop = grein_bin();
     configure_isolated_env(&mut stale_stop, temp.path(), &prefs_db);
     let stale_out = stale_stop
@@ -995,7 +1008,7 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .arg(&sock)
         .output()
         .expect("stale stop");
-    assert!(stale_out.status.success());
+    assert!(stale_out.status.success(), "stale stop failed: {}", String::from_utf8_lossy(&stale_out.stderr));
     assert!(!sock.exists());
     assert!(!pid_file.exists());
 }
