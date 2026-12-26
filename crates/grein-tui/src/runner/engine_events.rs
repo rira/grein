@@ -62,6 +62,9 @@ pub(super) fn apply_user_turn_started(
     matched_local: bool,
 ) {
     if let Some(ref qid) = queue_id {
+        app.composer
+            .pending_edit_originals
+            .remove(&(thread_id.clone(), qid.clone()));
         let mut remove_key = false;
         if let Some(queued) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
             queued.retain(|item| item.queue_id != *qid);
@@ -250,7 +253,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             clear_stale_editing_queued(app, &thread_id, None, Some(&queued));
             app.composer.pending_edit_originals.retain(|(tid, qid), _| {
-                tid != &thread_id || queued.iter().any(|i| &i.queue_id == qid)
+                tid != &thread_id
+                    || qid.starts_with("local-pending-")
+                    || queued.iter().any(|i| &i.queue_id == qid)
             });
             if queued.is_empty() {
                 app.thread_store.thread_queued_turns.remove(&thread_id);

@@ -58,7 +58,7 @@ impl App {
     }
 
     pub fn touch_thread_activity(&mut self, thread_id: &str) {
-        self.touch_thread_activity_at(thread_id, crate::runner::now_epoch_ms());
+        self.touch_thread_activity_at(thread_id, crate::status::now_epoch_ms());
     }
 
     pub fn reset_control_tower_state(&mut self) {
@@ -285,7 +285,7 @@ impl App {
             scope,
             filter,
             &self.interaction.thread_last_activity_ms,
-            crate::runner::now_epoch_ms(),
+            crate::status::now_epoch_ms(),
             DEFAULT_TOWER_RECENT_WINDOW_MS,
         )
     }

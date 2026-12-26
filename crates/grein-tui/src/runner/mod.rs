@@ -618,6 +618,9 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 reveal_deadline = None;
             }
             draw_frame_mut(terminal, &mut app)?;
+            if !app.ui_prefs.stream_reveal.has_pending() {
+                reveal_deadline = None;
+            }
             needs_redraw = false;
             pending_stream_redraw = false;
             stream_redraw_deadline = None;

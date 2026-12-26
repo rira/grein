@@ -376,13 +376,22 @@ impl App {
                 {
                     self.composer.composer_completion = None;
                     self.composer.composer_completion_dismissed = true;
-                } else if self.composer.editing_queued.take().is_some() {
+                } else if let Some(edit) = self.composer.editing_queued.take() {
                     self.composer.input_buffer.clear();
                     self.composer.pending_attachments.clear();
                     self.composer.cursor_position = 0;
                     self.composer.composer_scroll_y = 0;
                     self.composer.composer_desired_col = None;
                     self.composer.composer_history.reset_navigation();
+                    if let Some(stashed) = self
+                        .thread_store
+                        .thread_drafts
+                        .remove(&edit.thread_id)
+                        .filter(|d| !d.is_empty())
+                    {
+                        self.composer.input_buffer = stashed;
+                        self.composer.cursor_position = self.composer.input_buffer.len();
+                    }
                     self.set_typed_notice(
                         super::render_cache::StatusNoticeKind::Info,
                         "Cancelled queued edit",

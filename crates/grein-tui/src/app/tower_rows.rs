@@ -114,18 +114,29 @@ pub struct TowerRow {
     pub is_recent: bool,
 }
 
+fn is_always_visible_in_recent(
+    phase_tone: TowerPhaseTone,
+    queued_turns: usize,
+    has_pending_permission: bool,
+) -> bool {
+    matches!(
+        phase_tone,
+        TowerPhaseTone::Attention
+            | TowerPhaseTone::Error
+            | TowerPhaseTone::Active
+            | TowerPhaseTone::Queued
+    ) || queued_turns > 0
+        || has_pending_permission
+}
+
 impl TowerRow {
     pub fn is_visible_in_recent(&self) -> bool {
         self.is_recent
-            || matches!(
+            || is_always_visible_in_recent(
                 self.phase_tone,
-                TowerPhaseTone::Attention
-                    | TowerPhaseTone::Error
-                    | TowerPhaseTone::Active
-                    | TowerPhaseTone::Queued
+                self.queued_turns,
+                self.pending_permission.is_some(),
             )
-            || self.queued_turns > 0
-            || self.pending_permission.is_some()
     }
 }
 
@@ -376,15 +387,12 @@ fn build_tower_snapshot_inner(
             None => true,
         };
         if filter == TowerFilter::Recent {
-            let always_visible = matches!(
+            if !is_always_visible_in_recent(
                 phase_tone,
-                TowerPhaseTone::Attention
-                    | TowerPhaseTone::Error
-                    | TowerPhaseTone::Active
-                    | TowerPhaseTone::Queued
-            ) || queued_turns > 0
-                || pending_permission.is_some();
-            if !always_visible && !is_recent {
+                queued_turns,
+                pending_permission.is_some(),
+            ) && !is_recent
+            {
                 snapshot.hidden_quiet_count += 1;
                 continue;
             }

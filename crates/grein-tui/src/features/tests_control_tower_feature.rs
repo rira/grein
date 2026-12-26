@@ -522,6 +522,7 @@ fn filter_tower_snapshot_recent_hides_quiet_idle_rows_and_tracks_count() {
     assert_eq!(ids, vec!["t-recent", "t-active", "t-queued"]);
     assert_eq!(filtered.hidden_quiet_count, 1);
 
-    let all = super::control_tower::filter_tower_snapshot(&filtered, TowerFilter::All);
+    let all = super::control_tower::filter_tower_snapshot(&base, TowerFilter::All);
+    assert_eq!(all.rows.len(), 4);
     assert_eq!(all.hidden_quiet_count, 0);
 }

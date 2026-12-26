@@ -786,33 +786,12 @@ pub(super) fn process_runner_local_event(
                 }
             }
         }
-        RunnerLocalEvent::PromptEnqueueFailed {
-            thread_id,
-            local_id,
-            err,
-        } => {
-            if let Some(lid) = local_id {
-                dispatch_state.deferred_pops.remove(&lid);
-                dispatch_state.deferred_edits.remove(&lid);
-                dispatch_state.claimed_local_queue_ids.remove(&lid);
-                dispatch_state.in_flight_pop_queue_ids.remove(&lid);
-                dispatch_state.local_to_server_queue_ids.remove(&lid);
-                if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid) {
-                    app.composer.editing_queued = None;
-                }
-                let mut remove_key = false;
-                if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
-                    items.retain(|i| i.queue_id != lid);
-                    remove_key = items.is_empty();
-                }
-                if remove_key {
-                    app.thread_store.thread_queued_turns.remove(&thread_id);
-                }
-            }
-            apply_runner_error(app, Some(thread_id), err);
+        RunnerLocalEvent::PromptEnqueueFailed { thread_id, local_id, err } => {
+            super::dispatch_loop::handle_prompt_enqueue_failed(app, dispatch_state, thread_id, local_id, err);
         }
         RunnerLocalEvent::QueuedPromptPopped { thread_id, removed } => {
             prune_queue_id_mapping(dispatch_state, &thread_id, &removed.queue_id);
+            app.composer.pending_edit_originals.remove(&(thread_id.clone(), removed.queue_id.clone()));
             if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == removed.queue_id) {
                 app.composer.editing_queued = None;
             }
@@ -894,18 +873,11 @@ pub(super) fn process_runner_local_event(
                 }
             }
         }
-        RunnerLocalEvent::QueuedPromptPopFailed {
-            thread_id,
-            queue_id,
-            err,
-        } => {
-            dispatch_state.in_flight_pop_queue_ids.remove(&queue_id);
-            for (lid, (tid, sid)) in &dispatch_state.local_to_server_queue_ids {
-                if tid == &thread_id && sid == &queue_id {
-                    dispatch_state.in_flight_pop_queue_ids.remove(lid);
-                }
-            }
-            app.set_persistent_notice(format!("Failed to recall queued prompt: {err}"));
+        RunnerLocalEvent::QueuedPromptPopFailed { thread_id, queue_id, err } => {
+            super::dispatch_loop::handle_queued_prompt_pop_failed(app, dispatch_state, thread_id, queue_id, err);
+        }
+        RunnerLocalEvent::QueuedPromptEditSucceeded { thread_id, queue_id } => {
+            super::dispatch_loop::handle_queued_prompt_edit_succeeded(app, thread_id, queue_id);
         }
         RunnerLocalEvent::QueuedPromptEditFailed { thread_id, queue_id, prompt, err } => {
             super::dispatch_loop::handle_queued_prompt_edit_failed(app, thread_id, queue_id, prompt, err);
