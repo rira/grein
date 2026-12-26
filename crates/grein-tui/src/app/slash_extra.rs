@@ -267,6 +267,9 @@ impl App {
         self.thread_store.thread_turn_started_ms.remove(&target_id);
         self.thread_store.thread_queued_turns.remove(&target_id);
         let _ = self.ui_prefs.stream_reveal.flush_thread(&target_id);
+        self.composer
+            .pending_edit_originals
+            .retain(|(tid, _), _| tid != &target_id);
         if self
             .composer
             .editing_queued
@@ -274,6 +277,7 @@ impl App {
             .is_some_and(|e| e.thread_id == target_id)
         {
             self.composer.editing_queued = None;
+            self.restore_stashed_thread_draft(&target_id);
         }
         self.thread_store.thread_queue_paused.remove(&target_id);
         self.thread_store.cancelling_threads.remove(&target_id);

@@ -543,17 +543,22 @@ pub(super) fn handle_prompt_enqueue_failed(
         app.composer
             .pending_edit_originals
             .remove(&(thread_id.clone(), lid.clone()));
-        if app
+        let cleared_same_edit = app
             .composer
             .editing_queued
             .as_ref()
-            .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid)
-        {
+            .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid);
+        if cleared_same_edit {
             app.composer.editing_queued = None;
             app.restore_stashed_thread_draft(&thread_id);
         }
         if let Some((edit_tid, edit_prompt)) = deferred_edit {
-            restore_prompt_as_draft(app, &edit_tid, edit_prompt);
+            let skip_dup = cleared_same_edit
+                && edit_tid == thread_id
+                && !app.composer.input_buffer.is_empty();
+            if !skip_dup {
+                restore_prompt_as_draft(app, &edit_tid, edit_prompt);
+            }
         }
         let mut remove_key = false;
         if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -753,7 +758,11 @@ pub(super) fn handle_deferred_edit_on_enqueued(
             .thread_store
             .thread_queued_turns
             .get_mut(&edit_tid)
-            .and_then(|items| items.iter_mut().find(|i| i.queue_id == result.queue_id))
+            .and_then(|items| {
+                items
+                    .iter_mut()
+                    .find(|i| i.queue_id == result.queue_id || i.queue_id == lid)
+            })
         {
             item.content = orig;
         }

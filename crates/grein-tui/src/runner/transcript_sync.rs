@@ -848,15 +848,18 @@ impl App {
             );
             return;
         }
-        if self
+        let was_editing_queued = self
             .composer
             .editing_queued
             .as_ref()
-            .is_some_and(|e| e.thread_id == active_id)
-        {
+            .is_some_and(|e| e.thread_id == active_id);
+        if was_editing_queued {
             self.composer.editing_queued = None;
         }
         let attachments = std::mem::take(&mut self.composer.pending_attachments);
+        if was_editing_queued {
+            self.restore_stashed_thread_draft(&active_id);
+        }
         if !trimmed.is_empty() {
             self.composer.composer_history.record(trimmed);
             self.composer.last_submitted_prompt = Some(trimmed.to_string());

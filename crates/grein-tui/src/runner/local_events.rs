@@ -792,7 +792,8 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::QueuedPromptPopped { thread_id, removed } => {
             prune_queue_id_mapping(dispatch_state, &thread_id, &removed.queue_id);
             app.composer.pending_edit_originals.remove(&(thread_id.clone(), removed.queue_id.clone()));
-            if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == removed.queue_id) {
+            let cleared_same_edit = app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == thread_id && e.queue_id == removed.queue_id);
+            if cleared_same_edit {
                 app.composer.editing_queued = None;
                 app.restore_stashed_thread_draft(&thread_id);
             }
@@ -807,9 +808,15 @@ pub(super) fn process_runner_local_event(
             let apply_to_composer =
                 thread_id == app.thread_store.active_thread_id && app.composer.editing_queued.is_none();
             if apply_to_composer {
+                let already_in_buffer = cleared_same_edit
+                    && !removed.content.is_empty()
+                    && (app.composer.input_buffer == removed.content
+                        || app.composer.input_buffer.ends_with(&format!("\n\n{}", removed.content)));
                 let had_draft =
                     !app.composer.input_buffer.is_empty() || !app.composer.pending_attachments.is_empty();
-                if had_draft {
+                if already_in_buffer {
+                    app.composer.pending_attachments.extend(removed.attachments);
+                } else if had_draft {
                     let combined = match (
                         removed.content.is_empty(),
                         app.composer.input_buffer.is_empty(),

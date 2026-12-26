@@ -394,3 +394,104 @@ fn stale_editing_queued_transition_restores_stashed_thread_draft() {
     assert_eq!(app.composer.input_buffer, "stashed q1\n\nmy q2 edit");
     assert!(!app.thread_store.thread_drafts.contains_key("t1"));
 }
+
+#[test]
+fn deferred_edit_and_deferred_pop_rolls_back_optimistic_local_pending_item() {
+    let mut app = build_queue_test_app("t1");
+    app.submit_composer_prompt("v1");
+    let lid = app.thread_store.thread_queued_turns["t1"][0].queue_id.clone();
+    assert!(app.begin_edit_queued_prompt("t1", &lid));
+    app.submit_composer_prompt("v2");
+    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "v2");
+
+    let mut state = RunnerDispatchState::default();
+    state
+        .deferred_edits
+        .insert(lid.clone(), ("t1".to_string(), "v2".to_string()));
+    state.deferred_pops.insert(lid.clone(), "t1".to_string());
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::PromptEnqueued {
+            thread_id: "t1".to_string(),
+            local_id: Some(lid),
+            result: EnqueueTurnResult {
+                started: false,
+                queue_id: "q-srv".to_string(),
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+
+    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "v1");
+    assert!(app.composer.pending_edit_originals.is_empty());
+}
+
+#[test]
+fn submit_steer_prompt_restores_stashed_draft_without_attaching_stashed_images_to_steer() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store
+        .thread_queued_turns
+        .insert("t1".to_string(), vec![make_queued("q-1", "queued")]);
+    assert!(app.begin_edit_queued_prompt("t1", "q-1"));
+    let att = grein_core::ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "AAAA".to_string(),
+        label: None,
+    };
+    app.thread_store
+        .thread_drafts
+        .insert("t1".to_string(), "stashed text".to_string());
+    app.thread_store
+        .thread_pending_attachments
+        .insert("t1".to_string(), vec![att.clone()]);
+
+    app.composer.input_buffer.clear();
+    app.submit_steer_prompt("steer now");
+    let action = app.pending_actions.pop_front();
+    assert!(matches!(
+        action,
+        Some(crate::app::AppAction::SteerPrompt { ref prompt, ref attachments, .. })
+            if prompt == "steer now" && attachments.is_empty()
+    ));
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "stashed text");
+    assert_eq!(app.composer.pending_attachments, vec![att]);
+}
+
+#[test]
+fn reconnect_while_editing_queued_preserves_stashed_draft_and_attachments() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store
+        .thread_queued_turns
+        .insert("t1".to_string(), vec![make_queued("q-1", "queued")]);
+    assert!(app.begin_edit_queued_prompt("t1", "q-1"));
+    app.composer.input_buffer = "editing".to_string();
+    let att = grein_core::ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "BBBB".to_string(),
+        label: None,
+    };
+    app.thread_store
+        .thread_drafts
+        .insert("t1".to_string(), "stashed".to_string());
+    app.thread_store
+        .thread_pending_attachments
+        .insert("t1".to_string(), vec![att.clone()]);
+
+    let session = HydratedSession {
+        active_thread_id: "t1".to_string(),
+        threads: vec![crate::engine_port::HydratedThread {
+            id: "t1".to_string(),
+            title: "Main".to_string(),
+            ..Default::default()
+        }],
+    };
+    crate::runner::apply_reconnected_session(&mut app, &session, Vec::new());
+
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "stashed\n\nediting");
+    assert_eq!(app.composer.pending_attachments, vec![att]);
+}

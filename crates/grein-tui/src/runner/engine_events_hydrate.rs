@@ -484,6 +484,9 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     let _ = app.ui_prefs.stream_reveal.flush_thread(&tid);
     if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == tid) {
         app.composer.editing_queued = None;
+        if app.thread_store.active_thread_id == tid {
+            app.restore_stashed_thread_draft(&tid);
+        }
     }
     if app.thread_store.active_thread_id != tid {
         app.switch_thread(&tid);
