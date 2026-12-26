@@ -14,16 +14,20 @@ use grein_tui::stage_views::StageViewId;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
-fn render_text(terminal: &Terminal<TestBackend>) -> String {
+fn render_rect(terminal: &Terminal<TestBackend>, rect: ratatui::layout::Rect) -> String {
     let buf = terminal.backend().buffer();
     let mut out = String::new();
-    for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
+    for y in rect.y..rect.y.saturating_add(rect.height).min(buf.area.height) {
+        for x in rect.x..rect.x.saturating_add(rect.width).min(buf.area.width) {
             out.push_str(buf[(x, y)].symbol());
         }
         out.push('\n');
     }
     out
+}
+
+fn render_text(terminal: &Terminal<TestBackend>) -> String {
+    render_rect(terminal, terminal.backend().buffer().area)
 }
 
 fn seed_fleet_app() -> App {
@@ -193,8 +197,10 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     assert!(frame.contains("kubectl apply -f k8s/"), "{frame}");
     assert!(!frame.contains('\u{2716}'));
 
-    let pos_prod = frame.find("Deploy Worker").expect("prod row");
-    let pos_idle = frame.find("Primary Idle").expect("idle row");
+    let modal_rect = app.control_tower_modal_rect().expect("modal rect");
+    let modal_frame = render_rect(&term, modal_rect);
+    let pos_prod = modal_frame.find("Deploy Worker").expect("prod row");
+    let pos_idle = modal_frame.find("Primary Idle").expect("idle row");
     assert!(pos_prod < pos_idle, "attention row must sort above idle row");
 
     app.expire_tower_selection_grace_for_test();

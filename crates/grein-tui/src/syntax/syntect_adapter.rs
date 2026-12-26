@@ -170,7 +170,6 @@ fn split_completed_and_partial(code: &str) -> (Vec<&str>, Option<&str>) {
         completed.push(line);
         rest = &rest[nl_idx + 1..];
     }
-    let rest = rest.strip_suffix('\r').unwrap_or(rest);
     let partial = (!rest.is_empty()).then_some(rest);
     (completed, partial)
 }

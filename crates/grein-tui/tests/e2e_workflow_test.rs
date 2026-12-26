@@ -2364,9 +2364,10 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
     .await;
     wait_for("slow turn finished", || engine.completed_turns_count() >= 1).await;
 
-    // 4. Attempting retired Tree 'c' and Composer /join on root r1 sets notice without merging
+    // 4. Attempting Tree 'c' (opens/closes Control Tower modal, restoring Tree) and Composer /:join on root r1
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
     send_key(&key_tx, KeyCode::Char('c'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Esc, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Esc, KeyModifiers::NONE);
     send_text(&key_tx, "/:join");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);

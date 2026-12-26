@@ -424,11 +424,27 @@ async fn tool_call_update_cancelled_and_aborted_statuses_are_terminal() {
             })
             .unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(50)).await;
-
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let mut events = Vec::new();
-    while let Ok(ev) = rx.try_recv() {
-        events.push(ev);
+    loop {
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        let all_done = (0..3).all(|idx| {
+            let tc_id = format!("tc-{idx}");
+            events.iter().any(|e| matches!(
+                e,
+                TuiEngineEvent::ToolResult {
+                    tool_call_id: Some(id),
+                    is_error: true,
+                    ..
+                } if id == &tc_id
+            ))
+        });
+        if all_done || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     for idx in 0..3 {
         let tc_id = format!("tc-{idx}");

@@ -886,10 +886,11 @@ mod tests {
         assert_eq!(emits[1].detail.as_deref(), Some("part1 part2 part3 part4 "));
 
         tracker.on_thought_chunk("t-1", "part5", 400, &mut fx);
-        assert_eq!(phase_emits(&fx).len(), 2);
+        assert_eq!(phase_emits(&fx), 2);
 
         tracker.close_active_phase(SpanPhase::Completed, 420, &mut fx);
-        let emits = phase_emits(&fx);
+        let emits: Vec<&ExecutionSpan> =
+            fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
         assert_eq!(emits.len(), 3);
         assert_eq!(emits[2].phase, SpanPhase::Completed);
         assert_eq!(emits[2].detail.as_deref(), Some("part1 part2 part3 part4 part5"));
