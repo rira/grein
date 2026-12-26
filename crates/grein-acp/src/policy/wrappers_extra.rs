@@ -379,6 +379,11 @@ pub(super) static STRACE_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
         "--fault",
         "--inject",
         "--decode-pids",
+        "--summary-sort-by",
+        "--summary-syscall-overhead",
+        "--syscall-limit",
+        "--trace-fds",
+        "--silence",
     ],
     short_value_flags: &[
         'e', 'o', 'p', 'P', 's', 'S', 'U', 'u', 'E', 'a', 'b', 'I', 'O', 'X',

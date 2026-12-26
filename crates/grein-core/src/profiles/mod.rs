@@ -447,6 +447,7 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
         "--uts",
         "--cgroupns",
         "--userns",
+        "--pod",
         "--volume",
         "--volumes-from",
         "--mount",
@@ -483,13 +484,35 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
             )));
         }
         let flag_name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
-        if FORBIDDEN_PRIVILEGED_FLAGS.contains(&flag_name) || flag_name.starts_with("-v") {
+        if FORBIDDEN_PRIVILEGED_FLAGS.contains(&flag_name)
+            || flag_name.starts_with("-v")
+            || flag_name.starts_with("-u")
+            || short_bundle_contains_forbidden_flag(flag_name)
+        {
             return Err(CoreError::SyncError(format!(
                 "{context}: privileged or disallowed flag '{flag_name}' is not allowed in extra_args"
             )));
         }
     }
     Ok(())
+}
+
+fn short_bundle_contains_forbidden_flag(flag_name: &str) -> bool {
+    let Some(flags) = flag_name.strip_prefix('-') else {
+        return false;
+    };
+    if flags.is_empty() || flags.starts_with('-') {
+        return false;
+    }
+    for ch in flags.chars() {
+        if matches!(ch, 'u' | 'v') {
+            return true;
+        }
+        if matches!(ch, 'a' | 'c' | 'e' | 'h' | 'l' | 'm' | 'p' | 'w') {
+            return false;
+        }
+    }
+    false
 }
 
 fn validate_policy_mode(mode: Option<&str>) -> Result<()> {

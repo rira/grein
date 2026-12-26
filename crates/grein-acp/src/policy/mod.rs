@@ -495,8 +495,12 @@ impl PermissionPolicyPort for PolicyGate {
 }
 
 fn is_denied_by_policy(policy: &SecurityPolicy, request: &ToolInvocationRequest) -> bool {
-    if let Some(cmd) = request.extracted_command_text() {
-        if is_command_denied(policy.deny_commands(), &cmd, true) {
+    let cmds = request.extracted_command_texts();
+    if !cmds.is_empty() {
+        if cmds
+            .iter()
+            .any(|cmd| is_command_denied(policy.deny_commands(), cmd, true))
+        {
             return true;
         }
     } else if let Some(title) = request.title().map(str::trim).filter(|s| !s.is_empty()) {
@@ -690,6 +694,9 @@ impl PolicyRule for CommandPrefixRule {
         if !request.is_command_tool() {
             return None;
         }
+        if request.extracted_command_texts().len() > 1 {
+            return None;
+        }
         let cmd = request.command_line().map(str::trim)?;
         is_command_allowed(policy, cmd).then_some(PolicyDecision::Allow)
     }
@@ -739,11 +746,12 @@ fn normalized_tool_name(request: &ToolInvocationRequest) -> String {
 
 fn request_key(request: &ToolInvocationRequest) -> String {
     let tool = normalized_tool_name(request);
-    let extracted = request.extracted_command_text();
-    if !request.is_command_tool() && extracted.is_none() {
-        return tool;
+    let cmds = request.extracted_command_texts();
+    if cmds.len() > 1 {
+        let encoded = serde_json::to_string(&cmds).unwrap_or_default();
+        return format!("{tool}:{encoded}");
     }
-    let cmd_owned = extracted.or_else(|| {
+    let cmd_owned = cmds.into_iter().next().or_else(|| {
         request
             .is_command_tool()
             .then(|| {
@@ -796,9 +804,11 @@ fn exact_request_key(request: &ToolInvocationRequest) -> String {
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
         .unwrap_or_default();
-    let cmd = request
-        .extracted_command_text()
+    let cmds: Vec<String> = request
+        .extracted_command_texts()
+        .into_iter()
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty());
-    serde_json::to_string(&(tool, cmd, title, params)).unwrap_or_default()
+        .filter(|s| !s.is_empty())
+        .collect();
+    serde_json::to_string(&(tool, cmds, title, params)).unwrap_or_default()
 }

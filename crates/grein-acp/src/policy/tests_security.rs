@@ -510,6 +510,11 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "strace --decode-fds rm -rf /",
         "strace --decode-fds=all rm -rf /",
         "strace --decode-pids comm rm -rf /",
+        "strace --summary-sort-by calls rm -rf /",
+        "strace --summary-syscall-overhead 50 rm -rf /",
+        "strace --syscall-limit 100 rm -rf /",
+        "strace --trace-fds 1,2 rm -rf /",
+        "strace --silence attach rm -rf /",
         "strace --syscall-times rm -rf /",
         "strace --syscall-times=ns rm -rf /",
         "strace --tips rm -rf /",
@@ -697,10 +702,73 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
     ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AlwaysSession);
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_rm), PolicyDecision::PromptUser);
     assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_git), PolicyDecision::Allow);
-    ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AllowOnce);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_rm), PolicyDecision::PromptUser);
+
+    let s2 = SessionId::new("s-pr153-once");
+    ask_gate.record_decision(&s2, &t1, &title_git, PermissionDecision::AllowOnce);
+    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_rm), PolicyDecision::PromptUser);
+    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_git), PolicyDecision::Allow);
+    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_git), PolicyDecision::PromptUser);
 
     let key_a = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a:title:b:params:{}" }));
     let key_b = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a" })).with_title("b");
     assert_ne!(exact_request_key(&key_a), exact_request_key(&key_b));
+}
+
+#[test]
+fn pr153_multi_key_decoy_command_masking_is_blocked() {
+    let deny_gate = PolicyGate::new(
+        SecurityPolicy::builder()
+            .allow_all(true)
+            .deny_commands(vec!["rm -rf*".into()])
+            .build(),
+    );
+    let safe_gate = PolicyGate::new(SecurityPolicy::default_safe());
+    let ask_gate = PolicyGate::new(SecurityPolicy::ask_all());
+
+    let decoy_script = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "echo ok", "script": "rm -rf /" }),
+    );
+    let decoy_array = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "ls", "command": ["sh", "-c", "rm -rf /"] }),
+    );
+
+    for decoy in [&decoy_script, &decoy_array] {
+        assert_eq!(
+            deny_gate.evaluate(decoy),
+            PolicyDecision::Deny,
+            "multi-key decoy must be denied under allow_all: {decoy:?}"
+        );
+        assert_eq!(
+            safe_gate.evaluate(decoy),
+            PolicyDecision::PromptUser,
+            "multi-key decoy must not auto-allow under CommandPrefixRule: {decoy:?}"
+        );
+    }
+
+    let s1 = SessionId::new("s-pr153-decoy");
+    let t1 = ThreadId::new("t1");
+    let single_echo = cmd_req("echo ok");
+    ask_gate.record_decision(&s1, &t1, &single_echo, PermissionDecision::AlwaysSession);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &single_echo),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &decoy_script),
+        PolicyDecision::PromptUser
+    );
+    assert_ne!(request_key(&single_echo), request_key(&decoy_script));
+    assert_ne!(exact_request_key(&single_echo), exact_request_key(&decoy_script));
+
+    let decoy_script_benign = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "echo ok", "script": "ls" }),
+    );
+    assert_ne!(request_key(&decoy_script_benign), request_key(&decoy_script));
+    assert_ne!(
+        exact_request_key(&decoy_script_benign),
+        exact_request_key(&decoy_script)
+    );
 }

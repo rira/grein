@@ -206,13 +206,14 @@ impl ToolInvocationRequest {
         &self.parameters
     }
 
-    pub(crate) fn extracted_command_text(&self) -> Option<String> {
+    pub(crate) fn extracted_command_texts(&self) -> Vec<String> {
+        let mut commands = Vec::new();
         for key in COMMAND_PARAM_KEYS {
             match self.parameters.get(*key) {
                 Some(Value::String(s)) => {
                     let trimmed = s.trim();
                     if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
+                        commands.push(trimmed.to_string());
                     }
                 }
                 Some(Value::Array(arr)) => {
@@ -224,14 +225,14 @@ impl ToolInvocationRequest {
                             .collect::<Vec<_>>()
                             .join(" ");
                         if !joined.trim().is_empty() {
-                            return Some(joined);
+                            commands.push(joined);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        None
+        commands
     }
 
     pub fn command_line(&self) -> Option<&str> {
