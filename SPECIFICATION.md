@@ -5,7 +5,7 @@
 The specification for **grein** has been split from a single monolithic file into focused living documents maintained alongside the workspace crates:
 
 - **[`README.md`](./README.md)** — Quickstart, installation (Homebrew, Nix Flake, Cargo), launch modes, essential shortcuts, and CLI flags.
-- **[`docs/FEATURES.md`](./docs/FEATURES.md)** — Complete feature guide covering `ᛇ Grein` DAG sessions, execution profiles, branch-named `⎇ Worktrees` & non-Git shadow snapshots, embedded `>_` PTY terminals, centered Command Palette, Composer 3-tier autocomplete, 16 live-preview themes, fuzzy help, pane-scoped copy/paste, and global preferences.
+- **[`docs/FEATURES.md`](./docs/FEATURES.md)** — Complete feature guide covering `ᛇ Grein` DAG sessions, execution profiles, branch-named `⎇ Worktrees` & non-Git shadow snapshots, embedded `>_` PTY terminals, centered Command Palette, Composer 3-tier autocomplete, 19 live-preview themes, fuzzy help, pane-scoped copy/paste, and global preferences.
 - **[`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md)** — Full mode-by-mode keymap (`WRITE` vs. `MANAGE`), slash/palette commands, `:bind`/`:unbind` customization, and terminal compatibility rules.
 - **[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)** — Hexagonal architecture across `grein-core`, `grein-acp`, `grein-workspace`, `grein-tui`, and `grein-cli`, including inbound/outbound ports, client-daemon JSON-RPC, and SQLite DAG/preference schemas.
 
