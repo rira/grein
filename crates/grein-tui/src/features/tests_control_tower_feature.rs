@@ -98,6 +98,7 @@ fn make_snapshot(rows: Vec<TowerRow>) -> TowerSnapshot {
         idle_count,
         subagent_count: 0,
         queued_count: 0,
+        hidden_quiet_count: 0,
     }
 }
 

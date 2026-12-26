@@ -208,6 +208,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             content,
             attachment_count,
         } => {
+            app.touch_thread_activity(&thread_id);
             apply_user_turn_started(
                 app,
                 thread_id,
@@ -268,6 +269,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
+            app.touch_thread_activity(&thread_id);
             if app.ui_prefs.stream_style == crate::app::StreamStyle::Instant {
                 apply_stream_chunk_immediate(app, thread_id, content);
             } else {
@@ -287,6 +289,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ThoughtChunk { thread_id, content } => {
+            app.touch_thread_activity(&thread_id);
             app.thread_store.thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);

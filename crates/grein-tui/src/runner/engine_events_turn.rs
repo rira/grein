@@ -37,6 +37,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             billed_tokens,
         } => {
+            app.touch_thread_activity(&thread_id);
             let had_thoughts = app
                 .thread_store
                 .thread_thoughts
@@ -295,6 +296,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_statuses.insert(thread_id, status);
         }
         TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot } => {
+            if !snapshot.exited {
+                app.touch_thread_activity(&thread_id);
+            }
             if snapshot.exited {
                 app.thread_store.pty_exit_codes
                     .insert(thread_id.clone(), snapshot.exit_code);
