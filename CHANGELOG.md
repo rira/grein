@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
+### Changed
+- **Control Tower Wide Modal (`grein-tui`, #148):** Hoisted Control Tower out of Stage split slots into a centered wide modal (`92% × 84%`) with `Clear` + `panel_bg` fill, OSC8 link clipping, full hardware cursor & popup suppression behind the modal, global key routing, outside-click dismiss, preserved split layout and focus (`is_stage_preview_active()` cleanup and `ToggleWorktrees` clear), removed the `"Stage · "` title prefix, and removed the duplicate `[Filter: ...]` badge.
+- **Release CI macOS Runner (`.github/workflows/release.yml`, #148):** Switched macOS build runner from `macos-latest` to `macos-14` to avoid hosted arm64 capacity timeouts.
+
+### Performance
+- **Incremental Prefix+Tail Transcript Cache (`grein-tui`, #148):** Split `TranscriptRenderCache` so streaming `StreamChunk` appends reuse the cached completed prefix (`0..n-1`) and only parse/wrap the active tail block, eliminated 2× full-transcript `String::clone()` per chunk via in-place `append_stream_chunk_md`, skipped redundant allocations on steady-state chunks, and highlighted only the visible viewport slice when transcript search is active.
+- **Incremental Streaming Code-Fence Highlighting & View Caches (`grein-tui`, #148):** Added `highlight_streaming_block_with_palette` backed by a separate 8-entry LRU `STREAMING_FENCE_CACHE` using `ParseState` + `ScopeStack` checkpoints (dropping unclosed code blocks from $O(L^2)$ to $O(L)$ without evicting completed blocks from the 128-entry `BLOCK_CACHE`), and added 4-entry LRU caches to `SideQuestionModal` and `SubagentInspector`.
+- **60 FPS Stream Pacing, Buffered Stdout & DEC 2026 Framing (`grein-tui`, #148):** Set `MissedTickBehavior::Skip` on the 50 ms animation tick, coalesced stream-only event batches to 16 ms (60 FPS) while keeping 0 ms input/discrete redraws, wrapped `stdout` in a 64 KiB `BufWriter`, added DEC Mode 2026 synchronized output framing on `Osc8Backend` (with flush-before-drop teardown order and `Option<B>` safe `Drop`/`into_inner`), and removed redundant per-cell `sanitize_osc8_url`.
+- **Backend Stream & Snapshot Offload (`grein-cli`, `grein-workspace`, #148):** Bounded `concise_summary` to a 512-byte UTF-8 prefix, throttled incremental `ThoughtChunk` / subagent `ExecutionSpanUpdated` emissions to 250 ms while preserving full detail on close, skipped per-chunk locks/JSON parsing when no subagents/races are active, offloaded `capture_snapshot` (`git` & `shadow`) and `poll_os_cwd` (`lsof`) to `tokio::task::spawn_blocking`, and burst-coalesced daemon NDJSON writes (up to 64 events per flush).
+
 ## [0.21.2] - 2026-12-23
 
 ### Changed
