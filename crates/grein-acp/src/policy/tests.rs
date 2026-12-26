@@ -182,11 +182,11 @@ fn scoped_deny_thread_and_session_and_thread_precedence_over_session() {
         PolicyDecision::PromptUser
     );
 
-    // Explicit AlwaysThread overrides broader DenySession
+    // Session-wide DenySession cannot be overridden by AlwaysThread
     gate.record_decision(&s1, &t2, &write_req, PermissionDecision::AlwaysThread);
     assert_eq!(
         gate.evaluate_scoped(&s1, &t2, &write_req),
-        PolicyDecision::Allow
+        PolicyDecision::Deny
     );
     assert_eq!(
         gate.evaluate_scoped(&s1, &t1, &write_req),

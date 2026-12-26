@@ -139,26 +139,55 @@ impl ToolInvocationRequest {
             .is_some_and(|k| matches_any_ci(k, kinds))
     }
 
+    fn has_command_like_param(&self) -> bool {
+        const COMMAND_PARAM_KEYS: &[&str] = &[
+            "CommandLine",
+            "command",
+            "cmd",
+            "script",
+            "shell_command",
+            "code",
+        ];
+        COMMAND_PARAM_KEYS
+            .iter()
+            .any(|key| match self.parameters.get(*key) {
+                Some(Value::String(s)) => !s.trim().is_empty(),
+                Some(Value::Array(arr)) => !arr.is_empty(),
+                _ => false,
+            })
+    }
+
+    fn is_mcp_tool(&self) -> bool {
+        let is_mcp = |s: &str| {
+            s.trim()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp__"))
+        };
+        is_mcp(&self.tool_name) || self.claude_tool_name.as_deref().is_some_and(is_mcp)
+    }
+
     pub fn is_read_tool(&self) -> bool {
         if self.name_matches_any(COMMAND_TOOL_ALIASES)
             || self.name_matches_any(WRITE_TOOL_ALIASES)
             || self.kind_matches_any(COMMAND_KINDS)
             || self.kind_matches_any(WRITE_KINDS)
-            || self.command_line().is_some()
+            || self.has_command_like_param()
         {
             return false;
         }
-        self.name_matches_any(READ_TOOL_ALIASES) || self.kind_matches_any(READ_KINDS)
+        self.name_matches_any(READ_TOOL_ALIASES)
+            || (!self.is_mcp_tool() && self.kind_matches_any(READ_KINDS))
     }
 
     pub fn is_write_tool(&self) -> bool {
         if self.name_matches_any(COMMAND_TOOL_ALIASES)
             || self.kind_matches_any(COMMAND_KINDS)
-            || self.command_line().is_some()
+            || self.has_command_like_param()
         {
             return false;
         }
-        self.name_matches_any(WRITE_TOOL_ALIASES) || self.kind_matches_any(WRITE_KINDS)
+        self.name_matches_any(WRITE_TOOL_ALIASES)
+            || (!self.is_mcp_tool() && self.kind_matches_any(WRITE_KINDS))
     }
 
     pub fn is_write_or_edit_tool(&self) -> bool {

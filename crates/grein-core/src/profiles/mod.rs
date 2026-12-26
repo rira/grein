@@ -439,6 +439,7 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
         "--cap-add",
         "--security-opt",
         "--device",
+        "--device-cgroup-rule",
         "--pid",
         "--network",
         "--net",
@@ -447,8 +448,16 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
         "--cgroupns",
         "--userns",
         "--volume",
+        "--volumes-from",
         "--mount",
+        "--rootfs",
+        "--hooks-dir",
+        "--group-add",
+        "--uidmap",
+        "--gidmap",
         "--env-file",
+        "--env-host",
+        "--secret",
         "--oom-kill-disable",
     ];
     for arg in extra_args {
@@ -458,10 +467,7 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
             )));
         }
         let flag_name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
-        if FORBIDDEN_PRIVILEGED_FLAGS.contains(&flag_name)
-            || flag_name == "-v"
-            || flag_name.starts_with("-v")
-        {
+        if FORBIDDEN_PRIVILEGED_FLAGS.contains(&flag_name) || flag_name.starts_with("-v") {
             return Err(CoreError::SyncError(format!(
                 "{context}: privileged or disallowed flag '{flag_name}' is not allowed in extra_args"
             )));

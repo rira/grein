@@ -7,7 +7,36 @@ pub(super) fn has_forbidden_shell_operator(cmd: &str) -> bool {
         || cmd.contains("$(")
 }
 
+fn unescape_backtick(inner: &str, in_double: bool) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some(next) if matches!(next, '$' | '`' | '\\') || (in_double && next == '"') => {
+                    out.push(next);
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
+    contains_ansi_c_quoting_inner(input, 0)
+}
+
+fn contains_ansi_c_quoting_inner(input: &str, depth: usize) -> bool {
+    if depth > MAX_PARSE_DEPTH {
+        return true;
+    }
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
@@ -37,9 +66,9 @@ pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
             } else if ch == '"' {
                 in_double = false;
             } else if rest.starts_with("$(") {
-                match extract_dollar_paren(input, idx + 2, 1) {
+                match extract_dollar_paren(input, idx + 2, depth + 1) {
                     Some((inner, next_idx)) => {
-                        if contains_ansi_c_quoting(inner) {
+                        if contains_ansi_c_quoting_inner(inner, depth + 1) {
                             return true;
                         }
                         idx = next_idx;
@@ -48,12 +77,16 @@ pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
                     None => return true,
                 }
             } else if ch == '`' {
-                if let Some((inner, next_idx)) = extract_backtick(input, idx + 1) {
-                    if contains_ansi_c_quoting(inner) {
-                        return true;
+                match extract_backtick(input, idx + 1) {
+                    Some((inner, next_idx)) => {
+                        let unescaped = unescape_backtick(inner, true);
+                        if contains_ansi_c_quoting_inner(&unescaped, depth + 1) {
+                            return true;
+                        }
+                        idx = next_idx;
+                        continue;
                     }
-                    idx = next_idx;
-                    continue;
+                    None => return true,
                 }
             }
             idx += ch_len;
@@ -61,6 +94,19 @@ pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
         }
         if rest.starts_with("$'") {
             return true;
+        }
+        if ch == '`' {
+            match extract_backtick(input, idx + 1) {
+                Some((inner, next_idx)) => {
+                    let unescaped = unescape_backtick(inner, false);
+                    if contains_ansi_c_quoting_inner(&unescaped, depth + 1) {
+                        return true;
+                    }
+                    idx = next_idx;
+                    continue;
+                }
+                None => return true,
+            }
         }
         match ch {
             '\\' => escaped = true,
@@ -626,7 +672,7 @@ pub(super) fn collect_subcommands_inner(
         let ch_len = ch.len_utf8();
 
         if in_comment {
-            if ch == '\n' || ch == '\r' {
+            if ch == '\n' {
                 in_comment = false;
                 let trimmed = current.trim();
                 if !trimmed.is_empty() {

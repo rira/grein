@@ -567,14 +567,15 @@ impl ListenerContext {
                     tool_request = tool_request.with_claude_tool_name(cn);
                 }
                 let policy_gate = self.runtime.resolve_policy_port_for_thread(self.tid);
-                let decision = if let Some(policy) = policy_gate.as_ref() {
-                    policy.evaluate_scoped(
-                        &AcpSessionId::new(&self.session_id),
-                        &AcpThreadId::new(&self.thread_id),
-                        &tool_request,
-                    )
-                } else {
-                    PolicyDecision::PromptUser
+                let decision = match policy_gate {
+                    Some(ref policy) => {
+                        let policy = Arc::clone(policy);
+                        let (sid, tid, req) = (AcpSessionId::new(&self.session_id), AcpThreadId::new(&self.thread_id), tool_request.clone());
+                        tokio::task::spawn_blocking(move || policy.evaluate_scoped(&sid, &tid, &req))
+                            .await
+                            .unwrap_or(PolicyDecision::PromptUser)
+                    }
+                    None => PolicyDecision::PromptUser,
                 };
                 if !matches!(decision, PolicyDecision::Deny) {
                     self.runtime

@@ -377,27 +377,29 @@ impl PolicyGate {
         {
             let mut guard = self.scoped.lock().unwrap_or_else(|p| p.into_inner());
             let thread_key = (session_id.clone(), thread_id.clone(), req_key.clone());
-            if let Some(decision) = guard.thread_permissions.get(&thread_key) {
-                match decision {
-                    PermissionDecision::AlwaysThread => return PolicyDecision::Allow,
-                    PermissionDecision::DenyThread | PermissionDecision::Deny => {
-                        return PolicyDecision::Deny;
-                    }
-                    _ => {}
-                }
+            if let Some(PermissionDecision::DenyThread | PermissionDecision::Deny) =
+                guard.thread_permissions.get(&thread_key)
+            {
+                return PolicyDecision::Deny;
             }
 
-            if let Some(decision) = guard
+            if let Some(PermissionDecision::DenySession | PermissionDecision::Deny) = guard
                 .session_permissions
-                .get(&(session_id.clone(), req_key))
+                .get(&(session_id.clone(), req_key.clone()))
             {
-                match decision {
-                    PermissionDecision::AlwaysSession => return PolicyDecision::Allow,
-                    PermissionDecision::DenySession | PermissionDecision::Deny => {
-                        return PolicyDecision::Deny;
-                    }
-                    _ => {}
-                }
+                return PolicyDecision::Deny;
+            }
+
+            if let Some(PermissionDecision::AlwaysThread) =
+                guard.thread_permissions.get(&thread_key)
+            {
+                return PolicyDecision::Allow;
+            }
+
+            if let Some(PermissionDecision::AlwaysSession) =
+                guard.session_permissions.get(&(session_id.clone(), req_key))
+            {
+                return PolicyDecision::Allow;
             }
 
             let once_entry = (session_id.clone(), thread_id.clone(), once_key);
@@ -434,7 +436,20 @@ impl PolicyGate {
                     .session_permissions
                     .insert((session_id.clone(), req_key), decision);
             }
-            PermissionDecision::AlwaysThread | PermissionDecision::DenyThread => {
+            PermissionDecision::AlwaysThread => {
+                if matches!(
+                    guard
+                        .session_permissions
+                        .get(&(session_id.clone(), req_key.clone())),
+                    Some(PermissionDecision::DenySession | PermissionDecision::Deny)
+                ) {
+                    return;
+                }
+                guard
+                    .thread_permissions
+                    .insert((session_id.clone(), thread_id.clone(), req_key), decision);
+            }
+            PermissionDecision::DenyThread => {
                 guard
                     .thread_permissions
                     .insert((session_id.clone(), thread_id.clone(), req_key), decision);
@@ -552,6 +567,26 @@ impl PolicyRule for ReadToolRule {
     }
 }
 
+fn os_str_eq_ci(value: &std::ffi::OsStr, expected: &str) -> bool {
+    value
+        .to_str()
+        .is_some_and(|s| s.eq_ignore_ascii_case(expected))
+}
+
+fn is_sensitive_worktree_target(resolved: &Path, canon_root: &Path) -> bool {
+    let Ok(rel) = resolved.strip_prefix(canon_root) else {
+        return true;
+    };
+    let parts: Vec<&std::ffi::OsStr> = rel.components().map(Component::as_os_str).collect();
+    if parts.is_empty() || parts.iter().any(|part| os_str_eq_ci(part, ".git")) {
+        return true;
+    }
+    parts.windows(2).any(|w| {
+        os_str_eq_ci(w[0], ".cargo")
+            && (os_str_eq_ci(w[1], "config") || os_str_eq_ci(w[1], "config.toml"))
+    })
+}
+
 fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bool {
     let trimmed = target.trim();
     if trimmed.is_empty()
@@ -598,7 +633,9 @@ fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bo
         }
     }
 
-    resolved != canon_root && resolved.starts_with(&canon_root)
+    resolved != canon_root
+        && resolved.starts_with(&canon_root)
+        && !is_sensitive_worktree_target(&resolved, &canon_root)
 }
 
 struct WorktreeWriteRule;
@@ -681,7 +718,7 @@ fn normalized_tool_name(request: &ToolInvocationRequest) -> String {
 
 fn request_key(request: &ToolInvocationRequest) -> String {
     let tool = normalized_tool_name(request);
-    if !request.is_command_tool() {
+    if !request.is_command_tool() && request.command_line().is_none() {
         return tool;
     }
     let Some(cmd) = request
@@ -702,13 +739,14 @@ fn request_key(request: &ToolInvocationRequest) -> String {
 fn canonicalize_json(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
-            let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
-            keys.sort_unstable();
-            let entries: Vec<String> = keys
+            let mut pairs: Vec<(&str, &serde_json::Value)> =
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            pairs.sort_unstable_by_key(|(k, _)| *k);
+            let entries: Vec<String> = pairs
                 .into_iter()
-                .map(|k| {
+                .map(|(k, v)| {
                     let k_json = serde_json::to_string(k).unwrap_or_default();
-                    format!("{k_json}:{}", canonicalize_json(&map[k]))
+                    format!("{k_json}:{}", canonicalize_json(v))
                 })
                 .collect();
             format!("{{{}}}", entries.join(","))
@@ -724,12 +762,17 @@ fn canonicalize_json(value: &serde_json::Value) -> String {
 fn exact_request_key(request: &ToolInvocationRequest) -> String {
     let tool = normalized_tool_name(request);
     let params = canonicalize_json(request.parameters());
+    let title = request
+        .title()
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
     if let Some(cmd) = request
         .command_line()
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
     {
-        return format!("{tool}:cmd:{cmd}:params:{params}");
+        return format!("{tool}:cmd:{cmd}:title:{title}:params:{params}");
     }
-    format!("{tool}:params:{params}")
+    format!("{tool}:title:{title}:params:{params}")
 }

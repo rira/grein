@@ -525,7 +525,7 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 cur += 1;
                 continue;
             }
-            if is_fish && matches!(tok, "-C" | "--init-command") {
+            if is_fish && matches!(tok, "-C" | "--init-command" | "--command") {
                 if let Some(payload) = words.get(cur + 1) {
                     init_commands.push(payload.clone());
                 } else {
@@ -535,9 +535,27 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 continue;
             }
             if is_fish {
-                if let Some(payload) = tok.strip_prefix("--init-command=") {
+                if let Some(payload) = tok
+                    .strip_prefix("--init-command=")
+                    .or_else(|| tok.strip_prefix("--command="))
+                {
                     init_commands.push(payload.to_string());
                     cur += 1;
+                    continue;
+                }
+                if matches!(tok, "-p" | "--profile" | "--profile-startup") {
+                    cur += 2;
+                    continue;
+                }
+                if tok.starts_with("--profile=") || tok.starts_with("--profile-startup=") {
+                    cur += 1;
+                    continue;
+                }
+                if tok == "-P" {
+                    let consume_next = words
+                        .get(cur + 1)
+                        .is_some_and(|next| !next.starts_with('-'));
+                    cur += if consume_next { 2 } else { 1 };
                     continue;
                 }
             }
@@ -572,7 +590,7 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                             init_commands.push(rest.to_string());
                         }
                         break;
-                    } else if matches!(ch, 'o' | 'O') {
+                    } else if (is_fish && is_dash && ch == 'p') || matches!(ch, 'o' | 'O') {
                         if chars.as_str().is_empty() {
                             consumed_next = true;
                         }
@@ -593,33 +611,83 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
     }
 }
 
-static SUDO_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
-    names: &["sudo"],
-    value_flags: &[
-        "-u",
-        "-g",
-        "-p",
-        "-C",
-        "-D",
-        "-h",
-        "-r",
-        "-t",
-        "-U",
-        "-T",
-        "--user",
-        "--group",
-        "--chdir",
-        "--prompt",
-        "--host",
-        "--role",
-        "--type",
-        "--other-user",
-        "--command-timeout",
-        "--close-from",
-    ],
-    short_value_flags: &['u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'T'],
-    skip_positional_count: 0,
-};
+struct SudoUnwrapper;
+
+impl WrapperUnwrapper for SudoUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        if word_basename(words[idx].as_str()) != "sudo" {
+            return None;
+        }
+        const VALUE_FLAGS: &[&str] = &[
+            "-u",
+            "-g",
+            "-p",
+            "-C",
+            "-D",
+            "-h",
+            "-r",
+            "-t",
+            "-U",
+            "-T",
+            "-R",
+            "--user",
+            "--group",
+            "--chdir",
+            "--chroot",
+            "--prompt",
+            "--host",
+            "--role",
+            "--type",
+            "--other-user",
+            "--command-timeout",
+            "--close-from",
+        ];
+        const SHORT_VALUE_FLAGS: &[char] = &[
+            'u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'T', 'R',
+        ];
+        let mut cur = idx + 1;
+        let mut shell_mode = false;
+        while cur < words.len() {
+            let tok = words[cur].as_str();
+            if tok == "--" {
+                cur += 1;
+                break;
+            }
+            if matches!(tok, "-i" | "-s" | "--login" | "--shell") {
+                shell_mode = true;
+                cur += 1;
+                continue;
+            }
+            if VALUE_FLAGS.contains(&tok) {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with('-') && tok != "-" && !tok.starts_with("--") {
+                let mut chars = tok[1..].chars();
+                let mut consumed_next = false;
+                while let Some(ch) = chars.next() {
+                    if matches!(ch, 'i' | 's') {
+                        shell_mode = true;
+                    } else if SHORT_VALUE_FLAGS.contains(&ch) {
+                        consumed_next = chars.as_str().is_empty();
+                        break;
+                    }
+                }
+                cur += if consumed_next { 2 } else { 1 };
+                continue;
+            }
+            if tok.starts_with("--") {
+                cur += 1;
+                continue;
+            }
+            break;
+        }
+        if shell_mode && cur < words.len() {
+            return Some(WrapperUnwrap::Reparse(words[cur..].join(" ")));
+        }
+        Some(WrapperUnwrap::Advance(cur))
+    }
+}
 static COMMAND_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["command"],
     value_flags: &[],
@@ -667,7 +735,7 @@ static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
     &EnvAssignmentUnwrapper,
     &NegationUnwrapper,
     &EnvCommandUnwrapper,
-    &SUDO_UNWRAPPER,
+    &SudoUnwrapper,
     &super::wrappers_extra::DOAS_UNWRAPPER,
     &super::wrappers_extra::PKEXEC_UNWRAPPER,
     &super::wrappers_extra::SuUnwrapper,

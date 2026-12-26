@@ -271,8 +271,21 @@ impl CommandSafetyRule for CargoSafetyRule {
         cargo_args.iter().any(|tok| {
             if tok == "--config" || tok.starts_with("--config=") {
                 !pattern.contains("--config")
-            } else if tok.starts_with("-Z") {
-                !pattern.contains("-Z")
+            } else if tok == "--manifest-path" || tok.starts_with("--manifest-path=") {
+                !pattern.contains("--manifest-path")
+            } else if tok.starts_with('-') && tok != "-" && !tok.starts_with("--") {
+                if pattern.contains("-Z") {
+                    return false;
+                }
+                for ch in tok[1..].chars() {
+                    if ch == 'Z' {
+                        return true;
+                    }
+                    if matches!(ch, 'p' | 'F' | 'j') {
+                        break;
+                    }
+                }
+                false
             } else {
                 false
             }
@@ -280,51 +293,69 @@ impl CommandSafetyRule for CargoSafetyRule {
     }
 }
 
-fn is_remote_flake_uri(tok: &str) -> bool {
-    let lower = tok.trim().to_ascii_lowercase();
-    let candidate = match lower.split_once('=') {
-        Some((flag, val)) if flag.starts_with('-') => val,
-        _ => lower.as_str(),
+fn is_readonly_nix_flake_check_flag(tok: &str) -> bool {
+    if matches!(
+        tok,
+        "--no-build"
+            | "--keep-going"
+            | "--all-systems"
+            | "--show-trace"
+            | "-L"
+            | "--print-build-logs"
+            | "-v"
+            | "-vv"
+            | "--quiet"
+            | "--offline"
+            | "--no-write-lock-file"
+            | "--no-update-lock-file"
+            | "--json"
+    ) {
+        return true;
+    }
+    if let Some(short) = tok.strip_prefix('-') {
+        return !short.is_empty()
+            && !short.starts_with('-')
+            && short.chars().all(|c| c == 'v');
+    }
+    false
+}
+
+fn is_safe_local_flake_ref(tok: &str) -> bool {
+    if tok == "." {
+        return true;
+    }
+    let Some(rest) = tok.strip_prefix("./") else {
+        return false;
     };
-    const REMOTE_SCHEMES: &[&str] = &[
-        "github:",
-        "gitlab:",
-        "sourcehut:",
-        "git+",
-        "hg+",
-        "tarball+",
-        "flake:",
-        "http://",
-        "https://",
-        "ftp://",
-        "ssh://",
-        "s3://",
-        "gs://",
-    ];
-    REMOTE_SCHEMES
-        .iter()
-        .any(|scheme| candidate.starts_with(scheme))
-        || candidate.contains("://")
+    !rest.contains('?') && !rest.split(['/', '#']).any(|seg| seg == "..")
 }
 
 struct NixFlakeSafetyRule;
 
 impl CommandSafetyRule for NixFlakeSafetyRule {
-    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+    fn is_unsafe(&self, _pattern: &str, seg: &str, words: &[String]) -> bool {
         if !command_matches("nix flake check", seg) {
             return false;
         }
-        words.get(3..).unwrap_or(&[]).iter().any(|tok| {
-            if tok == "--option" || tok.starts_with("--option=") {
-                !pattern.contains("--option")
-            } else if tok == "--impure" {
-                !pattern.contains("--impure")
-            } else if tok == "--builders" || tok.starts_with("--builders=") {
-                !pattern.contains("--builders")
-            } else {
-                is_remote_flake_uri(tok) && !pattern.contains(tok.as_str())
+        let mut after_double_dash = false;
+        let mut saw_flake_ref = false;
+        for tok in words.get(3..).unwrap_or(&[]) {
+            if !after_double_dash && tok == "--" {
+                after_double_dash = true;
+                continue;
             }
-        })
+            if !after_double_dash && tok.starts_with('-') {
+                if !is_readonly_nix_flake_check_flag(tok) {
+                    return true;
+                }
+                continue;
+            }
+            if saw_flake_ref || !is_safe_local_flake_ref(tok) {
+                return true;
+            }
+            saw_flake_ref = true;
+        }
+        false
     }
 }
 
