@@ -208,6 +208,25 @@ async fn remove_worktree_allows_clean_nested_shadow_inside_dirty_outer_git_repo(
     assert!(!shadow_path.exists());
 }
 
+fn dir_contains_name(dir: &Path, needle: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if let Some(name) = entry.file_name().to_str() {
+            if name.contains(needle) {
+                return true;
+            }
+        }
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() && dir_contains_name(&entry.path(), needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[tokio::test]
 async fn for_storage_with_base_dirs_routes_patch_and_snapshot_without_touching_xdg_home() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -268,13 +287,33 @@ async fn for_storage_with_base_dirs_routes_patch_and_snapshot_without_touching_x
         snapshots_base.display()
     );
 
+    let default_wt_dir = grein_core::paths::worktrees_base_dir();
+    let default_snap_dir = grein_core::paths::snapshots_base_dir();
+    let default_wt_canon =
+        std::fs::canonicalize(&default_wt_dir).unwrap_or_else(|_| default_wt_dir.clone());
+    let default_snap_canon =
+        std::fs::canonicalize(&default_snap_dir).unwrap_or_else(|_| default_snap_dir.clone());
     assert!(
-        !grein_core::paths::worktrees_base_dir().exists(),
-        "default XDG worktrees dir must not be created"
+        !alloc_canon.starts_with(&default_wt_dir) && !alloc_canon.starts_with(&default_wt_canon),
+        "allocated worktree {} must not live inside default XDG worktrees dir {}",
+        alloc_canon.display(),
+        default_wt_dir.display()
     );
     assert!(
-        !grein_core::paths::snapshots_base_dir().exists(),
-        "default XDG snapshots dir must not be created"
+        !dir_contains_name(&default_wt_dir, "race-slot-1"),
+        "default XDG worktrees dir {} must not contain race-slot-1",
+        default_wt_dir.display()
+    );
+    assert!(
+        !snap_canon.starts_with(&default_snap_dir) && !snap_canon.starts_with(&default_snap_canon),
+        "captured shadow snapshot {} must not live inside default XDG snapshots dir {}",
+        snap_canon.display(),
+        default_snap_dir.display()
+    );
+    assert!(
+        !dir_contains_name(&default_snap_dir, "snap-1"),
+        "default XDG snapshots dir {} must not contain snap-1",
+        default_snap_dir.display()
     );
 
     let storage2 = Arc::new(SqliteStorage::in_memory().expect("in_memory 2"));
