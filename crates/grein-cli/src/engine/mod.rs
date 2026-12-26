@@ -21,7 +21,8 @@ pub use ports::{
     AgentIsolationPort, AgentSessionPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine,
     EngineEventPort, GreinEngine, IsolationBackendKey, PolicyResolverPort, PreparedSpawn,
     ProfileUseCasePort, ProviderQuotaPort, RaceUseCasePort, ServerInfoPort, ShellUseCasePort,
-    SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorkspaceRoutingFactory,
+    WorktreeUseCasePort,
 };
 pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;

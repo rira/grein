@@ -54,19 +54,48 @@ pub(crate) fn backup_path_for(path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+pub(crate) fn ensure_single_backup(
+    fs: &dyn ConfigFsPort,
+    path: &Path,
+) -> Result<Option<PathBuf>, TerminalSetupError> {
+    if fs.exists(path) {
+        let backup = backup_path_for(path);
+        if !fs.exists(&backup) {
+            fs.copy_file(path, &backup)?;
+            return Ok(Some(backup));
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn ensure_backup_if_needed(
     fs: &dyn ConfigFsPort,
     path: &Path,
     backup_paths: &mut Vec<PathBuf>,
 ) -> Result<(), TerminalSetupError> {
-    if fs.exists(path) {
-        let backup = backup_path_for(path);
-        if !fs.exists(&backup) {
-            fs.copy_file(path, &backup)?;
-            backup_paths.push(backup);
-        }
+    if let Some(backup) = ensure_single_backup(fs, path)? {
+        backup_paths.push(backup);
     }
     Ok(())
+}
+
+pub(crate) fn rollback_snippet_write(
+    fs: &dyn ConfigFsPort,
+    snippet_path: &Path,
+    previous_content: Option<&str>,
+    created_backup: Option<&Path>,
+) {
+    match previous_content {
+        Some(prev) => {
+            let _ = fs.write_atomic(snippet_path, prev);
+        }
+        None => {
+            let _ = fs.remove_file(snippet_path);
+        }
+    }
+    if let Some(backup) = created_backup {
+        let _ = fs.remove_file(backup);
+    }
 }
 
 pub(crate) fn contains_line_trimmed(content: &str, needle: &str) -> bool {
@@ -119,16 +148,37 @@ pub(crate) fn has_marked_block(content: &str, begin_marker: &str, end_marker: &s
     false
 }
 
-pub(crate) fn strip_marked_block(content: &str, begin_marker: &str, end_marker: &str) -> String {
+pub(crate) fn strip_marked_block(
+    path: &Path,
+    content: &str,
+    begin_marker: &str,
+    end_marker: &str,
+) -> Result<String, TerminalSetupError> {
     let mut out = Vec::new();
     let mut inside = false;
+    let mut removed_any = false;
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed == begin_marker {
+            if inside {
+                return Err(TerminalSetupError::InvalidConfig {
+                    path: path.to_path_buf(),
+                    message: format!("unexpected nested `{begin_marker}` before `{end_marker}`"),
+                });
+            }
             inside = true;
+            removed_any = true;
             continue;
         }
-        if inside && trimmed == end_marker {
+        if trimmed == end_marker {
+            if !inside {
+                return Err(TerminalSetupError::InvalidConfig {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "unexpected `{end_marker}` without matching `{begin_marker}`"
+                    ),
+                });
+            }
             inside = false;
             continue;
         }
@@ -136,35 +186,48 @@ pub(crate) fn strip_marked_block(content: &str, begin_marker: &str, end_marker: 
             out.push(line);
         }
     }
+    if inside {
+        return Err(TerminalSetupError::InvalidConfig {
+            path: path.to_path_buf(),
+            message: format!("unterminated `{begin_marker}` block: missing `{end_marker}`"),
+        });
+    }
+    if !removed_any {
+        return Ok(content.to_string());
+    }
+    while out.last() == Some(&"") {
+        out.pop();
+    }
     if out.is_empty() {
-        String::new()
+        Ok(String::new())
     } else {
-        format!("{}\n", out.join("\n"))
+        Ok(format!("{}\n", out.join("\n")))
     }
 }
 
 pub(crate) fn upsert_marked_block(
+    path: &Path,
     existing: Option<&str>,
     begin_marker: &str,
     end_marker: &str,
     block_body: &str,
-) -> String {
+) -> Result<String, TerminalSetupError> {
     let full_block = format!(
         "{begin_marker}\n{}\n{end_marker}",
         block_body.trim_end_matches('\n')
     );
     match existing {
-        None => format!("{full_block}\n"),
+        None => Ok(format!("{full_block}\n")),
         Some(prev) => {
-            let cleaned = strip_marked_block(prev, begin_marker, end_marker);
+            let cleaned = strip_marked_block(path, prev, begin_marker, end_marker)?;
             if cleaned.trim().is_empty() {
-                format!("{full_block}\n")
+                Ok(format!("{full_block}\n"))
             } else {
                 let mut out = cleaned.trim_end_matches('\n').to_string();
                 out.push_str("\n\n");
                 out.push_str(&full_block);
                 out.push('\n');
-                out
+                Ok(out)
             }
         }
     }
@@ -350,20 +413,60 @@ pub(crate) fn apply_two_file_setup(
     let mut warnings = Vec::new();
 
     let existing_snippet = fs.read_to_string(&spec.snippet_path)?;
-    if existing_snippet.as_deref() != Some(spec.snippet_content.as_str()) {
-        ensure_backup_if_needed(fs, &spec.snippet_path, &mut backup_paths)?;
-        fs.write_atomic(&spec.snippet_path, &spec.snippet_content)?;
-        changed_paths.push(spec.snippet_path.clone());
-    }
-
     let existing_main = fs.read_to_string(&spec.main_config_path)?;
     let main_configured = existing_main
         .as_deref()
         .is_some_and(|c| spec.main_hook.is_configured(c));
-    if !main_configured {
-        let update = spec.main_hook.apply_update(existing_main.as_deref())?;
-        ensure_backup_if_needed(fs, &spec.main_config_path, &mut backup_paths)?;
-        fs.write_atomic(&spec.main_config_path, &update.content)?;
+    let planned_main_update = if !main_configured {
+        Some(spec.main_hook.apply_update(existing_main.as_deref())?)
+    } else {
+        None
+    };
+
+    let mut snippet_written = false;
+    let mut snippet_backup_created = None;
+    if existing_snippet.as_deref() != Some(spec.snippet_content.as_str()) {
+        snippet_backup_created = ensure_single_backup(fs, &spec.snippet_path)?;
+        if let Some(ref backup) = snippet_backup_created {
+            backup_paths.push(backup.clone());
+        }
+        fs.write_atomic(&spec.snippet_path, &spec.snippet_content)?;
+        snippet_written = true;
+        changed_paths.push(spec.snippet_path.clone());
+    }
+
+    if let Some(update) = planned_main_update {
+        let main_backup_created = match ensure_single_backup(fs, &spec.main_config_path) {
+            Ok(backup) => backup,
+            Err(err) => {
+                if snippet_written {
+                    rollback_snippet_write(
+                        fs,
+                        &spec.snippet_path,
+                        existing_snippet.as_deref(),
+                        snippet_backup_created.as_deref(),
+                    );
+                }
+                return Err(err);
+            }
+        };
+        if let Err(err) = fs.write_atomic(&spec.main_config_path, &update.content) {
+            if let Some(ref main_backup) = main_backup_created {
+                let _ = fs.remove_file(main_backup);
+            }
+            if snippet_written {
+                rollback_snippet_write(
+                    fs,
+                    &spec.snippet_path,
+                    existing_snippet.as_deref(),
+                    snippet_backup_created.as_deref(),
+                );
+            }
+            return Err(err);
+        }
+        if let Some(backup) = main_backup_created {
+            backup_paths.push(backup);
+        }
         if let Some(warning) = update.warning {
             warnings.push(warning);
         }

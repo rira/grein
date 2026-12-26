@@ -30,7 +30,7 @@ use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAge
 use crate::doctor::DoctorDeps;
 use crate::engine::{
     AgentIsolationPort, EngineDependencies, EngineError, GreinEngine, InProcessEngine,
-    IsolationBackendKey, RegisteredAgentProvider, ThreadUseCasePort,
+    IsolationBackendKey, RegisteredAgentProvider, ThreadUseCasePort, WorkspaceRoutingFactory,
 };
 use crate::headless::HeadlessDeps;
 use crate::sandbox_prefs::{SandboxPreferenceRepository, SandboxTempDir};
@@ -185,9 +185,10 @@ pub fn build_prefs_repository(
     )))
 }
 
-fn build_routing_patch_and_snapshot(
+fn build_routing_patch_and_snapshot_with_snapshots_base(
     worktrees_base_dir: Option<&PathBuf>,
     shadow_base_dir: Option<&PathBuf>,
+    snapshots_base_dir: Option<&PathBuf>,
 ) -> (
     Arc<dyn WorktreePatchPort>,
     Arc<dyn WorkspaceSnapshotPort>,
@@ -201,14 +202,41 @@ fn build_routing_patch_and_snapshot(
         Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
         None => Arc::new(ShadowCopyIsolator::new()),
     };
-    let snapshots_base = shadow_base_dir
-        .map(|sb| sb.with_file_name("snapshots"))
+    let snapshots_base = snapshots_base_dir
+        .cloned()
+        .or_else(|| shadow_base_dir.map(|sb| sb.with_file_name("snapshots")))
         .unwrap_or_else(grein_core::paths::snapshots_base_dir);
     let isolator = Arc::new(
         RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
             .with_snapshots_base_dir(snapshots_base.clone()),
     );
     (isolator.clone(), isolator, snapshots_base)
+}
+
+fn build_routing_patch_and_snapshot(
+    worktrees_base_dir: Option<&PathBuf>,
+    shadow_base_dir: Option<&PathBuf>,
+) -> (
+    Arc<dyn WorktreePatchPort>,
+    Arc<dyn WorkspaceSnapshotPort>,
+    PathBuf,
+) {
+    build_routing_patch_and_snapshot_with_snapshots_base(
+        worktrees_base_dir,
+        shadow_base_dir,
+        None,
+    )
+}
+
+pub fn workspace_routing_factory() -> WorkspaceRoutingFactory {
+    Arc::new(|worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
+        let (patch, snapshot, _) = build_routing_patch_and_snapshot_with_snapshots_base(
+            worktrees_base_dir.as_ref(),
+            shadow_base_dir.as_ref(),
+            snapshots_base_dir.as_ref(),
+        );
+        (patch, snapshot)
+    })
 }
 
 pub fn build_engine_dependencies(
@@ -329,6 +357,7 @@ pub fn build_engine_dependencies_with_prefs(
         workspace,
         worktree_patch: Some(worktree_patch),
         worktree_snapshot: Some(worktree_snapshot),
+        workspace_routing_factory: Some(workspace_routing_factory()),
         git_inspector,
         shell: Arc::new(PtyShellExecutor::new()),
         subagent_observer,

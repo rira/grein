@@ -3,9 +3,11 @@ mod arc_impls;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
+use grein_workspace::{WorkspaceSnapshotPort, WorktreePatchPort};
 use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
@@ -73,6 +75,16 @@ pub trait AgentIsolationPort: Send + Sync {
         Ok(())
     }
 }
+
+pub type WorkspaceRoutingFactory = Arc<
+    dyn Fn(
+            Option<PathBuf>,
+            Option<PathBuf>,
+            Option<PathBuf>,
+        ) -> (Arc<dyn WorktreePatchPort>, Arc<dyn WorkspaceSnapshotPort>)
+        + Send
+        + Sync,
+>;
 
 pub trait PolicyResolverPort: Send + Sync {
     fn build_runtime_policy(&self, mode: &str, cwd: &Path) -> SecurityPolicy;

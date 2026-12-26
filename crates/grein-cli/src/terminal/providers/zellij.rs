@@ -28,7 +28,9 @@ fn resolve_paths(fs: &dyn ConfigFsPort) -> Result<(PathBuf, PathBuf), TerminalSe
     Ok((dir.join("config.kdl"), dir.join("grein-snippet.kdl")))
 }
 
-struct ZellijBlockHook;
+struct ZellijBlockHook {
+    main_path: PathBuf,
+}
 
 fn strip_kdl_comments_in_line(line: &str, in_block_comment: &mut bool) -> String {
     let bytes = line.as_bytes();
@@ -130,18 +132,27 @@ impl MainConfigHook for ZellijBlockHook {
 
     fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
         Ok(MainUpdateResult {
-            content: upsert_marked_block(existing, BEGIN_MARKER, END_MARKER, KDL_SETTING),
+            content: upsert_marked_block(
+                &self.main_path,
+                existing,
+                BEGIN_MARKER,
+                END_MARKER,
+                KDL_SETTING,
+            )?,
             warning: None,
         })
     }
 
     fn strip(&self, content: &str) -> Result<String, TerminalSetupError> {
-        Ok(strip_marked_block(content, BEGIN_MARKER, END_MARKER))
+        strip_marked_block(&self.main_path, content, BEGIN_MARKER, END_MARKER)
     }
 }
 
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let (main_config_path, snippet_path) = resolve_paths(fs)?;
+    let hook = ZellijBlockHook {
+        main_path: main_config_path.clone(),
+    };
     Ok(TwoFileIncludeSpec {
         kind: TerminalKind::Zellij,
         display_name: "Zellij",
@@ -155,7 +166,7 @@ fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetup
         apply_manual_steps: vec![
             "Restart Zellij sessions to apply updated config.kdl.".to_string(),
         ],
-        main_hook: Box::new(ZellijBlockHook),
+        main_hook: Box::new(hook),
     })
 }
 
