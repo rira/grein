@@ -43,9 +43,8 @@ fn test_dev_shells_default_exists_and_contains_required_packages() {
         "devShells.default must be constructed using `mkShell`"
     );
 
-    // Required packages for Step 3:
-    // rustc, cargo, rustfmt, clippy, sqlite, and pkg-config
-    let required_packages = ["rustc", "cargo", "rustfmt", "clippy", "sqlite"];
+    // Required Rust toolchain packages
+    let required_packages = ["rustc", "cargo", "rustfmt", "clippy"];
 
     for pkg in &required_packages {
         assert!(
@@ -55,11 +54,9 @@ fn test_dev_shells_default_exists_and_contains_required_packages() {
         );
     }
 
-    // pkg-config in nixpkgs is typically pkg-config or pkgconfig
-    let has_pkg_config = content.contains("pkg-config") || content.contains("pkgconfig");
     assert!(
-        has_pkg_config,
-        "devShells.default must provide `pkg-config` (or `pkgconfig`) for C/system library resolution"
+        !content.contains("with pkgs;"),
+        "flake.nix must use explicit pkgs.<attr> instead of `with pkgs;`"
     );
 }
 

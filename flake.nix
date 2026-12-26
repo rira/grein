@@ -19,7 +19,18 @@
           grein = pkgs.rustPlatform.buildRustPackage {
             pname = "grein";
             version = cargoToml.workspace.package.version;
-            src = ./.;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./LICENSE
+                ./crates
+                ./flake.nix
+                ./SPECIFICATION.md
+                ./.github/workflows/release.yml
+              ];
+            };
             cargoLock = {
               lockFile = ./Cargo.lock;
             };
@@ -27,6 +38,12 @@
             buildInputs = [ pkgs.sqlite ];
             nativeCheckInputs = [ pkgs.python3 pkgs.git ];
             doCheck = true;
+            meta = {
+              description = cargoToml.workspace.package.description;
+              homepage = cargoToml.workspace.package.homepage;
+              license = pkgs.lib.licenses.mit;
+              mainProgram = "grein";
+            };
           };
         in
         {
@@ -39,6 +56,9 @@
         default = {
           type = "app";
           program = "${self.packages.${system}.default}/bin/grein";
+          meta = {
+            description = cargoToml.workspace.package.description;
+          };
         };
       });
 
@@ -48,15 +68,12 @@
         in
         {
           default = pkgs.mkShell {
-            nativeBuildInputs = with pkgs;
-              [
-                rustc
-                cargo
-                rustfmt
-                clippy
-                pkg-config
-                sqlite
-              ];
+            nativeBuildInputs = [
+              pkgs.rustc
+              pkgs.cargo
+              pkgs.rustfmt
+              pkgs.clippy
+            ];
           };
         }
       );

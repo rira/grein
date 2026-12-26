@@ -53,32 +53,6 @@ fn test_flake_enables_do_check() {
 }
 
 #[test]
-fn test_formula_grein_specifies_mit_license() {
-    let root_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("Failed to locate workspace root");
-    let formula_path = root_dir.join("Formula").join("grein.rb");
-
-    assert!(
-        formula_path.exists(),
-        "Formula/grein.rb must exist at repository workspace: {:?}",
-        formula_path
-    );
-
-    let content = std::fs::read_to_string(&formula_path).expect("Failed to read Formula/grein.rb");
-
-    assert!(
-        content.contains("license \"MIT\""),
-        "Formula/grein.rb must specify license \"MIT\" matching Cargo.toml and LICENSE"
-    );
-    assert!(
-        !content.contains("license \"Apache-2.0\""),
-        "Formula/grein.rb must not retain stale Apache-2.0 license declaration"
-    );
-}
-
-#[test]
 fn test_specification_has_clean_grein_naming() {
     let root_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

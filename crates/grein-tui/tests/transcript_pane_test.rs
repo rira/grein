@@ -72,7 +72,6 @@ fn test_transcript_pane_event_routing_when_focused() {
     pane.add_message(TranscriptMessage::assistant("Hello! How can I assist you?"));
     assert_eq!(pane.message_count(), 2);
 
-    // When focused, scroll events (Up/Down) must be handled by TranscriptPane
     let scroll_down = AppEvent::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     let action = pane.dispatch_key(&scroll_down);
     assert_eq!(action, Some(AppAction::Scrolled { delta: 1 }));

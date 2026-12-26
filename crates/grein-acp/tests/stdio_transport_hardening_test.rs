@@ -157,15 +157,28 @@ done
         .expect("initialize must survive prior non-UTF-8 stdout and stderr bytes");
     assert_eq!(init.agent_name.as_deref(), Some("utf8-resilient"));
 
-    // Give stderr task a brief moment to catch up if needed.
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let stderr = driver.recent_stderr();
-    assert!(
-        stderr
-            .iter()
-            .any(|line| line.contains("valid-stderr-after-binary")),
-        "stderr drain must continue past invalid UTF-8 bytes; got: {stderr:?}"
-    );
+    let stderr = timeout(Duration::from_secs(2), async {
+        loop {
+            let lines = driver.recent_stderr();
+            if lines
+                .iter()
+                .any(|line| line.contains("valid-stderr-after-binary"))
+            {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "stderr drain must continue past invalid UTF-8 bytes; got: {:?}",
+            driver.recent_stderr()
+        )
+    });
+    assert!(stderr
+        .iter()
+        .any(|line| line.contains("valid-stderr-after-binary")));
 
     driver.shutdown().await.expect("shutdown");
 }

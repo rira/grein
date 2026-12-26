@@ -1,4 +1,4 @@
-#![allow(clippy::needless_borrows_for_generic_args)]
+mod common;
 
 use std::error::Error as _;
 use std::fs;
@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use common::init_git_repo_with_file;
 use grein_workspace::allocator::{ThreadId, WorktreeAllocator, WorktreeMode, WorkspaceError};
 use grein_workspace::diff::compute_directory_diff;
 use grein_workspace::environment::{detect_environment, EnvironmentDetector, WorkspaceEnvironment};
@@ -19,28 +20,10 @@ use grein_workspace::shell::{
     ShellExecOptions,
 };
 use grein_workspace::teardown::{TeardownAction, TeardownOutcome};
-use tempfile::{tempdir, TempDir};
+use tempfile::tempdir;
 
-fn init_git_repo() -> TempDir {
-    let temp = TempDir::new().expect("tempdir");
-    let root = temp.path();
-    let run = |args: &[&str]| {
-        let status = Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?} failed");
-    };
-    run(&["init"]);
-    run(&["config", "user.name", "Test"]);
-    run(&["config", "user.email", "test@example.com"]);
-    fs::write(root.join("base.txt"), "base\n").expect("write base");
-    run(&["add", "."]);
-    run(&["commit", "-m", "initial"]);
-    temp
+fn init_git_repo() -> tempfile::TempDir {
+    init_git_repo_with_file("base.txt", "base\n")
 }
 
 #[test]

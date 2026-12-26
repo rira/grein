@@ -233,7 +233,6 @@ fn strict_colon_vs_slash_and_agy_usage_shim_routing() {
             if thread_id == "t-claude" && prompt == "/usage"
     ));
 
-    // When agy itself advertises `usage` over ACP, bare /usage forwards to ACP
     app.thread_store.active_thread_id = "t-agy".to_string();
     app.thread_store.thread_commands.insert(
         "t-agy".to_string(),

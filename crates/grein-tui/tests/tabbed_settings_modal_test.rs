@@ -457,7 +457,6 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // When <= 1 agent provider, Default agent provider row is hidden (24 items in Dynamic mode including 2 width steppers)
     let mut single_agent_app = App::new();
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     let screen = render_screen(&mut single_agent_app, 90, 24);

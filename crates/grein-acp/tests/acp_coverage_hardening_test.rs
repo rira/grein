@@ -367,7 +367,13 @@ async fn subprocess_runner_send_after_shutdown_and_error_variants() {
     let mut short_lived = SubprocessRunner::spawn(SubprocessConfig::new("true", vec![]))
         .await
         .expect("spawn true");
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    timeout(Duration::from_secs(2), async {
+        while short_lived.is_running().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("short-lived true subprocess must exit promptly");
     assert!(!short_lived.is_running().await);
     short_lived.shutdown().await.expect("shutdown exited child");
 }
@@ -564,9 +570,15 @@ async fn stdio_driver_broadcasts_unmatched_errors_and_fails_pending_rpcs_on_shut
     assert_eq!(t_ev1, p_ev1);
     assert_eq!(t_ev2, p_ev2);
 
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let driver_clone = Arc::clone(&driver);
-    let pending_init = tokio::spawn(async move { driver_clone.initialize().await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending_init = tokio::spawn(async move {
+        let _ = started_tx.send(());
+        driver_clone.initialize().await
+    });
+    started_rx.await.expect("pending_init started");
+    tokio::task::yield_now().await;
+    assert!(!pending_init.is_finished());
 
     driver.shutdown().await.expect("first shutdown");
     driver.shutdown().await.expect("double shutdown is idempotent");

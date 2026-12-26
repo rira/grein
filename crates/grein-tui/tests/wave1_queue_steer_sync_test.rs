@@ -296,7 +296,6 @@ fn busy_enter_queues_without_clobbering_active_turn_or_transcript() {
 fn ctrl_enter_when_busy_steers_or_resumes_paused_queue_and_idle_inserts_newline() {
     let mut app = setup_hydrated_app("t-1", Vec::new());
 
-    // When idle, Ctrl+Enter still inserts newline
     app.composer.input_buffer = "line1".to_string();
     app.composer.cursor_position = 5;
     app.handle_key_event(ctrl_enter());
@@ -321,7 +320,6 @@ fn ctrl_enter_when_busy_steers_or_resumes_paused_queue_and_idle_inserts_newline(
     );
     assert!(app.composer.input_buffer.is_empty());
 
-    // When busy with empty composer and paused queue, Ctrl+Enter resumes queue
     app.thread_store.thread_queue_paused.insert("t-1".to_string());
     app.handle_key_event(ctrl_enter());
     assert_eq!(
