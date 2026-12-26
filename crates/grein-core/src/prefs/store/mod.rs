@@ -1,3 +1,6 @@
+mod helpers;
+mod policy_sql;
+mod profiles;
 mod trait_impl;
 mod transfer;
 
@@ -8,11 +11,14 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
-use crate::paths::{non_empty_trimmed, resolve_config_base_from_env};
+use crate::paths::{ensure_private_dir, non_empty_trimmed, resolve_config_base_from_env};
 
+use self::helpers::{
+    is_readonly_or_cantopen, read_prefs_from_path, read_prefs_immutable, upsert_preference,
+};
+use self::policy_sql::apply_write;
 use super::helpers::{
-    is_readonly_or_cantopen, normalize_keymap_profile_lossy, normalize_tool_approval_policy_lossy,
-    read_prefs_from_path, read_prefs_immutable, upsert_preference, validate_keymap_profile,
+    normalize_keymap_profile_lossy, normalize_tool_approval_policy_lossy, validate_keymap_profile,
     validate_tool_approval_policy,
 };
 use super::policy::{
@@ -101,12 +107,50 @@ impl UserPrefsStore {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|e| {
+                ensure_private_dir(parent).map_err(|e| {
                     CoreError::SyncError(format!(
                         "failed to create preferences directory '{}': {e}",
                         parent.display()
                     ))
                 })?;
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+                .map_err(|e| {
+                    CoreError::Storage(format!(
+                        "failed to open preferences database '{}': {e}",
+                        path.display()
+                    ))
+                })?;
+            let meta = file.metadata().map_err(|e| {
+                CoreError::Storage(format!(
+                    "failed to stat preferences database '{}': {e}",
+                    path.display()
+                ))
+            })?;
+            if !meta.is_file() {
+                return Err(CoreError::Storage(format!(
+                    "preferences database path '{}' is not a regular file",
+                    path.display()
+                )));
+            }
+            if (meta.permissions().mode() & 0o777) != 0o600 {
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| {
+                        CoreError::Storage(format!(
+                            "failed to set 0600 permissions on '{}': {e}",
+                            path.display()
+                        ))
+                    })?;
             }
         }
         let conn = Connection::open(path)?;
@@ -203,7 +247,7 @@ impl UserPrefsStore {
         let (namespace, key) = PreferencePolicyRegistry::validate_namespace_and_key(namespace, key)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        PreferencePolicyRegistry::apply_write(&tx, namespace, key, value)?;
+        apply_write(&tx, namespace, key, value)?;
         tx.commit()?;
         Ok(())
     }
@@ -400,7 +444,8 @@ mod tests {
 
     #[test]
     fn user_prefs_store_open_sets_wal_and_normal_synchronous() {
-        let path = std::env::temp_dir().join(format!("grein-prefs-sync-{}.db", Uuid::now_v7()));
+        let dir = std::env::temp_dir().join(format!("grein-prefs-sync-{}", Uuid::now_v7()));
+        let path = dir.join("grein.db");
         let store = UserPrefsStore::open(&path).expect("open prefs store");
         let (journal_mode, sync_mode): (String, i64) = {
             let conn = store.lock().expect("lock prefs");
@@ -413,11 +458,54 @@ mod tests {
             (jm, sm)
         };
         drop(store);
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
         assert_eq!(sync_mode, 1, "expected PRAGMA synchronous = NORMAL (1)");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_prefs_store_open_enforces_private_dir_and_0600_db_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("grein-prefs-perms-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod 0755 dir");
+        let db_path = dir.join("grein.db");
+
+        // Verify fresh creation sets 0700 on parent dir and 0600 on grein.db.
+        let store = UserPrefsStore::open(&db_path).expect("open prefs store");
+        drop(store);
+        let dir_mode = std::fs::metadata(&dir).expect("dir meta").permissions().mode() & 0o777;
+        let db_mode = std::fs::metadata(&db_path)
+            .expect("db meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(db_mode, 0o600);
+
+        // Verify reopening tightens a loose 0644 database file back to 0600.
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644 db");
+        let reopened = UserPrefsStore::open(&db_path).expect("reopen prefs store");
+        drop(reopened);
+        let tightened_mode = std::fs::metadata(&db_path)
+            .expect("db meta after reopen")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(tightened_mode, 0o600);
+
+        // Verify symlinked database file is rejected.
+        let target_db = dir.join("target.db");
+        std::fs::write(&target_db, b"").expect("write target");
+        let symlink_db = dir.join("link.db");
+        std::os::unix::fs::symlink(&target_db, &symlink_db).expect("symlink db");
+        assert!(UserPrefsStore::open(&symlink_db).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

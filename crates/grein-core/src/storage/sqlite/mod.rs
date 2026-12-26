@@ -10,6 +10,8 @@ mod tests_perf;
 mod tests_races;
 #[cfg(test)]
 mod tests_snapshots;
+#[cfg(test)]
+mod tests_threads;
 mod threads;
 
 use std::collections::HashSet;

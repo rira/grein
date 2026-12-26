@@ -265,7 +265,7 @@ fn preference_repository_and_settings_codec_round_trip() -> grein_core::Result<(
     );
     assert!(matches!(
         toml_codec.encode_section("   ", &section_entries),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
 
     let imported_str = repo.import_str(&json_out, Some(SettingsFormat::Json), None, true)?;
@@ -1003,6 +1003,33 @@ impl PreferenceRepository for MinimalPreferenceRepoMock {
     }
     fn clear_ui_prefs(&self) -> grein_core::Result<usize> {
         Ok(0)
+    }
+    fn set_chrome_visibility(&self, _prefs: &ChromeVisibilityPrefs) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn clear_chrome_visibility(&self) -> grein_core::Result<usize> {
+        Ok(0)
+    }
+    fn set_keymap_profile(&self, _profile: Option<&str>) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn set_bang_interactive_shell(&self, _interactive: bool) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn set_bang_shell_rc(&self, _rc_path: Option<&str>) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn set_tool_approval_policy(&self, _policy: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn upsert_profile(&self, _profile: &grein_core::ProfileConfig) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn delete_profile(&self, _name: &str) -> grein_core::Result<bool> {
+        Ok(false)
+    }
+    fn set_default_profile(&self, _name: &str) -> grein_core::Result<()> {
+        Ok(())
     }
     fn export_snapshot(&self, _only_sections: Option<&[String]>) -> grein_core::Result<SettingsSnapshot> {
         Ok(SettingsSnapshot::default())

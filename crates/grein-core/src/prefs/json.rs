@@ -67,7 +67,7 @@ fn parse_json_root(raw: &str) -> Result<serde_json::Map<String, Value>, CoreErro
     let value: Value = serde_json::from_str(cleaned)?;
     match value {
         Value::Object(map) => Ok(map),
-        _ => Err(CoreError::SyncError(
+        _ => Err(CoreError::Validation(
             "expected top-level JSON object".to_string(),
         )),
     }
@@ -77,7 +77,7 @@ fn parse_json_u32(val: &Value) -> Result<u32, CoreError> {
     val.as_u64()
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| {
-            CoreError::SyncError(
+            CoreError::Validation(
                 "invalid settings 'version': expected unsigned integer".to_string(),
             )
         })
@@ -93,7 +93,7 @@ fn parse_json_scalar_or_null(
         Value::String(s) => Ok(Some(s.clone())),
         Value::Bool(b) => Ok(Some(b.to_string())),
         Value::Number(n) => Ok(Some(n.to_string())),
-        Value::Array(_) | Value::Object(_) => Err(CoreError::SyncError(format!(
+        Value::Array(_) | Value::Object(_) => Err(CoreError::Validation(format!(
             "invalid value for '{section}.{key}': nested arrays and objects are not supported"
         ))),
     }
@@ -101,7 +101,7 @@ fn parse_json_scalar_or_null(
 
 fn parse_json_section_patch(section: &str, val: &Value) -> Result<SectionPatch, CoreError> {
     if section.trim().is_empty() {
-        return Err(CoreError::SyncError(
+        return Err(CoreError::Validation(
             "section name cannot be empty".to_string(),
         ));
     }
@@ -111,7 +111,7 @@ fn parse_json_section_patch(section: &str, val: &Value) -> Result<SectionPatch, 
             let mut entries = BTreeMap::new();
             for (key, item) in obj {
                 if key.trim().is_empty() {
-                    return Err(CoreError::SyncError(format!(
+                    return Err(CoreError::Validation(format!(
                         "key cannot be empty in section '{section}'"
                     )));
                 }
@@ -119,7 +119,7 @@ fn parse_json_section_patch(section: &str, val: &Value) -> Result<SectionPatch, 
             }
             Ok(SectionPatch::Entries(entries))
         }
-        _ => Err(CoreError::SyncError(format!(
+        _ => Err(CoreError::Validation(format!(
             "invalid section '{section}': expected object or null"
         ))),
     }
@@ -131,7 +131,7 @@ fn parse_json_settings_root(
     if let Some(prefs_val) = root.get("preferences") {
         for key in root.keys() {
             if key != "preferences" && key != "version" {
-                return Err(CoreError::SyncError(format!(
+                return Err(CoreError::Validation(format!(
                     "unexpected top-level key '{key}' alongside 'preferences'"
                 )));
             }
@@ -142,7 +142,7 @@ fn parse_json_settings_root(
             .transpose()?
             .unwrap_or(SETTINGS_VERSION);
         let prefs_obj = prefs_val.as_object().ok_or_else(|| {
-            CoreError::SyncError("'preferences' must be a JSON object".to_string())
+            CoreError::Validation("'preferences' must be a JSON object".to_string())
         })?;
         let mut preferences = BTreeMap::new();
         for (section, val) in prefs_obj {
@@ -179,7 +179,7 @@ fn parse_json_theme_root(
             .get(THEME_NAMESPACE)
             .cloned()
             .ok_or_else(|| {
-                CoreError::SyncError("settings JSON does not contain a 'theme' section".to_string())
+                CoreError::Validation("settings JSON does not contain a 'theme' section".to_string())
             })?;
         return Ok(SettingsPatch {
             version: full.version,
@@ -209,12 +209,12 @@ fn parse_json_theme_root(
             continue;
         }
         if matches!(val, Value::Object(_)) {
-            return Err(CoreError::SyncError(
+            return Err(CoreError::Validation(
                 "settings JSON does not contain a 'theme' section".to_string(),
             ));
         }
         if key.trim().is_empty() {
-            return Err(CoreError::SyncError(
+            return Err(CoreError::Validation(
                 "theme key cannot be empty".to_string(),
             ));
         }
@@ -225,7 +225,7 @@ fn parse_json_theme_root(
     }
 
     if entries.is_empty() {
-        return Err(CoreError::SyncError(
+        return Err(CoreError::Validation(
             "theme JSON contains neither a 'theme' section nor theme keys".to_string(),
         ));
     }

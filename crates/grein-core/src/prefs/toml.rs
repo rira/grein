@@ -112,7 +112,7 @@ pub(super) fn parse_toml_settings(raw: &str) -> Result<SettingsPatch, CoreError>
     let mut preferences = BTreeMap::new();
     for (key, val) in doc.root_entries {
         if val.is_some() {
-            return Err(CoreError::SyncError(format!(
+            return Err(CoreError::Validation(format!(
                 "unexpected top-level key '{key}' outside any [section]"
             )));
         }
@@ -161,13 +161,13 @@ pub(super) fn parse_toml_theme(raw: &str) -> Result<SettingsPatch, CoreError> {
     }
 
     if !doc.sections.is_empty() {
-        return Err(CoreError::SyncError(
+        return Err(CoreError::Validation(
             "settings TOML does not contain a [theme] section".to_string(),
         ));
     }
 
     if doc.root_entries.is_empty() {
-        return Err(CoreError::SyncError(
+        return Err(CoreError::Validation(
             "theme TOML contains neither a [theme] section nor theme keys".to_string(),
         ));
     }
@@ -187,7 +187,7 @@ fn ensure_no_root_scalars(
 ) -> Result<(), CoreError> {
     for (key, val) in root_entries {
         if val.is_some() {
-            return Err(CoreError::SyncError(format!(
+            return Err(CoreError::Validation(format!(
                 "unexpected top-level key '{key}' outside any [section]"
             )));
         }
@@ -510,7 +510,7 @@ fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
 
     let null_rewritten = rewrite_null_resets(raw, &null_sentinel);
     let table: toml::Table = toml::from_str(&null_rewritten)
-        .map_err(|e| CoreError::SyncError(format!("invalid settings TOML: {e}")))?;
+        .map_err(|e| CoreError::Validation(format!("invalid settings TOML: {e}")))?;
 
     let (num_rewritten, num_changed) = rewrite_assignments(&null_rewritten, |lhs, val| {
         needs_raw_number_preservation(lhs, val)
@@ -518,19 +518,19 @@ fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
     });
     let mut table = if num_changed {
         toml::from_str::<toml::Table>(&num_rewritten)
-            .map_err(|e| CoreError::SyncError(format!("invalid settings TOML: {e}")))?
+            .map_err(|e| CoreError::Validation(format!("invalid settings TOML: {e}")))?
     } else {
         table
     };
 
     let version = match table.remove("version") {
         Some(toml::Value::Integer(v)) => Some(u32::try_from(v).map_err(|_| {
-            CoreError::SyncError(
+            CoreError::Validation(
                 "invalid settings 'version': expected unsigned integer".to_string(),
             )
         })?),
         Some(_) => {
-            return Err(CoreError::SyncError(
+            return Err(CoreError::Validation(
                 "invalid settings 'version': expected unsigned integer".to_string(),
             ));
         }
@@ -542,7 +542,7 @@ fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
 
     for (key, value) in table {
         if key.trim().is_empty() {
-            return Err(CoreError::SyncError("key cannot be empty".to_string()));
+            return Err(CoreError::Validation("key cannot be empty".to_string()));
         }
         match value {
             toml::Value::Table(sub) => {
@@ -587,7 +587,7 @@ fn flatten_section_table(
 ) -> Result<(), CoreError> {
     for (key, value) in table {
         if key.trim().is_empty() {
-            return Err(CoreError::SyncError(format!(
+            return Err(CoreError::Validation(format!(
                 "key cannot be empty in section '[{section}]'"
             )));
         }
@@ -598,7 +598,7 @@ fn flatten_section_table(
         match value {
             toml::Value::Table(sub) => {
                 if sub.is_empty() {
-                    return Err(CoreError::SyncError(format!(
+                    return Err(CoreError::Validation(format!(
                         "nested empty table '{section}.{full_key}' is not supported"
                     )));
                 }
@@ -647,7 +647,7 @@ fn value_to_option_string(
         toml::Value::Float(f) => Ok(Some(f.to_string())),
         toml::Value::Boolean(b) => Ok(Some(b.to_string())),
         toml::Value::Array(_) | toml::Value::Datetime(_) | toml::Value::Table(_) => {
-            Err(CoreError::SyncError(format!(
+            Err(CoreError::Validation(format!(
                 "invalid value for '{section}.{key}': arrays, datetimes, and nested tables are not supported"
             )))
         }

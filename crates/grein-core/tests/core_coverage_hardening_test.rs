@@ -619,7 +619,7 @@ ctrl_bell_val = "x"
     };
     assert!(matches!(
         store.import_patch(&empty_sec_patch, None, false),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     let blank_filter = store.export_snapshot(Some(&["   ".to_string()]))?;
     assert!(blank_filter.preferences.is_empty());

@@ -2,15 +2,16 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, TransactionBehavior};
 
+use super::helpers::list_distinct_namespaces;
+use super::policy_sql::apply_write;
+use super::UserPrefsStore;
 use crate::error::Result;
-use crate::prefs::helpers::{detect_format, list_distinct_namespaces, section_matches_filter};
+use crate::prefs::helpers::{detect_format, section_matches_filter};
 use crate::prefs::policy::{PreferencePolicyRegistry, PreferenceWriteAction};
 use crate::prefs::{
     codec_for, ImportReport, SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot,
     SETTINGS_VERSION, THEME_NAMESPACE,
 };
-
-use super::UserPrefsStore;
 
 impl UserPrefsStore {
     pub fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
@@ -123,13 +124,10 @@ impl UserPrefsStore {
                                 )?;
                                 report.reset_keys += 1;
                             }
-                            Some(value) => {
-                                match PreferencePolicyRegistry::apply_write(&tx, section, key, value)?
-                                {
-                                    PreferenceWriteAction::Upsert(_) => report.updated += 1,
-                                    PreferenceWriteAction::Delete => report.reset_keys += 1,
-                                }
-                            }
+                            Some(value) => match apply_write(&tx, section, key, value)? {
+                                PreferenceWriteAction::Upsert(_) => report.updated += 1,
+                                PreferenceWriteAction::Delete => report.reset_keys += 1,
+                            },
                         }
                     }
                 }

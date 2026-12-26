@@ -12,6 +12,12 @@ use crate::model::{
 
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};
 
+const MAX_LIST_NODES_LIMIT: i64 = 100_000;
+const MAX_LIST_CHILDREN_LIMIT: i64 = 10_000;
+const MAX_LIST_ROOT_NODES_LIMIT: i64 = 10_000;
+const MAX_LIST_ANCHORS_LIMIT: i64 = 50_000;
+const MAX_LIST_BLACKBOARD_LIMIT: i64 = 10_000;
+
 fn node_from_row(row: &rusqlite::Row<'_>) -> Result<ConversationNode> {
     let id_str: String = row.get(0)?;
     let parent_id_str: Option<String> = row.get(1)?;
@@ -117,6 +123,12 @@ pub(super) fn insert_node_with_conn(conn: &Connection, node: &ConversationNode) 
 
 impl SqliteStorage {
     pub fn insert_anchor(&self, anchor_id: &Uuid, anchor: &Anchor) -> Result<()> {
+        let line_number = i64::try_from(anchor.line_number).map_err(|_| {
+            CoreError::Validation(format!(
+                "anchor line_number exceeds i64::MAX: {}",
+                anchor.line_number
+            ))
+        })?;
         let conn = self.lock()?;
         let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
         conn.execute(
@@ -127,7 +139,7 @@ impl SqliteStorage {
                 anchor.level,
                 anchor.title,
                 anchor.slug,
-                anchor.line_number as i64,
+                line_number,
                 now,
             ],
         )?;
@@ -150,9 +162,10 @@ impl SqliteStorage {
         let mut stmt = conn.prepare(
             "SELECT id, level, title, slug, line_number
              FROM anchors
-             ORDER BY created_at ASC, rowid ASC",
+             ORDER BY created_at ASC, rowid ASC
+             LIMIT ?1",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![MAX_LIST_ANCHORS_LIMIT])?;
         let mut anchors = Vec::new();
         while let Some(row) = rows.next()? {
             let id_str: String = row.get(0)?;
@@ -182,9 +195,13 @@ impl SqliteStorage {
              FROM anchors a
              JOIN node_anchors na ON na.anchor_id = a.id
              WHERE na.node_id = ?1
-             ORDER BY a.line_number ASC, a.rowid ASC",
+             ORDER BY a.line_number ASC, a.rowid ASC
+             LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![node_id.borrow().to_string()], anchor_from_row)?;
+        let rows = stmt.query_map(
+            params![node_id.borrow().to_string(), MAX_LIST_ANCHORS_LIMIT],
+            anchor_from_row,
+        )?;
         let mut anchors = Vec::new();
         for r in rows {
             anchors.push(r?);
@@ -211,9 +228,9 @@ impl SqliteStorage {
         let pid_ref = parent_id.borrow();
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, parent_id, role, content FROM nodes WHERE parent_id = ?1 ORDER BY created_at ASC, rowid ASC",
+            "SELECT id, parent_id, role, content FROM nodes WHERE parent_id = ?1 ORDER BY created_at ASC, rowid ASC LIMIT ?2",
         )?;
-        let mut rows = stmt.query(params![pid_ref.to_string()])?;
+        let mut rows = stmt.query(params![pid_ref.to_string(), MAX_LIST_CHILDREN_LIMIT])?;
 
         let mut children = Vec::new();
         while let Some(row) = rows.next()? {
@@ -225,9 +242,9 @@ impl SqliteStorage {
     pub fn list_nodes(&self) -> Result<Vec<ConversationNode>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, parent_id, role, content FROM nodes ORDER BY created_at ASC, rowid ASC",
+            "SELECT id, parent_id, role, content FROM nodes ORDER BY created_at ASC, rowid ASC LIMIT ?1",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![MAX_LIST_NODES_LIMIT])?;
         let mut nodes = Vec::new();
         while let Some(row) = rows.next()? {
             nodes.push(node_from_row(row)?);
@@ -241,9 +258,10 @@ impl SqliteStorage {
             "SELECT id, parent_id, role, created_at,
                     CASE WHEN parent_id IS NULL AND role = 'system' AND (content = '' OR content = 'Session initialized') THEN 1 ELSE 0 END
              FROM nodes
-             ORDER BY created_at ASC, rowid ASC",
+             ORDER BY created_at ASC, rowid ASC
+             LIMIT ?1",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![MAX_LIST_NODES_LIMIT])?;
         let mut headers = Vec::new();
         while let Some(row) = rows.next()? {
             headers.push(node_header_from_row(row)?);
@@ -254,9 +272,9 @@ impl SqliteStorage {
     pub fn list_root_nodes(&self) -> Result<Vec<ConversationNode>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, parent_id, role, content FROM nodes WHERE parent_id IS NULL ORDER BY created_at ASC, rowid ASC",
+            "SELECT id, parent_id, role, content FROM nodes WHERE parent_id IS NULL ORDER BY created_at ASC, rowid ASC LIMIT ?1",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![MAX_LIST_ROOT_NODES_LIMIT])?;
         let mut nodes = Vec::new();
         while let Some(row) = rows.next()? {
             nodes.push(node_from_row(row)?);
@@ -386,9 +404,9 @@ impl SqliteStorage {
     pub fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, key, value, kind, created_at FROM blackboard_entries ORDER BY created_at ASC",
+            "SELECT id, key, value, kind, created_at FROM blackboard_entries ORDER BY created_at ASC LIMIT ?1",
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![MAX_LIST_BLACKBOARD_LIMIT], |row| {
             let id_str: String = row.get(0)?;
             let key_str: String = row.get(1)?;
             let value_str: String = row.get(2)?;

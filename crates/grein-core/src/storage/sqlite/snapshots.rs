@@ -7,6 +7,8 @@ use crate::port::dto::{SnapshotBackend, SnapshotTrigger, WorkspaceSnapshot};
 
 use super::{conversion_error, parse_uuid, SqliteStorage};
 
+const MAX_LIST_SNAPSHOTS_LIMIT: i64 = 5_000;
+
 const SNAPSHOT_COLUMNS: &str = "id, thread_id, node_id, turn_id, tool_call_id, tool_name, \
     trigger, label, workspace_root, worktree_path, backend, git_ref, commit_oid, tree_oid, \
     base_head_oid, base_branch, shadow_path, files_changed, insertions, deletions, pinned, \
@@ -226,9 +228,10 @@ impl SqliteStorage {
         let sql = format!(
             "SELECT {SNAPSHOT_COLUMNS} FROM workspace_snapshots
              WHERE thread_id = ?1
-             ORDER BY created_at_ms DESC, id DESC"
+             ORDER BY created_at_ms DESC, id DESC
+             LIMIT ?2"
         );
-        query_snapshots(&conn, &sql, params![thread_id.to_string()])
+        query_snapshots(&conn, &sql, params![thread_id.to_string(), MAX_LIST_SNAPSHOTS_LIMIT])
     }
 
     pub fn list_snapshots_for_workspace(
@@ -239,9 +242,10 @@ impl SqliteStorage {
         let sql = format!(
             "SELECT {SNAPSHOT_COLUMNS} FROM workspace_snapshots
              WHERE workspace_root = ?1
-             ORDER BY created_at_ms DESC, id DESC"
+             ORDER BY created_at_ms DESC, id DESC
+             LIMIT ?2"
         );
-        query_snapshots(&conn, &sql, params![workspace_root])
+        query_snapshots(&conn, &sql, params![workspace_root, MAX_LIST_SNAPSHOTS_LIMIT])
     }
 
     pub fn latest_snapshot_for_thread(
