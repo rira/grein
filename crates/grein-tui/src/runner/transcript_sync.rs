@@ -302,16 +302,11 @@ pub(super) fn append_stream_chunk_md(
                 (Some(existing), Some(synced)) => existing == synced,
                 _ => false,
             };
-        if !app.thread_store.thread_transcripts.contains_key(thread_id) {
-            app.thread_store
-                .thread_transcripts
-                .insert(thread_id.to_string(), String::new());
-        }
         let entry = app
             .thread_store
             .thread_transcripts
-            .get_mut(thread_id)
-            .expect("inserted above");
+            .entry(thread_id.to_string())
+            .or_default();
         if is_first {
             ensure_paragraph_break(entry);
             entry.push_str(ASSISTANT_HEADER);

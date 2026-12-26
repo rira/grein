@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::paste::try_attach_image_from_pasted_path;
+use super::paste::{parse_local_image_path_candidate, try_attach_image_from_pasted_path};
 use super::transcript_ops::TranscriptScroll;
 use super::types::{ActiveModal, App, AppAction, FocusedPane, SidebarView};
 
@@ -330,34 +330,48 @@ impl App {
                 return false;
             }
             if self.can_attach_image_in_composer() {
-                match try_attach_image_from_pasted_path(text) {
-                    Ok(Some(att)) => {
-                        self.push_attached_image(att);
+                if self.ui_prefs.async_clipboard {
+                    if let Some(path) = parse_local_image_path_candidate(text) {
+                        self.queue_async_read_image_path(path, text.to_string());
                         return true;
                     }
-                    Err(err) => {
-                        self.interaction.status_notice = Some(format!("Paste failed: {err}"));
-                        return false;
+                } else {
+                    match try_attach_image_from_pasted_path(text) {
+                        Ok(Some(att)) => {
+                            self.push_attached_image(att);
+                            return true;
+                        }
+                        Err(err) => {
+                            self.interaction.status_notice = Some(format!("Paste failed: {err}"));
+                            return false;
+                        }
+                        Ok(None) => {}
                     }
-                    Ok(None) => {}
                 }
             }
-            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-            let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
-            self.composer.input_buffer.insert_str(pos, &normalized);
-            self.composer.cursor_position = pos + normalized.len();
-            self.interaction.status_notice = None;
-            self.composer.composer_history.reset_navigation();
-            self.composer.composer_desired_col = None;
-            self.composer.composer_completion_dismissed = false;
-            self.composer.slash_popup_dismissed = false;
-            self.composer.slash_popup_idx = 0;
-            self.sync_worktree_autocomplete(true);
-            self.sync_composer_completion();
-            self.sync_focus_out();
-            return true;
+            return self.insert_pasted_text_without_image_probe(text);
         }
         false
+    }
+
+    pub(super) fn insert_pasted_text_without_image_probe(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        self.composer.input_buffer.insert_str(pos, &normalized);
+        self.composer.cursor_position = pos + normalized.len();
+        self.interaction.status_notice = None;
+        self.composer.composer_history.reset_navigation();
+        self.composer.composer_desired_col = None;
+        self.composer.composer_completion_dismissed = false;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.slash_popup_idx = 0;
+        self.sync_worktree_autocomplete(true);
+        self.sync_composer_completion();
+        self.sync_focus_out();
+        true
     }
 
     pub fn composer_input(&self) -> &str {

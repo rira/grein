@@ -518,7 +518,7 @@ async fn deferred_pop_on_local_pending_in_flight_dedupe_draft_guard_and_pruning(
         .insert("t1".to_string(), "streaming".to_string());
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_write_rx) = mpsc::channel(16);
     let ports = super::super::dispatch_loop::RunnerDispatchPorts {
         engine,
         preferences: Arc::clone(&app.services.preferences),
@@ -855,7 +855,7 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
         .insert("t1".to_string(), "streaming".to_string());
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_write_rx) = mpsc::channel(16);
     let ports = super::super::dispatch_loop::RunnerDispatchPorts {
         engine,
         preferences: Arc::clone(&app.services.preferences),

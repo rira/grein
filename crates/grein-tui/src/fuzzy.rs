@@ -48,10 +48,14 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
         }
 
         let h_chars: Vec<char> = haystack.chars().collect();
-        let h_low: Vec<char> = h_chars
-            .iter()
-            .map(|c| c.to_lowercase().next().unwrap_or(*c))
-            .collect();
+        let mut h_low: Vec<char> = Vec::with_capacity(h_chars.len());
+        let mut h_orig_idx: Vec<usize> = Vec::with_capacity(h_chars.len());
+        for (idx, ch) in h_chars.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                h_low.push(lc);
+                h_orig_idx.push(idx);
+            }
+        }
 
         if q_chars.len() > h_low.len() {
             return None;
@@ -77,13 +81,14 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
             let mut qi = 0usize;
             for (hi, &hc) in h_low.iter().enumerate() {
                 if hc == q_chars[qi] {
-                    positions.push(hi);
+                    positions.push(h_orig_idx[hi]);
                     qi += 1;
                     if qi == q_len {
                         break;
                     }
                 }
             }
+            positions.dedup();
             return Some(FuzzyMatch {
                 score: 0,
                 positions,
@@ -96,11 +101,12 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
 
         for hi in 0..h_len {
             if h_low[hi] == q_chars[0] {
-                let mut s = 10i32 - (hi as i32).min(10);
-                if is_word_boundary(&h_chars, hi) {
+                let orig_hi = h_orig_idx[hi];
+                let mut s = 10i32 - (orig_hi as i32).min(10);
+                if is_word_boundary(&h_chars, orig_hi) {
                     s += 12;
                 }
-                if h_chars[hi] == q_orig[0] {
+                if h_chars[orig_hi] == q_orig[0] {
                     s += 1;
                 }
                 dp[0][hi] = Some(s);
@@ -140,11 +146,12 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
                 }
 
                 if let Some(mut s) = best_score {
+                    let orig_hi = h_orig_idx[hi];
                     s += 10;
-                    if is_word_boundary(&h_chars, hi) {
+                    if is_word_boundary(&h_chars, orig_hi) {
                         s += 12;
                     }
-                    if q_orig.get(qi) == Some(&h_chars[hi]) {
+                    if q_orig.get(qi) == Some(&h_chars[orig_hi]) {
                         s += 1;
                     }
                     dp[qi][hi] = Some(s);
@@ -163,9 +170,10 @@ impl FuzzyMatcher for UnicodeDpFuzzyMatcher {
         let mut cur_hi = Some(end_hi);
         for qi in (0..q_len).rev() {
             let hi = cur_hi?;
-            positions[qi] = hi;
+            positions[qi] = h_orig_idx[hi];
             cur_hi = back[qi][hi];
         }
+        positions.dedup();
 
         Some(FuzzyMatch {
             score: best_score,

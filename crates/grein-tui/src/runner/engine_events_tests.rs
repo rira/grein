@@ -625,7 +625,7 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     let prefs = Arc::clone(&app.services.preferences);
     let (local_tx, mut local_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_tx, _pty_rx) = mpsc::unbounded_channel();
+    let (pty_tx, _pty_rx) = mpsc::channel(16);
     let ports = crate::runner::dispatch_loop::RunnerDispatchPorts {
         engine,
         preferences: prefs,
@@ -832,7 +832,7 @@ async fn drain_pending_actions_sa1_sa2_sa1_assigns_nonzero_dispatch_ids() {
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_write_tx, _pty_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_rx) = mpsc::channel(16);
     let ports = RunnerDispatchPorts {
         engine: Arc::new(StubEngine),
         preferences: Arc::clone(&app.services.preferences),
@@ -944,7 +944,7 @@ async fn run_dismiss_actions(fail: bool, listed: std::collections::HashMap<Strin
     let engine: Arc<dyn TuiEnginePort> = Arc::new(StubDismissEngine { one: Arc::clone(&one), all: Arc::clone(&all), fail, listed });
     let mut app = App::default();
     app.pending_actions.extend(actions);
-    let ((local_ev_tx, local_ev_rx), (err_tx, _), (pty_write_tx, _)) = (tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::unbounded_channel());
+    let ((local_ev_tx, local_ev_rx), (err_tx, _), (pty_write_tx, _)) = (tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::unbounded_channel(), tokio::sync::mpsc::channel(16));
     let ports = crate::runner::dispatch_loop::RunnerDispatchPorts { engine, preferences: Arc::clone(&app.services.preferences), local_ev_tx, err_tx, pty_write_tx, mouse_capture: None };
     let mut state = crate::runner::dispatch_loop::RunnerDispatchState::default();
     crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);

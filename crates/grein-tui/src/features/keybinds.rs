@@ -226,9 +226,9 @@ pub fn verify_descriptor_collisions(
 pub fn assert_clean_defaults(descriptors: &[&FeatureDescriptor]) {
     if let Err(conflicts) = verify_descriptor_collisions(descriptors) {
         let lines: Vec<String> = conflicts.iter().map(ToString::to_string).collect();
-        panic!(
-            "Scoped default keybinding collisions detected:\n{}",
-            lines.join("\n")
+        tracing::error!(
+            conflicts = %lines.join("\n"),
+            "Scoped default keybinding collisions detected"
         );
     }
 }

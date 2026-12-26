@@ -129,3 +129,38 @@ pub(super) fn spawn_paste_clipboard(
         let _ = local_ev_tx.send(event);
     })
 }
+
+pub(super) fn spawn_read_image_path(
+    path: std::path::PathBuf,
+    fallback_text: String,
+    target: crate::app::PasteTarget,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let res = tokio::task::spawn_blocking(move || {
+            crate::app::read_image_from_path_blocking(&path)
+        })
+        .await;
+        let event = match res {
+            Ok(Ok(image)) => RunnerLocalEvent::PastedImagePathResolved {
+                target,
+                image,
+                fallback_text,
+                err: None,
+            },
+            Ok(Err(err)) => RunnerLocalEvent::PastedImagePathResolved {
+                target,
+                image: None,
+                fallback_text,
+                err: Some(err),
+            },
+            Err(join_err) => RunnerLocalEvent::PastedImagePathResolved {
+                target,
+                image: None,
+                fallback_text,
+                err: Some(join_err.to_string()),
+            },
+        };
+        let _ = local_ev_tx.send(event);
+    })
+}

@@ -50,7 +50,7 @@ static SUBAGENT_BODY_CACHE: OnceLock<Mutex<SubagentBodyCache>> = OnceLock::new()
 fn subagent_body_cache() -> &'static Mutex<SubagentBodyCache> {
     SUBAGENT_BODY_CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
-            NonZeroUsize::new(SUBAGENT_BODY_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+            NonZeroUsize::new(SUBAGENT_BODY_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
         ))
     })
 }

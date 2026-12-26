@@ -10,7 +10,14 @@ pub(crate) fn format_receipt_duration(elapsed_ms: u64) -> String {
         format!("{:.1}s", elapsed_ms as f64 / 1000.0)
     } else {
         let secs = elapsed_ms / 1000;
-        format!("{}m {:02}s", secs / 60, secs % 60)
+        let hours = secs / 3600;
+        let mins = (secs % 3600) / 60;
+        let rem_secs = secs % 60;
+        if hours > 0 {
+            format!("{hours}h {mins:02}m {rem_secs:02}s")
+        } else {
+            format!("{mins}m {rem_secs:02}s")
+        }
     }
 }
 
@@ -211,4 +218,19 @@ pub(super) fn render_turn_cancelled(
         Style::default().fg(theme.muted),
     ));
     out.push(WrappableLine::plain(truncate_spans_to_width(spans, width)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_receipt_duration;
+
+    #[test]
+    fn format_receipt_duration_rolls_over_to_hours() {
+        assert_eq!(format_receipt_duration(0), "0.0s");
+        assert_eq!(format_receipt_duration(12_300), "12.3s");
+        assert_eq!(format_receipt_duration(60_000), "1m 00s");
+        assert_eq!(format_receipt_duration(3_599_000), "59m 59s");
+        assert_eq!(format_receipt_duration(3_600_000), "1h 00m 00s");
+        assert_eq!(format_receipt_duration((218 * 60 + 29) * 1000), "3h 38m 29s");
+    }
 }

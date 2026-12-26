@@ -44,7 +44,7 @@ static SIDE_QUESTION_MD_CACHE: OnceLock<Mutex<SideQuestionMdCache>> = OnceLock::
 fn side_question_md_cache() -> &'static Mutex<SideQuestionMdCache> {
     SIDE_QUESTION_MD_CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
-            NonZeroUsize::new(SIDE_QUESTION_MD_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+            NonZeroUsize::new(SIDE_QUESTION_MD_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
         ))
     })
 }

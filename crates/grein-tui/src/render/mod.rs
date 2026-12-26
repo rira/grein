@@ -71,7 +71,7 @@ pub use sidebar::render_tree_view;
 
 use std::borrow::Cow;
 use std::io::IsTerminal;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
@@ -102,17 +102,36 @@ use stage_dispatch::{
 };
 
 fn resolve_runtime_truecolor() -> bool {
-    static TRUECOLOR_CACHE: OnceLock<bool> = OnceLock::new();
-    *TRUECOLOR_CACHE.get_or_init(|| {
-        let is_interactive_tty = std::io::stdout().is_terminal()
-            && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
-            && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
-        if is_interactive_tty {
-            crate::theme::detect_terminal_truecolor()
-        } else {
-            true
-        }
-    })
+    let is_interactive_tty = std::io::stdout().is_terminal()
+        && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
+        && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
+    if is_interactive_tty {
+        let env = crate::terminal::TerminalEnv::from_env();
+        let cap = crate::terminal::providers::default_adapter(&env)
+            .capabilities(&env)
+            .color;
+        matches!(cap, crate::terminal::ColorCapability::TrueColor)
+    } else {
+        true
+    }
+}
+
+pub fn render_with_color_capability(
+    f: &mut Frame,
+    state: &AppState,
+    capability: crate::terminal::ColorCapability,
+) {
+    let truecolor = matches!(capability, crate::terminal::ColorCapability::TrueColor);
+    render_with_color_support(f, state, truecolor);
+}
+
+pub fn render_app_mut_with_color_capability(
+    f: &mut Frame,
+    state: &mut AppState,
+    capability: crate::terminal::ColorCapability,
+) {
+    let truecolor = matches!(capability, crate::terminal::ColorCapability::TrueColor);
+    render_app_mut_with_color_support(f, state, truecolor);
 }
 
 pub struct FrameLayoutOutput {

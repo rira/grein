@@ -16,7 +16,7 @@ fn line_text(line: &Line<'_>) -> String {
 #[test]
 fn test_markdown_inline_links_and_image_rendering() {
     let spans = parse_inline_spans(
-        "See [README.md](file:///home/richard/projects/grein/README.md) for details.",
+        "See [README.md](https://example.com/README.md) for details.",
     );
     assert_eq!(joined(&spans), "See README.md for details.");
     let link_span = spans

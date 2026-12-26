@@ -3,7 +3,7 @@ use crate::terminal::port::{
     ColorCapability, HintLevel, KeyboardProtocolPolicy, TerminalAdapter, TerminalCapabilities,
     TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalSessionOptions,
 };
-use crate::terminal::providers::{has_non_empty, standard_osc9};
+use crate::terminal::providers::{has_non_empty, sanitize_osc52_payload, standard_osc9};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TmuxProvider;
@@ -59,7 +59,8 @@ impl TerminalAdapter for TmuxProvider {
     }
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
-        format!("\x1bPtmux;\x1b\x1b]52;c;{payload_b64}\x07\x1b\\")
+        let clean = sanitize_osc52_payload(payload_b64);
+        format!("\x1bPtmux;\x1b\x1b]52;c;{clean}\x07\x1b\\")
     }
 
     fn encode_notification(&self, title: &str, body: &str) -> Option<String> {

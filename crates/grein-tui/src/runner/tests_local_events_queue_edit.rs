@@ -167,7 +167,7 @@ async fn edit_queued_prompt_local_pending_rekeys_and_rolls_back_on_transient_fai
         .insert("t1".to_string(), "streaming".to_string());
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_write_rx) = mpsc::channel(16);
     let ports = crate::runner::dispatch_loop::RunnerDispatchPorts {
         engine,
         preferences: Arc::clone(&app.services.preferences),

@@ -63,7 +63,7 @@ impl TerminalAdapter for GenericXtermProvider {
     }
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
-        format!("\x1b]52;c;{payload_b64}\x07")
+        crate::terminal::providers::standard_osc52(payload_b64)
     }
 
     fn diagnostic_hints(&self, env: &TerminalEnv) -> Vec<TerminalHint> {

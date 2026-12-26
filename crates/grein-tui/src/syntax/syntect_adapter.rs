@@ -54,73 +54,74 @@ impl StreamingFenceCache {
 }
 
 struct SyntaxScopes {
-    comment: Scope,
-    comment_block: Scope,
-    attribute: [Scope; 15],
-    keyword_control_import: Scope,
-    c_like: [Scope; 3],
-    string: Scope,
-    constant_numeric: Scope,
-    storage_type: Scope,
-    storage_type_arrow: Scope,
-    type_name: [Scope; 7],
-    function: [Scope; 3],
-    punctuation: Scope,
-    lifetime: [Scope; 2],
-    keyword: [Scope; 3],
-    keyword_operator: Scope,
-    variable_other_member: Scope,
-    source_toml: Scope,
-    source_yaml: Scope,
-    source_rust: Scope,
+    comment: Option<Scope>,
+    comment_block: Option<Scope>,
+    attribute: Vec<Scope>,
+    keyword_control_import: Option<Scope>,
+    c_like: Vec<Scope>,
+    string: Option<Scope>,
+    constant_numeric: Option<Scope>,
+    storage_type: Option<Scope>,
+    storage_type_arrow: Option<Scope>,
+    type_name: Vec<Scope>,
+    function: Vec<Scope>,
+    punctuation: Option<Scope>,
+    lifetime: Vec<Scope>,
+    keyword: Vec<Scope>,
+    keyword_operator: Option<Scope>,
+    variable_other_member: Option<Scope>,
+    source_toml: Option<Scope>,
+    source_yaml: Option<Scope>,
+    source_rust: Option<Scope>,
 }
 
 impl SyntaxScopes {
     fn compile() -> Self {
-        let s = |name: &str| Scope::new(name).expect("valid static TextMate scope");
+        let s = |name: &str| Scope::new(name).ok();
+        let list = |names: &[&str]| names.iter().filter_map(|n| Scope::new(n).ok()).collect();
         Self {
             comment: s("comment"),
             comment_block: s("comment.block"),
-            attribute: [
-                s("meta.attribute"),
-                s("meta.annotation"),
-                s("meta.decorator"),
-                s("entity.name.function.decorator"),
-                s("punctuation.definition.annotation"),
-                s("support.macro"),
-                s("entity.name.macro"),
-                s("meta.mapping.key"),
-                s("entity.name.tag"),
-                s("entity.name.section"),
-                s("meta.tag.table"),
-                s("punctuation.definition.table"),
-                s("support.type.property-name"),
-                s("entity.other.attribute-name"),
-                s("keyword.control.directive"),
-            ],
+            attribute: list(&[
+                "meta.attribute",
+                "meta.annotation",
+                "meta.decorator",
+                "entity.name.function.decorator",
+                "punctuation.definition.annotation",
+                "support.macro",
+                "entity.name.macro",
+                "meta.mapping.key",
+                "entity.name.tag",
+                "entity.name.section",
+                "meta.tag.table",
+                "punctuation.definition.table",
+                "support.type.property-name",
+                "entity.other.attribute-name",
+                "keyword.control.directive",
+            ]),
             keyword_control_import: s("keyword.control.import"),
-            c_like: [s("source.c"), s("source.c++"), s("source.objc")],
+            c_like: list(&["source.c", "source.c++", "source.objc"]),
             string: s("string"),
             constant_numeric: s("constant.numeric"),
             storage_type: s("storage.type"),
             storage_type_arrow: s("storage.type.function.arrow"),
-            type_name: [
-                s("support.type"),
-                s("entity.name.type"),
-                s("entity.name.class"),
-                s("entity.name.struct"),
-                s("entity.name.enum"),
-                s("entity.name.interface"),
-                s("support.class"),
-            ],
-            function: [
-                s("entity.name.function"),
-                s("support.function"),
-                s("variable.function"),
-            ],
+            type_name: list(&[
+                "support.type",
+                "entity.name.type",
+                "entity.name.class",
+                "entity.name.struct",
+                "entity.name.enum",
+                "entity.name.interface",
+                "support.class",
+            ]),
+            function: list(&[
+                "entity.name.function",
+                "support.function",
+                "variable.function",
+            ]),
             punctuation: s("punctuation"),
-            lifetime: [s("storage.modifier.lifetime"), s("entity.name.lifetime")],
-            keyword: [s("keyword"), s("storage.modifier"), s("constant.language")],
+            lifetime: list(&["storage.modifier.lifetime", "entity.name.lifetime"]),
+            keyword: list(&["keyword", "storage.modifier", "constant.language"]),
             keyword_operator: s("keyword.operator"),
             variable_other_member: s("variable.other.member"),
             source_toml: s("source.toml"),
@@ -141,7 +142,7 @@ fn scopes() -> &'static SyntaxScopes {
 pub(super) fn block_cache() -> &'static Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>> {
     BLOCK_CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
-            NonZeroUsize::new(BLOCK_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+            NonZeroUsize::new(BLOCK_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
         ))
     })
 }
@@ -151,8 +152,7 @@ pub(super) fn streaming_fence_cache() -> &'static Mutex<StreamingFenceCache> {
         Mutex::new(StreamingFenceCache {
             next_id: 1,
             entries: LruCache::new(
-                NonZeroUsize::new(STREAMING_FENCE_CACHE_CAPACITY)
-                    .expect("non-zero streaming LRU capacity"),
+                NonZeroUsize::new(STREAMING_FENCE_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
             ),
         })
     })
@@ -669,8 +669,8 @@ fn highlight_diff_line(line: &str, palette: &SyntaxPalette) -> Line<'static> {
     Line::from(Span::styled(line.to_string(), style))
 }
 
-fn has_scope(stack: &ScopeStack, target: Scope) -> bool {
-    stack.as_slice().iter().any(|s| target.is_prefix_of(*s))
+fn has_scope(stack: &ScopeStack, target: Option<Scope>) -> bool {
+    target.is_some_and(|t| stack.as_slice().iter().any(|s| t.is_prefix_of(*s)))
 }
 
 fn has_any_scope(stack: &ScopeStack, targets: &[Scope]) -> bool {
@@ -813,7 +813,9 @@ fn push_mapped_slice(
         let mut i = 0usize;
         let mut plain_start = 0usize;
         while i < text.len() {
-            let ch = text[i..].chars().next().unwrap();
+            let Some(ch) = text[i..].chars().next() else {
+                break;
+            };
             if ch == '\'' {
                 if let Some(end) = rust_char_literal_end(text, i) {
                     push_span(spans, &text[plain_start..i], style);

@@ -254,13 +254,13 @@ mod tests {
     #[test]
     fn test_render_markdown_renders_links_with_theme_accent_and_underline() {
         let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-        let md = "- Check [README.md](file:///home/richard/projects/grein/README.md)\n- Keep `[a](b)` and [array]";
+        let md = "- Check [README.md](https://example.com/README.md)\n- Keep `[a](b)` and [array]";
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
         let first_text: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
         let second_text: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
 
         assert_eq!(first_text, "• Check README.md");
-        assert!(!first_text.contains("file://"));
+        assert!(!first_text.contains("https://"));
         let link_span = lines[0]
             .spans
             .iter()

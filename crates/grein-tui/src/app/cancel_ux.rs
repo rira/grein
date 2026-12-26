@@ -295,6 +295,15 @@ impl App {
             self.clear_status_notice();
         }
     }
+
+    pub(crate) fn clear_stale_cancelling_for_status(&mut self, thread_id: &str, status: &str) {
+        if matches!(status, "idle" | "error") {
+            let removed = self.thread_store.cancelling_threads.remove(thread_id);
+            if removed.is_some() {
+                self.clear_cancelling_notice_for(thread_id, removed.as_deref());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

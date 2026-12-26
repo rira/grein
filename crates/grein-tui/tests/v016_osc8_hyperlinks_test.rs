@@ -147,7 +147,7 @@ fn osc8_backend_full_draw_and_adjacent_links_emit_exact_open_close_sequences() {
     overlay.replace(vec![
         ScreenLinkRun::new(0, 0, 2, "https://one.dev"),
         ScreenLinkRun::new(0, 3, 5, "mailto:hi@two.dev"),
-        ScreenLinkRun::new(1, 1, 4, "file:///tmp/main.rs#L12-L20"),
+        ScreenLinkRun::new(1, 1, 4, "https://three.dev/docs"),
     ]);
 
     let backend = Osc8Backend::new(SpyOscBackend::new(12, 2), overlay, true);
@@ -170,8 +170,12 @@ fn osc8_backend_full_draw_and_adjacent_links_emit_exact_open_close_sequences() {
         "unexpected row 0 stream: {stream:?}"
     );
     assert!(
-        stream.contains("\x1b]8;;file:///tmp/main.rs#L12-L20\x1b\\docs\x1b]8;;\x1b\\"),
+        stream.contains("\x1b]8;;https://three.dev/docs\x1b\\docs\x1b]8;;\x1b\\"),
         "unexpected row 1 stream: {stream:?}"
+    );
+    assert_eq!(
+        grein_tui::terminal::osc8_backend::sanitize_osc8_url("file:///tmp/main.rs#L12-L20"),
+        None
     );
 
     // Underlying cell grid remains unaltered.

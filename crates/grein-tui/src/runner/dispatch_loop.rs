@@ -15,7 +15,7 @@ pub(super) struct RunnerDispatchPorts {
     pub(super) preferences: Arc<dyn PreferencesPort>,
     pub(super) local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     pub(super) err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
-    pub(super) pty_write_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pub(super) pty_write_tx: mpsc::Sender<(String, Vec<u8>)>,
     pub(super) mouse_capture: Option<super::MouseCaptureCallback>,
 }
 
@@ -56,6 +56,11 @@ pub(super) struct RunnerDispatchState {
     pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
     pub(super) agent_options_retries: HashMap<String, (u8, std::time::Instant)>,
+    pub(super) tasks: tokio::task::JoinSet<()>,
+    pub(super) hydration_in_flight: bool,
+    pub(super) hydration_retry_attempts: u8,
+    pub(super) hydration_retry_at: Option<std::time::Instant>,
+    pub(super) terminal_since_hydration: HashSet<String>,
 }
 
 fn spawn_open_link(
@@ -89,6 +94,7 @@ pub(super) fn drain_pending_actions(
     state: &mut RunnerDispatchState,
 ) {
     state.clipboard_tasks.retain(|h| !h.is_finished());
+    while state.tasks.try_join_next().is_some() {}
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
         if let AppAction::SetMouseCapture(enabled) = action {
@@ -100,6 +106,27 @@ pub(super) fn drain_pending_actions(
                 }
             }
             continue;
+        }
+        if let AppAction::ExportExecutionTrace { path, spans } = action {
+            let local_ev_tx = ports.local_ev_tx.clone();
+            let count = spans.len();
+            state.tasks.spawn(async move {
+                let res = tokio::task::spawn_blocking(move || {
+                    super::dispatch_trace::export_execution_trace_blocking(path, &spans)
+                })
+                .await;
+                let msg = match res {
+                    Ok(Ok(saved)) => format!("Exported {count} spans to {}", saved.display()),
+                    Ok(Err(err)) => format!("Failed to export trace: {err}"),
+                    Err(err) => format!("Failed to export trace: {err}"),
+                };
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(msg));
+            });
+            continue;
+        }
+        if matches!(action, AppAction::HydrateSession) {
+            state.hydration_in_flight = true;
+            state.terminal_since_hydration.clear();
         }
         if let AppAction::OpenLink { url } = action {
             if let Ok(permit) = Arc::clone(&state.link_open_limiter.0).try_acquire_owned() {
@@ -156,6 +183,22 @@ pub(super) fn drain_pending_actions(
                 paste_token,
                 tokio::time::Instant::now() + std::time::Duration::from_millis(50),
             ));
+            continue;
+        }
+        if let AppAction::ReadPastedImagePath {
+            path,
+            fallback_text,
+        } = action
+        {
+            let target = app.take_pending_paste_target();
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_read_image_path(
+                    path,
+                    fallback_text,
+                    target,
+                    ports.local_ev_tx.clone(),
+                ));
             continue;
         }
         if let AppAction::ForkBranch {

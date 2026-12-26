@@ -109,7 +109,7 @@ pub struct DopamineState {
 }
 
 pub(crate) fn write_terminal_escape_if_tty(seq: &str) {
-    if std::io::stdout().is_terminal() {
+    if !seq.is_empty() && std::io::stdout().is_terminal() {
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(seq.as_bytes());
         let _ = stdout.flush();

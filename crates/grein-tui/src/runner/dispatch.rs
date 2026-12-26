@@ -81,7 +81,7 @@ pub(super) fn dispatch_action(
     action: AppAction,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
-    pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pty_write_tx: &mpsc::Sender<(String, Vec<u8>)>,
     is_disconnected: bool,
 ) {
     let skip_metadata_poll = !is_disconnected && engine.broadcasts_metadata_on_mutations();
@@ -812,45 +812,7 @@ pub(super) fn dispatch_action(
             });
         }
         AppAction::ExportExecutionTrace { path, spans } => {
-            let count = spans.len();
-            tokio::spawn(async move {
-                let write_res = tokio::task::spawn_blocking(move || {
-                    let ndjson =
-                        grein_core::encode_spans_ndjson(&spans).map_err(std::io::Error::other)?;
-                    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            "Refusing to export trace through symlink",
-                        ));
-                    }
-                    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                        if !parent.exists() {
-                            std::fs::create_dir_all(parent)?;
-                        }
-                    }
-                    std::fs::write(&path, ndjson)?;
-                    Ok::<_, std::io::Error>(path)
-                })
-                .await;
-                match write_res {
-                    Ok(Ok(saved_path)) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Exported {count} spans to {}",
-                            saved_path.display()
-                        )));
-                    }
-                    Ok(Err(err)) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Failed to export trace: {err}"
-                        )));
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Failed to export trace: {err}"
-                        )));
-                    }
-                }
-            });
+            let _ = super::dispatch_trace::spawn_export_execution_trace(path, spans, local_ev_tx);
         }
         AppAction::CreateTerminal { .. }
         | AppAction::PtyWrite { .. }
@@ -877,6 +839,7 @@ pub(super) fn dispatch_action(
         | AppAction::SetMouseCapture(_)
         | AppAction::CopyToClipboard { .. }
         | AppAction::PasteClipboard { .. }
+        | AppAction::ReadPastedImagePath { .. }
         | AppAction::OpenLink { .. }
         | AppAction::StartRace { .. }
         | AppAction::PreflightRaceWinner { .. }

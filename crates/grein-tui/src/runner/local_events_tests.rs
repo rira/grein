@@ -201,7 +201,7 @@ async fn concurrent_native_clipboard_copies_run_in_dispatch_order() {
     let engine: Arc<dyn TuiEnginePort> = Arc::new(StubEngine);
     let (local_ev_tx, _local_ev_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
-    let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_write_rx) = mpsc::channel(16);
     let ports = super::super::dispatch_loop::RunnerDispatchPorts {
         engine: Arc::clone(&engine),
         preferences: Arc::clone(&app.services.preferences),

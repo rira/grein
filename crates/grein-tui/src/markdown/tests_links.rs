@@ -27,10 +27,6 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "Https://example.com",
         "mailto:user@example.com",
         "MAILTO:User@Example.COM",
-        "file:///home/richard/README.md",
-        "file:///my%20doc.txt",
-        "file:///my doc.txt",
-        "FILE://localhost/tmp/test.txt",
         "  https://example.com/trimmed  ",
     ] {
         assert!(is_allowed_link_url(valid), "expected allowed: {valid:?}");
@@ -51,6 +47,10 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "mailto:a b@example.com",
         "file://",
         "file:///",
+        "file:///home/richard/README.md",
+        "file:///my%20doc.txt",
+        "file:///my doc.txt",
+        "FILE://localhost/tmp/test.txt",
         "file://localhost",
         "file://localhost/",
         "file://attacker.com/x",

@@ -115,7 +115,7 @@ fn has_supported_image_extension(path: &Path) -> bool {
     )
 }
 
-fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
+pub(super) fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
         return None;
@@ -132,33 +132,43 @@ fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
     } else {
         unescape_shell_path(trimmed)
     };
-    expand_home_prefix(&decoded)
+    expand_home_prefix(&decoded).filter(|p| has_supported_image_extension(p))
 }
 
-pub(super) fn try_attach_image_from_pasted_path(
-    text: &str,
+pub(crate) fn read_image_from_path_blocking(
+    path: &Path,
 ) -> Result<Option<grein_core::ImageAttachment>, String> {
-    let Some(path) = parse_local_image_path_candidate(text) else {
-        return Ok(None);
-    };
-    if !has_supported_image_extension(&path) {
+    use std::io::Read as _;
+
+    if !has_supported_image_extension(path) {
         return Ok(None);
     }
-    let Ok(meta) = std::fs::metadata(&path) else {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let Ok(meta) = file.metadata() else {
         return Ok(None);
     };
     if !meta.is_file() {
         return Ok(None);
     }
-    if meta.len() > crate::clipboard::MAX_CLIPBOARD_IMAGE_BYTES as u64 {
+    let limit = crate::clipboard::MAX_CLIPBOARD_IMAGE_BYTES as u64;
+    if meta.len() > limit {
         return Err(format!(
             "clipboard image exceeds 10 MiB limit ({} bytes)",
             meta.len()
         ));
     }
-    let Ok(bytes) = std::fs::read(&path) else {
+    let mut bytes = Vec::new();
+    if file.take(limit.saturating_add(1)).read_to_end(&mut bytes).is_err() {
         return Ok(None);
-    };
+    }
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "clipboard image exceeds 10 MiB limit ({} bytes)",
+            bytes.len()
+        ));
+    }
     if crate::clipboard::detect_image_mime_type(&bytes).is_none() {
         return Ok(None);
     }
@@ -171,6 +181,15 @@ pub(super) fn try_attach_image_from_pasted_path(
         .and_then(|name| name.to_str())
         .map(str::to_string);
     Ok(Some(attachment))
+}
+
+pub(crate) fn try_attach_image_from_pasted_path(
+    text: &str,
+) -> Result<Option<grein_core::ImageAttachment>, String> {
+    let Some(path) = parse_local_image_path_candidate(text) else {
+        return Ok(None);
+    };
+    read_image_from_path_blocking(&path)
 }
 
 impl App {
@@ -268,6 +287,43 @@ impl App {
             prefer_image,
             primary,
         });
+    }
+
+    pub(crate) fn queue_async_read_image_path(&mut self, path: PathBuf, fallback_text: String) {
+        let target = self.capture_paste_target();
+        self.interaction.pending_paste_targets.push_back(target);
+        self.pending_actions.push_back(AppAction::ReadPastedImagePath {
+            path,
+            fallback_text,
+        });
+    }
+
+    pub fn apply_pasted_image_path_for_target(
+        &mut self,
+        target: &PasteTarget,
+        image: Option<grein_core::ImageAttachment>,
+        fallback_text: &str,
+        err: Option<String>,
+    ) -> bool {
+        if !self.matches_paste_target(target) {
+            return false;
+        }
+        if let Some(att) = image {
+            if self.can_attach_image_in_composer() {
+                self.push_attached_image(att);
+                return true;
+            }
+            if self.composer.editing_queued.is_some() {
+                self.interaction.status_notice =
+                    Some("Finish or cancel queued edit before attaching images".to_string());
+            }
+            return false;
+        }
+        if let Some(err_msg) = err {
+            self.interaction.status_notice = Some(format!("Paste failed: {err_msg}"));
+            return false;
+        }
+        self.insert_pasted_text_without_image_probe(fallback_text)
     }
 
     pub(crate) fn take_pending_paste_target(&mut self) -> PasteTarget {

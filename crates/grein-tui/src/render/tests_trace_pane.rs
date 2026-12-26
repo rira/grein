@@ -133,7 +133,7 @@ fn populates_accurate_file_link_ranges_in_captured_meta() {
 
     let plain_lines: Vec<String> = res.lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
     for expected_url in ["file:///repo/crates/grein-tui/src/lib.rs", "file:///workspace/src/main.rs"] {
-        assert!(sanitize_osc8_url(expected_url).is_some());
+        assert!(sanitize_osc8_url(expected_url).is_none());
         let idx = plain_lines.iter().position(|l| l.contains(expected_url)).expect("file link line missing");
         let col_start = str_display_width(&plain_lines[idx][..plain_lines[idx].find(expected_url).unwrap()]);
         let col_end = col_start + str_display_width(expected_url) - 1;

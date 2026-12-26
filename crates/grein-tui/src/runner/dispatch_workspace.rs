@@ -26,7 +26,7 @@ pub(super) fn try_dispatch_workspace_action(
     engine: &Arc<dyn TuiEnginePort>,
     action: AppAction,
     local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
-    pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pty_write_tx: &mpsc::Sender<(String, Vec<u8>)>,
     skip_metadata_poll: bool,
 ) -> Result<(), AppAction> {
     match action {
@@ -88,7 +88,9 @@ pub(super) fn try_dispatch_workspace_action(
             Ok(())
         }
         AppAction::PtyWrite { thread_id, bytes } => {
-            let _ = pty_write_tx.send((thread_id, bytes));
+            if let Err(err) = pty_write_tx.try_send((thread_id, bytes)) {
+                tracing::warn!(error = %err, "dropping PTY write because bounded queue is full or closed");
+            }
             Ok(())
         }
         AppAction::PtyResize {

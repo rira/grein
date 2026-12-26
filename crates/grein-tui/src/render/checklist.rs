@@ -301,12 +301,14 @@ fn build_live_phase_strip_line(
         | LiveThreadPhase::Responding { elapsed_s }
         | LiveThreadPhase::Connecting { elapsed_s }
         | LiveThreadPhase::WaitingForModel { elapsed_s } => {
-            let verb = match phase {
-                LiveThreadPhase::Thinking { .. } => "Thinking",
-                LiveThreadPhase::Responding { .. } => "Responding",
-                LiveThreadPhase::Connecting { .. } => "Connecting",
-                LiveThreadPhase::WaitingForModel { .. } => "Waiting for model",
-                _ => unreachable!(),
+            let verb = if matches!(phase, LiveThreadPhase::Thinking { .. }) {
+                "Thinking"
+            } else if matches!(phase, LiveThreadPhase::Responding { .. }) {
+                "Responding"
+            } else if matches!(phase, LiveThreadPhase::Connecting { .. }) {
+                "Connecting"
+            } else {
+                "Waiting for model"
             };
             let elapsed_str = format!(" · {}", format_elapsed_secs(*elapsed_s));
             let verb_budget = max_width

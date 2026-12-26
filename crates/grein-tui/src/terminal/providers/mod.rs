@@ -45,8 +45,17 @@ pub(super) fn term_contains(env: &TerminalEnv, needle: &str) -> bool {
         .is_some_and(|t| t.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()))
 }
 
+pub fn sanitize_osc52_payload(payload_b64: &str) -> String {
+    payload_b64
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        .map(char::from)
+        .collect()
+}
+
 pub(super) fn standard_osc52(payload_b64: &str) -> String {
-    format!("\x1b]52;c;{payload_b64}\x07")
+    let clean = sanitize_osc52_payload(payload_b64);
+    format!("\x1b]52;c;{clean}\x07")
 }
 
 pub(super) fn standard_osc9(title: &str, body: &str) -> String {

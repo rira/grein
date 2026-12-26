@@ -1,5 +1,4 @@
 use std::io;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -222,10 +221,7 @@ fn link_opener_port_validates_and_normalizes_targets() {
         prepare_link_target("mailto:team@example.org").unwrap(),
         ValidatedLinkTarget::Url("mailto:team@example.org".to_string())
     );
-    assert_eq!(
-        prepare_link_target("file:///tmp/my%20dir/mod.rs#L10-L20").unwrap(),
-        ValidatedLinkTarget::FilePath(PathBuf::from("/tmp/my dir/mod.rs"))
-    );
+    assert!(prepare_link_target("file:///tmp/my%20dir/mod.rs#L10-L20").is_err());
 
     assert!(prepare_link_target("javascript:alert(1)").is_err());
     assert!(prepare_link_target("file://remote.host/etc/passwd").is_err());
@@ -611,9 +607,9 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
     let (fc, fr) = find_row_col(&md_screen, "source").expect("source link visible");
     app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
     app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
-    assert!(app.pending_actions.iter().any(|a| matches!(
+    assert!(!app.pending_actions.iter().any(|a| matches!(
         a,
-        AppAction::OpenLink { url } if url == "file:///tmp/demo.rs#L10-L20"
+        AppAction::OpenLink { .. }
     )));
     app.pending_actions.clear();
 

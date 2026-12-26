@@ -621,7 +621,9 @@ fn emit_text_with_arrows(
     let mut plain_start = 0usize;
     let mut i = 0usize;
     while i < text.len() {
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
         if let Some(arrow) = match_directional_arrow(text, i, ch) {
             push_merged_span(out, &text[plain_start..i], base);
             push_merged_span(out, arrow, base.fg(ac));
@@ -648,7 +650,9 @@ pub(crate) fn find_closing_backtick_run(text: &str, start: usize) -> Option<(usi
             }
             j += close_len;
         } else {
-            let ch = text[j..].chars().next().unwrap();
+            let Some(ch) = text[j..].chars().next() else {
+                break;
+            };
             j += ch.len_utf8();
         }
     }
@@ -673,7 +677,9 @@ fn parse_markdown_link(
     let mut label_end = None;
 
     while j < text.len() {
-        let ch = text[j..].chars().next().unwrap();
+        let Some(ch) = text[j..].chars().next() else {
+            break;
+        };
         match ch {
             '\n' | '\r' => return None,
             '\\' => {
@@ -720,7 +726,9 @@ fn parse_markdown_link(
     let mut k = url_start;
     let mut paren_depth = 0usize;
     while k < text.len() {
-        let ch = text[k..].chars().next().unwrap();
+        let Some(ch) = text[k..].chars().next() else {
+            break;
+        };
         if ch.is_whitespace() {
             return None;
         }
@@ -783,7 +791,9 @@ fn skip_escaped_or_backtick(text: &str, i: usize, ch: char) -> Option<usize> {
 pub(crate) fn find_closing_star_run(rest: &str, count: usize) -> Option<usize> {
     let mut i = 0usize;
     while i < rest.len() {
-        let ch = rest[i..].chars().next().unwrap();
+        let Some(ch) = rest[i..].chars().next() else {
+            break;
+        };
         if let Some(next_i) = skip_escaped_or_backtick(rest, i, ch) {
             i = next_i;
             continue;
@@ -807,7 +817,9 @@ pub(crate) fn find_closing_star_run(rest: &str, count: usize) -> Option<usize> {
 pub(crate) fn find_closing_single_star(rest: &str) -> Option<usize> {
     let mut i = 0usize;
     while i < rest.len() {
-        let ch = rest[i..].chars().next().unwrap();
+        let Some(ch) = rest[i..].chars().next() else {
+            break;
+        };
         if let Some(next_i) = skip_escaped_or_backtick(rest, i, ch) {
             i = next_i;
             continue;
@@ -841,7 +853,9 @@ pub(crate) fn find_closing_single_star(rest: &str) -> Option<usize> {
 pub(crate) fn find_closing_tilde_run(rest: &str) -> Option<usize> {
     let mut i = 0usize;
     while i < rest.len() {
-        let ch = rest[i..].chars().next().unwrap();
+        let Some(ch) = rest[i..].chars().next() else {
+            break;
+        };
         if let Some(next_i) = skip_escaped_or_backtick(rest, i, ch) {
             i = next_i;
             continue;

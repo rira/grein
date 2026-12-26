@@ -4,6 +4,7 @@ mod dispatch_clipboard;
 mod dispatch_prefs;
 mod dispatch_race;
 mod dispatch_snapshots;
+mod dispatch_trace;
 mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
@@ -11,7 +12,9 @@ mod local_event_types;
 mod local_events;
 mod local_events_snapshots;
 mod quota_format;
+mod reader_guard;
 pub mod reconnect;
+mod reconnect_helpers;
 pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
@@ -193,7 +196,7 @@ where
 {
     std::thread::spawn(move || {
         let mut read_fn = open_reader()?;
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Acquire) {
             match read_fn(Duration::from_millis(25))? {
                 ReadNextOutcome::Event(decoded) => {
                     if tx.send(decoded.event).is_err() {
@@ -282,14 +285,14 @@ async fn run_with_reader_handle<B: Backend>(
     stop: Arc<AtomicBool>,
     reader: std::thread::JoinHandle<io::Result<()>>,
 ) -> io::Result<TuiExitReason> {
+    let reader_guard = reader_guard::ReaderStopGuard::new(stop, reader);
     let result =
         run_with_engine_events_with_mouse_exit(terminal, app, engine, key_rx, mouse_capture).await;
-    stop.store(true, Ordering::Relaxed);
-    let reader_res = reader.join();
+    let reader_res = reader_guard.finish().await;
     match (result, reader_res) {
         (Err(err), _) => Err(err),
-        (Ok(_), Ok(Err(reader_err))) => Err(reader_err),
-        (Ok(reason), _) => Ok(reason),
+        (Ok(_), Err(reader_err)) => Err(reader_err),
+        (Ok(reason), Ok(())) => Ok(reason),
     }
 }
 
@@ -519,15 +522,16 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     }
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel::<RunnerLocalEvent>();
+    let mut runner_tasks = tokio::task::JoinSet::new();
     if startup_meta_populated {
         let meta_engine = Arc::clone(&engine);
         let meta_tx = local_ev_tx.clone();
-        tokio::spawn(async move {
+        runner_tasks.spawn(async move {
             dispatch::poll_metadata_to_local(meta_engine.as_ref(), &meta_tx).await;
         });
     }
     let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(Option<String>, String)>();
-    let (pty_write_tx, mut pty_write_rx) = mpsc::unbounded_channel::<(String, Vec<u8>)>();
+    let (pty_write_tx, mut pty_write_rx) = mpsc::channel::<(String, Vec<u8>)>(1024);
     let pty_engine = Arc::clone(&engine);
     let pty_local_ev_tx = local_ev_tx.clone();
     let pty_writer_handle = tokio::spawn(async move {
@@ -600,6 +604,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     let mut reveal_deadline: Option<tokio::time::Instant> = None;
     let mut pending_stream_redraw = false;
     let mut stream_redraw_deadline: Option<tokio::time::Instant> = None;
+    let mut engine_events_closed = false;
     loop {
         if needs_redraw {
             let now = tokio::time::Instant::now();
@@ -674,7 +679,15 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             }, if paste_gated => {
                 dispatch_state.paste_deadline = None;
             }
-            Some(event) = engine_events.recv() => {
+            ev_opt = engine_events.recv(), if !engine_events_closed => {
+                let Some(event) = ev_opt else {
+                    engine_events_closed = true;
+                    if app.attached_to_daemon {
+                        handle_daemon_disconnected(&mut app, "event stream closed".to_string());
+                        needs_redraw = true;
+                    }
+                    continue;
+                };
                 let mut only_stream_deltas = is_high_frequency_stream_event(&event);
                 process_streamed_engine_event(&mut app, event, &mut dispatch_state);
                 for _ in 0..128 {
@@ -756,6 +769,10 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             }
             _ = tick.tick() => {
                 let now = std::time::Instant::now();
+                if reconnect_helpers::maybe_retry_hydration(&mut app, &mut dispatch_state, now) {
+                    drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
+                    needs_redraw = true;
+                }
                 if app.expire_toast_if_needed(now) {
                     needs_redraw = true;
                 }
@@ -796,6 +813,16 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             }
         })
         .await;
+    }
+    if tokio::time::timeout(Duration::from_millis(250), async {
+        while dispatch_state.tasks.join_next().await.is_some() {}
+        while runner_tasks.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        dispatch_state.tasks.abort_all();
+        runner_tasks.abort_all();
     }
 
     Ok(app.exit_reason)
@@ -949,4 +976,6 @@ mod tests {
 
 #[cfg(test)]
 mod tests_local_events_queue_edit;
+#[cfg(test)]
+mod tests_ws7_hardening;
 
