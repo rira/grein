@@ -115,7 +115,8 @@ fn process_group_alive(pgid: libc::pid_t) -> bool {
         return false;
     }
     // SAFETY: `pgid > 1` ensures `-pgid` probes only that process group (never 0 or -1), and
-    // callers guard invocation via `should_signal_pgid`.
+    // callers invoke this only for an unreaped child (holding `child` lock or before `waitpid`)
+    // or a live foreground group reported by `tcgetpgrp`.
     let rc = unsafe { libc::kill(-pgid, 0) };
     rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
@@ -126,7 +127,8 @@ pub(super) fn signal_process_group_only(pgid: libc::pid_t, sig: libc::c_int) {
         return;
     }
     // SAFETY: `pgid > 1` ensures `-pgid` targets only that process group (never 0 or -1), and
-    // callers invoke this only for a live foreground group reported by `tcgetpgrp`.
+    // callers invoke this only for an unreaped child under the `child` lock (before `waitpid`
+    // allows PID reuse) or a live foreground group reported by `tcgetpgrp`.
     let _ = unsafe { libc::kill(-pgid, sig) };
 }
 
@@ -626,19 +628,34 @@ impl Drop for InteractivePtySession {
                 (child.pid, child.reaped)
             };
 
-            let wait_for_teardown = |reaped: &mut bool, timeout: Duration| {
+            let wait_for_teardown = |reaped: &mut bool, timeout: Duration, allow_reap: bool| {
                 let deadline = Instant::now() + timeout;
                 loop {
-                    if !*reaped {
+                    let child_exited = if *reaped {
+                        true
+                    } else {
                         let mut guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                        *reaped = guard.reaped || guard.try_wait().is_some();
-                    }
+                        if allow_reap {
+                            *reaped = guard.reaped || guard.try_wait().is_some();
+                            *reaped
+                        } else if guard.reaped {
+                            *reaped = true;
+                            true
+                        } else {
+                            guard.exited_status_nowait().is_some()
+                        }
+                    };
                     let live_fg = live_fg_pgid(master_fd);
                     let pid_group_alive =
                         should_signal_pgid(pid, *reaped, live_fg) && process_group_alive(pid);
                     let fg_group_alive =
                         live_fg.is_some_and(|fg| fg != pid && process_group_alive(fg));
-                    if *reaped && !pid_group_alive && !fg_group_alive {
+                    if child_exited && !pid_group_alive && !fg_group_alive {
+                        if !*reaped {
+                            let mut guard =
+                                self.child.lock().unwrap_or_else(PoisonError::into_inner);
+                            *reaped = guard.reaped || guard.try_wait().is_some();
+                        }
                         return true;
                     }
                     if Instant::now() >= deadline {
@@ -648,7 +665,7 @@ impl Drop for InteractivePtySession {
                 }
             };
 
-            if !wait_for_teardown(&mut already_reaped, DROP_SIGHUP_GRACE) {
+            if !wait_for_teardown(&mut already_reaped, DROP_SIGHUP_GRACE, false) {
                 {
                     let child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
                     already_reaped = child.reaped;
@@ -656,7 +673,7 @@ impl Drop for InteractivePtySession {
                     let targets = collect_drop_signal_targets(child.pid, already_reaped, live_fg);
                     dispatch_signals(targets, libc::SIGKILL);
                 }
-                let _ = wait_for_teardown(&mut already_reaped, DROP_SIGKILL_GRACE);
+                let _ = wait_for_teardown(&mut already_reaped, DROP_SIGKILL_GRACE, true);
             }
         }
 

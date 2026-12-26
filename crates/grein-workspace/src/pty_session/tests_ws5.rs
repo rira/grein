@@ -183,7 +183,8 @@ fn test_resize_synchronizes_kernel_winsize_and_vt_state_under_lock() {
 fn test_reader_reply_try_write_does_not_block_when_write_lock_contended() {
     use std::sync::atomic::AtomicUsize;
 
-    use super::reader::{process_pty_chunk, SyncOutputState, DA1_REPLY};
+    use std::collections::VecDeque;
+    use super::reader::{drain_pending_replies, process_pty_chunk, SyncOutputState, DA1_REPLY};
     use super::scanner::TerminalScanner;
 
     let (master, slave) = open_pty_pair(24, 80).expect("open pty pair");
@@ -229,23 +230,26 @@ fn test_reader_reply_try_write_does_not_block_when_write_lock_contended() {
     };
     let mut scanner = TerminalScanner::default();
     let mut sync = SyncOutputState::default();
+    let mut pending_replies = VecDeque::new();
 
     let started = Instant::now();
     {
         let _guard = ctx.write_lock.lock().unwrap_or_else(PoisonError::into_inner);
-        process_pty_chunk(&ctx, b"\x1b[c\x1b[6n", &mut scanner, &mut sync);
+        process_pty_chunk(&ctx, b"\x1b[c\x1b[6n", &mut scanner, &mut sync, &mut pending_replies);
     }
     assert!(
         started.elapsed() < Duration::from_millis(100),
         "reader reply blocked while write_lock was held"
     );
     assert_eq!(updates.load(Ordering::SeqCst), 1);
+    assert!(!pending_replies.is_empty(), "contended reply must be queued instead of dropped");
 
-    process_pty_chunk(&ctx, b"\x1b[c", &mut scanner, &mut sync);
+    drain_pending_replies(&ctx, &mut pending_replies);
+    assert!(pending_replies.is_empty(), "queued replies must drain once write_lock releases");
     let mut buf = [0u8; 64];
     // SAFETY: `slave` is a live non-blocking PTY slave FD and `buf` is a valid writable stack
     // buffer of length `buf.len()`.
     let n = unsafe { libc::read(slave.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-    assert!(n > 0, "expected DA1 reply on slave PTY fd, got {n}");
-    assert_eq!(&buf[..n as usize], DA1_REPLY);
+    assert!(n > 0, "expected queued DA1+CPR replies on slave PTY fd, got {n}");
+    assert!(buf[..n as usize].starts_with(DA1_REPLY));
 }

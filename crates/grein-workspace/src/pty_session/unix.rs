@@ -89,9 +89,12 @@ impl ChildProcess {
         }
     }
 
-    pub(super) fn is_child_exited_nowait(&self) -> bool {
-        if self.reaped || self.pid <= 1 {
-            return self.reaped;
+    pub(super) fn exited_status_nowait(&mut self) -> Option<Option<i32>> {
+        if self.reaped {
+            return Some(self.exit_code);
+        }
+        if self.pid <= 1 {
+            return None;
         }
         loop {
             // SAFETY: `libc::siginfo_t` is a C POD struct where all-zeros is a valid initial state
@@ -109,13 +112,56 @@ impl ChildProcess {
                 )
             };
             if rc == 0 {
-                return info.si_signo == libc::SIGCHLD;
+                if info.si_signo != libc::SIGCHLD {
+                    return None;
+                }
+                let matched_pid = {
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
+                    {
+                        // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD`, initializing the
+                        // child-exit union fields read by `si_pid()`.
+                        unsafe { info.si_pid() == self.pid }
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+                    {
+                        info.si_pid == self.pid
+                    }
+                };
+                if !matched_pid {
+                    return None;
+                }
+                let decoded = {
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
+                    {
+                        // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD`, initializing
+                        // `si_status()` for `CLD_EXITED` / `CLD_KILLED` / `CLD_DUMPED`.
+                        let status = unsafe { info.si_status() };
+                        match info.si_code {
+                            libc::CLD_EXITED => Some(status),
+                            libc::CLD_KILLED | libc::CLD_DUMPED => Some(128 + status),
+                            _ => None,
+                        }
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+                    {
+                        match info.si_code {
+                            libc::CLD_EXITED => Some(info.si_status),
+                            libc::CLD_KILLED | libc::CLD_DUMPED => Some(128 + info.si_status),
+                            _ => None,
+                        }
+                    }
+                };
+                return Some(decoded);
             }
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
-            return false;
+            if err.raw_os_error() == Some(libc::ECHILD) {
+                self.reaped = true;
+                return Some(self.exit_code);
+            }
+            return None;
         }
     }
 }
@@ -330,10 +376,7 @@ pub(crate) fn open_pty_pair(rows: u16, cols: u16) -> io::Result<(OwnedFd, OwnedF
     }
     let slave_path = slave_pty_path(&master_fd)?;
 
-    #[cfg(target_os = "linux")]
     let slave_flags = libc::O_NOCTTY | libc::O_CLOEXEC;
-    #[cfg(not(target_os = "linux"))]
-    let slave_flags = libc::O_NOCTTY;
 
     let slave_file = OpenOptions::new()
         .read(true)

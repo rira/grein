@@ -1,4 +1,6 @@
 #[cfg(unix)]
+use std::collections::VecDeque;
+#[cfg(unix)]
 use std::io;
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -20,6 +22,8 @@ const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
 const READ_CHUNK_SIZE: usize = 4096;
 #[cfg(unix)]
 const MAX_BATCH_BYTES: usize = 65536;
+#[cfg(unix)]
+const MAX_PENDING_REPLY_BYTES: usize = 4096;
 pub(super) const DA1_REPLY: &[u8] = b"\x1b[?62;c";
 pub(super) const DA2_REPLY: &[u8] = b"\x1b[>0;10;1c";
 pub(super) const OSC10_FG_REPLY: &[u8] = b"\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\";
@@ -135,6 +139,7 @@ pub(super) fn spawn_reader_thread(
         .spawn(move || {
             let mut scanner = TerminalScanner::default();
             let mut sync = SyncOutputState::default();
+            let mut pending_replies = VecDeque::new();
             let mut read_buf = [0u8; READ_CHUNK_SIZE];
             let mut batch = Vec::with_capacity(READ_CHUNK_SIZE);
 
@@ -210,10 +215,11 @@ pub(super) fn spawn_reader_thread(
                     }
 
                     if !batch.is_empty() {
-                        process_pty_chunk(&ctx, &batch, &mut scanner, &mut sync);
+                        process_pty_chunk(&ctx, &batch, &mut scanner, &mut sync, &mut pending_replies);
                     }
                 }
 
+                drain_pending_replies(&ctx, &mut pending_replies);
                 sync.flush_if_timed_out(&ctx.on_update, Instant::now());
 
                 if (fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
@@ -233,14 +239,14 @@ pub(super) fn spawn_reader_thread(
                     if ctx.shutdown.load(Ordering::Acquire) {
                         break;
                     }
-                    let is_exited = {
-                        let child_guard =
+                    let maybe_exit = {
+                        let mut child_guard =
                             ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-                        child_guard.is_child_exited_nowait()
+                        child_guard.exited_status_nowait()
                     };
-                    if is_exited {
+                    if let Some(exit_code) = maybe_exit {
                         ctx.exited.store(true, Ordering::Release);
-                        mark_exited(&ctx.state, true, None, &ctx.on_update);
+                        mark_exited(&ctx.state, true, exit_code, &ctx.on_update);
                     }
                 }
             }
@@ -333,11 +339,41 @@ pub(super) fn process_pty_batch_with_sync(
 }
 
 #[cfg(unix)]
+fn enqueue_reply_bytes(pending_replies: &mut VecDeque<u8>, bytes: &[u8]) {
+    if bytes.is_empty() || pending_replies.len() + bytes.len() > MAX_PENDING_REPLY_BYTES {
+        return;
+    }
+    pending_replies.extend(bytes.iter().copied());
+}
+
+#[cfg(unix)]
+pub(super) fn drain_pending_replies(ctx: &PtyReaderContext, pending_replies: &mut VecDeque<u8>) {
+    if pending_replies.is_empty() {
+        return;
+    }
+    let slice = pending_replies.make_contiguous();
+    match try_write_to_fd(
+        ctx.master.as_raw_fd(),
+        &ctx.write_lock,
+        &ctx.shutdown,
+        &ctx.exited,
+        slice,
+    ) {
+        Ok(written) => {
+            pending_replies.drain(..written.min(pending_replies.len()));
+        }
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+        Err(_) => pending_replies.clear(),
+    }
+}
+
+#[cfg(unix)]
 pub(super) fn process_pty_chunk(
     ctx: &PtyReaderContext,
     data: &[u8],
     scanner: &mut TerminalScanner,
     sync: &mut SyncOutputState,
+    pending_replies: &mut VecDeque<u8>,
 ) {
     let mut responses: Vec<Vec<u8>> = Vec::new();
     let now = Instant::now();
@@ -347,17 +383,9 @@ pub(super) fn process_pty_chunk(
     };
 
     for reply in responses {
-        match try_write_to_fd(
-            ctx.master.as_raw_fd(),
-            &ctx.write_lock,
-            &ctx.shutdown,
-            &ctx.exited,
-            &reply,
-        ) {
-            Ok(written) if written == reply.len() => {}
-            Ok(_) | Err(_) => break,
-        }
+        enqueue_reply_bytes(pending_replies, &reply);
     }
+    drain_pending_replies(ctx, pending_replies);
     if sync.finish_batch(saw_sync_end, now) {
         (ctx.on_update)();
     }
@@ -366,38 +394,56 @@ pub(super) fn process_pty_chunk(
 #[cfg(unix)]
 fn reap_child_on_eof(ctx: &PtyReaderContext) {
     let mut exit_code = None;
-    let mut exited_unreaped: Option<libc::pid_t> = None;
+    let mut confirmed_unreaped = false;
     for _ in 0..50 {
         if ctx.shutdown.load(Ordering::Acquire) {
             return;
         }
-        let (reaped, pid, is_exited) = {
-            let guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-            (guard.reaped, guard.pid, guard.is_child_exited_nowait())
-        };
-        if reaped {
-            let guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.reaped {
             exit_code = guard.exit_code;
             break;
         }
-        if is_exited {
-            if pid > 1 {
-                exited_unreaped = Some(pid);
+        if let Some(code) = guard.exited_status_nowait() {
+            if guard.reaped {
+                exit_code = code;
+                break;
+            }
+            if guard.pid > 1 {
+                if super::process_group_alive(guard.pid) {
+                    super::signal_process_group_only(guard.pid, libc::SIGHUP);
+                    confirmed_unreaped = true;
+                } else {
+                    exit_code = guard.try_wait();
+                }
+            } else {
+                exit_code = guard.try_wait();
             }
             break;
         }
+        drop(guard);
         thread::sleep(Duration::from_millis(2));
     }
 
-    if let Some(pid) = exited_unreaped {
+    if confirmed_unreaped {
+        for _ in 0..10 {
+            if ctx.shutdown.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
         if ctx.shutdown.load(Ordering::Acquire) {
             return;
         }
-        super::signal_process_group_only(pid, libc::SIGHUP);
-        thread::sleep(Duration::from_millis(20));
-        super::signal_process_group_only(pid, libc::SIGKILL);
-        let mut guard = ctx.child.lock().unwrap_or_else(PoisonError::into_inner);
-        exit_code = guard.try_wait();
+        if guard.reaped {
+            exit_code = guard.exit_code;
+        } else {
+            if guard.pid > 1 && super::process_group_alive(guard.pid) {
+                super::signal_process_group_only(guard.pid, libc::SIGKILL);
+            }
+            exit_code = guard.try_wait();
+        }
     }
 
     if !ctx.shutdown.load(Ordering::Acquire) {

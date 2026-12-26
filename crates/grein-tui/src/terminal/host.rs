@@ -97,7 +97,7 @@ pub fn restore_with_writer<W: Write>(
     restore_with_writer_gated(writer, plan, modes, true, disable_raw)
 }
 
-pub fn restore_with_writer_gated<W: Write>(
+pub(crate) fn restore_with_writer_gated<W: Write>(
     writer: &mut W,
     plan: &TerminalProtocolPlan,
     modes: &mut ActiveTerminalModes,

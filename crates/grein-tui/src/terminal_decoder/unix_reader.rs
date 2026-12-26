@@ -46,7 +46,7 @@ mod imp {
         SIGWINCH_INIT.call_once(|| unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = handle_sigwinch as *const () as usize;
-            action.sa_flags = 0;
+            action.sa_flags = 0; // Omit SA_RESTART so blocking libc::poll wakes promptly on SIGWINCH.
             libc::sigemptyset(&mut action.sa_mask);
             let _ = libc::sigaction(libc::SIGWINCH, &action, std::ptr::null_mut());
         });
