@@ -7,7 +7,76 @@ pub(super) fn has_forbidden_shell_operator(cmd: &str) -> bool {
         || cmd.contains("$(")
 }
 
+pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut idx = 0usize;
+
+    while idx < input.len() {
+        let rest = &input[idx..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        let ch_len = ch.len_utf8();
+        if escaped {
+            escaped = false;
+            idx += ch_len;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            idx += ch_len;
+            continue;
+        }
+        if in_double {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            } else if rest.starts_with("$(") {
+                match extract_dollar_paren(input, idx + 2, 1) {
+                    Some((inner, next_idx)) => {
+                        if contains_ansi_c_quoting(inner) {
+                            return true;
+                        }
+                        idx = next_idx;
+                        continue;
+                    }
+                    None => return true,
+                }
+            } else if ch == '`' {
+                if let Some((inner, next_idx)) = extract_backtick(input, idx + 1) {
+                    if contains_ansi_c_quoting(inner) {
+                        return true;
+                    }
+                    idx = next_idx;
+                    continue;
+                }
+            }
+            idx += ch_len;
+            continue;
+        }
+        if rest.starts_with("$'") {
+            return true;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            _ => {}
+        }
+        idx += ch_len;
+    }
+    false
+}
+
 pub(super) fn shell_words_checked(input: &str) -> Option<Vec<String>> {
+    if contains_ansi_c_quoting(input) {
+        return None;
+    }
     shell_words::split(input).ok()
 }
 
@@ -208,6 +277,10 @@ fn extract_dollar_paren(
             }
             continue;
         }
+        if rest.starts_with("$'") {
+            return None;
+        }
+
         match ch {
             '\\' => {
                 if word.is_empty() && !word_has_quotes {
@@ -492,6 +565,10 @@ fn consume_leading_redirection(
             pos += ch_len;
             continue;
         }
+        if input[pos..].starts_with("$'") {
+            return RedirParse::Invalid;
+        }
+
         match ch {
             '\\' => {
                 escaped = true;
@@ -539,6 +616,7 @@ pub(super) fn collect_subcommands_inner(
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut in_comment = false;
     let mut current = String::new();
     let mut idx = 0usize;
 
@@ -547,6 +625,18 @@ pub(super) fn collect_subcommands_inner(
         let ch = rest.chars().next()?;
         let ch_len = ch.len_utf8();
 
+        if in_comment {
+            if ch == '\n' || ch == '\r' {
+                in_comment = false;
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+                current.clear();
+            }
+            idx += ch_len;
+            continue;
+        }
         if escaped {
             current.push(ch);
             escaped = false;
@@ -621,7 +711,15 @@ pub(super) fn collect_subcommands_inner(
             SubParse::None => {}
         }
 
+        if rest.starts_with("$'") {
+            return None;
+        }
+
         match ch {
+            '#' if current.chars().last().is_none_or(char::is_whitespace) => {
+                in_comment = true;
+                idx += ch_len;
+            }
             '\\' => {
                 escaped = true;
                 current.push(ch);

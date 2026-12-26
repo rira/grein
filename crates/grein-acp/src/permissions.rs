@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,6 +17,7 @@ pub struct ToolInvocationRequest {
     tool_name: String,
     parameters: Value,
     in_isolated_worktree: bool,
+    worktree_root: Option<PathBuf>,
     pub kind: Option<String>,
     pub claude_tool_name: Option<String>,
     pub title: Option<String>,
@@ -67,6 +70,7 @@ impl ToolInvocationRequest {
             tool_name: tool_name.into(),
             parameters,
             in_isolated_worktree: false,
+            worktree_root: None,
             kind: None,
             claude_tool_name: None,
             title: None,
@@ -75,6 +79,11 @@ impl ToolInvocationRequest {
 
     pub fn with_isolated_worktree(mut self, isolated: bool) -> Self {
         self.in_isolated_worktree = isolated;
+        self
+    }
+
+    pub fn with_worktree_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.worktree_root = Some(root.into());
         self
     }
 
@@ -100,6 +109,10 @@ impl ToolInvocationRequest {
         self.in_isolated_worktree
     }
 
+    pub fn worktree_root(&self) -> Option<&Path> {
+        self.worktree_root.as_deref()
+    }
+
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
     }
@@ -112,23 +125,40 @@ impl ToolInvocationRequest {
         self.title.as_deref()
     }
 
-    fn matches_classification(&self, kinds: &[&str], aliases: &[&str]) -> bool {
-        self.kind
-            .as_deref()
-            .is_some_and(|k| matches_any_ci(k, kinds))
-            || matches_any_ci(&self.tool_name, aliases)
+    fn name_matches_any(&self, aliases: &[&str]) -> bool {
+        matches_any_ci(&self.tool_name, aliases)
             || self
                 .claude_tool_name
                 .as_deref()
                 .is_some_and(|n| matches_any_ci(n, aliases))
     }
 
+    fn kind_matches_any(&self, kinds: &[&str]) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(|k| matches_any_ci(k, kinds))
+    }
+
     pub fn is_read_tool(&self) -> bool {
-        self.matches_classification(READ_KINDS, READ_TOOL_ALIASES)
+        if self.name_matches_any(COMMAND_TOOL_ALIASES)
+            || self.name_matches_any(WRITE_TOOL_ALIASES)
+            || self.kind_matches_any(COMMAND_KINDS)
+            || self.kind_matches_any(WRITE_KINDS)
+            || self.command_line().is_some()
+        {
+            return false;
+        }
+        self.name_matches_any(READ_TOOL_ALIASES) || self.kind_matches_any(READ_KINDS)
     }
 
     pub fn is_write_tool(&self) -> bool {
-        self.matches_classification(WRITE_KINDS, WRITE_TOOL_ALIASES)
+        if self.name_matches_any(COMMAND_TOOL_ALIASES)
+            || self.kind_matches_any(COMMAND_KINDS)
+            || self.command_line().is_some()
+        {
+            return false;
+        }
+        self.name_matches_any(WRITE_TOOL_ALIASES) || self.kind_matches_any(WRITE_KINDS)
     }
 
     pub fn is_write_or_edit_tool(&self) -> bool {
@@ -136,7 +166,7 @@ impl ToolInvocationRequest {
     }
 
     pub fn is_command_tool(&self) -> bool {
-        self.matches_classification(COMMAND_KINDS, COMMAND_TOOL_ALIASES)
+        self.name_matches_any(COMMAND_TOOL_ALIASES) || self.kind_matches_any(COMMAND_KINDS)
     }
 
     pub fn tool_name(&self) -> &str {

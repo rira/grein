@@ -543,14 +543,23 @@ impl ListenerContext {
                 }
                 let rt_for_wt = Arc::clone(&self.runtime);
                 let tid = self.tid;
-                let isolated = tokio::task::spawn_blocking(move || {
-                    is_thread_in_isolated_worktree(&rt_for_wt, tid)
+                let worktree_root = tokio::task::spawn_blocking(move || {
+                    if !is_thread_in_isolated_worktree(&rt_for_wt, tid) {
+                        return None;
+                    }
+                    let thread = rt_for_wt.storage.get_thread(&tid).ok().flatten()?;
+                    let raw = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+                    let path = std::path::PathBuf::from(raw);
+                    Some(std::fs::canonicalize(&path).unwrap_or(path))
                 })
                 .await
-                .unwrap_or(false);
+                .unwrap_or(None);
                 let mut tool_request = ToolInvocationRequest::new(&tool_name, args.clone())
-                    .with_isolated_worktree(isolated)
+                    .with_isolated_worktree(worktree_root.is_some())
                     .with_title(&title);
+                if let Some(root) = worktree_root {
+                    tool_request = tool_request.with_worktree_root(root);
+                }
                 if let Some(ref k) = kind {
                     tool_request = tool_request.with_kind(k);
                 }

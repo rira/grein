@@ -53,13 +53,29 @@ impl From<AgentDriverError> for StdioRunnerError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StdioProcessConfig {
     pub command: String,
     pub args: Vec<String>,
     pub current_dir: Option<PathBuf>,
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
+}
+
+impl std::fmt::Debug for StdioProcessConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut env_map = std::collections::BTreeMap::new();
+        for (k, _) in &self.env {
+            env_map.insert(k, "[REDACTED]");
+        }
+        f.debug_struct("StdioProcessConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("current_dir", &self.current_dir)
+            .field("env", &env_map)
+            .field("env_remove", &self.env_remove)
+            .finish()
+    }
 }
 
 impl StdioProcessConfig {

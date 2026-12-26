@@ -28,10 +28,11 @@ pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
 ];
 
 const INTERPRETER_OR_WRAPPER_BINS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "fish", "python", "python3", "node", "perl", "ruby", "sudo",
-    "env", "xargs", "find", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf",
-    "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt", "taskset", "setsid",
-    "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript", "pwsh", "powershell",
+    "sh", "bash", "zsh", "dash", "fish", "ksh", "ash", "busybox", "python", "python3", "node",
+    "perl", "ruby", "sudo", "env", "xargs", "find", "command", "exec", "nohup", "nice", "time",
+    "timeout", "stdbuf", "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt",
+    "taskset", "setsid", "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript",
+    "pwsh", "powershell",
 ];
 
 fn is_shell_prefix_or_keyword(token: &str, base_lower: &str) -> bool {
@@ -256,11 +257,84 @@ impl CommandSafetyRule for GitBranchSafetyRule {
     }
 }
 
+struct CargoSafetyRule;
+
+impl CommandSafetyRule for CargoSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        if !(command_matches("cargo check", seg) || command_matches("cargo test", seg)) {
+            return false;
+        }
+        let cargo_args = match words.iter().position(|t| t == "--") {
+            Some(pos) => &words[..pos],
+            None => words,
+        };
+        cargo_args.iter().any(|tok| {
+            if tok == "--config" || tok.starts_with("--config=") {
+                !pattern.contains("--config")
+            } else if tok.starts_with("-Z") {
+                !pattern.contains("-Z")
+            } else {
+                false
+            }
+        })
+    }
+}
+
+fn is_remote_flake_uri(tok: &str) -> bool {
+    let lower = tok.trim().to_ascii_lowercase();
+    let candidate = match lower.split_once('=') {
+        Some((flag, val)) if flag.starts_with('-') => val,
+        _ => lower.as_str(),
+    };
+    const REMOTE_SCHEMES: &[&str] = &[
+        "github:",
+        "gitlab:",
+        "sourcehut:",
+        "git+",
+        "hg+",
+        "tarball+",
+        "flake:",
+        "http://",
+        "https://",
+        "ftp://",
+        "ssh://",
+        "s3://",
+        "gs://",
+    ];
+    REMOTE_SCHEMES
+        .iter()
+        .any(|scheme| candidate.starts_with(scheme))
+        || candidate.contains("://")
+}
+
+struct NixFlakeSafetyRule;
+
+impl CommandSafetyRule for NixFlakeSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        if !command_matches("nix flake check", seg) {
+            return false;
+        }
+        words.get(3..).unwrap_or(&[]).iter().any(|tok| {
+            if tok == "--option" || tok.starts_with("--option=") {
+                !pattern.contains("--option")
+            } else if tok == "--impure" {
+                !pattern.contains("--impure")
+            } else if tok == "--builders" || tok.starts_with("--builders=") {
+                !pattern.contains("--builders")
+            } else {
+                is_remote_flake_uri(tok) && !pattern.contains(tok.as_str())
+            }
+        })
+    }
+}
+
 static COMMAND_SAFETY_RULES: &[&dyn CommandSafetyRule] = &[
     &FindSafetyRule,
     &RgSafetyRule,
     &GitDiffShowSafetyRule,
     &GitBranchSafetyRule,
+    &CargoSafetyRule,
+    &NixFlakeSafetyRule,
 ];
 
 fn is_unsafe_command_for_pattern(pattern: &str, seg: &str) -> bool {

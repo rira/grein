@@ -207,9 +207,21 @@ fn permission_policy_port_trait_object_evaluates_and_records_scoped_decisions() 
     let deny_req = ToolInvocationRequest::new("run_command", json!({"CommandLine": "rm -rf /tmp"}));
     assert_eq!(gate.evaluate(&deny_req), PolicyDecision::Deny);
 
-    let wt_write = ToolInvocationRequest::new("write_file", json!({"Path": "src/a.rs"}))
-        .with_isolated_worktree(true);
-    assert_eq!(gate.evaluate(&wt_write), PolicyDecision::Allow);
+    let wt_dir = std::env::temp_dir().join(format!(
+        "grein-acp-port-wt-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&wt_dir);
+    std::fs::create_dir_all(&wt_dir).expect("create test worktree dir");
+    let wt_write = ToolInvocationRequest::new(
+        "write_file",
+        json!({"Path": wt_dir.join("src/a.rs")}),
+    )
+    .with_isolated_worktree(true)
+    .with_worktree_root(&wt_dir);
+    let wt_decision = gate.evaluate(&wt_write);
+    let _ = std::fs::remove_dir_all(&wt_dir);
+    assert_eq!(wt_decision, PolicyDecision::Allow);
 
     let s1 = SessionId::new("sess-1");
     let t1 = ThreadId::new("thread-1");

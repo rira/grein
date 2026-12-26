@@ -32,32 +32,25 @@ impl AcpSessionOptions {
         value: serde_json::Value,
     ) -> Self {
         let meta = self.extra_meta.get_or_insert_with(serde_json::Map::new);
-        let claude = meta
-            .entry("claudeCode".to_string())
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        if !claude.is_object() {
-            *claude = serde_json::Value::Object(serde_json::Map::new());
+        let mut extra_args = serde_json::Map::new();
+        let mut options = serde_json::Map::new();
+        let mut claude = serde_json::Map::new();
+
+        if let Some(serde_json::Value::Object(existing_claude)) = meta.remove("claudeCode") {
+            claude = existing_claude;
+            if let Some(serde_json::Value::Object(existing_options)) = claude.remove("options") {
+                options = existing_options;
+                if let Some(serde_json::Value::Object(existing_extra)) = options.remove("extraArgs")
+                {
+                    extra_args = existing_extra;
+                }
+            }
         }
-        let options = claude
-            .as_object_mut()
-            .expect("claudeCode must be object")
-            .entry("options".to_string())
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        if !options.is_object() {
-            *options = serde_json::Value::Object(serde_json::Map::new());
-        }
-        let extra_args = options
-            .as_object_mut()
-            .expect("options must be object")
-            .entry("extraArgs".to_string())
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        if !extra_args.is_object() {
-            *extra_args = serde_json::Value::Object(serde_json::Map::new());
-        }
-        extra_args
-            .as_object_mut()
-            .expect("extraArgs must be object")
-            .insert(key.into(), value);
+
+        extra_args.insert(key.into(), value);
+        options.insert("extraArgs".to_string(), serde_json::Value::Object(extra_args));
+        claude.insert("options".to_string(), serde_json::Value::Object(options));
+        meta.insert("claudeCode".to_string(), serde_json::Value::Object(claude));
         self
     }
 }
@@ -85,8 +78,20 @@ impl From<std::io::Error> for AgentDriverError {
     }
 }
 
+struct RedactedEnvPairs<'a>(&'a [(String, String)]);
+
+impl std::fmt::Debug for RedactedEnvPairs<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut map = f.debug_map();
+        for (key, _) in self.0 {
+            map.entry(key, &"[REDACTED]");
+        }
+        map.finish()
+    }
+}
+
 /// Transport-agnostic launch configuration for spawning an ACP [`AgentDriver`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AcpSpawnConfig {
     pub command: String,
     pub args: Vec<String>,
@@ -94,6 +99,19 @@ pub struct AcpSpawnConfig {
     pub auth_method: Option<String>,
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
+}
+
+impl std::fmt::Debug for AcpSpawnConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcpSpawnConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("cwd", &self.cwd)
+            .field("auth_method", &self.auth_method)
+            .field("env", &RedactedEnvPairs(&self.env))
+            .field("env_remove", &self.env_remove)
+            .finish()
+    }
 }
 
 impl AcpSpawnConfig {
