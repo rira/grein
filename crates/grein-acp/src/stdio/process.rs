@@ -736,7 +736,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn is_pid_dead(pid: u32) -> bool {
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::NotFound
+                    || err.raw_os_error() == Some(3) =>
+            {
+                true
+            }
             Ok(stat) => stat
                 .rsplit_once(')')
                 .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
@@ -790,11 +795,16 @@ mod tests {
         drop(rx);
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while !is_pid_dead(pid) && tokio::time::Instant::now() < deadline {
+        let mut dead = false;
+        while tokio::time::Instant::now() < deadline {
+            if is_pid_dead(pid) {
+                dead = true;
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(
-            is_pid_dead(pid),
+            dead,
             "into_channels child {pid} must be killed/reaped after both channels drop"
         );
     }
