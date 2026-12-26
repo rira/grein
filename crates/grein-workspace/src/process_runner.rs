@@ -8,6 +8,47 @@ use std::time::{Duration, Instant};
 
 use wait_timeout::ChildExt;
 
+pub(crate) const GIT_SCRUB_ENV_VARS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_EXEC_PATH",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_TEMPLATE_DIR",
+    "GIT_NAMESPACE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NO_REPLACE_OBJECTS",
+];
+
+fn scrub_git_env_from(cmd: &mut Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
+    for var in GIT_SCRUB_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    for key in keys {
+        let name = key.to_string_lossy();
+        if name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_") {
+            cmd.env_remove(&key);
+        }
+    }
+}
+
+pub(crate) fn scrub_git_env(cmd: &mut Command) {
+    scrub_git_env_from(cmd, std::env::vars_os().map(|(key, _)| key));
+}
+
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_KILL_REAP_TIMEOUT: Duration = Duration::from_millis(500);
 const DEFAULT_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -45,6 +86,9 @@ pub(crate) struct ProcessOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub stderr_truncated: bool,
 }
 
 #[derive(Debug)]
@@ -70,16 +114,22 @@ fn read_bounded<R: Read>(
     reader: &mut R,
     max_bytes: usize,
     out: &Mutex<Vec<u8>>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let mut buf = [0u8; 8192];
+    let mut truncated = false;
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(truncated),
             Ok(n) => {
                 let mut guard = out.lock().unwrap_or_else(PoisonError::into_inner);
                 if guard.len() < max_bytes {
                     let take = (max_bytes - guard.len()).min(n);
                     guard.extend_from_slice(&buf[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else if n > 0 {
+                    truncated = true;
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -90,7 +140,7 @@ fn read_bounded<R: Read>(
 
 struct PipeReaderHandle {
     handle: JoinHandle<()>,
-    rx: mpsc::Receiver<io::Result<()>>,
+    rx: mpsc::Receiver<io::Result<bool>>,
     captured: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -116,14 +166,14 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(
 fn collect_pipe(
     reader: Option<PipeReaderHandle>,
     timeout: Option<Duration>,
-) -> Result<Vec<u8>, ProcessError> {
+) -> Result<(Vec<u8>, bool), ProcessError> {
     let Some(PipeReaderHandle {
         handle,
         rx,
         captured,
     }) = reader
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let take_captured = || {
         let mut guard = captured.lock().unwrap_or_else(PoisonError::into_inner);
@@ -131,22 +181,21 @@ fn collect_pipe(
     };
     match timeout {
         Some(limit) => match rx.recv_timeout(limit) {
-            Ok(Ok(())) => {
+            Ok(Ok(truncated)) => {
                 let _ = handle.join();
-                Ok(take_captured())
+                Ok((take_captured(), truncated))
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
-            Err(mpsc::RecvTimeoutError::Timeout) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Ok(take_captured())
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok((take_captured(), true)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok((take_captured(), true)),
         },
         None => match rx.recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(truncated)) => {
                 let _ = handle.join();
-                Ok(take_captured())
+                Ok((take_captured(), truncated))
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
-            Err(_) => Ok(take_captured()),
+            Err(_) => Ok((take_captured(), true)),
         },
     }
 }
@@ -162,7 +211,11 @@ fn terminate_and_drain_bounded(
     #[cfg(unix)]
     if isolate_process_group {
         if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-            if pid > 0 {
+            if pid > 1 {
+                // SAFETY: `cmd` was spawned with `process_group(0)` when
+                // `isolate_process_group` is true, so `pid` is its own process group leader.
+                // `pid > 1` guarantees `-pid` never targets process group 0 or all processes (-1),
+                // and `child` has not yet been reaped so its PID/PGID cannot be recycled.
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }
@@ -243,23 +296,27 @@ pub(crate) fn run_command(
     };
 
     let drain_started = Instant::now();
-    let stderr = collect_pipe(stderr_reader, options.stderr_drain_timeout).unwrap_or_default();
+    let (stderr, stderr_truncated) = collect_pipe(stderr_reader, options.stderr_drain_timeout)?;
     if !status.success() && !options.collect_stdout_on_failure {
         return Ok(ProcessOutput {
             status,
             stdout: Vec::new(),
             stderr,
+            stdout_truncated: false,
+            stderr_truncated,
         });
     }
 
     let remaining_stdout_timeout = options
         .stdout_drain_timeout
         .map(|limit| limit.saturating_sub(drain_started.elapsed()));
-    let stdout = collect_pipe(stdout_reader, remaining_stdout_timeout)?;
+    let (stdout, stdout_truncated) = collect_pipe(stdout_reader, remaining_stdout_timeout)?;
     Ok(ProcessOutput {
         status,
         stdout,
         stderr,
+        stdout_truncated,
+        stderr_truncated,
     })
 }
 
@@ -296,5 +353,141 @@ mod tests {
                 libc::kill(pid, libc::SIGKILL);
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_stdout_and_stderr_truncation_flags() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf '0123456789'; printf 'abcdefghij' >&2"]);
+        let opts = ProcessRunOptions {
+            max_output_bytes: 5,
+            ..ProcessRunOptions::default()
+        };
+        let out = run_command(cmd, &opts).expect("run bounded command");
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"01234");
+        assert_eq!(out.stderr, b"abcde");
+        assert!(out.stdout_truncated);
+        assert!(out.stderr_truncated);
+
+        let mut exact_cmd = Command::new("/bin/sh");
+        exact_cmd.args(["-c", "printf '12345'; printf 'abcde' >&2"]);
+        let exact = run_command(exact_cmd, &opts).expect("run exact command");
+        assert!(!exact.stdout_truncated);
+        assert!(!exact.stderr_truncated);
+    }
+
+    #[test]
+    fn scrub_git_env_removes_static_and_dynamic_config_vars() {
+        use super::scrub_git_env_from;
+        use std::ffi::{OsStr, OsString};
+
+        const REQUIRED_STATIC_VARS: &[&str] = &[
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_EXEC_PATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_PAGER",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_TEMPLATE_DIR",
+            "GIT_NAMESPACE",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_NO_REPLACE_OBJECTS",
+        ];
+
+        let mut cmd = Command::new("git");
+        cmd.env("GIT_EXEC_PATH", "/evil")
+            .env("GIT_CONFIG_KEY_0", "core.pager")
+            .env("GIT_CONFIG_VALUE_0", "evil")
+            .env("KEEP_ME", "ok");
+        scrub_git_env_from(
+            &mut cmd,
+            [
+                OsString::from("GIT_CONFIG_KEY_0"),
+                OsString::from("GIT_CONFIG_VALUE_0"),
+                OsString::from("KEEP_ME"),
+            ],
+        );
+        let envs: std::collections::HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        for var in REQUIRED_STATIC_VARS {
+            assert_eq!(envs.get(OsStr::new(var)), Some(&None), "missing removal for {var}");
+        }
+        assert_eq!(envs.get(OsStr::new("GIT_CONFIG_KEY_0")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("GIT_CONFIG_VALUE_0")), Some(&None));
+        assert_eq!(envs.get(OsStr::new("KEEP_ME")), Some(&Some(OsStr::new("ok"))));
+    }
+
+    #[test]
+    fn collect_pipe_reports_truncated_on_timeout_and_disconnect() {
+        use super::{collect_pipe, PipeReaderHandle};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (_tx, rx) = mpsc::sync_channel(1);
+        let captured = Arc::new(Mutex::new(b"partial".to_vec()));
+        let handle = thread::spawn(move || {
+            let _ = release_rx.recv();
+        });
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle,
+                rx,
+                captured,
+            }),
+            Some(Duration::from_millis(20)),
+        )
+        .expect("timeout should not error");
+        let _ = release_tx.send(());
+        assert_eq!(bytes, b"partial");
+        assert!(truncated);
+
+        let (drop_tx, drop_rx) = mpsc::sync_channel(1);
+        drop(drop_tx);
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle: thread::spawn(|| {}),
+                rx: drop_rx,
+                captured: Arc::new(Mutex::new(b"eof".to_vec())),
+            }),
+            Some(Duration::from_millis(50)),
+        )
+        .expect("disconnect should not error");
+        assert_eq!(bytes, b"eof");
+        assert!(truncated);
+    }
+
+    #[test]
+    fn collect_pipe_reports_truncated_on_unbounded_disconnect() {
+        use super::{collect_pipe, PipeReaderHandle};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+
+        let (drop_tx, drop_rx) = mpsc::sync_channel(1);
+        drop(drop_tx);
+        let (bytes, truncated) = collect_pipe(
+            Some(PipeReaderHandle {
+                handle: thread::spawn(|| {}),
+                rx: drop_rx,
+                captured: Arc::new(Mutex::new(b"eof-unbounded".to_vec())),
+            }),
+            None,
+        )
+        .expect("unbounded disconnect should not error");
+        assert_eq!(bytes, b"eof-unbounded");
+        assert!(truncated);
     }
 }

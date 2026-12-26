@@ -13,8 +13,8 @@ use wait_timeout::ChildExt;
 
 use super::capture::PipeReader;
 use super::dialect::{
-    apply_color_env, build_pty_shell_script_with_options, is_bash_shell, resolve_rc_file,
-    resolve_shell, shell_command_args, should_auto_enable_interactive,
+    apply_color_env, build_pty_shell_script_with_options_and_env, is_bash_shell, resolve_rc_file,
+    resolve_shell, shell_command_args, should_auto_enable_interactive_with_env,
     strip_bash_job_control_warnings,
 };
 #[cfg(unix)]
@@ -111,6 +111,9 @@ fn validate_command(command: &str) -> io::Result<()> {
 
 #[cfg(unix)]
 fn attach_session_isolation(cmd: &mut Command) {
+    // SAFETY: The closure runs post-fork in the child and calls only async-signal-safe
+    // operations (`libc::setsid()` and `reset_child_signals()`, which invokes `sigemptyset`,
+    // `sigprocmask`, and `signal`), with no heap allocation, locks, or unwinding.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -119,6 +122,23 @@ fn attach_session_isolation(cmd: &mut Command) {
             crate::pty_session::unix::reset_child_signals()
         });
     }
+}
+
+fn kill_and_reap_child(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        if pid > 1 {
+            // SAFETY: `child` was spawned with `attach_session_isolation`, which calls
+            // `libc::setsid()` in `pre_exec`, making `pid` the leader of its own process group.
+            // Checking `pid > 1` guarantees `-pid` targets only that group (never 0 or -1),
+            // and `child` has not yet been reaped so its PID/PGID cannot be recycled.
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait_timeout(Duration::from_millis(500));
 }
 
 fn wait_and_collect(
@@ -130,7 +150,13 @@ fn wait_and_collect(
     normal_drain_wait: Option<Duration>,
     strip_bash_warnings: bool,
 ) -> io::Result<ShellCommandOutput> {
-    let exit_status = child.wait_timeout(timeout)?;
+    let exit_status = match child.wait_timeout(timeout) {
+        Ok(status) => status,
+        Err(err) => {
+            kill_and_reap_child(&mut child);
+            return Err(err);
+        }
+    };
     let filter_stderr = |stderr: String| {
         if strip_bash_warnings {
             strip_bash_job_control_warnings(stderr)
@@ -150,16 +176,7 @@ fn wait_and_collect(
             timed_out: false,
         })
     } else {
-        #[cfg(unix)]
-        if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-            if pid > 0 {
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait_timeout(Duration::from_millis(500));
+        kill_and_reap_child(&mut child);
         stdout_reader.signal_child_exited();
         let drain_deadline = Instant::now() + TIMEOUT_DRAIN_WAIT;
         Ok(ShellCommandOutput {
@@ -179,10 +196,17 @@ fn prepare_shell_invocation(
     options: &ShellExecOptions,
     env: &ShellExecEnv,
 ) -> (&'static [&'static str], String, bool) {
-    let interactive = options.interactive || should_auto_enable_interactive(command);
+    let interactive =
+        options.interactive || should_auto_enable_interactive_with_env(command, env, cwd);
     let rc_file = resolve_rc_file(cwd, options, env);
-    let script =
-        build_pty_shell_script_with_options(shell, command, rc_file.as_deref(), interactive);
+    let script = build_pty_shell_script_with_options_and_env(
+        shell,
+        command,
+        rc_file.as_deref(),
+        interactive,
+        env,
+        cwd,
+    );
     (
         shell_command_args(shell, interactive),
         script,

@@ -166,6 +166,10 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
     fn prune_worktrees(&self, repo_hint: &Path) -> Result<String, WorkspaceError> {
         git_prune_worktrees(repo_hint)
     }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 #[async_trait]
@@ -178,13 +182,23 @@ impl WorktreePatchPort for GitWorktreeDriver {
         base_ref: Option<&str>,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
         let base_dir = self.resolve_worktrees_base_dir();
-        crate::patch_apply::create_worktree_at_ref(
-            &base_dir,
-            primary_root,
-            slug,
-            branch_name,
-            base_ref,
-        )
+        let primary_root = primary_root.to_path_buf();
+        let slug = slug.to_string();
+        let branch_name = branch_name.to_string();
+        let base_ref = base_ref.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            crate::patch_apply::create_worktree_at_ref(
+                &base_dir,
+                &primary_root,
+                &slug,
+                &branch_name,
+                base_ref.as_deref(),
+            )
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("create worktree task failed: {err}"))
+        })?
     }
 
     async fn compute_delta_from_base(
@@ -192,7 +206,15 @@ impl WorktreePatchPort for GitWorktreeDriver {
         worktree_dir: &Path,
         base_ref: Option<&str>,
     ) -> Result<WorktreeDeltaStats, WorkspaceError> {
-        crate::patch_apply::compute_delta_from_base(worktree_dir, base_ref)
+        let worktree_dir = worktree_dir.to_path_buf();
+        let base_ref = base_ref.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            crate::patch_apply::compute_delta_from_base(&worktree_dir, base_ref.as_deref())
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("compute delta task failed: {err}"))
+        })?
     }
 
     async fn preview_apply_3way(
@@ -201,7 +223,16 @@ impl WorktreePatchPort for GitWorktreeDriver {
         base_ref: Option<&str>,
         racer_dir: &Path,
     ) -> Result<ApplyPreflightReport, WorkspaceError> {
-        crate::patch_apply::preview_apply_3way(target_dir, base_ref, racer_dir)
+        let target_dir = target_dir.to_path_buf();
+        let base_ref = base_ref.map(str::to_string);
+        let racer_dir = racer_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            crate::patch_apply::preview_apply_3way(&target_dir, base_ref.as_deref(), &racer_dir)
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("preview apply task failed: {err}"))
+        })?
     }
 
     async fn apply_winner_3way(
@@ -211,12 +242,21 @@ impl WorktreePatchPort for GitWorktreeDriver {
         racer_dir: &Path,
         allow_dirty_target: bool,
     ) -> Result<ApplyOutcome, WorkspaceError> {
-        crate::patch_apply::apply_winner_3way(
-            target_dir,
-            base_ref,
-            racer_dir,
-            allow_dirty_target,
-        )
+        let target_dir = target_dir.to_path_buf();
+        let base_ref = base_ref.map(str::to_string);
+        let racer_dir = racer_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            crate::patch_apply::apply_winner_3way(
+                &target_dir,
+                base_ref.as_deref(),
+                &racer_dir,
+                allow_dirty_target,
+            )
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("apply winner task failed: {err}"))
+        })?
     }
 }
 
@@ -241,7 +281,15 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         worktree_dir: &Path,
         handle: &SnapshotHandle,
     ) -> Result<SnapshotRestoreStats, WorkspaceError> {
-        crate::snapshot_git::restore_git_snapshot_in_place(worktree_dir, handle)
+        let dir = worktree_dir.to_path_buf();
+        let handle = handle.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::snapshot_git::restore_git_snapshot_in_place(&dir, &handle)
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("snapshot restore task failed: {err}"))
+        })?
     }
 
     async fn fork_worktree_from_snapshot(
@@ -252,13 +300,23 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         branch_name: &str,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
         let base_dir = self.resolve_worktrees_base_dir();
-        crate::snapshot_git::fork_git_worktree_from_snapshot(
-            &base_dir,
-            primary_root,
-            handle,
-            slug,
-            branch_name,
-        )
+        let primary_root = primary_root.to_path_buf();
+        let handle = handle.clone();
+        let slug = slug.to_string();
+        let branch_name = branch_name.to_string();
+        tokio::task::spawn_blocking(move || {
+            crate::snapshot_git::fork_git_worktree_from_snapshot(
+                &base_dir,
+                &primary_root,
+                &handle,
+                &slug,
+                &branch_name,
+            )
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("snapshot fork task failed: {err}"))
+        })?
     }
 
     async fn diff_snapshots(
@@ -268,7 +326,16 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         to: Option<&SnapshotHandle>,
         max_lines: usize,
     ) -> Result<SnapshotDiffOutput, WorkspaceError> {
-        crate::snapshot_git::diff_git_snapshots(worktree_dir, from, to, max_lines)
+        let dir = worktree_dir.to_path_buf();
+        let from = from.clone();
+        let to = to.cloned();
+        tokio::task::spawn_blocking(move || {
+            crate::snapshot_git::diff_git_snapshots(&dir, &from, to.as_ref(), max_lines)
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("snapshot diff task failed: {err}"))
+        })?
     }
 
     async fn delete_snapshot(
@@ -276,7 +343,15 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         primary_root: &Path,
         handle: &SnapshotHandle,
     ) -> Result<(), WorkspaceError> {
-        crate::snapshot_git::delete_git_snapshot(primary_root, handle)
+        let root = primary_root.to_path_buf();
+        let handle = handle.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::snapshot_git::delete_git_snapshot(&root, &handle)
+        })
+        .await
+        .map_err(|err| {
+            WorkspaceError::GitError(format!("snapshot delete task failed: {err}"))
+        })?
     }
 
     async fn delete_snapshots_batch(

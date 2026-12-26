@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -6,14 +7,22 @@ use serde_json::Value;
 use super::format_mount_arg;
 use super::port::{
     ContainerCommandOutput, ContainerCommandRunner, ContainerError, ContainerExecSpec,
-    ContainerRunSpec, ContainerRuntimePort, ContainerRuntimeStatus, PodInfo, PodSpec,
+    ContainerMount, ContainerRunSpec, ContainerRuntimePort, ContainerRuntimeStatus, PodInfo,
+    PodSpec,
 };
 pub use super::runner::SystemContainerCommandRunner;
 pub use super::validate::sanitize_pod_name;
 use super::validate::{
     format_redacted_command, validate_env_pair, validate_extra_args, validate_label_pair,
-    validate_mounts, validate_non_flag_token, validate_resource_name, validate_workdir,
+    validate_mounts, validate_network, validate_non_flag_token, validate_resource_name,
+    validate_workdir,
 };
+
+enum PodOwnership {
+    Missing,
+    Managed,
+    Unmanaged,
+}
 
 const PODMAN_RUNTIME_NAME: &str = "podman";
 const MANAGED_LABEL_KEY: &str = "grein.managed";
@@ -80,6 +89,66 @@ impl PodmanCliRuntime {
         self.run_checked_with_env(args, &[])
     }
 
+    fn inspect_pod_ownership(&self, pod_name: &str) -> Result<PodOwnership, ContainerError> {
+        let args = vec![
+            "pod".to_string(),
+            "inspect".to_string(),
+            pod_name.to_string(),
+        ];
+        let out = self.runner.run(&self.program, &args)?;
+        if out.status_code != 0 {
+            let err_lower = out.stderr.to_ascii_lowercase();
+            if err_lower.contains("no such pod") || err_lower.contains("no pod with name or id") {
+                return Ok(PodOwnership::Missing);
+            }
+            return Err(ContainerError::CommandFailed {
+                command: format_redacted_command(&self.program, &args),
+                code: out.status_code,
+                stderr: out.stderr.trim().to_string(),
+            });
+        }
+        let parsed: Value = serde_json::from_str(out.stdout.trim()).map_err(|err| {
+            ContainerError::Io(format!("failed to parse podman pod inspect json: {err}"))
+        })?;
+        let obj = match &parsed {
+            Value::Object(map) => Some(map),
+            Value::Array(items) => items.first().and_then(Value::as_object),
+            _ => None,
+        };
+        let Some(obj) = obj else {
+            return Ok(PodOwnership::Unmanaged);
+        };
+        let labels = obj
+            .get("Labels")
+            .and_then(Value::as_object)
+            .or_else(|| obj.get("labels").and_then(Value::as_object))
+            .or_else(|| {
+                obj.get("Config")
+                    .and_then(|c| c.get("Labels"))
+                    .and_then(Value::as_object)
+            });
+        let is_managed = labels
+            .and_then(|m| m.get(MANAGED_LABEL_KEY))
+            .and_then(Value::as_str)
+            == Some(MANAGED_LABEL_VALUE);
+        Ok(if is_managed {
+            PodOwnership::Managed
+        } else {
+            PodOwnership::Unmanaged
+        })
+    }
+
+    fn ensure_managed_pod_label(&self, pod_name: &str, action: &str) -> Result<(), ContainerError> {
+        match self.inspect_pod_ownership(pod_name)? {
+            PodOwnership::Managed => Ok(()),
+            PodOwnership::Unmanaged | PodOwnership::Missing => Err(ContainerError::InvalidSpec(
+                format!(
+                    "refusing to {action} unmanaged pod `{pod_name}` missing label `{MANAGED_LABEL_KEY}={MANAGED_LABEL_VALUE}`"
+                ),
+            )),
+        }
+    }
+
     fn build_run_args(
         &self,
         spec: &ContainerRunSpec,
@@ -94,12 +163,12 @@ impl PodmanCliRuntime {
             validate_resource_name(name, "container name")?;
         }
         if let Some(net) = spec.network.as_deref().filter(|s| !s.is_empty()) {
-            validate_non_flag_token(net, "network")?;
+            validate_network(net, "network")?;
         }
         if let Some(wd) = spec.workdir.as_deref() {
             validate_workdir(wd)?;
         }
-        validate_mounts(&spec.mounts)?;
+        let canonical_sources = validate_mounts(&spec.mounts)?;
         for (k, v) in &spec.env {
             validate_env_pair(k, v)?;
         }
@@ -112,6 +181,7 @@ impl PodmanCliRuntime {
             args.push("-i".to_string());
         }
         args.push("--rm".to_string());
+        args.push("--security-opt=no-new-privileges:true".to_string());
 
         if let Some(pod) = &spec.pod_name {
             args.push("--pod".to_string());
@@ -137,9 +207,14 @@ impl PodmanCliRuntime {
             args.push("-w".to_string());
             args.push(wd.clone());
         }
-        for mount in &spec.mounts {
+        for (mount, canonical_source) in spec.mounts.iter().zip(canonical_sources) {
             args.push("-v".to_string());
-            args.push(format_mount_arg(mount));
+            let canonical_mount = ContainerMount {
+                source: PathBuf::from(canonical_source),
+                target: mount.target.clone(),
+                read_only: mount.read_only,
+            };
+            args.push(format_mount_arg(&canonical_mount));
         }
         for (k, _) in &spec.env {
             args.push("-e".to_string());
@@ -221,7 +296,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
     fn ensure_pod(&self, spec: &PodSpec) -> Result<String, ContainerError> {
         let pod_name = validate_resource_name(&spec.name, "pod name")?;
         if !spec.network.is_empty() {
-            validate_non_flag_token(&spec.network, "pod network")?;
+            validate_network(&spec.network, "pod network")?;
         }
         for (k, v) in &spec.labels {
             validate_label_pair(k, v)?;
@@ -234,9 +309,10 @@ impl ContainerRuntimePort for PodmanCliRuntime {
         ];
         let exists_out = self.runner.run(&self.program, &exists_args)?;
         if exists_out.status_code == 0 {
+            self.ensure_managed_pod_label(pod_name, "reuse")?;
             return Ok(pod_name.to_string());
         }
-        if exists_out.status_code != 1 && !exists_out.stderr.trim().is_empty() {
+        if exists_out.status_code != 1 {
             return Err(ContainerError::CommandFailed {
                 command: format_redacted_command(&self.program, &exists_args),
                 code: exists_out.status_code,
@@ -270,6 +346,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
         }
         let err_lower = create_out.stderr.to_ascii_lowercase();
         if err_lower.contains("already exists") || err_lower.contains("is in use") {
+            self.ensure_managed_pod_label(pod_name, "reuse")?;
             return Ok(pod_name.to_string());
         }
         Err(ContainerError::CommandFailed {
@@ -329,6 +406,15 @@ impl ContainerRuntimePort for PodmanCliRuntime {
 
     fn remove_pod(&self, pod_name: &str, force: bool) -> Result<(), ContainerError> {
         let pod_name = validate_resource_name(pod_name, "pod name")?;
+        match self.inspect_pod_ownership(pod_name)? {
+            PodOwnership::Missing => return Ok(()),
+            PodOwnership::Unmanaged => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "refusing to remove unmanaged pod `{pod_name}` missing label `{MANAGED_LABEL_KEY}={MANAGED_LABEL_VALUE}`"
+                )));
+            }
+            PodOwnership::Managed => {}
+        }
         let mut args = vec!["pod".to_string(), "rm".to_string()];
         if force {
             args.push("-f".to_string());

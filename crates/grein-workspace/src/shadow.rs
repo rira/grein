@@ -1,20 +1,68 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::git::run_git_readonly;
 
 pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
 pub(crate) const SHADOW_STAGING_PREFIX: &str = ".grein-staging-";
+const MAX_META_FILE_BYTES: u64 = 64 * 1024;
+const COPY_CHUNK_SIZE: usize = 65_536;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ShadowWorkspaceMeta {
     primary_root: PathBuf,
 }
 
+fn open_nofollow_read(path: &Path) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    opts.open(path)
+}
+
+fn open_nofollow_create_new(path: &Path) -> io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
+fn read_all_bounded_eintr(file: fs::File, max_bytes: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match limited.read(&mut chunk) {
+            Ok(0) => return Ok(Some(buf)),
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() as u64 > max_bytes {
+                    return Ok(None);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 pub(crate) fn read_shadow_primary_root(shadow_base: &Path) -> Option<PathBuf> {
     let meta_path = shadow_base.join(SHADOW_META_FILE);
-    let bytes = fs::read(meta_path).ok()?;
+    let file = open_nofollow_read(&meta_path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_META_FILE_BYTES {
+        return None;
+    }
+    let bytes = read_all_bounded_eintr(file, MAX_META_FILE_BYTES).ok()??;
     let meta: ShadowWorkspaceMeta = serde_json::from_slice(&bytes).ok()?;
     if meta.primary_root.as_os_str().is_empty() {
         None
@@ -388,12 +436,15 @@ fn remove_deleted_entries(
 fn try_ficlone(src: &Path, dst: &Path) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
 
-    let src_file = fs::File::open(src)?;
+    let src_file = open_nofollow_read(src)?;
     let src_meta = src_file.metadata()?;
-    let dst_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dst)?;
+    if !src_meta.file_type().is_file() {
+        return Ok(false);
+    }
+    let dst_file = open_nofollow_create_new(dst)?;
+    // SAFETY: `dst_file` and `src_file` are live, owned `File`s whose raw FDs remain valid
+    // throughout this call; on Linux, `FICLONE` interprets the third argument as an integer
+    // source FD (`c_int`) rather than a pointer and performs no Rust memory aliasing.
     let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), libc::FICLONE as _, src_file.as_raw_fd()) };
     if rc == 0 {
         dst_file.set_permissions(src_meta.permissions())?;
@@ -409,8 +460,49 @@ fn try_ficlone(_src: &Path, _dst: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+fn copy_file_nofollow(src: &Path, dst: &Path) -> io::Result<()> {
+    let mut src_file = open_nofollow_read(src)?;
+    let src_meta = src_file.metadata()?;
+    if !src_meta.file_type().is_file() {
+        return Ok(());
+    }
+    let mut dst_file = open_nofollow_create_new(dst)?;
+    let copy_res = (|| -> io::Result<()> {
+        let mut buf = vec![0u8; COPY_CHUNK_SIZE];
+        loop {
+            let n = match src_file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            };
+            let mut written = 0usize;
+            while written < n {
+                match dst_file.write(&buf[written..n]) {
+                    Ok(0) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "failed to write copied file chunk",
+                        ));
+                    }
+                    Ok(w) => written += w,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        dst_file.set_permissions(src_meta.permissions())
+    })();
+    if let Err(err) = copy_res {
+        drop(dst_file);
+        let _ = fs::remove_file(dst);
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Copies a single file, attempting a copy-on-write reflink clone on Linux when
-/// `same_fs` is true and falling back to a plain `fs::copy`. Never creates hard links.
+/// `same_fs` is true and falling back to an `O_NOFOLLOW` copy. Never creates hard links.
 fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
     match fs::symlink_metadata(dst) {
         Ok(meta) => {
@@ -429,7 +521,7 @@ fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
         return Ok(());
     }
 
-    fs::copy(src, dst).map(|_| ())
+    copy_file_nofollow(src, dst)
 }
 
 fn copy_directory_recursive(
@@ -480,4 +572,31 @@ fn copy_directory_recursive(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_shadow_primary_root_rejects_symlink_and_oversized_meta() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("tempdir");
+        let target = temp.path().join("target.json");
+        fs::write(&target, r#"{"primary_root":"/tmp/ok"}"#).expect("write target");
+
+        let link_dir = temp.path().join("link-base");
+        fs::create_dir_all(&link_dir).expect("mkdir link-base");
+        symlink(&target, link_dir.join(SHADOW_META_FILE)).expect("symlink meta");
+        assert_eq!(read_shadow_primary_root(&link_dir), None);
+
+        let big_dir = temp.path().join("big-base");
+        fs::create_dir_all(&big_dir).expect("mkdir big-base");
+        let big_payload = "x".repeat((MAX_META_FILE_BYTES as usize) + 1);
+        fs::write(big_dir.join(SHADOW_META_FILE), big_payload).expect("write big meta");
+        assert_eq!(read_shadow_primary_root(&big_dir), None);
+    }
 }

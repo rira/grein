@@ -232,7 +232,13 @@ impl WorktreeSession {
             .args(args)
             .env("LC_ALL", "C")
             .env("GIT_TERMINAL_PROMPT", "0");
-        process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| match err {
+        process_runner::scrub_git_env(&mut cmd);
+        let options = ProcessRunOptions {
+            timeout: Some(std::time::Duration::from_secs(30)),
+            isolate_process_group: true,
+            ..ProcessRunOptions::default()
+        };
+        process_runner::run_command(cmd, &options).map_err(|err| match err {
             ProcessError::Spawn(io_err)
             | ProcessError::Wait(io_err)
             | ProcessError::PipeRead(io_err) => WorkspaceError::Io(io_err),
@@ -381,8 +387,29 @@ impl WorktreeSession {
 
         let diff_output = Self::git_output(
             self.repo.root(),
-            &["diff", "--name-only", "--diff-filter=U"],
+            &["diff", "--name-only", "--diff-filter=U", "--"],
         )?;
+        if diff_output.stdout_truncated {
+            if merge_head_exists {
+                match Self::git_output(self.repo.root(), &["merge", "--abort"]) {
+                    Ok(abort_out) if abort_out.status.success() => {}
+                    Ok(abort_out) => {
+                        return Err(WorkspaceError::GitError(format!(
+                            "git diff --name-only --diff-filter=U output truncated; {}",
+                            git_stderr_or_status(&abort_out, "git merge --abort")
+                        )));
+                    }
+                    Err(err) => {
+                        return Err(WorkspaceError::GitError(format!(
+                            "git diff --name-only --diff-filter=U output truncated; git merge --abort failed: {err}"
+                        )));
+                    }
+                }
+            }
+            return Err(WorkspaceError::GitError(
+                "git diff --name-only --diff-filter=U output truncated".to_string(),
+            ));
+        }
         let files_str = String::from_utf8_lossy(&diff_output.stdout);
         let conflicting_files: Vec<String> = files_str
             .lines()
@@ -427,8 +454,10 @@ impl WorktreeSession {
                     }
 
                     let rev_range = format!("HEAD..refs/heads/{}", self.branch_name);
-                    let rev_output =
-                        Self::git_output(self.repo.root(), &["rev-list", "--count", &rev_range])?;
+                    let rev_output = Self::git_output(
+                        self.repo.root(),
+                        &["rev-list", "--count", &rev_range, "--"],
+                    )?;
                     if !rev_output.status.success() {
                         return Err(WorkspaceError::GitError(git_stderr_or_status(
                             &rev_output,

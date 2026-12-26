@@ -389,9 +389,10 @@ fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs(
         xdg_cache.clone(),
     ];
 
-    let clean_diff =
+    let (clean_diff, clean_truncated) =
         compute_directory_diff_with_excludes(&primary_dir, shadow.shadow_path(), &excludes)
             .expect("compute diff with excludes");
+    assert!(!clean_truncated);
     assert!(
         clean_diff.trim().is_empty(),
         "expected empty diff when only nested shadow/cache dirs exist, got:\n{clean_diff}"
@@ -399,9 +400,10 @@ fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs(
 
     fs::write(shadow.shadow_path().join("notes/todo.txt"), "done\n")
         .expect("edit shadow file");
-    let dirty_diff =
+    let (dirty_diff, dirty_truncated) =
         compute_directory_diff_with_excludes(&primary_dir, shadow.shadow_path(), &excludes)
             .expect("compute dirty diff with excludes");
+    assert!(!dirty_truncated);
     assert!(dirty_diff.contains("-todo") && dirty_diff.contains("+done"));
     assert!(
         !dirty_diff.contains("app.log") && !dirty_diff.contains(".cache/grein"),

@@ -125,6 +125,11 @@ fn diff_numstat_between(
             "git diff --numstat",
         )));
     }
+    if out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --numstat output truncated".to_string(),
+        ));
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     Ok(parse_numstat_with_files(&stdout))
 }
@@ -452,6 +457,7 @@ pub(crate) fn restore_git_snapshot_in_place(
             OsStr::new("-z"),
             OsStr::new(&current_tree_oid),
             OsStr::new(&target_tree_oid),
+            OsStr::new("--"),
         ],
         &[],
         true,
@@ -461,6 +467,11 @@ pub(crate) fn restore_git_snapshot_in_place(
             &diff_out,
             "git diff --name-status",
         )));
+    }
+    if diff_out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --name-status output truncated".to_string(),
+        ));
     }
 
     let (delete_paths, restore_paths) = parse_diff_name_status_z(&diff_out.stdout)?;
@@ -599,7 +610,7 @@ pub(crate) fn diff_git_snapshots(
     }
 
     let raw_diff = String::from_utf8_lossy(&diff_out.stdout).into_owned();
-    let truncated = raw_diff.lines().count() > max_lines.max(1);
+    let truncated = diff_out.stdout_truncated || raw_diff.lines().count() > max_lines.max(1);
     let diff_text = if raw_diff.is_empty() {
         String::new()
     } else {
@@ -617,20 +628,37 @@ pub(crate) fn diff_git_snapshots(
 
 fn validate_snapshot_ref(raw_ref: &str) -> Result<&str, WorkspaceError> {
     let git_ref = validate_git_ref(raw_ref)?;
-    if !git_ref.starts_with(SNAPSHOT_REF_PREFIX)
-        || git_ref.len() <= SNAPSHOT_REF_PREFIX.len()
-        || git_ref.contains("..")
-    {
+    let Some(suffix) = git_ref.strip_prefix(SNAPSHOT_REF_PREFIX) else {
         return Err(WorkspaceError::GitError(format!(
             "Refusing to delete non-snapshot ref: {git_ref}"
         )));
-    }
+    };
+    validate_snapshot_id(suffix)?;
     Ok(git_ref)
+}
+
+fn kill_update_ref_child(child: &mut std::process::Child) {
+    use wait_timeout::ChildExt;
+
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        if pid > 1 {
+            // SAFETY: `child` was spawned with `cmd.process_group(0)`, making `pid`
+            // its own process group leader. Checking `pid > 1` prevents targeting
+            // process group 0 or all processes (-1), and `child` has not been reaped yet.
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait_timeout(std::time::Duration::from_millis(500));
 }
 
 fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Result<(), WorkspaceError> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
     use std::time::Duration;
     use wait_timeout::ChildExt;
 
@@ -640,59 +668,95 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
         .args(["update-ref", "--stdin", "-z"])
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    crate::process_runner::scrub_git_env(&mut cmd);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let mut child = cmd.spawn().map_err(WorkspaceError::Io)?;
+    let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
     let stderr_pipe = child.stderr.take();
-    let stderr_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(err_reader) = stderr_pipe {
-            let _ = err_reader.take(64 * 1024).read_to_end(&mut buf);
-        }
-        buf
+    std::thread::spawn(move || {
+        let res = (|| -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            if let Some(err_reader) = stderr_pipe {
+                err_reader.take(64 * 1024).read_to_end(&mut buf)?;
+            }
+            Ok(buf)
+        })();
+        let _ = stderr_tx.send(res);
     });
+    let (stdin_tx, stdin_rx) = mpsc::sync_channel(1);
     let stdin_pipe = child.stdin.take();
-    let stdin_handle = std::thread::spawn(move || -> std::io::Result<()> {
-        if let Some(mut stdin) = stdin_pipe {
-            if let Err(err) = stdin.write_all(&stdin_payload) {
-                if err.kind() != ErrorKind::BrokenPipe {
-                    return Err(err);
+    std::thread::spawn(move || {
+        let res = (|| -> std::io::Result<()> {
+            if let Some(mut stdin) = stdin_pipe {
+                if let Err(err) = stdin.write_all(&stdin_payload) {
+                    if err.kind() != ErrorKind::BrokenPipe {
+                        return Err(err);
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        let _ = stdin_tx.send(res);
     });
 
-    let status = match child
-        .wait_timeout(Duration::from_secs(30))
-        .map_err(WorkspaceError::Io)?
-    {
-        Some(status) => status,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdin_handle.join();
-            let _ = stderr_handle.join();
+    let wait_result = child.wait_timeout(Duration::from_secs(30));
+    let status = match wait_result {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            kill_update_ref_child(&mut child);
+            let _ = stdin_rx.recv_timeout(Duration::from_millis(100));
+            let _ = stderr_rx.recv_timeout(Duration::from_millis(100));
             return Err(WorkspaceError::GitError(
                 "git update-ref --stdin timed out after 30000ms".to_string(),
             ));
         }
+        Err(err) => {
+            kill_update_ref_child(&mut child);
+            let _ = stdin_rx.recv_timeout(Duration::from_millis(100));
+            let _ = stderr_rx.recv_timeout(Duration::from_millis(100));
+            return Err(WorkspaceError::Io(err));
+        }
     };
-    let stdin_res = stdin_handle.join().unwrap_or(Ok(()));
-    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    let drain_deadline = std::time::Instant::now() + Duration::from_millis(250);
+    let stdin_res = match stdin_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "git update-ref stdin writer did not finish before drain timeout",
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::Error::new(
+            ErrorKind::BrokenPipe,
+            "git update-ref stdin writer thread exited unexpectedly",
+        )),
+    };
+    let (stderr_bytes, stderr_drain_note) = match stderr_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
+        Ok(Ok(bytes)) => (bytes, None),
+        Ok(Err(err)) => return Err(WorkspaceError::Io(err)),
+        Err(mpsc::RecvTimeoutError::Timeout) => (Vec::new(), Some("stderr drain timed out")),
+        Err(mpsc::RecvTimeoutError::Disconnected) => (Vec::new(), Some("stderr drain disconnected")),
+    };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
-        return Err(WorkspaceError::GitError(if stderr.is_empty() {
+        let mut msg = if stderr.is_empty() {
             format!("git update-ref --stdin failed with status {status}")
         } else {
             stderr
-        }));
+        };
+        if let Err(err) = &stdin_res {
+            msg.push_str(&format!("; stdin: {err}"));
+        }
+        if let Some(note) = stderr_drain_note {
+            msg.push_str(&format!("; {note}"));
+        }
+        return Err(WorkspaceError::GitError(msg));
     }
     stdin_res.map_err(WorkspaceError::Io)
 }
@@ -750,6 +814,7 @@ pub(crate) fn delete_git_snapshot(
             OsStr::new("show-ref"),
             OsStr::new("--verify"),
             OsStr::new("--quiet"),
+            OsStr::new("--"),
             OsStr::new(git_ref),
         ],
         &[],
@@ -762,6 +827,7 @@ pub(crate) fn delete_git_snapshot(
                 &[
                     OsStr::new("update-ref"),
                     OsStr::new("-d"),
+                    OsStr::new("--"),
                     OsStr::new(git_ref),
                 ],
                 &[],
@@ -889,5 +955,26 @@ mod tests {
             shadow_path: None,
         };
         assert!(delete_git_snapshots_batch(&repo, &[shadow_handle]).is_err());
+    }
+
+    #[test]
+    fn validate_snapshot_ref_enforces_snapshot_id_rules() {
+        assert!(validate_snapshot_ref("refs/grein/snapshots/snap_1-ok").is_ok());
+        let too_long = format!("refs/grein/snapshots/{}", "a".repeat(129));
+        for bad in [
+            "refs/heads/main",
+            "refs/grein/snapshots/",
+            "refs/grein/snapshots/-bad",
+            "refs/grein/snapshots/a/b",
+            "refs/grein/snapshots/a.b",
+            "refs/grein/snapshots/a..b",
+            "refs/grein/snapshots/a b",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_snapshot_ref(bad).is_err(),
+                "expected validate_snapshot_ref rejection for {bad:?}"
+            );
+        }
     }
 }

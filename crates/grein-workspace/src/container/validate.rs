@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Component;
 
 use super::port::{ContainerError, ContainerMount};
 
@@ -8,7 +9,6 @@ const ALLOWED_LONG_BOOL_FLAGS: &[&str] = &[
     "--read-only-tmpfs",
     "--no-hosts",
     "--no-healthcheck",
-    "--oom-kill-disable",
     "--sig-proxy",
     "--quiet",
     "--tty",
@@ -37,8 +37,6 @@ const ALLOWED_LONG_VALUE_FLAGS: &[&str] = &[
     "--stop-signal",
     "--stop-timeout",
     "--restart",
-    "--log-driver",
-    "--log-opt",
     "--label",
     "--env",
     "--cap-drop",
@@ -131,6 +129,37 @@ pub(super) fn validate_non_flag_token<'a>(
     Ok(value)
 }
 
+pub(super) fn validate_network<'a>(net: &'a str, kind: &str) -> Result<&'a str, ContainerError> {
+    validate_non_flag_token(net, kind)?;
+    let lower = net.to_ascii_lowercase();
+    let has_disallowed_opt = lower.split([':', ',', ';']).any(|part| {
+        let key = part.split_once('=').map_or(part, |(k, _)| k);
+        matches!(
+            key,
+            "allow_host_loopback"
+                | "host_loopback"
+                | "host-gw"
+                | "--map-gw"
+                | "map-gw"
+                | "--map-guest-addr"
+                | "map-guest-addr"
+                | "--map-host-loopback"
+                | "map-host-loopback"
+                | "--host-loopback"
+        )
+    });
+    if lower == "host"
+        || lower.starts_with("container:")
+        || lower.starts_with("ns:")
+        || has_disallowed_opt
+    {
+        return Err(ContainerError::InvalidSpec(format!(
+            "{kind} `{net}` is disallowed for container isolation"
+        )));
+    }
+    Ok(net)
+}
+
 pub(super) fn validate_workdir(workdir: &str) -> Result<(), ContainerError> {
     if workdir.trim().is_empty() {
         return Err(ContainerError::InvalidSpec(
@@ -142,7 +171,12 @@ pub(super) fn validate_workdir(workdir: &str) -> Result<(), ContainerError> {
             "workdir `{workdir}` must not start with `-`"
         )));
     }
-    if workdir.contains(['\0', '\n', '\r']) {
+    if !workdir.starts_with('/') {
+        return Err(ContainerError::InvalidSpec(format!(
+            "workdir `{workdir}` must start with `/`"
+        )));
+    }
+    if workdir.chars().any(char::is_control) {
         return Err(ContainerError::InvalidSpec(
             "workdir contains control characters".to_string(),
         ));
@@ -176,7 +210,137 @@ fn normalize_mount_target(target: &str) -> Result<String, ContainerError> {
     Ok(format!("/{}", parts.join("/")))
 }
 
-fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
+fn normalize_mount_source(source: &std::path::Path, source_str: &str) -> Result<String, ContainerError> {
+    let mut parts = Vec::new();
+    for component in source.components() {
+        match component {
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "mount source `{source_str}` must not contain `..` traversal segments"
+                )));
+            }
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::Prefix(_) => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "mount source `{source_str}` contains unsupported path prefix"
+                )));
+            }
+        }
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+fn canonicalize_mount_source_or_ancestor(
+    source: &std::path::Path,
+    source_str: &str,
+) -> Result<std::path::PathBuf, ContainerError> {
+    let mut current = source;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        match std::fs::canonicalize(current) {
+            Ok(mut resolved) => {
+                for segment in tail.iter().rev() {
+                    resolved.push(segment);
+                }
+                return Ok(resolved);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(current)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "mount source `{source_str}` contains unresolvable symlink `{}`",
+                        current.display()
+                    )));
+                }
+                let Some(parent) = current.parent() else {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "failed to canonicalize mount source `{source_str}`: {err}"
+                    )));
+                };
+                if parent == current {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "failed to canonicalize mount source `{source_str}`: {err}"
+                    )));
+                }
+                if let Some(name) = current.file_name() {
+                    tail.push(name);
+                }
+                current = parent;
+            }
+            Err(err) => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "failed to canonicalize mount source `{source_str}`: {err}"
+                )));
+            }
+        }
+    }
+}
+
+fn is_sensitive_mount_source(normalized: &str) -> bool {
+    if normalized == "/"
+        || normalized.ends_with("/docker.sock")
+        || normalized.ends_with("/podman.sock")
+    {
+        return true;
+    }
+    for prefix in [
+        "/etc",
+        "/private/etc",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/run",
+        "/var/run",
+        "/private/var/run",
+        "/run/podman",
+        "/run/user",
+        "/var/run/docker.sock",
+        "/run/podman/podman.sock",
+    ] {
+        if normalized == prefix
+            || normalized
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn validate_tmpfs_value(val: &str) -> Result<(), ContainerError> {
+    let (target, opts_opt) = match val.split_once(':') {
+        Some((t, o)) => (t, Some(o)),
+        None => (val, None),
+    };
+    let normalized = normalize_mount_target(target)?;
+    if matches!(normalized.as_str(), "/" | "/etc" | "/etc/grein")
+        || normalized.starts_with("/etc/grein/")
+    {
+        return Err(ContainerError::InvalidSpec(format!(
+            "tmpfs target `{target}` collides with protected path"
+        )));
+    }
+    if let Some(opts) = opts_opt {
+        for raw_opt in opts.split(',') {
+            let key = raw_opt
+                .split_once('=')
+                .map_or(raw_opt, |(k, _)| k)
+                .trim()
+                .to_ascii_lowercase();
+            if matches!(key.as_str(), "exec" | "suid" | "dev") {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "tmpfs option `{key}` is disallowed for container isolation"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_mount(mount: &ContainerMount) -> Result<(String, String), ContainerError> {
     if mount.source.as_os_str().is_empty() {
         return Err(ContainerError::InvalidSpec(
             "mount source must not be empty".to_string(),
@@ -193,6 +357,29 @@ fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
             "mount source `{source_str}` contains invalid delimiter or control character"
         )));
     }
+    let normalized_source = normalize_mount_source(&mount.source, &source_str)?;
+    if is_sensitive_mount_source(&normalized_source) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` targets a sensitive host path"
+        )));
+    }
+    let canonical_path = canonicalize_mount_source_or_ancestor(&mount.source, &source_str)?;
+    let Some(canonical_raw) = canonical_path.to_str() else {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` resolves to a non-UTF-8 path"
+        )));
+    };
+    if canonical_raw.starts_with('-') || canonical_raw.contains([':', '\0', '\n', '\r']) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` resolves to an invalid path `{canonical_raw}`"
+        )));
+    }
+    let canonical_source = normalize_mount_source(&canonical_path, &source_str)?;
+    if is_sensitive_mount_source(&canonical_source) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` targets a sensitive host path"
+        )));
+    }
     let normalized = normalize_mount_target(&mount.target)?;
     if matches!(normalized.as_str(), "/" | "/etc" | "/etc/grein") {
         return Err(ContainerError::InvalidSpec(format!(
@@ -205,21 +392,31 @@ fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
             "mount target `/etc/grein/mcp.json` must be read-only".to_string(),
         ));
     }
-    Ok(normalized)
+    Ok((canonical_source, normalized))
 }
 
-pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<(), ContainerError> {
+pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<Vec<String>, ContainerError> {
     let mut seen_targets = HashSet::with_capacity(mounts.len());
+    let mut canonical_sources = Vec::with_capacity(mounts.len());
     for mount in mounts {
-        let normalized = validate_mount(mount)?;
+        let (canonical_source, normalized) = validate_mount(mount)?;
         if !seen_targets.insert(normalized) {
             return Err(ContainerError::InvalidSpec(format!(
                 "mount target `{}` collides with an existing mount",
                 mount.target
             )));
         }
+        canonical_sources.push(canonical_source);
     }
-    Ok(())
+    Ok(canonical_sources)
+}
+
+fn redact_if_kv(token: &str) -> &str {
+    if token.contains('=') {
+        "<redacted>"
+    } else {
+        token
+    }
 }
 
 fn validate_extra_value(val: &str, context: &str) -> Result<(), ContainerError> {
@@ -228,10 +425,19 @@ fn validate_extra_value(val: &str, context: &str) -> Result<(), ContainerError> 
             "empty value for podman flag `{context}` in extra_args"
         )));
     }
-    if val.starts_with('-') {
+    if matches!(context, "--env" | "-e") && val.contains('=') {
         return Err(ContainerError::InvalidSpec(format!(
-            "value `{val}` for podman flag `{context}` must not start with `-`"
+            "podman flag `{context}` in extra_args must not contain `=` values; use ContainerRunSpec::env"
         )));
+    }
+    if val.starts_with('-') {
+        let display_val = redact_if_kv(val);
+        return Err(ContainerError::InvalidSpec(format!(
+            "value `{display_val}` for podman flag `{context}` must not start with `-`"
+        )));
+    }
+    if context == "--tmpfs" {
+        validate_tmpfs_value(val)?;
     }
     Ok(())
 }
@@ -249,8 +455,9 @@ pub(super) fn validate_extra_args(extra_args: &[String]) -> Result<(), Container
             continue;
         }
         if !arg.starts_with('-') || arg == "-" || arg == "--" {
+            let display_arg = redact_if_kv(arg);
             return Err(ContainerError::InvalidSpec(format!(
-                "invalid extra_args token `{arg}`"
+                "invalid extra_args token `{display_arg}`"
             )));
         }
         if arg.starts_with("--") {

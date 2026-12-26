@@ -4,6 +4,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const MAX_DIFF_FILE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TOTAL_DIFF_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOTAL_DIFF_FILES: usize = 500;
 const COMPARE_CHUNK_SIZE: usize = 65_536;
 
 pub trait TextDiffer: Send + Sync {
@@ -112,34 +114,115 @@ fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
     }
 }
 
-fn read_or_empty(path: &Path) -> io::Result<Vec<u8>> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => fs::read(path),
-        Ok(_) => Ok(Vec::new()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(err) => Err(err),
+fn open_nofollow_read(path: &Path) -> io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    opts.open(path)
+}
+
+fn is_symlink_open_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = err;
+        false
     }
 }
 
-fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
-    let (Some(len_a), Some(len_b)) = (regular_file_len(a)?, regular_file_len(b)?) else {
-        return Ok(false);
+fn read_with_eintr(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match file.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+enum ReadFileOutcome {
+    Bytes(Vec<u8>),
+    TooLarge,
+    Skipped,
+}
+
+fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
+    let file = match open_nofollow_read(path) {
+        Ok(f) => f,
+        Err(err) if is_symlink_open_error(&err) => {
+            return Ok(ReadFileOutcome::Skipped);
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(ReadFileOutcome::Skipped);
+        }
+        Err(err) => return Err(err),
     };
-    if len_a != len_b {
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Ok(ReadFileOutcome::Skipped);
+    }
+    if meta.len() > MAX_DIFF_FILE_BYTES as u64 {
+        return Ok(ReadFileOutcome::TooLarge);
+    }
+    let mut limited = file.take((MAX_DIFF_FILE_BYTES as u64).saturating_add(1));
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(MAX_DIFF_FILE_BYTES));
+    let mut chunk = [0u8; COMPARE_CHUNK_SIZE];
+    loop {
+        match limited.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > MAX_DIFF_FILE_BYTES {
+                    return Ok(ReadFileOutcome::TooLarge);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(ReadFileOutcome::Bytes(buf))
+}
+
+fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
+    let mut file_a = match open_nofollow_read(a) {
+        Ok(f) => f,
+        Err(err) if err.kind() == io::ErrorKind::NotFound || is_symlink_open_error(&err) => {
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
+    };
+    let mut file_b = match open_nofollow_read(b) {
+        Ok(f) => f,
+        Err(err) if err.kind() == io::ErrorKind::NotFound || is_symlink_open_error(&err) => {
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
+    };
+    let meta_a = file_a.metadata()?;
+    let meta_b = file_b.metadata()?;
+    if !meta_a.file_type().is_file() || !meta_b.file_type().is_file() {
         return Ok(false);
     }
-    let mut file_a = File::open(a)?;
-    let mut file_b = File::open(b)?;
+    if meta_a.len() != meta_b.len() {
+        return Ok(false);
+    }
     let mut buf_a = vec![0u8; COMPARE_CHUNK_SIZE];
     let mut buf_b = vec![0u8; COMPARE_CHUNK_SIZE];
     loop {
-        let na = file_a.read(&mut buf_a)?;
+        let na = read_with_eintr(&mut file_a, &mut buf_a)?;
         if na == 0 {
             return Ok(true);
         }
         let mut total_b = 0usize;
         while total_b < na {
-            let nb = file_b.read(&mut buf_b[total_b..na])?;
+            let nb = read_with_eintr(&mut file_b, &mut buf_b[total_b..na])?;
             if nb == 0 {
                 return Ok(false);
             }
@@ -173,6 +256,24 @@ pub(crate) fn compute_directory_restore_counts(
         }
     }
     Ok((files_restored, files_removed))
+}
+
+pub fn has_dirty_files(
+    primary: &Path,
+    shadow: &Path,
+    exclude_paths: &[PathBuf],
+) -> io::Result<bool> {
+    let primary_files = collect_all_relative_files(primary, exclude_paths)?;
+    let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
+    for rel_path in primary_files.union(&shadow_files) {
+        if !primary_files.contains(rel_path)
+            || !shadow_files.contains(rel_path)
+            || !files_equal(&primary.join(rel_path), &shadow.join(rel_path))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn count_dirty_files(
@@ -227,23 +328,35 @@ pub fn compute_directory_diff_stats_with_excludes(
             continue;
         }
 
-        files_changed = files_changed.saturating_add(1);
-
         if p_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
             || s_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
         {
+            files_changed = files_changed.saturating_add(1);
             continue;
         }
 
         let p_bytes = if in_primary {
-            read_or_empty(&p_path)?
+            match read_bounded(&p_path)? {
+                ReadFileOutcome::Bytes(b) => Some(b),
+                ReadFileOutcome::TooLarge => None,
+                ReadFileOutcome::Skipped => continue,
+            }
         } else {
-            Vec::new()
+            Some(Vec::new())
         };
         let s_bytes = if in_shadow {
-            read_or_empty(&s_path)?
+            match read_bounded(&s_path)? {
+                ReadFileOutcome::Bytes(b) => Some(b),
+                ReadFileOutcome::TooLarge => None,
+                ReadFileOutcome::Skipped => continue,
+            }
         } else {
-            Vec::new()
+            Some(Vec::new())
+        };
+
+        files_changed = files_changed.saturating_add(1);
+        let (Some(p_bytes), Some(s_bytes)) = (p_bytes, s_bytes) else {
+            continue;
         };
 
         if let (Some(p_text), Some(s_text)) = (as_text(&p_bytes), as_text(&s_bytes)) {
@@ -266,14 +379,14 @@ pub fn compute_directory_diff_stats_with_excludes(
 }
 
 pub fn compute_directory_diff(primary: &Path, shadow: &Path) -> io::Result<String> {
-    compute_directory_diff_with_excludes(primary, shadow, &[])
+    compute_directory_diff_with_excludes(primary, shadow, &[]).map(|(diff, _)| diff)
 }
 
 pub fn compute_directory_diff_with_excludes(
     primary: &Path,
     shadow: &Path,
     exclude_paths: &[PathBuf],
-) -> io::Result<String> {
+) -> io::Result<(String, bool)> {
     compute_directory_diff_with_differ(primary, shadow, exclude_paths, &SimilarTextDiffer)
 }
 
@@ -282,12 +395,14 @@ pub fn compute_directory_diff_with_differ(
     shadow: &Path,
     exclude_paths: &[PathBuf],
     differ: &dyn TextDiffer,
-) -> io::Result<String> {
+) -> io::Result<(String, bool)> {
     let primary_files = collect_all_relative_files(primary, exclude_paths)?;
     let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
     let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
 
     let mut diff_output = String::new();
+    let mut emitted_files = 0usize;
+    let mut truncated = false;
     for rel_path in all_files {
         let in_primary = primary_files.contains(&rel_path);
         let in_shadow = shadow_files.contains(&rel_path);
@@ -305,25 +420,60 @@ pub fn compute_directory_diff_with_differ(
             None
         };
         let rel_str = rel_path.to_string_lossy();
+        let mut append_omitted = |out: &mut String, count: &mut usize| -> bool {
+            truncated = true;
+            let line = format!(
+                "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
+            );
+            if *count >= MAX_TOTAL_DIFF_FILES
+                || out.len().saturating_add(line.len()) > MAX_TOTAL_DIFF_BYTES
+            {
+                out.push_str(&format!(
+                    "... (diff truncated: exceeded {MAX_TOTAL_DIFF_FILES} files or {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
+                ));
+                return true;
+            }
+            out.push_str(&line);
+            *count += 1;
+            false
+        };
         if p_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
             || s_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
         {
             if in_primary && in_shadow && p_len == s_len && files_equal(&p_path, &s_path)? {
                 continue;
             }
-            diff_output.push_str(&format!(
-                "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
-            ));
+            if append_omitted(&mut diff_output, &mut emitted_files) {
+                break;
+            }
             continue;
         }
 
         let p_bytes = if in_primary {
-            read_or_empty(&p_path)?
+            match read_bounded(&p_path)? {
+                ReadFileOutcome::Bytes(b) => b,
+                ReadFileOutcome::TooLarge => {
+                    if append_omitted(&mut diff_output, &mut emitted_files) {
+                        break;
+                    }
+                    continue;
+                }
+                ReadFileOutcome::Skipped => continue,
+            }
         } else {
             Vec::new()
         };
         let s_bytes = if in_shadow {
-            read_or_empty(&s_path)?
+            match read_bounded(&s_path)? {
+                ReadFileOutcome::Bytes(b) => b,
+                ReadFileOutcome::TooLarge => {
+                    if append_omitted(&mut diff_output, &mut emitted_files) {
+                        break;
+                    }
+                    continue;
+                }
+                ReadFileOutcome::Skipped => continue,
+            }
         } else {
             Vec::new()
         };
@@ -331,6 +481,15 @@ pub fn compute_directory_diff_with_differ(
         if in_primary && in_shadow && p_bytes == s_bytes {
             continue;
         }
+
+        if emitted_files >= MAX_TOTAL_DIFF_FILES || diff_output.len() >= MAX_TOTAL_DIFF_BYTES {
+            diff_output.push_str(&format!(
+                "... (diff truncated: exceeded {MAX_TOTAL_DIFF_FILES} files or {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
+            ));
+            truncated = true;
+            break;
+        }
+        emitted_files += 1;
 
         if (!in_primary || !in_shadow) && p_bytes.is_empty() && s_bytes.is_empty() {
             if !in_primary {
@@ -343,7 +502,21 @@ pub fn compute_directory_diff_with_differ(
 
         match (as_text(&p_bytes), as_text(&s_bytes)) {
             (Some(p_text), Some(s_text)) => {
-                diff_output.push_str(&differ.compute_unified_diff(&rel_str, p_text, s_text));
+                let chunk = differ.compute_unified_diff(&rel_str, p_text, s_text);
+                if diff_output.len().saturating_add(chunk.len()) > MAX_TOTAL_DIFF_BYTES {
+                    let remaining = MAX_TOTAL_DIFF_BYTES.saturating_sub(diff_output.len());
+                    let mut end = remaining.min(chunk.len());
+                    while end > 0 && !chunk.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    diff_output.push_str(&chunk[..end]);
+                    diff_output.push_str(&format!(
+                        "\n... (diff truncated: exceeded {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
+                    ));
+                    truncated = true;
+                    break;
+                }
+                diff_output.push_str(&chunk);
             }
             _ => {
                 diff_output.push_str(&format!(
@@ -352,5 +525,65 @@ pub fn compute_directory_diff_with_differ(
             }
         }
     }
-    Ok(diff_output)
+    Ok((diff_output, truncated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn has_dirty_files_early_exits_on_first_change() {
+        let temp = TempDir::new().expect("tempdir");
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        fs::create_dir_all(&a).expect("mkdir a");
+        fs::create_dir_all(&b).expect("mkdir b");
+        fs::write(a.join("f.txt"), "same\n").expect("write a");
+        fs::write(b.join("f.txt"), "same\n").expect("write b");
+        assert!(!has_dirty_files(&a, &b, &[]).expect("clean check"));
+
+        fs::write(b.join("f.txt"), "changed\n").expect("edit b");
+        assert!(has_dirty_files(&a, &b, &[]).expect("dirty check"));
+    }
+
+    #[test]
+    fn compute_directory_diff_bounds_total_files() {
+        struct StubDiffer;
+        impl TextDiffer for StubDiffer {
+            fn compute_unified_diff(&self, file_path: &str, _old: &str, _new: &str) -> String {
+                format!("--- a/{file_path}\n+++ b/{file_path}\n")
+            }
+        }
+
+        let temp = TempDir::new().expect("tempdir");
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        fs::create_dir_all(&a).expect("mkdir a");
+        fs::create_dir_all(&b).expect("mkdir b");
+        for idx in 0..(MAX_TOTAL_DIFF_FILES + 5) {
+            fs::write(b.join(format!("f-{idx:04}.txt")), "x\n").expect("write file");
+        }
+        let (diff, truncated) = compute_directory_diff_with_differ(&a, &b, &[], &StubDiffer)
+            .expect("bounded diff");
+        assert!(truncated);
+        assert!(diff.contains("diff truncated"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bounded_skips_symlink_instead_of_treating_as_empty() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("tempdir");
+        let target = temp.path().join("target.txt");
+        let link = temp.path().join("link.txt");
+        fs::write(&target, "secret\n").expect("write target");
+        symlink(&target, &link).expect("create symlink");
+        assert!(matches!(
+            read_bounded(&link).expect("read symlink"),
+            ReadFileOutcome::Skipped
+        ));
+    }
 }
