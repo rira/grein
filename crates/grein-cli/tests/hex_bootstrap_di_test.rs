@@ -26,11 +26,12 @@ use grein_core::blackboard::BlackboardEntry;
 use grein_core::dag::DagStorage;
 use grein_core::error::{CoreError, Result as CoreResult};
 use grein_core::model::{
-    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
-    ThreadStatus,
+    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId,
+    ThreadKind, ThreadStatus,
 };
 use grein_core::port::dto::{
-    EngineStreamEvent, PtyScreenSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus,
+    EngineStreamEvent, ExecutionSpan, PtyScreenSnapshot, RaceSnapshot, ShellCommandResult,
+    SubagentSnapshot, SubagentStatus, WorkspaceSnapshot,
 };
 use grein_core::port::outbound::SessionRepository;
 use grein_tui::clipboard::{
@@ -806,6 +807,134 @@ impl SessionRepository for StubSessionRepository {
             .blackboard
             .remove(key)
             .is_some())
+    }
+
+    fn update_thread_profile_id(
+        &self,
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> CoreResult<()> {
+        let mut st = self.state.lock().unwrap();
+        let t = st
+            .threads
+            .iter_mut()
+            .find(|t| t.id == *thread_id)
+            .ok_or_else(|| CoreError::ThreadNotFound(thread_id.to_string()))?;
+        t.profile_id = profile_id.map(ToOwned::to_owned);
+        Ok(())
+    }
+
+    fn set_thread_workspace_root(
+        &self,
+        thread_id: ThreadId,
+        workspace_root: Option<&str>,
+    ) -> CoreResult<()> {
+        let mut st = self.state.lock().unwrap();
+        let t = st
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+            .ok_or_else(|| CoreError::ThreadNotFound(thread_id.to_string()))?;
+        t.workspace_root = workspace_root.map(ToOwned::to_owned);
+        Ok(())
+    }
+
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> CoreResult<()> {
+        let mut st = self.state.lock().unwrap();
+        if !st.threads.iter().any(|t| t.id == *old_thread_id) {
+            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
+        st.nodes.push(new_root.clone());
+        if replacement_thread.id == *old_thread_id {
+            if let Some(t) = st.threads.iter_mut().find(|t| t.id == *old_thread_id) {
+                *t = replacement_thread.clone();
+            }
+        } else {
+            st.threads.retain(|t| t.id != *old_thread_id);
+            st.threads.push(replacement_thread.clone());
+        }
+        Ok(())
+    }
+
+    fn reset_inflight_thread_statuses(&self) -> CoreResult<usize> {
+        let mut st = self.state.lock().unwrap();
+        let mut count = 0;
+        for t in &mut st.threads {
+            if t.status != ThreadStatus::Idle && t.status != ThreadStatus::Error {
+                t.set_status(ThreadStatus::Idle);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn migrate_legacy_workspace_for_cwd(&self, _anchor: &Path) -> CoreResult<usize> {
+        Ok(0)
+    }
+
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        _default_profile_id: &str,
+    ) -> CoreResult<usize> {
+        Ok(0)
+    }
+
+    fn upsert_execution_span(&self, _span: &ExecutionSpan) -> CoreResult<()> {
+        Ok(())
+    }
+
+    fn prune_execution_spans(
+        &self,
+        _thread_id: &str,
+        _max_turns: usize,
+        _max_spans: usize,
+    ) -> CoreResult<usize> {
+        Ok(0)
+    }
+
+    fn delete_execution_spans_by_parent(
+        &self,
+        _thread_id: &str,
+        _parent_span_id: &str,
+    ) -> CoreResult<usize> {
+        Ok(0)
+    }
+
+    fn upsert_race(&self, _race: &RaceSnapshot) -> CoreResult<()> {
+        Ok(())
+    }
+
+    fn delete_race(&self, _race_id: &RaceId) -> CoreResult<bool> {
+        Ok(false)
+    }
+
+    fn reconcile_running_races(&self, _now_ms: i64) -> CoreResult<usize> {
+        Ok(0)
+    }
+
+    fn insert_snapshot(&self, _snapshot: &WorkspaceSnapshot) -> CoreResult<()> {
+        Ok(())
+    }
+
+    fn set_snapshot_pinned(&self, _snapshot_id: &SnapshotId, _pinned: bool) -> CoreResult<bool> {
+        Ok(false)
+    }
+
+    fn delete_snapshot(&self, _snapshot_id: &SnapshotId) -> CoreResult<bool> {
+        Ok(false)
+    }
+
+    fn prune_snapshots_for_thread(
+        &self,
+        _thread_id: &ThreadId,
+        _max_snapshots: usize,
+    ) -> CoreResult<Vec<WorkspaceSnapshot>> {
+        Ok(Vec::new())
     }
 }
 

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
-use crate::error::{CoreError, Result};
+use crate::error::Result;
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeHeader, NodeId, RaceId, SnapshotId, Thread, ThreadId,
     ThreadKind, ThreadStatus,
@@ -103,9 +103,7 @@ pub trait ThreadRepository: Send + Sync {
     ) -> Result<()>;
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
-    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
-        Ok(0)
-    }
+    fn reset_inflight_thread_statuses(&self) -> Result<usize>;
 }
 
 /// Narrow outbound persistence port for blackboard scratchpad entries.
@@ -150,9 +148,7 @@ pub trait RaceRepository: Send + Sync {
     fn list_races(&self) -> Result<Vec<RaceSnapshot>>;
     fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>>;
     fn delete_race(&self, race_id: &RaceId) -> Result<bool>;
-    fn reconcile_running_races(&self, _now_ms: i64) -> Result<usize> {
-        Ok(0)
-    }
+    fn reconcile_running_races(&self, now_ms: i64) -> Result<usize>;
 }
 
 /// Narrow outbound persistence port for workspace snapshots.
@@ -244,57 +240,38 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     ) -> Result<()>;
     fn update_thread_profile_id(
         &self,
-        _thread_id: &ThreadId,
-        _profile_id: Option<&str>,
-    ) -> Result<()> {
-        Ok(())
-    }
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> Result<()>;
     fn set_thread_workspace_root(
         &self,
-        _thread_id: ThreadId,
-        _workspace_root: Option<&str>,
-    ) -> Result<()> {
-        Ok(())
-    }
+        thread_id: ThreadId,
+        workspace_root: Option<&str>,
+    ) -> Result<()>;
     fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool>;
     fn replace_thread_root(
         &self,
         old_thread_id: &ThreadId,
         new_root: &ConversationNode,
         replacement_thread: &Thread,
-    ) -> Result<()> {
-        if self.get_thread(&old_thread_id.0)?.is_none() {
-            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
-        }
-        self.insert_node(new_root)?;
-        self.delete_thread(old_thread_id)?;
-        self.insert_thread(replacement_thread)
-    }
+    ) -> Result<()>;
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
-    fn reset_inflight_thread_statuses(&self) -> Result<usize> {
-        Ok(0)
-    }
+    fn reset_inflight_thread_statuses(&self) -> Result<usize>;
 
     fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()>;
     fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>>;
     fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>>;
     fn delete_blackboard_entry(&self, key: &str) -> Result<bool>;
 
-    fn migrate_legacy_workspace_for_cwd(&self, _anchor: &Path) -> Result<usize> {
-        Ok(0)
-    }
+    fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize>;
 
     fn migrate_legacy_root_threads_to_profile_roots(
         &self,
-        _default_profile_id: &str,
-    ) -> Result<usize> {
-        Ok(0)
-    }
+        default_profile_id: &str,
+    ) -> Result<usize>;
 
-    fn upsert_execution_span(&self, _span: &ExecutionSpan) -> Result<()> {
-        Ok(())
-    }
+    fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()>;
 
     fn list_execution_spans(
         &self,
@@ -306,24 +283,18 @@ pub trait SessionRepository: DagStorage + Send + Sync {
 
     fn prune_execution_spans(
         &self,
-        _thread_id: &str,
-        _max_turns: usize,
-        _max_spans: usize,
-    ) -> Result<usize> {
-        Ok(0)
-    }
+        thread_id: &str,
+        max_turns: usize,
+        max_spans: usize,
+    ) -> Result<usize>;
 
     fn delete_execution_spans_by_parent(
         &self,
-        _thread_id: &str,
-        _parent_span_id: &str,
-    ) -> Result<usize> {
-        Ok(0)
-    }
+        thread_id: &str,
+        parent_span_id: &str,
+    ) -> Result<usize>;
 
-    fn upsert_race(&self, _race: &RaceSnapshot) -> Result<()> {
-        Ok(())
-    }
+    fn upsert_race(&self, race: &RaceSnapshot) -> Result<()>;
 
     fn get_race(&self, _race_id: &RaceId) -> Result<Option<RaceSnapshot>> {
         Ok(None)
@@ -341,17 +312,11 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         Ok(None)
     }
 
-    fn delete_race(&self, _race_id: &RaceId) -> Result<bool> {
-        Ok(false)
-    }
+    fn delete_race(&self, race_id: &RaceId) -> Result<bool>;
 
-    fn reconcile_running_races(&self, _now_ms: i64) -> Result<usize> {
-        Ok(0)
-    }
+    fn reconcile_running_races(&self, now_ms: i64) -> Result<usize>;
 
-    fn insert_snapshot(&self, _snapshot: &WorkspaceSnapshot) -> Result<()> {
-        Ok(())
-    }
+    fn insert_snapshot(&self, snapshot: &WorkspaceSnapshot) -> Result<()>;
 
     fn get_snapshot(&self, _snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>> {
         Ok(None)
@@ -375,21 +340,15 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         Ok(None)
     }
 
-    fn set_snapshot_pinned(&self, _snapshot_id: &SnapshotId, _pinned: bool) -> Result<bool> {
-        Ok(false)
-    }
+    fn set_snapshot_pinned(&self, snapshot_id: &SnapshotId, pinned: bool) -> Result<bool>;
 
-    fn delete_snapshot(&self, _snapshot_id: &SnapshotId) -> Result<bool> {
-        Ok(false)
-    }
+    fn delete_snapshot(&self, snapshot_id: &SnapshotId) -> Result<bool>;
 
     fn prune_snapshots_for_thread(
         &self,
-        _thread_id: &ThreadId,
-        _max_snapshots: usize,
-    ) -> Result<Vec<WorkspaceSnapshot>> {
-        Ok(Vec::new())
-    }
+        thread_id: &ThreadId,
+        max_snapshots: usize,
+    ) -> Result<Vec<WorkspaceSnapshot>>;
 }
 
 impl<T: SessionRepository + ?Sized> NodeRepository for T {

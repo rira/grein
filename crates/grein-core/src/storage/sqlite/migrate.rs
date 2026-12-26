@@ -578,7 +578,12 @@ impl SqliteStorage {
         }
 
         if skipped_orphans > 0 && inserted == 0 {
-            return Ok(0);
+            tracing::warn!(
+                legacy_key = %legacy_key,
+                path = %legacy_db_path.display(),
+                skipped_orphans,
+                "recording orphan-only legacy workspace db as migrated to avoid rescanning"
+            );
         }
 
         let now = chrono::Utc::now().to_rfc3339();

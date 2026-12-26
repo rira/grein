@@ -1,4 +1,7 @@
-use rusqlite::{params, TransactionBehavior};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+use rusqlite::{params, params_from_iter, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
 use crate::port::dto::{
@@ -70,6 +73,125 @@ fn span_from_row(row: &rusqlite::Row<'_>) -> Result<ExecutionSpan> {
     })
 }
 
+const SPAN_DELETE_BATCH_SIZE: usize = 500;
+
+struct SpanPruneNode {
+    span_id: String,
+    parent_span_id: Option<String>,
+    parent_idx: Option<usize>,
+    is_turn: bool,
+    started_at_ms: i64,
+}
+
+fn delete_spans_in_batches(
+    tx: &rusqlite::Transaction<'_>,
+    thread_id: &str,
+    span_ids: &[String],
+) -> Result<usize> {
+    let mut deleted = 0usize;
+    for chunk in span_ids.chunks(SPAN_DELETE_BATCH_SIZE) {
+        let placeholders = (0..chunk.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "DELETE FROM execution_spans
+             WHERE thread_id = ?1
+               AND span_id IN ({placeholders})"
+        );
+        deleted += tx.execute(
+            &sql,
+            params_from_iter(std::iter::once(thread_id).chain(chunk.iter().map(String::as_str))),
+        )?;
+    }
+    Ok(deleted)
+}
+
+fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usize) -> Vec<String> {
+    if to_delete == 0 || nodes.is_empty() {
+        return Vec::new();
+    }
+    let index_by_id: HashMap<String, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(idx, node)| (node.span_id.clone(), idx))
+        .collect();
+    let mut child_counts = vec![0usize; nodes.len()];
+    for node in nodes.iter_mut() {
+        if let Some(parent_id) = node.parent_span_id.as_deref() {
+            if let Some(&parent_idx) = index_by_id.get(parent_id) {
+                node.parent_idx = Some(parent_idx);
+                child_counts[parent_idx] += 1;
+            }
+        }
+    }
+
+    let mut leaf_heap: BinaryHeap<Reverse<(bool, i64, String, usize)>> = BinaryHeap::new();
+    for (idx, node) in nodes.iter().enumerate() {
+        if child_counts[idx] == 0 {
+            leaf_heap.push(Reverse((
+                node.is_turn,
+                node.started_at_ms,
+                node.span_id.clone(),
+                idx,
+            )));
+        }
+    }
+
+    let mut deleted_flags = vec![false; nodes.len()];
+    let mut non_turn_remaining = nodes.iter().filter(|n| !n.is_turn).count();
+    let mut fallback_cursor = 0usize;
+    let mut ids_to_delete = Vec::with_capacity(to_delete.min(nodes.len()));
+    while to_delete > 0 {
+        let next_idx = if leaf_heap
+            .peek()
+            .is_some_and(|Reverse((is_turn, _, _, _))| !*is_turn)
+            || non_turn_remaining == 0
+        {
+            let Some(Reverse((_, _, _, idx))) = leaf_heap.pop() else {
+                break;
+            };
+            idx
+        } else {
+            while fallback_cursor < nodes.len()
+                && (deleted_flags[fallback_cursor] || nodes[fallback_cursor].is_turn)
+            {
+                fallback_cursor += 1;
+            }
+            if fallback_cursor >= nodes.len() {
+                break;
+            }
+            let idx = fallback_cursor;
+            fallback_cursor += 1;
+            idx
+        };
+        if deleted_flags[next_idx] {
+            continue;
+        }
+        deleted_flags[next_idx] = true;
+        if !nodes[next_idx].is_turn {
+            non_turn_remaining = non_turn_remaining.saturating_sub(1);
+        }
+        ids_to_delete.push(nodes[next_idx].span_id.clone());
+        to_delete -= 1;
+
+        if let Some(parent_idx) = nodes[next_idx].parent_idx {
+            child_counts[parent_idx] = child_counts[parent_idx].saturating_sub(1);
+            if child_counts[parent_idx] == 0 && !deleted_flags[parent_idx] {
+                let parent = &nodes[parent_idx];
+                leaf_heap.push(Reverse((
+                    parent.is_turn,
+                    parent.started_at_ms,
+                    parent.span_id.clone(),
+                    parent_idx,
+                )));
+            }
+        }
+    }
+
+    ids_to_delete
+}
+
 fn prune_excess_spans_tx(
     tx: &rusqlite::Transaction<'_>,
     thread_id: &str,
@@ -110,47 +232,32 @@ fn prune_excess_spans_tx(
         trace_count = trace_count.saturating_sub(1);
     }
 
-    while total_spans > max_spans {
-        let leaf_removed = tx.execute(
-            "DELETE FROM execution_spans
-             WHERE thread_id = ?1
-               AND span_id = (
-                   SELECT span_id
-                   FROM execution_spans
-                   WHERE thread_id = ?1
-                     AND span_id NOT IN (
-                         SELECT parent_span_id
-                         FROM execution_spans
-                         WHERE thread_id = ?1
-                           AND parent_span_id IS NOT NULL
-                     )
-                   ORDER BY (kind = 'turn') ASC, started_at_ms ASC, span_id ASC
-                   LIMIT 1
-               )",
-            params![thread_id],
-        )?;
-        let removed = if leaf_removed > 0 {
-            leaf_removed
-        } else {
-            tx.execute(
-                "DELETE FROM execution_spans
+    if total_spans > max_spans {
+        let mut nodes = Vec::with_capacity(total_spans);
+        {
+            let mut stmt = tx.prepare(
+                "SELECT span_id, parent_span_id, (kind = 'turn'), started_at_ms
+                 FROM execution_spans
                  WHERE thread_id = ?1
-                   AND span_id = (
-                       SELECT span_id
-                       FROM execution_spans
-                       WHERE thread_id = ?1
-                         AND kind != 'turn'
-                       ORDER BY started_at_ms ASC, span_id ASC
-                       LIMIT 1
-                   )",
-                params![thread_id],
-            )?
-        };
-        if removed == 0 {
-            break;
+                 ORDER BY started_at_ms ASC, span_id ASC",
+            )?;
+            let mut rows = stmt.query(params![thread_id])?;
+            while let Some(row) = rows.next()? {
+                let is_turn_int: i64 = row.get(2)?;
+                nodes.push(SpanPruneNode {
+                    span_id: row.get(0)?,
+                    parent_span_id: row.get(1)?,
+                    parent_idx: None,
+                    is_turn: is_turn_int != 0,
+                    started_at_ms: row.get(3)?,
+                });
+            }
         }
-        deleted += removed;
-        total_spans = total_spans.saturating_sub(removed);
+        let excess = total_spans.saturating_sub(max_spans);
+        let ids_to_delete = compute_leaf_first_prune_ids(&mut nodes, excess);
+        if !ids_to_delete.is_empty() {
+            deleted += delete_spans_in_batches(tx, thread_id, &ids_to_delete)?;
+        }
     }
 
     Ok(deleted)
@@ -584,5 +691,89 @@ mod tests {
         // (c) 0-bound clear via max_turns = 0.
         assert_eq!(storage.prune_execution_spans(&thread_id, 0, 10).expect("prune max_turns=0"), 2);
         assert!(span_ids(&storage, &thread_id, 10).is_empty());
+    }
+
+    #[test]
+    fn prune_execution_spans_batches_large_single_trace_exceeding_chunk_size() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_id = setup_thread(&storage);
+
+        let turn = make_span_with(
+            &thread_id,
+            "t-big",
+            "turn-root",
+            None,
+            SpanKind::Turn,
+            100,
+            SpanPhase::Running,
+        );
+        storage.upsert_execution_span(&turn).expect("insert turn");
+
+        let total_tools = SPAN_DELETE_BATCH_SIZE + 99;
+        for i in 0..total_tools {
+            let span = make_span_with(
+                &thread_id,
+                "t-big",
+                &format!("tool-{i:04}"),
+                Some("turn-root"),
+                SpanKind::Tool,
+                200 + i as u64,
+                SpanPhase::Completed,
+            );
+            storage.upsert_execution_span(&span).expect("insert tool");
+        }
+
+        let removed = storage
+            .prune_execution_spans(&thread_id, 10, 5)
+            .expect("batch prune");
+        assert_eq!(removed, total_tools + 1 - 5);
+
+        let remaining = span_ids(&storage, &thread_id, 10);
+        assert_eq!(remaining.len(), 5);
+        assert_eq!(remaining[0], "turn-root");
+        assert!(remaining.contains(&format!("tool-{:04}", total_tools - 1)));
+    }
+
+    #[test]
+    fn prune_execution_spans_handles_cyclic_parent_refs_via_non_turn_fallback() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_id = setup_thread(&storage);
+
+        let turn = make_span_with(
+            &thread_id,
+            "t-cyc",
+            "turn-cyc",
+            None,
+            SpanKind::Turn,
+            100,
+            SpanPhase::Running,
+        );
+        let cyc_a = make_span_with(
+            &thread_id,
+            "t-cyc",
+            "cyc-a",
+            Some("cyc-b"),
+            SpanKind::Tool,
+            110,
+            SpanPhase::Completed,
+        );
+        let cyc_b = make_span_with(
+            &thread_id,
+            "t-cyc",
+            "cyc-b",
+            Some("cyc-a"),
+            SpanKind::Tool,
+            120,
+            SpanPhase::Completed,
+        );
+        for span in [&turn, &cyc_a, &cyc_b] {
+            storage.upsert_execution_span(span).expect("insert cyclic");
+        }
+
+        let removed = storage
+            .prune_execution_spans(&thread_id, 10, 2)
+            .expect("prune cycle");
+        assert_eq!(removed, 1);
+        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["turn-cyc", "cyc-b"]);
     }
 }

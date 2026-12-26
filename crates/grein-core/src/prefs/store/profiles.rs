@@ -2,13 +2,14 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
+use crate::prefs::policy::{DEFAULT_PROFILE_KEY, UI_NAMESPACE};
 use crate::profiles::{
     validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME,
 };
 
 use super::helpers::upsert_preference;
-use super::policy::{PreferencePolicyRegistry, DEFAULT_PROFILE_KEY, UI_NAMESPACE};
-use super::store::UserPrefsStore;
+use super::policy_sql::validate_default_profile;
+use super::UserPrefsStore;
 
 fn list_profiles_with_conn(conn: &Connection) -> Result<Vec<ProfileConfig>> {
     let mut stmt = conn.prepare("SELECT name, config_json FROM profiles ORDER BY name ASC")?;
@@ -118,7 +119,7 @@ impl UserPrefsStore {
         self.ensure_writable()?;
         let normalized = validate_profile_name(name)?;
         if normalized == DEFAULT_PROFILE_NAME {
-            return Err(CoreError::SyncError(
+            return Err(CoreError::Validation(
                 "cannot delete built-in 'default' profile".to_string(),
             ));
         }
@@ -158,7 +159,7 @@ impl UserPrefsStore {
         self.ensure_writable()?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let normalized = PreferencePolicyRegistry::validate_default_profile(&tx, name)?;
+        let normalized = validate_default_profile(&tx, name)?;
         upsert_preference(&tx, UI_NAMESPACE, DEFAULT_PROFILE_KEY, &normalized)?;
         tx.commit()?;
         Ok(())

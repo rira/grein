@@ -110,20 +110,79 @@ impl SqliteStorage {
     ) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        insert_node_with_conn(&tx, new_root)?;
-        let deleted = tx.execute(
-            "DELETE FROM threads WHERE id = ?1",
-            params![old_thread_id.0.to_string()],
+        let old_id_str = old_thread_id.0.to_string();
+        let exists: i64 = tx.query_row(
+            "SELECT count(*) FROM threads WHERE id = ?1",
+            params![old_id_str],
+            |row| row.get(0),
         )?;
-        if deleted == 0 {
+        if exists == 0 {
             return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
         }
-        insert_thread_with_conn(&tx, replacement_thread)?;
-        if replacement_thread.id != *old_thread_id {
-            tx.execute(
-                "UPDATE threads SET parent_thread_id = ?1 WHERE parent_thread_id = ?2",
-                params![replacement_thread.id.0.to_string(), old_thread_id.0.to_string()],
+        insert_node_with_conn(&tx, new_root)?;
+        if replacement_thread.id == *old_thread_id {
+            ensure_node_exists(&tx, &replacement_thread.parent_node_id.0)?;
+            if replacement_thread.active_leaf_id != replacement_thread.parent_node_id {
+                ensure_node_exists(&tx, &replacement_thread.active_leaf_id.0)?;
+            }
+            let parent_thread_str = replacement_thread
+                .parent_thread_id
+                .map(|id| id.0.to_string());
+            let updated = tx.execute(
+                "UPDATE threads
+                 SET parent_node_id = ?1,
+                     anchor_id = ?2,
+                     active_leaf_id = ?3,
+                     status = ?4,
+                     title = ?5,
+                     acp_session_id = ?6,
+                     merged = ?7,
+                     parent_thread_id = ?8,
+                     kind = ?9,
+                     cwd = ?10,
+                     custom_name = ?11,
+                     agent_provider = ?12,
+                     workspace_root = ?13,
+                     profile_id = ?14
+                 WHERE id = ?15",
+                params![
+                    replacement_thread.parent_node_id.to_string(),
+                    replacement_thread.anchor_id.to_string(),
+                    replacement_thread.active_leaf_id.to_string(),
+                    replacement_thread.status.as_str(),
+                    replacement_thread.title,
+                    replacement_thread.acp_session_id,
+                    i64::from(replacement_thread.merged),
+                    parent_thread_str,
+                    replacement_thread.kind.as_str(),
+                    replacement_thread.cwd,
+                    replacement_thread.custom_name,
+                    replacement_thread.agent_provider,
+                    replacement_thread.workspace_root,
+                    replacement_thread.profile_id,
+                    old_id_str,
+                ],
             )?;
+            if updated == 0 {
+                return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+            }
+        } else {
+            insert_thread_with_conn(&tx, replacement_thread)?;
+            let new_id_str = replacement_thread.id.0.to_string();
+            for sql in [
+                "UPDATE threads SET parent_thread_id = ?2 WHERE parent_thread_id = ?1",
+                "UPDATE execution_spans SET thread_id = ?2 WHERE thread_id = ?1",
+                "UPDATE workspace_snapshots SET thread_id = ?2 WHERE thread_id = ?1",
+                "UPDATE race_sessions SET parent_thread_id = ?2 WHERE parent_thread_id = ?1",
+                "UPDATE race_sessions SET winner_thread_id = ?2 WHERE winner_thread_id = ?1",
+                "UPDATE race_racers SET thread_id = ?2 WHERE thread_id = ?1",
+            ] {
+                tx.execute(sql, params![old_id_str, new_id_str])?;
+            }
+            let deleted = tx.execute("DELETE FROM threads WHERE id = ?1", params![old_id_str])?;
+            if deleted == 0 {
+                return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+            }
         }
         tx.commit()?;
         Ok(())

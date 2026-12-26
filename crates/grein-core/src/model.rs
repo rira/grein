@@ -336,36 +336,43 @@ impl Thread {
         }
     }
 
+    #[must_use]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
     }
 
+    #[must_use]
     pub fn with_kind(mut self, kind: ThreadKind) -> Self {
         self.kind = kind;
         self
     }
 
+    #[must_use]
     pub fn with_cwd(mut self, cwd: impl Into<String>) -> Self {
         self.cwd = Some(cwd.into());
         self
     }
 
+    #[must_use]
     pub fn with_custom_name(mut self, custom_name: Option<String>) -> Self {
         self.custom_name = custom_name;
         self
     }
 
+    #[must_use]
     pub fn with_agent_provider(mut self, provider: impl Into<String>) -> Self {
         self.agent_provider = Some(provider.into());
         self
     }
 
+    #[must_use]
     pub fn with_workspace_root(mut self, workspace_root: impl Into<String>) -> Self {
         self.workspace_root = Some(workspace_root.into());
         self
     }
 
+    #[must_use]
     pub fn with_profile_id(mut self, profile_id: impl Into<String>) -> Self {
         self.profile_id = Some(profile_id.into());
         self

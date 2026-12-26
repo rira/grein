@@ -112,40 +112,28 @@ pub trait PreferenceRepository: Send + Sync {
     fn chrome_visibility(&self) -> Result<ChromeVisibilityPrefs> {
         Ok(ChromeVisibilityPrefs::default())
     }
-    fn set_chrome_visibility(&self, _prefs: &ChromeVisibilityPrefs) -> Result<()> {
-        Ok(())
-    }
-    fn clear_chrome_visibility(&self) -> Result<usize> {
-        Ok(0)
-    }
+    fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> Result<()>;
+    fn clear_chrome_visibility(&self) -> Result<usize>;
 
     fn keymap_profile(&self) -> Result<Option<String>> {
         Ok(None)
     }
-    fn set_keymap_profile(&self, _profile: Option<&str>) -> Result<()> {
-        Ok(())
-    }
+    fn set_keymap_profile(&self, profile: Option<&str>) -> Result<()>;
 
     fn bang_interactive_shell(&self) -> Result<bool> {
         Ok(false)
     }
-    fn set_bang_interactive_shell(&self, _interactive: bool) -> Result<()> {
-        Ok(())
-    }
+    fn set_bang_interactive_shell(&self, interactive: bool) -> Result<()>;
 
     fn bang_shell_rc(&self) -> Result<Option<String>> {
         Ok(None)
     }
-    fn set_bang_shell_rc(&self, _rc_path: Option<&str>) -> Result<()> {
-        Ok(())
-    }
+    fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> Result<()>;
 
     fn tool_approval_policy(&self) -> Result<String> {
         Ok("safe".to_string())
     }
-    fn set_tool_approval_policy(&self, _policy: &str) -> Result<()> {
-        Ok(())
-    }
+    fn set_tool_approval_policy(&self, policy: &str) -> Result<()>;
 
     fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
         Ok(vec![ProfileConfig::builtin_default()])
@@ -168,18 +156,12 @@ pub trait PreferenceRepository: Send + Sync {
             Ok(None)
         }
     }
-    fn upsert_profile(&self, _profile: &ProfileConfig) -> Result<()> {
-        Ok(())
-    }
-    fn delete_profile(&self, _name: &str) -> Result<bool> {
-        Ok(false)
-    }
+    fn upsert_profile(&self, profile: &ProfileConfig) -> Result<()>;
+    fn delete_profile(&self, name: &str) -> Result<bool>;
     fn default_profile(&self) -> Result<String> {
         Ok("default".to_string())
     }
-    fn set_default_profile(&self, _name: &str) -> Result<()> {
-        Ok(())
-    }
+    fn set_default_profile(&self, name: &str) -> Result<()>;
 
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot>;
     fn export_string(

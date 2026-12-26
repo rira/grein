@@ -429,5 +429,15 @@ fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
     assert!(ensure_private_dir(&file_path).is_err());
     assert!(ensure_private_dir(Path::new("")).is_err());
 
+    for invalid in [".", "..", "sub/.", "sub/.//", "sub/..", "/"] {
+        let err = ensure_private_dir(Path::new(invalid))
+            .expect_err(&format!("must reject {invalid:?}"));
+        assert_eq!(
+            err.kind(),
+            io::ErrorKind::InvalidInput,
+            "expected InvalidInput for {invalid:?}, got {err:?}"
+        );
+    }
+
     let _ = fs::remove_dir_all(&root);
 }

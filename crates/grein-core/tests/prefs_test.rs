@@ -571,7 +571,7 @@ fn test_export_string_and_format_single_section_roundtrip() {
     let empty_section_err =
         UserPrefsStore::format_single_section("   ", &BTreeMap::new(), SettingsFormat::Toml)
             .expect_err("empty section name should fail");
-    assert!(matches!(empty_section_err, CoreError::SyncError(_)));
+    assert!(matches!(empty_section_err, CoreError::Validation(_)));
 
     let restored = UserPrefsStore::in_memory().expect("restored store");
     restored
@@ -1064,7 +1064,7 @@ fn test_malformed_inputs_return_core_error_and_import_rolls_back_atomically() {
     let err = store
         .import_patch(&bad_patch, None, false)
         .expect_err("expected empty key rejection in import_patch");
-    assert!(matches!(err, CoreError::SyncError(_)));
+    assert!(matches!(err, CoreError::Validation(_)));
     assert_eq!(
         store.theme().expect("transaction rolled back"),
         Some("nord".to_string())
@@ -1256,19 +1256,19 @@ fn test_set_theme_color_override_set_overwrite_reset_and_validation() {
         let err_set = store
             .set_theme_color_override(invalid_token, Some("#ffffff"))
             .expect_err("invalid token on set must fail");
-        assert!(matches!(err_set, CoreError::SyncError(_)));
+        assert!(matches!(err_set, CoreError::Validation(_)));
 
         let err_reset = store
             .set_theme_color_override(invalid_token, None)
             .expect_err("invalid token on reset must fail");
-        assert!(matches!(err_reset, CoreError::SyncError(_)));
+        assert!(matches!(err_reset, CoreError::Validation(_)));
     }
 
     for empty_val in ["", "   "] {
         let err = store
             .set_theme_color_override("accent", Some(empty_val))
             .expect_err("empty override value must fail");
-        assert!(matches!(err, CoreError::SyncError(_)));
+        assert!(matches!(err, CoreError::Validation(_)));
     }
 
     assert_eq!(
@@ -1383,9 +1383,9 @@ fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
         );
 
         let invalid_profile = store.set_keymap_profile(Some("windows"));
-        assert!(matches!(invalid_profile, Err(CoreError::SyncError(_))));
+        assert!(matches!(invalid_profile, Err(CoreError::Validation(_))));
         let empty_profile = store.set_keymap_profile(Some("   "));
-        assert!(matches!(empty_profile, Err(CoreError::SyncError(_))));
+        assert!(matches!(empty_profile, Err(CoreError::Validation(_))));
 
         store
             .set_keymap_profile(Some("LINUX"))
@@ -1712,12 +1712,12 @@ fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
             let err = store
                 .set_tool_approval_policy(invalid)
                 .expect_err("invalid tool_approval_policy must error");
-            assert!(matches!(err, CoreError::SyncError(_)));
+            assert!(matches!(err, CoreError::Validation(_)));
 
             let ui_err = store
                 .set_ui_pref("tool_approval_policy", invalid)
                 .expect_err("invalid set_ui_pref tool_approval_policy must error");
-            assert!(matches!(ui_err, CoreError::SyncError(_)));
+            assert!(matches!(ui_err, CoreError::Validation(_)));
         }
         assert_eq!(
             store
@@ -1791,7 +1791,7 @@ fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
     let err = reopened
         .import_str(invalid_toml, Some(SettingsFormat::Toml), None, false)
         .expect_err("invalid imported toml value must fail");
-    assert!(matches!(err, CoreError::SyncError(_)));
+    assert!(matches!(err, CoreError::Validation(_)));
     assert_eq!(
         reopened
             .tool_approval_policy()
@@ -1839,7 +1839,7 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
             let err = store
                 .set_ui_pref("mouse_capture", invalid)
                 .expect_err("invalid mouse_capture must error");
-            assert!(matches!(err, CoreError::SyncError(_)));
+            assert!(matches!(err, CoreError::Validation(_)));
         }
         assert!(!store.mouse_capture().expect("unchanged after invalid write"));
 
@@ -1873,7 +1873,7 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
     let err = reopened
         .import_str(invalid_toml, Some(SettingsFormat::Toml), None, false)
         .expect_err("invalid imported toml value must fail");
-    assert!(matches!(err, CoreError::SyncError(_)));
+    assert!(matches!(err, CoreError::Validation(_)));
     assert!(!reopened.mouse_capture().expect("rollback preserves false"));
 
     let valid_toml = "[ui]\nmouse_capture = true\n";
@@ -1896,27 +1896,27 @@ fn test_preference_policy_registry_enforces_uniform_validation_across_write_path
 
     assert!(matches!(
         store.set("", "key", "val"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     assert!(matches!(
         store.set("ui", "   ", "val"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     assert!(matches!(
         store.set("ui", "tool_approval_policy", "bogus"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     assert!(matches!(
         store.set("ui", "mouse_capture", "not_a_bool"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     assert!(matches!(
         store.set("ui", "keymap_profile", "windows"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
     assert!(matches!(
         store.set("ui", "default_profile", "missing_profile"),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
 
     store
@@ -2016,11 +2016,11 @@ fn test_toml_utf8_after_backslash_and_inline_table_null_resets() {
     assert_eq!(entries.get("name"), Some(&Some("foo\\é".to_string())));
     assert_eq!(entries.get("multiline"), Some(&Some("hello 🔥".to_string())));
 
-    // Invalid escape before multi-byte UTF-8 must return SyncError rather than panicking.
+    // Invalid escape before multi-byte UTF-8 must return Validation error rather than panicking.
     let invalid_utf8_escape = "[theme]\nname = \"foo\\é\"\n";
     assert!(matches!(
         UserPrefsStore::parse_settings_patch(invalid_utf8_escape, Some(SettingsFormat::Toml)),
-        Err(CoreError::SyncError(_))
+        Err(CoreError::Validation(_))
     ));
 
     // 2. Inline-table null resets work both for top-level section table and nested inline tables.

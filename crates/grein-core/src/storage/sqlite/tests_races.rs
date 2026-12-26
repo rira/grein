@@ -335,3 +335,138 @@ fn corrupt_optional_racer_json_is_ignored_across_all_race_queries() {
         .expect("race exists by racer thread");
     assert_corrupt_fields_cleared(&by_racer);
 }
+
+#[test]
+fn list_races_and_workspace_batch_hydrates_multiple_races_in_slot_order() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let (node_id, parent_id) = setup_node_and_thread(&storage);
+
+    let r1_s0 = create_child_thread(&storage, node_id, parent_id);
+    let r1_s1 = create_child_thread(&storage, node_id, parent_id);
+    let r2_s0 = create_child_thread(&storage, node_id, parent_id);
+    let r2_s2 = create_child_thread(&storage, node_id, parent_id);
+    let r3_s1 = create_child_thread(&storage, node_id, parent_id);
+
+    let race1_id = RaceId::from(Uuid::from_u128(101));
+    let race2_id = RaceId::from(Uuid::from_u128(102));
+    let race3_id = RaceId::from(Uuid::from_u128(103));
+    let race_empty_id = RaceId::from(Uuid::from_u128(104));
+
+    storage
+        .upsert_race(&sample_race(
+            race1_id,
+            parent_id,
+            node_id,
+            "/ws/batch",
+            100,
+            vec![sample_racer(1, r1_s1), sample_racer(0, r1_s0)],
+        ))
+        .expect("upsert race1");
+    storage
+        .upsert_race(&sample_race(
+            race2_id,
+            parent_id,
+            node_id,
+            "/ws/batch",
+            200,
+            vec![sample_racer(2, r2_s2), sample_racer(0, r2_s0)],
+        ))
+        .expect("upsert race2");
+    storage
+        .upsert_race(&sample_race(
+            race3_id,
+            parent_id,
+            node_id,
+            "/ws/other",
+            300,
+            vec![sample_racer(1, r3_s1)],
+        ))
+        .expect("upsert race3");
+    storage
+        .upsert_race(&sample_race(
+            race_empty_id,
+            parent_id,
+            node_id,
+            "/ws/batch",
+            50,
+            vec![],
+        ))
+        .expect("upsert empty race");
+
+    let all = storage.list_races().expect("list_races");
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].id, race3_id);
+    assert_eq!(
+        all[0].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        vec![(1, r3_s1)]
+    );
+    assert_eq!(all[1].id, race2_id);
+    assert_eq!(
+        all[1].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        vec![(0, r2_s0), (2, r2_s2)]
+    );
+    assert_eq!(all[2].id, race1_id);
+    assert_eq!(
+        all[2].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        vec![(0, r1_s0), (1, r1_s1)]
+    );
+    assert_eq!(all[3].id, race_empty_id);
+    assert!(all[3].racers.is_empty());
+
+    let ws_batch = storage
+        .list_races_for_workspace("/ws/batch")
+        .expect("list_races_for_workspace");
+    assert_eq!(ws_batch.len(), 3);
+    assert_eq!(ws_batch[0].id, race2_id);
+    assert_eq!(ws_batch[0].racers.len(), 2);
+    assert_eq!(ws_batch[1].id, race1_id);
+    assert_eq!(ws_batch[1].racers.len(), 2);
+    assert_eq!(ws_batch[2].id, race_empty_id);
+    assert!(ws_batch[2].racers.is_empty());
+}
+
+#[test]
+fn list_races_hydrates_across_racer_batch_chunk_boundary() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let (node_id, parent_id) = setup_node_and_thread(&storage);
+    let workspace = "/ws/chunk-boundary";
+    let total_races = 505usize;
+
+    let mut expected = Vec::with_capacity(total_races);
+    for i in 0..total_races {
+        let race_id = RaceId::from(Uuid::from_u128((i + 1) as u128));
+        let racer_tid = create_child_thread(&storage, node_id, parent_id);
+        let race = sample_race(
+            race_id,
+            parent_id,
+            node_id,
+            workspace,
+            1_000 + i as i64,
+            vec![sample_racer(0, racer_tid)],
+        );
+        storage.upsert_race(&race).expect("upsert chunked race");
+        expected.push((race_id, racer_tid));
+    }
+    expected.reverse();
+
+    let all = storage.list_races().expect("list_races across chunks");
+    assert_eq!(all.len(), total_races);
+    for (actual, (expected_id, expected_racer_tid)) in all.iter().zip(&expected) {
+        assert_eq!(actual.id, *expected_id);
+        assert_eq!(actual.racers.len(), 1);
+        assert_eq!(actual.racers[0].slot, 0);
+        assert_eq!(actual.racers[0].thread_id, *expected_racer_tid);
+    }
+
+    let ws_races = storage
+        .list_races_for_workspace(workspace)
+        .expect("list_races_for_workspace across chunks");
+    assert_eq!(ws_races.len(), total_races);
+    assert_eq!(ws_races[0].id, expected[0].0);
+    assert_eq!(ws_races[0].racers[0].thread_id, expected[0].1);
+    assert_eq!(ws_races[total_races - 1].id, expected[total_races - 1].0);
+    assert_eq!(
+        ws_races[total_races - 1].racers[0].thread_id,
+        expected[total_races - 1].1
+    );
+}

@@ -496,7 +496,7 @@ fn discoverable_migration_isolates_broken_fk_db_and_migrates_remaining_valid_dbs
         [],
         |row| row.get(0),
     )?;
-    assert_eq!(broken_recorded, 0);
+    assert_eq!(broken_recorded, 1);
 
     let valid_recorded: i64 = conn.query_row(
         "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = 'zzz-valid-2222'",
@@ -504,6 +504,10 @@ fn discoverable_migration_isolates_broken_fk_db_and_migrates_remaining_valid_dbs
         |row| row.get(0),
     )?;
     assert_eq!(valid_recorded, 1);
+    assert_eq!(
+        global.migrate_discoverable_legacy_workspaces(&workspaces_dir)?,
+        0
+    );
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
@@ -678,6 +682,11 @@ fn pure_domain_and_ports_have_no_rusqlite_references() {
         src_dir.join("anchor.rs"),
         src_dir.join("blackboard.rs"),
         src_dir.join("error.rs"),
+        src_dir.join("prefs/mod.rs"),
+        src_dir.join("prefs/helpers.rs"),
+        src_dir.join("prefs/policy.rs"),
+        src_dir.join("prefs/json.rs"),
+        src_dir.join("prefs/toml.rs"),
     ];
     collect_rs_files_recursive(&src_dir.join("port"), &mut pure_files);
     for file in pure_files {
@@ -688,6 +697,11 @@ fn pure_domain_and_ports_have_no_rusqlite_references() {
             file.display()
         );
     }
+    let dag_src = fs::read_to_string(src_dir.join("dag.rs")).expect("read dag.rs");
+    assert!(
+        !dag_src.contains("SqliteStorage"),
+        "dag.rs must not re-export SqliteStorage"
+    );
 }
 
 #[test]

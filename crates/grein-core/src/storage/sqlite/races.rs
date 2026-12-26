@@ -1,4 +1,6 @@
-use rusqlite::{params, Connection, TransactionBehavior};
+use std::collections::HashMap;
+
+use rusqlite::{params, params_from_iter, Connection, TransactionBehavior};
 use serde::de::DeserializeOwned;
 
 use crate::error::{CoreError, Result};
@@ -11,6 +13,8 @@ use crate::port::dto::{
 use super::{conversion_error, ensure_node_exists, parse_uuid, SqliteStorage};
 
 const MAX_RACER_SLOTS: u8 = 3;
+const MAX_LIST_RACES_LIMIT: i64 = 1_000;
+const RACER_BATCH_CHUNK_SIZE: usize = 500;
 
 const SESSION_COLUMNS: &str = "id, parent_thread_id, fork_node_id, prompt, workspace_root, base_cwd, \
     base_ref, base_branch, base_dirty, status, winner_thread_id, resolution_mode, \
@@ -118,42 +122,44 @@ fn deserialize_optional_json<T: DeserializeOwned>(
     }
 }
 
-fn racer_from_row(row: &rusqlite::Row<'_>) -> Result<RacerSnapshot> {
-    let slot_raw: i64 = row.get(0)?;
-    let thread_id_str: String = row.get(1)?;
-    let provider_id: Option<String> = row.get(2)?;
-    let model_override: Option<String> = row.get(3)?;
-    let effort_override: Option<String> = row.get(4)?;
-    let label: Option<String> = row.get(5)?;
-    let worktree_path: Option<String> = row.get(6)?;
-    let branch_name: Option<String> = row.get(7)?;
-    let status_str: String = row.get(8)?;
-    let live_phase_json: Option<String> = row.get(9)?;
-    let started_at_ms: Option<i64> = row.get(10)?;
-    let ended_at_ms: Option<i64> = row.get(11)?;
-    let elapsed_ms_raw: Option<i64> = row.get(12)?;
-    let files_changed_raw: i64 = row.get(13)?;
-    let insertions_raw: i64 = row.get(14)?;
-    let deletions_raw: i64 = row.get(15)?;
-    let input_tokens_raw: i64 = row.get(16)?;
-    let output_tokens_raw: i64 = row.get(17)?;
-    let preflight_json: Option<String> = row.get(18)?;
-    let error: Option<String> = row.get(19)?;
+fn racer_from_row_at(row: &rusqlite::Row<'_>, offset: usize) -> Result<RacerSnapshot> {
+    let slot_raw: i64 = row.get(offset)?;
+    let thread_id_str: String = row.get(offset + 1)?;
+    let provider_id: Option<String> = row.get(offset + 2)?;
+    let model_override: Option<String> = row.get(offset + 3)?;
+    let effort_override: Option<String> = row.get(offset + 4)?;
+    let label: Option<String> = row.get(offset + 5)?;
+    let worktree_path: Option<String> = row.get(offset + 6)?;
+    let branch_name: Option<String> = row.get(offset + 7)?;
+    let status_str: String = row.get(offset + 8)?;
+    let live_phase_json: Option<String> = row.get(offset + 9)?;
+    let started_at_ms: Option<i64> = row.get(offset + 10)?;
+    let ended_at_ms: Option<i64> = row.get(offset + 11)?;
+    let elapsed_ms_raw: Option<i64> = row.get(offset + 12)?;
+    let files_changed_raw: i64 = row.get(offset + 13)?;
+    let insertions_raw: i64 = row.get(offset + 14)?;
+    let deletions_raw: i64 = row.get(offset + 15)?;
+    let input_tokens_raw: i64 = row.get(offset + 16)?;
+    let output_tokens_raw: i64 = row.get(offset + 17)?;
+    let preflight_json: Option<String> = row.get(offset + 18)?;
+    let error: Option<String> = row.get(offset + 19)?;
 
-    let slot = u8::try_from(slot_raw).map_err(|e| conversion_error(0, e))?;
-    let thread_id = ThreadId(parse_uuid(1, &thread_id_str)?);
+    let slot = u8::try_from(slot_raw).map_err(|e| conversion_error(offset, e))?;
+    let thread_id = ThreadId(parse_uuid(offset + 1, &thread_id_str)?);
     let status: RacerStatus = status_str.parse()?;
     let live_phase = deserialize_optional_json::<LiveThreadPhase>(
         live_phase_json,
         "live_phase_json",
         &thread_id_str,
     );
-    let elapsed_ms = elapsed_ms_raw.map(|v| i64_to_u64(12, v)).transpose()?;
-    let files_changed = i64_to_usize(13, files_changed_raw)?;
-    let insertions = i64_to_usize(14, insertions_raw)?;
-    let deletions = i64_to_usize(15, deletions_raw)?;
-    let input_tokens = i64_to_u64(16, input_tokens_raw)?;
-    let output_tokens = i64_to_u64(17, output_tokens_raw)?;
+    let elapsed_ms = elapsed_ms_raw
+        .map(|v| i64_to_u64(offset + 12, v))
+        .transpose()?;
+    let files_changed = i64_to_usize(offset + 13, files_changed_raw)?;
+    let insertions = i64_to_usize(offset + 14, insertions_raw)?;
+    let deletions = i64_to_usize(offset + 15, deletions_raw)?;
+    let input_tokens = i64_to_u64(offset + 16, input_tokens_raw)?;
+    let output_tokens = i64_to_u64(offset + 17, output_tokens_raw)?;
     let preflight = deserialize_optional_json::<RaceApplyPreflight>(
         preflight_json,
         "preflight_json",
@@ -182,6 +188,43 @@ fn racer_from_row(row: &rusqlite::Row<'_>) -> Result<RacerSnapshot> {
         preflight,
         error,
     })
+}
+
+fn racer_from_row(row: &rusqlite::Row<'_>) -> Result<RacerSnapshot> {
+    racer_from_row_at(row, 0)
+}
+
+fn hydrate_racers_for_races(conn: &Connection, races: &mut [RaceSnapshot]) -> Result<()> {
+    if races.is_empty() {
+        return Ok(());
+    }
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(races.len());
+    let mut race_ids: Vec<String> = Vec::with_capacity(races.len());
+    for (idx, race) in races.iter().enumerate() {
+        let id = race.id.to_string();
+        index_by_id.insert(id.clone(), idx);
+        race_ids.push(id);
+    }
+
+    for chunk in race_ids.chunks(RACER_BATCH_CHUNK_SIZE) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT race_id, {RACER_COLUMNS}
+             FROM race_racers
+             WHERE race_id IN ({placeholders})
+             ORDER BY race_id ASC, slot ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(chunk.iter().map(String::as_str)))?;
+        while let Some(row) = rows.next()? {
+            let race_id_str: String = row.get(0)?;
+            let racer = racer_from_row_at(row, 1)?;
+            if let Some(&idx) = index_by_id.get(&race_id_str) {
+                races[idx].racers.push(racer);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn load_racers_for_race(conn: &Connection, race_id: &RaceId) -> Result<Vec<RacerSnapshot>> {
@@ -391,19 +434,18 @@ impl SqliteStorage {
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM race_sessions
              WHERE workspace_root = ?1
-             ORDER BY created_at_ms DESC, id DESC"
+             ORDER BY created_at_ms DESC, id DESC
+             LIMIT ?2"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query(params![workspace_root])?;
+        let mut rows = stmt.query(params![workspace_root, MAX_LIST_RACES_LIMIT])?;
         let mut races = Vec::new();
         while let Some(row) = rows.next()? {
             races.push(race_session_from_row(row)?);
         }
         drop(rows);
         drop(stmt);
-        for race in &mut races {
-            race.racers = load_racers_for_race(&conn, &race.id)?;
-        }
+        hydrate_racers_for_races(&conn, &mut races)?;
         Ok(races)
     }
 
@@ -411,19 +453,18 @@ impl SqliteStorage {
         let conn = self.lock()?;
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM race_sessions
-             ORDER BY created_at_ms DESC, id DESC"
+             ORDER BY created_at_ms DESC, id DESC
+             LIMIT ?1"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![MAX_LIST_RACES_LIMIT])?;
         let mut races = Vec::new();
         while let Some(row) = rows.next()? {
             races.push(race_session_from_row(row)?);
         }
         drop(rows);
         drop(stmt);
-        for race in &mut races {
-            race.racers = load_racers_for_race(&conn, &race.id)?;
-        }
+        hydrate_racers_for_races(&conn, &mut races)?;
         Ok(races)
     }
 

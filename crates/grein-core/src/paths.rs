@@ -180,9 +180,40 @@ pub fn runtime_base_dir() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn current_effective_uid() -> u32 {
+pub(crate) fn current_effective_uid() -> u32 {
     // SAFETY: `libc::geteuid()` is a thread-safe POSIX call returning the effective UID (`u32` on Unix targets).
     unsafe { libc::geteuid() }
+}
+
+fn final_segment_is_explicit(mut bytes: &[u8]) -> bool {
+    while let Some(&last) = bytes.last() {
+        if last == b'/' || last == b'\\' {
+            bytes = &bytes[..bytes.len() - 1];
+        } else {
+            break;
+        }
+    }
+    if bytes.is_empty() {
+        return false;
+    }
+    let start = bytes
+        .iter()
+        .rposition(|&b| b == b'/' || b == b'\\')
+        .map_or(0, |idx| idx + 1);
+    let last_segment = &bytes[start..];
+    last_segment != b"." && last_segment != b".."
+}
+
+pub(crate) fn has_explicit_final_dir_segment(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        final_segment_is_explicit(dir.as_os_str().as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        final_segment_is_explicit(dir.to_string_lossy().as_bytes())
+    }
 }
 
 #[cfg(unix)]
@@ -201,6 +232,16 @@ fn open_dir_nofollow(dir: &Path) -> io::Result<std::os::unix::io::OwnedFd> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{FromRawFd, OwnedFd};
+
+    if !has_explicit_final_dir_segment(dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "runtime directory path must end with an explicit directory name: {}",
+                dir.display()
+            ),
+        ));
+    }
 
     let c_path = CString::new(dir.as_os_str().as_bytes()).map_err(|_| {
         io::Error::new(
@@ -247,6 +288,15 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "runtime directory path is empty",
+        ));
+    }
+    if !has_explicit_final_dir_segment(dir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "runtime directory path must end with an explicit directory name: {}",
+                dir.display()
+            ),
         ));
     }
 

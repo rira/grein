@@ -1,7 +1,6 @@
 mod helpers;
 mod json;
 mod policy;
-mod profiles;
 mod store;
 mod toml;
 
@@ -220,7 +219,7 @@ pub fn codec_for(format: SettingsFormat) -> &'static dyn SettingsCodec {
 pub(super) fn normalize_section_name(section: &str) -> Result<&str> {
     let trimmed = section.trim();
     if trimmed.is_empty() {
-        return Err(CoreError::SyncError(
+        return Err(CoreError::Validation(
             "section name cannot be empty".to_string(),
         ));
     }

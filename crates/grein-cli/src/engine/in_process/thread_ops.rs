@@ -585,4 +585,131 @@ mod tests {
             "reset_thread_session must clear in-memory and persisted execution spans"
         );
     }
+
+    #[tokio::test]
+    async fn reset_thread_session_preserves_snapshots_and_races_on_root_replace() {
+        use crate::engine::{InProcessEngine, ThreadUseCasePort};
+        use grein_core::model::{AnchorId, RaceId, SnapshotId};
+        use grein_core::port::dto::{
+            RaceSnapshot, RaceStatus, RacerSnapshot, RacerStatus, SnapshotBackend,
+            SnapshotTrigger, WorkspaceSnapshot,
+        };
+        use grein_core::storage::sqlite::SqliteStorage;
+
+        let storage = SqliteStorage::in_memory().expect("in_memory sqlite");
+        let old_root = ConversationNode::new_root(AuthorRole::User, "first prompt");
+        storage.insert_node(&old_root).expect("insert old root");
+        let anchor_id = AnchorId::new_v7();
+        let parent_tid = storage
+            .create_thread_with_title(old_root.id, anchor_id, "Main")
+            .expect("create parent thread");
+        let child_tid = storage
+            .create_thread_with_parent(old_root.id, anchor_id, Some("Child"), Some(parent_tid))
+            .expect("create child thread");
+
+        let snap = WorkspaceSnapshot {
+            id: SnapshotId::new_v7(),
+            thread_id: parent_tid,
+            node_id: Some(old_root.id),
+            turn_id: Some("turn-1".to_string()),
+            tool_call_id: None,
+            tool_name: None,
+            trigger: SnapshotTrigger::Manual,
+            label: Some("checkpoint".to_string()),
+            workspace_root: "/ws/clear".to_string(),
+            worktree_path: "/ws/clear".to_string(),
+            backend: SnapshotBackend::GitTree,
+            git_ref: Some("refs/grein/snapshots/1".to_string()),
+            commit_oid: None,
+            tree_oid: None,
+            base_head_oid: None,
+            base_branch: Some("main".to_string()),
+            shadow_path: None,
+            files_changed: 1,
+            insertions: 2,
+            deletions: 0,
+            pinned: true,
+            created_at_ms: 1_000,
+        };
+        storage.insert_snapshot(&snap).expect("insert snapshot");
+
+        let race_id = RaceId::new_v7();
+        let race = RaceSnapshot {
+            id: race_id,
+            parent_thread_id: parent_tid,
+            fork_node_id: old_root.id,
+            prompt: "race prompt".to_string(),
+            workspace_root: "/ws/clear".to_string(),
+            base_cwd: "/ws/clear".to_string(),
+            base_ref: None,
+            base_branch: Some("main".to_string()),
+            base_dirty: false,
+            status: RaceStatus::Resolved,
+            winner_thread_id: Some(child_tid),
+            resolution_mode: None,
+            created_at_ms: 1_000,
+            resolved_at_ms: Some(2_000),
+            racers: vec![RacerSnapshot {
+                slot: 0,
+                thread_id: child_tid,
+                provider_id: Some("claude".to_string()),
+                model_override: None,
+                effort_override: None,
+                label: Some("R0".to_string()),
+                worktree_path: None,
+                branch_name: None,
+                status: RacerStatus::Applied,
+                live_phase: None,
+                started_at_ms: Some(1_000),
+                ended_at_ms: Some(1_500),
+                elapsed_ms: Some(500),
+                files_changed: 0,
+                insertions: 0,
+                deletions: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                preflight: None,
+                error: None,
+            }],
+        };
+        storage.upsert_race(&race).expect("upsert race");
+
+        let engine = InProcessEngine::from_storage(storage).expect("engine from storage");
+        engine
+            .reset_thread_session(&parent_tid.0.to_string())
+            .await
+            .expect("reset_thread_session");
+
+        let updated = engine
+            .runtime
+            .storage
+            .get_thread(&parent_tid)
+            .expect("get thread")
+            .expect("thread exists");
+        assert_ne!(
+            updated.parent_node_id, old_root.id,
+            "expected reset_thread_session to replace the non-internal root"
+        );
+        assert_eq!(updated.active_leaf_id, updated.parent_node_id);
+
+        let snapshots = engine
+            .runtime
+            .storage
+            .list_snapshots_for_thread(&parent_tid)
+            .expect("list snapshots");
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].id, snap.id);
+        assert!(snapshots[0].pinned);
+
+        let persisted_race = engine
+            .runtime
+            .storage
+            .get_race(&race_id)
+            .expect("get race")
+            .expect("race survives root replace");
+        assert_eq!(persisted_race.parent_thread_id, parent_tid);
+        assert_eq!(persisted_race.winner_thread_id, Some(child_tid));
+        assert_eq!(persisted_race.racers.len(), 1);
+        assert_eq!(persisted_race.racers[0].thread_id, child_tid);
+    }
 }
