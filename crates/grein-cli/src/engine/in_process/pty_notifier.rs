@@ -209,11 +209,13 @@ impl EngineRuntime {
                 let tid = thread_id.clone();
                 let sess = Arc::clone(&session);
                 let cwd_arg = raw_cwd.clone();
-                let synced = tokio::task::spawn_blocking(move || {
+                let sync_res = tokio::task::spawn_blocking(move || {
                     rt.sync_pty_cwd_to_storage(&tid, &sess, cwd_arg.as_deref())
                 })
-                .await
-                .unwrap_or(false);
+                .await;
+                let Ok(synced) = sync_res else {
+                    continue;
+                };
                 if synced {
                     cwd_updated = true;
                 }

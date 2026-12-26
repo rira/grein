@@ -258,23 +258,34 @@ fn render_status_and_cursor(
     effective_search: &TranscriptSearchState,
     theme: &ThemePalette,
 ) -> Option<Position> {
-    if let Some(search_pos) = render_status_bar_with_theme(
-        f,
-        status_bar_area,
-        state,
-        subagent_count,
-        effective_search,
-        theme,
-    ) {
-        f.set_cursor_position(search_pos);
-        return Some(search_pos);
-    }
-
-    if let Some(filter_pos) = tree_result.cursor_pos {
-        if !state.has_active_modal() {
-            f.set_cursor_position(filter_pos);
-            return Some(filter_pos);
+    if !state.is_control_tower_visible() {
+        if let Some(search_pos) = render_status_bar_with_theme(
+            f,
+            status_bar_area,
+            state,
+            subagent_count,
+            effective_search,
+            theme,
+        ) {
+            f.set_cursor_position(search_pos);
+            return Some(search_pos);
         }
+
+        if let Some(filter_pos) = tree_result.cursor_pos {
+            if !state.has_active_modal() {
+                f.set_cursor_position(filter_pos);
+                return Some(filter_pos);
+            }
+        }
+    } else {
+        let _ = render_status_bar_with_theme(
+            f,
+            status_bar_area,
+            state,
+            subagent_count,
+            effective_search,
+            theme,
+        );
     }
 
     None

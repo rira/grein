@@ -154,7 +154,6 @@ impl App {
                 if matches!(
                     action,
                     BindableAction::ToggleTower
-                        | BindableAction::ToggleWorktrees
                         | BindableAction::ToggleTrace
                         | BindableAction::CommandPalette
                         | BindableAction::QuickSwitch
@@ -165,10 +164,16 @@ impl App {
                     self.sync_focus_out();
                     return true;
                 }
+                if action == BindableAction::ToggleWorktrees {
+                    self.exit_control_tower();
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
             }
-            let handled = self.handle_key_control_tower(key);
+            let _ = self.handle_key_control_tower(key);
             self.sync_focus_out();
-            return handled;
+            return true;
         }
 
         if ctrl && !alt && shift && matches!(key.code, KeyCode::Char('c' | 'C')) {

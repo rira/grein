@@ -410,21 +410,28 @@ impl ThreadSpanTracker {
             if let Some(cur) = self.spans.get_mut(&span_id) {
                 if !cur.phase.is_terminal() && cur.phase == SpanPhase::Thinking {
                     let mut combined = cur.detail.take().unwrap_or_default();
-                    if combined.len() < MAX_DETAIL_BYTES {
+                    let already_saturated = combined.len() >= MAX_DETAIL_BYTES
+                        || (combined.len() >= MAX_DETAIL_BYTES.saturating_sub(6)
+                            && combined.ends_with("..."));
+                    let was_updated = if !already_saturated {
                         combined.push_str(content);
                         let bounded = truncate_bytes_utf8(&combined, MAX_DETAIL_BYTES);
                         cur.summary = concise_summary(&bounded);
                         cur.detail = (!bounded.is_empty()).then_some(bounded);
+                        true
                     } else {
                         cur.detail = Some(combined);
-                    }
-                    let should_emit = self
-                        .last_detail_emit_ms
-                        .get(&span_id)
-                        .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
-                    if should_emit {
-                        self.last_detail_emit_ms.insert(span_id, now);
-                        fx.emit_only(cur.clone());
+                        false
+                    };
+                    if was_updated {
+                        let should_emit = self
+                            .last_detail_emit_ms
+                            .get(&span_id)
+                            .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
+                        if should_emit {
+                            self.last_detail_emit_ms.insert(span_id, now);
+                            fx.emit_only(cur.clone());
+                        }
                     }
                     return;
                 }
@@ -864,16 +871,17 @@ mod tests {
 
         tracker.on_thought_chunk("t-1", "part1 ", 100, &mut fx);
         let phase_id = tracker.active_phase_span_id.clone().expect("active phase");
-        let phase_emits = |fx: &PendingEffects| -> Vec<&ExecutionSpan> {
-            fx.emit.iter().filter(|s| s.span_id == phase_id).collect()
+        let phase_emits = |fx: &PendingEffects| -> usize {
+            fx.emit.iter().filter(|s| s.span_id == phase_id).count()
         };
-        assert_eq!(phase_emits(&fx).len(), 1);
+        assert_eq!(phase_emits(&fx), 1);
         tracker.on_thought_chunk("t-1", "part2 ", 150, &mut fx);
         tracker.on_thought_chunk("t-1", "part3 ", 349, &mut fx);
-        assert_eq!(phase_emits(&fx).len(), 1);
+        assert_eq!(phase_emits(&fx), 1);
 
         tracker.on_thought_chunk("t-1", "part4 ", 350, &mut fx);
-        let emits = phase_emits(&fx);
+        let emits: Vec<&ExecutionSpan> =
+            fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
         assert_eq!(emits.len(), 2);
         assert_eq!(emits[1].detail.as_deref(), Some("part1 part2 part3 part4 "));
 

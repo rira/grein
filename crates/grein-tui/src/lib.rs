@@ -133,6 +133,8 @@ pub async fn run_with_engine_and_services_exit(
         Some(mouse_cb),
     )
     .await;
+    let _ = ratatui::backend::Backend::flush(terminal.backend_mut());
+    drop(terminal);
     drop(host);
     res
 }
