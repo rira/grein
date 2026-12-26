@@ -472,3 +472,20 @@ impl SqliteStorage {
         Ok(affected > 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_under_cap_enforces_pre_push_row_limit() {
+        let limit: i64 = 3;
+        assert!(ensure_under_cap(2, limit, "test_query").is_ok());
+        let at_limit = ensure_under_cap(3, limit, "test_query")
+            .expect_err("current_len == limit must reject the next row");
+        assert!(matches!(at_limit, CoreError::Storage(_)));
+        let over_limit = ensure_under_cap(4, limit, "test_query")
+            .expect_err("current_len > limit must reject the next row");
+        assert!(matches!(over_limit, CoreError::Storage(_)));
+    }
+}

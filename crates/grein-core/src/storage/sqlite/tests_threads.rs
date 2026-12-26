@@ -332,7 +332,7 @@ fn replace_thread_root_with_new_id_reparents_children() {
 }
 
 #[test]
-fn replace_thread_root_with_new_id_reparents_snapshots_races_spans_winner_and_children() {
+fn replace_thread_root_with_new_id_reparents_parent_references() {
     let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
     let fx = setup_parent_with_references(&storage);
 
@@ -385,6 +385,12 @@ fn replace_thread_root_with_new_id_reparents_snapshots_races_spans_winner_and_ch
         .expect("race reparented");
     assert_eq!(race_after_parent.parent_thread_id, new_parent_tid);
     assert_eq!(race_after_parent.winner_thread_id, Some(fx.child_tid));
+}
+
+#[test]
+fn replace_thread_root_with_new_id_reparents_racer_and_winner_references() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let fx = setup_parent_with_references(&storage);
 
     let new_child_root = ConversationNode::new_root(AuthorRole::System, "new child root");
     let new_child_tid = ThreadId::new_v7();
@@ -396,7 +402,7 @@ fn replace_thread_root_with_new_id_reparents_snapshots_races_spans_winner_and_ch
         ThreadStatus::Idle,
     )
     .with_title("New Child");
-    child_replacement.parent_thread_id = Some(new_parent_tid);
+    child_replacement.parent_thread_id = Some(fx.parent_tid);
 
     storage
         .replace_thread_root(&fx.child_tid, &new_child_root, &child_replacement)
@@ -406,6 +412,7 @@ fn replace_thread_root_with_new_id_reparents_snapshots_races_spans_winner_and_ch
         .get_race(&fx.race_id)
         .expect("get race after racer reparent")
         .expect("race survives");
+    assert_eq!(race_after_child.parent_thread_id, fx.parent_tid);
     assert_eq!(race_after_child.winner_thread_id, Some(new_child_tid));
     assert_eq!(race_after_child.racers.len(), 1);
     assert_eq!(race_after_child.racers[0].thread_id, new_child_tid);

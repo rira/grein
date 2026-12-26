@@ -105,9 +105,10 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let parent_dir = match path.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
+        let Some(parent_dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return Err(CoreError::Storage(
+                "prefs database path must include a private parent directory".to_string(),
+            ));
         };
         ensure_private_dir(parent_dir).map_err(|e| {
             CoreError::SyncError(format!(
@@ -120,6 +121,10 @@ impl UserPrefsStore {
             use std::os::unix::fs::OpenOptionsExt;
 
             let expected_uid = crate::paths::current_effective_uid();
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let sidecar = sidecar_path(path, suffix);
+                tighten_existing_sidecar(&sidecar, expected_uid)?;
+            }
             let file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -135,10 +140,6 @@ impl UserPrefsStore {
                 })?;
             verify_and_tighten_file(&file, path, "preferences database", expected_uid)?;
             drop(file);
-            for suffix in ["-wal", "-shm"] {
-                let sidecar = sidecar_path(path, suffix);
-                tighten_existing_sidecar(&sidecar, expected_uid)?;
-            }
         }
         let open_flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
@@ -636,7 +637,40 @@ mod tests {
         std::os::unix::fs::symlink(&target, &wal_path).expect("symlink wal");
 
         let res = UserPrefsStore::open(&db_path);
+        let db_exists = db_path.exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_err());
+        assert!(
+            !db_exists,
+            "rejected sidecar must not leave a stray db file"
+        );
+    }
+
+    #[test]
+    fn user_prefs_store_open_rejects_bare_relative_path_without_modifying_cwd() {
+        #[cfg(unix)]
+        let before_mode = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(".")
+                .expect("cwd meta")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+
+        let err = UserPrefsStore::open(Path::new("grein.db"))
+            .expect_err("bare relative path must fail");
+        assert!(matches!(err, CoreError::Storage(_)));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let after_mode = std::fs::metadata(".")
+                .expect("cwd meta after")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(after_mode, before_mode);
+        }
     }
 }
