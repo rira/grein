@@ -252,7 +252,7 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
 
     struct SlowCancelEngine {
         started: Arc<tokio::sync::Notify>,
-        stream_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>>,
+        stream_rx: std::sync::Mutex<Option<mpsc::Receiver<EngineStreamEvent>>>,
     }
 
     #[async_trait::async_trait]
@@ -287,13 +287,13 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
         async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
         async fn subscribe_events(
             &self,
-        ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+        ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
             Ok(self.stream_rx.lock().unwrap().take())
         }
     }
     super::impl_default_auxiliary_ports!(SlowCancelEngine);
 
-    let (stream_tx, stream_rx) = mpsc::unbounded_channel();
+    let (stream_tx, stream_rx) = mpsc::channel(64);
     let started = Arc::new(tokio::sync::Notify::new());
     let port = EngineClientPort::new(SlowCancelEngine {
         started: Arc::clone(&started),
@@ -309,7 +309,7 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
             _ = async {
                 started.notified().await;
                 stream_tx
-                    .send(EngineStreamEvent::Error {
+                    .try_send(EngineStreamEvent::Error {
                         message: "buffered during turn".to_string(),
                     })
                     .expect("send buffered error");
@@ -334,7 +334,7 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
     ));
 
     stream_tx
-        .send(EngineStreamEvent::Error {
+        .try_send(EngineStreamEvent::Error {
             message: "after cancel".to_string(),
         })
         .expect("send post-cancel error");

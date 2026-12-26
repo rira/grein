@@ -239,7 +239,7 @@ impl ThreadService {
             )));
         }
 
-        let canonical = std::fs::canonicalize(&candidate).map_err(|e| {
+        let canonical = tokio::fs::canonicalize(&candidate).await.map_err(|e| {
             EngineError::InvalidParams(format!(
                 "failed to resolve cwd {}: {e}",
                 candidate.display()
@@ -249,12 +249,15 @@ impl ThreadService {
             EngineError::InvalidParams("cwd is not valid UTF-8".to_string())
         })?;
 
-        let prev_canonical = thread
+        let prev_canonical = match thread
             .cwd
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(|s| std::fs::canonicalize(s).ok());
+        {
+            Some(s) => tokio::fs::canonicalize(s).await.ok(),
+            None => None,
+        };
         let cwd_changed = prev_canonical.as_ref() != Some(&canonical);
 
         if thread.kind == ThreadKind::Terminal && cwd_changed {

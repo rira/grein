@@ -150,7 +150,7 @@ impl WorktreeService {
         .await
         .map_err(|e| EngineError::Transport(format!("worktree task panicked: {e}")))??;
 
-        let canonical = std::fs::canonicalize(&worktree_path).map_err(|e| {
+        let canonical = tokio::fs::canonicalize(&worktree_path).await.map_err(|e| {
             EngineError::Transport(format!(
                 "failed to canonicalize worktree {}: {e}",
                 worktree_path.display()
@@ -163,13 +163,17 @@ impl WorktreeService {
                 EngineError::InvalidParams("worktree path is not valid UTF-8".to_string())
             })?;
 
-        let already_inside_worktree = thread.cwd.as_deref().is_some_and(|cur| {
-            let cur_path = Path::new(cur);
-            cur_path.starts_with(&canonical)
-                || std::fs::canonicalize(cur_path)
-                    .map(|c| c.starts_with(&canonical))
-                    .unwrap_or(false)
-        });
+        let already_inside_worktree = match thread.cwd.as_deref() {
+            Some(cur) => {
+                let cur_path = Path::new(cur);
+                cur_path.starts_with(&canonical)
+                    || tokio::fs::canonicalize(cur_path)
+                        .await
+                        .map(|c| c.starts_with(&canonical))
+                        .unwrap_or(false)
+            }
+            None => false,
+        };
         if !already_inside_worktree {
             if thread.kind == ThreadKind::Terminal {
                 let old_dims = self.runtime.teardown_active_pty(thread_id, false).await?;

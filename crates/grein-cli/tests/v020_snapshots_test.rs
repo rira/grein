@@ -429,7 +429,7 @@ fn build_mock_engine(repo: &Path) -> (Arc<SqliteStorage>, InProcessEngine) {
 }
 
 async fn wait_for_turn_completed(
-    rx: &mut mpsc::UnboundedReceiver<EngineStreamEvent>,
+    rx: &mut mpsc::Receiver<EngineStreamEvent>,
     thread_id: &str,
 ) -> Vec<EngineStreamEvent> {
     let mut events = Vec::new();

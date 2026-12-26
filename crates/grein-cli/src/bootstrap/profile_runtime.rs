@@ -109,6 +109,12 @@ fn apply_profile_env(
     profile: &ProfileConfig,
     host_env: &BTreeMap<String, String>,
 ) {
+    let lock_ppid_key = crate::daemon::SPAWN_LOCK_PPID_ENV;
+    spawn.env.retain(|(k, _)| k != lock_ppid_key);
+    if !spawn.env_remove.iter().any(|k| k == lock_ppid_key) {
+        spawn.env_remove.push(lock_ppid_key.to_string());
+    }
+
     let remove_keys: BTreeSet<String> = profile
         .env_remove
         .iter()
@@ -167,12 +173,6 @@ fn write_mcp_json_file(path: &Path, json: &str) -> Result<(), String> {
 
     tmp.persist(path)
         .map_err(|e| format!("failed to persist {}: {}", path.display(), e.error))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("failed to chmod {}: {e}", path.display()))?;
-    }
     Ok(())
 }
 

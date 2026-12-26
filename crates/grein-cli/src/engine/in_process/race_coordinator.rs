@@ -390,8 +390,9 @@ impl RaceCoordinatorHost {
                                 racer.status = RacerStatus::Completed;
                                 racer.live_phase = Some(LiveThreadPhase::Idle);
                                 racer.ended_at_ms = Some(now);
-                                racer.elapsed_ms =
-                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
+                                racer.elapsed_ms = racer
+                                    .started_at_ms
+                                    .map(|s| u64::try_from(now.saturating_sub(s)).unwrap_or(0));
                             }
                             if let Some(billed) = billed_tokens {
                                 if racer.input_tokens == 0 && racer.output_tokens == 0 {
@@ -416,8 +417,9 @@ impl RaceCoordinatorHost {
                                 racer.status = RacerStatus::Cancelled;
                                 racer.live_phase = Some(LiveThreadPhase::Idle);
                                 racer.ended_at_ms = Some(now);
-                                racer.elapsed_ms =
-                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
+                                racer.elapsed_ms = racer
+                                    .started_at_ms
+                                    .map(|s| u64::try_from(now.saturating_sub(s)).unwrap_or(0));
                                 recompute_race_status(race);
                                 persist_emit = Some(race.clone());
                             }
@@ -433,8 +435,9 @@ impl RaceCoordinatorHost {
                                 racer.live_phase = Some(LiveThreadPhase::Error);
                                 racer.error = Some(message.clone());
                                 racer.ended_at_ms = Some(now);
-                                racer.elapsed_ms =
-                                    racer.started_at_ms.map(|s| now.saturating_sub(s) as u64);
+                                racer.elapsed_ms = racer
+                                    .started_at_ms
+                                    .map(|s| u64::try_from(now.saturating_sub(s)).unwrap_or(0));
                                 recompute_race_status(race);
                                 persist_emit = Some(race.clone());
                             }
@@ -556,7 +559,7 @@ fn lookup_racer_mut<'a>(
 fn racer_elapsed_s(racer: &RacerSnapshot, now_ms: i64) -> u64 {
     racer
         .started_at_ms
-        .map(|s| now_ms.saturating_sub(s) as u64 / 1000)
+        .map(|s| u64::try_from(now_ms.saturating_sub(s)).unwrap_or(0) / 1000)
         .unwrap_or(0)
 }
 
@@ -700,5 +703,38 @@ async fn run_delta_worker(weak_shared: Weak<RaceCoordinatorShared>) {
                 race: Box::new(race),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn racer_elapsed_s_clamps_backward_clock_step_to_zero() {
+        let racer = RacerSnapshot {
+            slot: 0,
+            thread_id: ThreadId::new_v7(),
+            provider_id: None,
+            model_override: None,
+            effort_override: None,
+            label: None,
+            worktree_path: None,
+            branch_name: None,
+            status: RacerStatus::Running,
+            live_phase: None,
+            started_at_ms: Some(10_000),
+            ended_at_ms: None,
+            elapsed_ms: None,
+            files_changed: 0,
+            insertions: 0,
+            deletions: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            preflight: None,
+            error: None,
+        };
+        assert_eq!(racer_elapsed_s(&racer, 5_000), 0);
+        assert_eq!(racer_elapsed_s(&racer, 13_500), 3);
     }
 }

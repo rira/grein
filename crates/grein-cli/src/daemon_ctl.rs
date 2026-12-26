@@ -265,6 +265,23 @@ fn is_symlink_path(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
+pub fn is_live_non_symlink_socket(socket_path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(socket_path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if !meta.file_type().is_socket() {
+            return false;
+        }
+    }
+    UnixStream::connect(socket_path).is_ok()
+}
+
 pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
     let pid_path = pid_path_for_socket(socket_path);
     let pid_meta = std::fs::symlink_metadata(&pid_path).ok();
@@ -277,14 +294,10 @@ pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
     } else {
         None
     };
-    let pid_alive = pid.is_some_and(is_pid_alive);
+    let pid_alive = pid.is_some_and(|p| is_pid_alive(p) && is_grein_process(p));
     let socket_meta = std::fs::symlink_metadata(socket_path).ok();
     let socket_exists = socket_meta.is_some();
-    let socket_is_symlink = socket_meta
-        .as_ref()
-        .is_some_and(|meta| meta.file_type().is_symlink());
-    let socket_reachable =
-        socket_exists && !socket_is_symlink && UnixStream::connect(socket_path).is_ok();
+    let socket_reachable = is_live_non_symlink_socket(socket_path);
     let running = socket_reachable || pid_alive;
     let stale = !running && (socket_exists || pid_exists);
     DaemonStatusOutput {
@@ -339,8 +352,8 @@ pub async fn stop_daemon(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pid_path = pid_path_for_socket(socket_path);
     if !path_exists_or_symlink(&pid_path) {
-        if let Ok(sock_meta) = std::fs::symlink_metadata(socket_path) {
-            if !sock_meta.file_type().is_symlink() && UnixStream::connect(socket_path).is_ok() {
+        if std::fs::symlink_metadata(socket_path).is_ok() {
+            if is_live_non_symlink_socket(socket_path) {
                 return Err(io::Error::other(format!(
                     "daemon socket {} is reachable, but PID file {} is missing",
                     socket_path.display(),
@@ -381,7 +394,7 @@ pub async fn stop_daemon(
     }
 
     if !is_grein_process(pid) {
-        if UnixStream::connect(socket_path).is_ok() {
+        if is_live_non_symlink_socket(socket_path) {
             return Err(io::Error::other(format!(
                 "refusing to signal pid {pid} (not a grein process), and daemon socket {} is reachable",
                 socket_path.display()
@@ -525,5 +538,39 @@ mod tests {
             None,
             "read_pid_file must refuse symlink via O_NOFOLLOW"
         );
+    }
+
+    #[test]
+    fn collect_daemon_status_ignores_recycled_non_grein_pid_and_checks_socket_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("recycled_status.sock");
+        let pid_path = pid_path_for_socket(&sock);
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let sleep_pid = child.id();
+        std::fs::write(&pid_path, format!("{sleep_pid}\n")).expect("write pid");
+
+        let status = collect_daemon_status(&sock);
+        assert!(!status.pid_alive, "non-grein PID must not be reported alive");
+        assert!(!status.running, "daemon must not be reported running for non-grein PID");
+        assert!(status.stale);
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let real_sock = temp.path().join("real.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&real_sock).expect("bind real");
+        assert!(is_live_non_symlink_socket(&real_sock));
+
+        let sym_sock = temp.path().join("sym.sock");
+        std::os::unix::fs::symlink(&real_sock, &sym_sock).expect("symlink sock");
+        assert!(!is_live_non_symlink_socket(&sym_sock));
+
+        let regular_file = temp.path().join("regular.txt");
+        std::fs::write(&regular_file, "hi").expect("write regular");
+        assert!(!is_live_non_symlink_socket(&regular_file));
     }
 }

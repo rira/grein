@@ -390,8 +390,9 @@ impl SnapshotService {
                     EngineError::NotFound(format!("thread {}", initial_snapshot.thread_id))
                 })?;
             let initial_cwd = self.runtime.effective_thread_dir(&initial_thread);
-            let initial_canon_cwd =
-                std::fs::canonicalize(&initial_cwd).unwrap_or_else(|_| initial_cwd.clone());
+            let initial_canon_cwd = tokio::fs::canonicalize(&initial_cwd)
+                .await
+                .unwrap_or_else(|_| initial_cwd.clone());
             let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let lock_ids = self.collect_same_dir_lock_ids(
                 &initial_threads,
@@ -418,8 +419,9 @@ impl SnapshotService {
                     EngineError::NotFound(format!("thread {}", fresh_snapshot.thread_id))
                 })?;
             let fresh_cwd = self.runtime.effective_thread_dir(&fresh_thread);
-            let fresh_canon_cwd =
-                std::fs::canonicalize(&fresh_cwd).unwrap_or_else(|_| fresh_cwd.clone());
+            let fresh_canon_cwd = tokio::fs::canonicalize(&fresh_cwd)
+                .await
+                .unwrap_or_else(|_| fresh_cwd.clone());
             let fresh_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let fresh_lock_ids = self.collect_same_dir_lock_ids(
                 &fresh_threads,

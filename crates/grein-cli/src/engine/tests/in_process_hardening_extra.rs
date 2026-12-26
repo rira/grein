@@ -83,7 +83,7 @@ async fn test_run_shell_command_surfaces_timeout_indicator_in_stderr() {
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
-    async fn recv_shell_output(rx: &mut tokio::sync::mpsc::UnboundedReceiver<TuiEngineEvent>) -> TuiEngineEvent {
+    async fn recv_shell_output(rx: &mut tokio::sync::mpsc::Receiver<TuiEngineEvent>) -> TuiEngineEvent {
         loop {
             let ev = timeout(Duration::from_secs(1), rx.recv())
                 .await

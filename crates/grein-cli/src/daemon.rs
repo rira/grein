@@ -1,10 +1,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use tokio::sync::Semaphore;
 
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
@@ -12,7 +14,21 @@ pub(crate) const MAX_NDJSON_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const NDJSON_BURST_INITIAL_CAP: usize = 16 * 1024;
 const NDJSON_BURST_MAX_RETAINED_CAP: usize = 256 * 1024;
 const NDJSON_BURST_MAX_EVENTS: usize = 64;
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
 pub(crate) const SPAWN_LOCK_PPID_ENV: &str = "GREIN_DAEMON_LOCK_PPID";
+
+static CAPTURED_SPAWN_LOCK_PPID: OnceLock<Option<u32>> = OnceLock::new();
+static SPAWN_LOCK_PPID_CONSUMED: AtomicBool = AtomicBool::new(false);
+
+/// Captures `GREIN_DAEMON_LOCK_PPID` before the multi-threaded Tokio runtime starts so daemon
+/// startup never mutates process `environ` concurrently across threads.
+pub fn capture_spawn_lock_ppid_before_runtime() {
+    let _ = CAPTURED_SPAWN_LOCK_PPID.get_or_init(|| {
+        std::env::var(SPAWN_LOCK_PPID_ENV)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    });
+}
 
 pub(crate) async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -111,7 +127,7 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -155,6 +171,7 @@ fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
     }
+    file.set_len(0)?;
     writeln!(file, "{pid}")?;
     Ok(())
 }
@@ -367,14 +384,18 @@ pub async fn run_daemon_with_engine(
 }
 
 fn is_spawned_under_parent_lock() -> bool {
+    if SPAWN_LOCK_PPID_CONSUMED.swap(true, Ordering::AcqRel) {
+        return false;
+    }
     #[cfg(unix)]
     {
-        let raw = std::env::var(SPAWN_LOCK_PPID_ENV).ok();
-        std::env::remove_var(SPAWN_LOCK_PPID_ENV);
-        if let Some(ppid_str) = raw {
-            if let Ok(expected_ppid) = ppid_str.trim().parse::<u32>() {
-                return expected_ppid == std::os::unix::process::parent_id();
-            }
+        let expected = CAPTURED_SPAWN_LOCK_PPID.get().copied().flatten().or_else(|| {
+            std::env::var(SPAWN_LOCK_PPID_ENV)
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+        });
+        if let Some(expected_ppid) = expected {
+            return expected_ppid == std::os::unix::process::parent_id();
         }
     }
     false
@@ -396,6 +417,18 @@ fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<U
             std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
             std::fs::rename(&staged_sock, socket_path)?;
             return Ok(listener);
+        }
+        if let Ok(meta) = std::fs::metadata(parent) {
+            if is_shared_sticky_temp_dir(parent, &meta) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "refusing to bind long socket path {} directly in shared directory {}",
+                        socket_path.display(),
+                        parent.display()
+                    ),
+                ));
+            }
         }
         let listener = UnixListener::bind(socket_path)?;
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
@@ -433,9 +466,13 @@ where
     let _spawn_lock = if is_spawned_under_parent_lock() {
         None
     } else {
-        Some(crate::daemon_spawn::acquire_spawn_lock_for_direct_start(
-            socket_path,
-        )?)
+        let sock_for_lock = socket_path.to_path_buf();
+        let guard = tokio::task::spawn_blocking(move || {
+            crate::daemon_spawn::acquire_spawn_lock_for_direct_start(&sock_for_lock)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(format!("spawn lock task failed: {e}")))??;
+        Some(guard)
     };
 
     prepare_daemon_socket(socket_path)?;
@@ -446,6 +483,7 @@ where
     write_pid_file(&pid_path, std::process::id())?;
     drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let mut conn_tasks = tokio::task::JoinSet::new();
 
     loop {
@@ -454,8 +492,17 @@ where
             result = listener.accept() => {
                 match result {
                     Ok((stream, _addr)) => {
+                        let Ok(_permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                            tracing::warn!(
+                                max_connections = MAX_CONCURRENT_CONNECTIONS,
+                                "rejecting daemon socket connection: limit reached"
+                            );
+                            drop(stream);
+                            continue;
+                        };
                         let engine = Arc::clone(&engine);
                         conn_tasks.spawn(async move {
+                            let _permit = _permit;
                             let (reader, mut writer) = stream.into_split();
                             let mut buf_reader = BufReader::new(reader);
                             let mut line = String::new();
@@ -495,7 +542,18 @@ where
                                                     break;
                                                 }
                                                 let mut buf = Vec::with_capacity(NDJSON_BURST_INITIAL_CAP);
-                                                while let Some(first) = rx.recv().await {
+                                                let mut eof_buf = [0u8; 64];
+                                                loop {
+                                                    let first = tokio::select! {
+                                                        maybe_ev = rx.recv() => match maybe_ev {
+                                                            Some(ev) => ev,
+                                                            None => break,
+                                                        },
+                                                        read_res = buf_reader.read(&mut eof_buf) => match read_res {
+                                                            Ok(0) | Err(_) => break,
+                                                            Ok(_) => continue,
+                                                        },
+                                                    };
                                                     if serde_json::to_writer(&mut buf, &first).is_ok() {
                                                         buf.push(b'\n');
                                                     } else {
@@ -621,4 +679,60 @@ where
     }
 
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_pid_file_sets_0600_and_overwrites_safely_without_pre_truncating() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let pid_path = temp.path().join("daemon.pid");
+        std::fs::write(&pid_path, "99999999\n").expect("seed pid");
+        std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 644");
+
+        write_pid_file(&pid_path, 42).expect("write pid");
+        assert_eq!(std::fs::read_to_string(&pid_path).unwrap(), "42\n");
+        let mode = std::fs::symlink_metadata(&pid_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_sticky_temp_dir_detected_for_tmp_and_private_dir_rejected() {
+        let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
+        assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let private_meta = std::fs::metadata(temp.path()).expect("tempdir meta");
+        assert!(!is_shared_sticky_temp_dir(temp.path(), &private_meta));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_socket_succeeds_atomically_via_short_staging_dir_even_for_long_filename_in_tmp() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::Builder::new()
+            .prefix("gs-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
+        let sock_path = temp.path().join("daemon.sock");
+        let _listener = bind_socket_with_private_permissions(&sock_path)
+            .expect("bind socket via staging dir");
+        let mode = std::fs::symlink_metadata(&sock_path)
+            .expect("sock meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 }

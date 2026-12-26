@@ -210,7 +210,7 @@ pub(super) fn spawn_event_stream_with_reconnect(
     socket_path: PathBuf,
     reader: BufReader<OwnedReadHalf>,
     writer: OwnedWriteHalf,
-) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
+) -> mpsc::Receiver<EngineStreamEvent> {
     spawn_event_stream_with_reconnect_backoff(
         socket_path,
         reader,
@@ -224,8 +224,8 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
     mut reader: BufReader<OwnedReadHalf>,
     mut writer: OwnedWriteHalf,
     mut backoff: ReconnectBackoff,
-) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
-    let (tx, rx) = mpsc::unbounded_channel();
+) -> mpsc::Receiver<EngineStreamEvent> {
+    let (tx, rx) = mpsc::channel(1024);
     tokio::spawn(async move {
         let mut line = String::new();
 
@@ -251,7 +251,7 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                         }
                         match serde_json::from_str::<EngineStreamEvent>(trimmed) {
                             Ok(event) => {
-                                if tx.send(event).is_err() {
+                                if tx.send(event).await.is_err() {
                                     return;
                                 }
                             }
@@ -273,6 +273,7 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                 .send(EngineStreamEvent::DaemonDisconnected {
                     reason: disconnect_reason,
                 })
+                .await
                 .is_err()
             {
                 return;
@@ -284,9 +285,11 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                     return;
                 }
                 let Some(delay) = backoff.next_delay() else {
-                    let _ = tx.send(EngineStreamEvent::DaemonDisconnected {
-                        reason: "reconnect timed out — /:reload to retry".to_string(),
-                    });
+                    let _ = tx
+                        .send(EngineStreamEvent::DaemonDisconnected {
+                            reason: "reconnect timed out — /:reload to retry".to_string(),
+                        })
+                        .await;
                     return;
                 };
                 tokio::select! {
@@ -295,7 +298,7 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                 }
                 if let Ok(Some((new_reader, new_writer))) = connect_event_stream(&socket_path).await
                 {
-                    if tx.send(EngineStreamEvent::DaemonReconnected).is_err() {
+                    if tx.send(EngineStreamEvent::DaemonReconnected).await.is_err() {
                         return;
                     }
                     reader = new_reader;

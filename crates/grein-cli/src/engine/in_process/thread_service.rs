@@ -222,7 +222,7 @@ impl ThreadService {
                         path.display()
                     )));
                 }
-                let canonical = std::fs::canonicalize(&path).map_err(|e| {
+                let canonical = tokio::fs::canonicalize(&path).await.map_err(|e| {
                     EngineError::InvalidParams(format!(
                         "failed to resolve root cwd {}: {e}",
                         path.display()
@@ -352,7 +352,7 @@ impl ThreadService {
                         path.display()
                     )));
                 }
-                let canonical = std::fs::canonicalize(&path).map_err(|e| {
+                let canonical = tokio::fs::canonicalize(&path).await.map_err(|e| {
                     EngineError::InvalidParams(format!(
                         "failed to resolve group cwd {}: {e}",
                         path.display()

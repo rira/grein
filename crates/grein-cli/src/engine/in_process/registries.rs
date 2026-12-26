@@ -676,25 +676,45 @@ impl DriverRegistry {
 
     pub(super) fn shutdown_all_drivers_on_drop(&self) {
         let mut live_drivers = Vec::new();
+        let mut contended_providers = Vec::new();
         for id in &self.provider_order {
             if let Some(p) = self.providers.get(id) {
-                if let Ok(mut guard) = p.acp_drivers.try_lock() {
-                    for (_, slot) in guard.drain() {
-                        if slot.driver.is_running() {
-                            live_drivers.push(slot.driver);
+                match p.acp_drivers.try_lock() {
+                    Ok(mut guard) => {
+                        for (_, slot) in guard.drain() {
+                            if slot.driver.is_running() {
+                                live_drivers.push(slot.driver);
+                            }
                         }
                     }
+                    Err(_) => contended_providers.push(Arc::clone(p)),
                 }
             }
         }
-        if !live_drivers.is_empty() {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    for driver in live_drivers {
-                        let _ = driver.shutdown().await;
+        if live_drivers.is_empty() && contended_providers.is_empty() {
+            return;
+        }
+        let shutdown_fut = async move {
+            for driver in live_drivers {
+                let _ = driver.shutdown().await;
+            }
+            for provider in contended_providers {
+                provider.shutdown_driver().await;
+            }
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(shutdown_fut);
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("grein-driver-shutdown".to_string())
+                .spawn(move || {
+                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        rt.block_on(shutdown_fut);
                     }
                 });
-            }
         }
     }
 }

@@ -491,7 +491,7 @@ impl<T: EngineEventPort + ?Sized> EngineEventPort for Arc<T> {
     }
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         (**self).subscribe_events().await
     }
     async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {

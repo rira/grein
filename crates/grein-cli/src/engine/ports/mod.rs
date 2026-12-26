@@ -572,7 +572,7 @@ pub trait EngineEventPort: Send + Sync {
     async fn ping(&self) -> Result<(), EngineError>;
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         Ok(None)
     }
     async fn set_tool_approval_policy(&self, _mode: &str) -> Result<(), EngineError> {

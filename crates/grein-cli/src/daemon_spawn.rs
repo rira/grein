@@ -1,6 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
-use std::os::unix::net::UnixStream;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -175,12 +174,12 @@ fn acquire_spawn_lock(socket_path: &Path, lock_path: &Path) -> io::Result<LockOu
     let file = open_spawn_lock_file(lock_path)?;
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
     loop {
-        if UnixStream::connect(socket_path).is_ok() {
+        if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
             return Ok(LockOutcome::DaemonReady);
         }
         if try_flock_exclusive(&file)? {
             let guard = SpawnLockGuard { file };
-            if UnixStream::connect(socket_path).is_ok() {
+            if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
                 return Ok(LockOutcome::DaemonReady);
             }
             return Ok(LockOutcome::Acquired(guard));
@@ -233,12 +232,17 @@ fn read_log_tail(log_path: &Path) -> String {
     let Ok(mut file) = File::open(log_path) else {
         return String::new();
     };
-    let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let max_bytes = LOG_TAIL_MAX_BYTES as u64;
+    let start_pos = len.saturating_sub(max_bytes);
+    if file.seek(SeekFrom::Start(start_pos)).is_err() {
         return String::new();
     }
-    let start = buf.len().saturating_sub(LOG_TAIL_MAX_BYTES);
-    let text = String::from_utf8_lossy(&buf[start..]);
+    let mut buf = Vec::with_capacity(usize::try_from(len.min(max_bytes)).unwrap_or(LOG_TAIL_MAX_BYTES));
+    if file.take(max_bytes).read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
     let lines: Vec<&str> = text.lines().collect();
     let tail_start = lines.len().saturating_sub(20);
     lines[tail_start..].join("\n").trim().to_string()
@@ -255,7 +259,7 @@ pub fn ensure_background_daemon_running(
             format!("refusing symlink socket path {}", socket_path.display()),
         ));
     }
-    if UnixStream::connect(socket_path).is_ok() {
+    if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
         return Ok(());
     }
     let argv0 = std::env::args_os().next();
@@ -309,7 +313,7 @@ pub(crate) fn ensure_background_daemon_running_with_timeout(
             format!("refusing symlink socket path {}", socket_path.display()),
         ));
     }
-    if UnixStream::connect(socket_path).is_ok() {
+    if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
         return Ok(());
     }
     crate::daemon::ensure_secure_socket_parent(socket_path)?;
@@ -320,7 +324,7 @@ pub(crate) fn ensure_background_daemon_running_with_timeout(
         LockOutcome::Acquired(guard) => guard,
     };
 
-    if UnixStream::connect(socket_path).is_ok() {
+    if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
         return Ok(());
     }
 
@@ -350,7 +354,7 @@ pub(crate) fn ensure_background_daemon_running_with_timeout(
     let mut child = spawn_with_etxtbsy_retry(&mut cmd)?;
     let deadline = Instant::now() + ready_timeout;
     loop {
-        if UnixStream::connect(socket_path).is_ok() {
+        if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
             let _ = std::thread::Builder::new()
                 .name("grein-daemon-reaper".to_string())
                 .spawn(move || {
@@ -359,7 +363,7 @@ pub(crate) fn ensure_background_daemon_running_with_timeout(
             return Ok(());
         }
         if let Some(status) = child.try_wait()? {
-            if UnixStream::connect(socket_path).is_ok() {
+            if crate::daemon_ctl::is_live_non_symlink_socket(socket_path) {
                 return Ok(());
             }
             let tail = read_log_tail(log_path);
@@ -742,5 +746,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn read_log_tail_seeks_and_bounds_large_log_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let log_path = temp.path().join("daemon.log");
+        let mut content = String::new();
+        for i in 0..500 {
+            content.push_str(&format!("line-{i:04}: {}\n", "x".repeat(40)));
+        }
+        content.push_str("final-boot-marker\n");
+        fs::write(&log_path, &content).expect("write large log");
+
+        let tail = read_log_tail(&log_path);
+        assert!(tail.contains("final-boot-marker"));
+        assert!(!tail.contains("line-0000"));
+        assert!(tail.len() <= LOG_TAIL_MAX_BYTES);
     }
 }

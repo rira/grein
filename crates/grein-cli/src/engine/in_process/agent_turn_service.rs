@@ -67,24 +67,27 @@ fn save_attachments_to_state_dir(
     state_dir: &Path,
     attachments: &[ImageAttachment],
 ) -> Result<Vec<std::path::PathBuf>, EngineError> {
+    use std::io::Write;
     let dir = state_dir.join("attachments");
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        EngineError::Storage(format!(
-            "failed to create attachments directory {}: {e}",
-            dir.display()
-        ))
+    grein_core::paths::ensure_private_dir(&dir).map_err(|e| {
+        EngineError::Storage(format!("failed to create attachments dir {}: {e}", dir.display()))
     })?;
     let mut paths = Vec::with_capacity(attachments.len());
     for att in attachments {
         let bytes = decode_base64(&att.data_base64)?;
-        let ext = image_extension_for_mime(&att.mime_type);
-        let file_name = format!("{}.{ext}", NodeId::new().0);
-        let file_path = dir.join(file_name);
-        std::fs::write(&file_path, &bytes).map_err(|e| {
-            EngineError::Storage(format!(
-                "failed to write image attachment {}: {e}",
-                file_path.display()
-            ))
+        let file_path = dir.join(format!("{}.{}", NodeId::new().0, image_extension_for_mime(&att.mime_type)));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = opts.open(&file_path).map_err(|e| {
+            EngineError::Storage(format!("failed to create attachment {}: {e}", file_path.display()))
+        })?;
+        file.write_all(&bytes).map_err(|e| {
+            EngineError::Storage(format!("failed to write attachment {}: {e}", file_path.display()))
         })?;
         paths.push(file_path);
     }
@@ -471,15 +474,19 @@ impl AgentTurnService {
             }
             if !disk_attachments.is_empty() {
                 let state_dir = self.runtime.state_dir();
-                let saved_paths =
-                    match save_attachments_to_state_dir(&state_dir, &disk_attachments) {
-                        Ok(paths) => paths,
-                        Err(err) => {
-                            self.runtime
-                                .mark_thread_error(tid, thread_id, &err.to_string());
-                            return Err(err);
-                        }
-                    };
+                let save_res = tokio::task::spawn_blocking(move || {
+                    save_attachments_to_state_dir(&state_dir, &disk_attachments)
+                })
+                .await
+                .map_err(|e| EngineError::Storage(format!("attachment task failed: {e}")))
+                .and_then(|r| r);
+                let saved_paths = match save_res {
+                    Ok(paths) => paths,
+                    Err(err) => {
+                        self.runtime.mark_thread_error(tid, thread_id, &err.to_string());
+                        return Err(err);
+                    }
+                };
                 let mut prefix = String::new();
                 for path in saved_paths {
                     prefix.push_str(&format!("[Attached image: {}]\n", path.display()));

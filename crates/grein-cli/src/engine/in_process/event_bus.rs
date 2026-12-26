@@ -3,11 +3,13 @@ use std::sync::{Arc, Mutex};
 use grein_core::port::dto::EngineStreamEvent;
 use tokio::sync::mpsc;
 
+pub(super) const EVENT_BUS_CHANNEL_CAPACITY: usize = 1024;
+
 type EventTap = Arc<dyn Fn(&EngineStreamEvent) + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct EventBus {
-    subscribers: Arc<Mutex<Vec<mpsc::UnboundedSender<EngineStreamEvent>>>>,
+    subscribers: Arc<Mutex<Vec<mpsc::Sender<EngineStreamEvent>>>>,
     taps: Arc<Mutex<Vec<EventTap>>>,
 }
 
@@ -27,13 +29,23 @@ impl EventBus {
     }
 
     fn dispatch(
-        subscribers: &Mutex<Vec<mpsc::UnboundedSender<EngineStreamEvent>>>,
+        subscribers: &Mutex<Vec<mpsc::Sender<EngineStreamEvent>>>,
         taps: Option<&Mutex<Vec<EventTap>>>,
         event: EngineStreamEvent,
     ) {
         {
             let mut subs = subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            subs.retain(|tx| tx.send(event.clone()).is_ok());
+            subs.retain(|tx| match tx.try_send(event.clone()) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    tracing::warn!(
+                        capacity = EVENT_BUS_CHANNEL_CAPACITY,
+                        "evicting slow event stream subscriber (channel full)"
+                    );
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            });
         }
         if let Some(taps_lock) = taps {
             let tap_fns: Vec<EventTap> = {
@@ -50,8 +62,8 @@ impl EventBus {
         Self::dispatch(&self.subscribers, Some(&self.taps), event);
     }
 
-    pub(super) fn subscribe(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub(super) fn subscribe(&self) -> mpsc::Receiver<EngineStreamEvent> {
+        let (tx, rx) = mpsc::channel(EVENT_BUS_CHANNEL_CAPACITY);
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         subs.push(tx);
         rx
@@ -75,5 +87,37 @@ impl EventBus {
     pub(super) fn clear(&self) {
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         subs.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_consumer_is_evicted_when_bounded_channel_fills() {
+        let bus = EventBus::new();
+        let mut slow_rx = bus.subscribe();
+        let mut fast_rx = bus.subscribe();
+
+        for i in 0..EVENT_BUS_CHANNEL_CAPACITY {
+            bus.emit(EngineStreamEvent::Error {
+                message: format!("ev-{i}"),
+            });
+            assert!(fast_rx.try_recv().is_ok());
+        }
+
+        bus.emit(EngineStreamEvent::Error {
+            message: "overflow".to_string(),
+        });
+
+        assert!(fast_rx.try_recv().is_ok(), "fast consumer stays subscribed");
+        for _ in 0..EVENT_BUS_CHANNEL_CAPACITY {
+            assert!(slow_rx.try_recv().is_ok());
+        }
+        assert!(
+            matches!(slow_rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)),
+            "slow consumer must be evicted on overflow"
+        );
     }
 }

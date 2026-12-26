@@ -1,14 +1,16 @@
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use grein_core::model::Thread;
+use grein_core::storage::sqlite::SqliteStorage;
 use serde::{Deserialize, Serialize};
 
 use crate::args::{AgentsArgs, StatusArgs, ThreadsArgs};
 use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
+use crate::daemon_ctl::is_live_non_symlink_socket;
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
-use crate::engine::{EngineError, InProcessEngine, ThreadUseCasePort};
+use crate::engine::{EngineError, ThreadSummary, ThreadUseCasePort, UnixSocketEngineClient};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThreadOutput {
@@ -38,8 +40,8 @@ pub struct AgentOutput {
     pub executable_path: PathBuf,
 }
 
-pub type ThreadEngineOpener =
-    Arc<dyn Fn(&Path, &Path) -> Result<Arc<dyn ThreadUseCasePort>, EngineError> + Send + Sync>;
+pub type ThreadListReader =
+    Arc<dyn Fn(&Path) -> Result<Vec<ThreadOutput>, EngineError> + Send + Sync>;
 pub type AgentConfigResolver =
     Arc<dyn Fn(Option<&Path>) -> Result<Vec<AcpAgent>, DiscoveryError> + Send + Sync>;
 
@@ -48,8 +50,54 @@ pub struct HeadlessDeps {
     pub state_dir: PathBuf,
     pub default_db_path: PathBuf,
     pub default_socket_path: PathBuf,
-    pub open_thread_engine: ThreadEngineOpener,
+    pub list_threads_read_only: ThreadListReader,
     pub resolve_agents: AgentConfigResolver,
+}
+
+fn thread_output_from_summary(s: ThreadSummary) -> ThreadOutput {
+    ThreadOutput {
+        thread_id: s.thread_id,
+        title: s.title,
+        custom_name: s.custom_name,
+        parent_node_id: s.parent_node_id,
+        active_leaf_id: s.active_leaf_id,
+        merged: s.merged,
+        status: serde_json::to_string(&s.status)
+            .map(|raw| raw.trim_matches('"').to_string())
+            .unwrap_or_else(|_| "idle".to_string()),
+    }
+}
+
+fn thread_output_from_model(t: Thread) -> ThreadOutput {
+    ThreadOutput {
+        thread_id: t.id.0.to_string(),
+        title: t.title,
+        custom_name: t.custom_name,
+        parent_node_id: t.parent_node_id.0.to_string(),
+        active_leaf_id: t.active_leaf_id.0.to_string(),
+        merged: t.merged,
+        status: serde_json::to_string(&t.status)
+            .map(|raw| raw.trim_matches('"').to_string())
+            .unwrap_or_else(|_| "idle".to_string()),
+    }
+}
+
+pub(crate) fn read_threads_read_only(db_path: &Path) -> Result<Vec<ThreadOutput>, EngineError> {
+    let storage = SqliteStorage::open_read_only(db_path)
+        .map_err(|e| EngineError::Storage(e.to_string()))?;
+    let threads = storage
+        .list_threads()
+        .map_err(|e| EngineError::Storage(e.to_string()))?;
+    Ok(threads.into_iter().map(thread_output_from_model).collect())
+}
+
+async fn query_live_daemon_threads(socket_path: &Path) -> Result<Vec<ThreadOutput>, EngineError> {
+    let client = UnixSocketEngineClient::connect(socket_path).await?;
+    let summaries = client.list_threads().await?;
+    Ok(summaries
+        .into_iter()
+        .map(thread_output_from_summary)
+        .collect())
 }
 
 impl HeadlessDeps {
@@ -60,10 +108,7 @@ impl HeadlessDeps {
             default_db_path: default_db_path(),
             default_socket_path: default_socket_path(),
             cwd,
-            open_thread_engine: Arc::new(|db_path, cwd| {
-                let engine = InProcessEngine::open_with_config(db_path, cwd.to_path_buf(), None)?;
-                Ok(Arc::new(engine))
-            }),
+            list_threads_read_only: Arc::new(read_threads_read_only),
             resolve_agents: Arc::new(|config| resolve_agents_configuration(config, None)),
         }
     }
@@ -77,29 +122,31 @@ pub async fn collect_threads_output_with(
         .db
         .clone()
         .unwrap_or_else(|| deps.default_db_path.clone());
+    let use_daemon_socket = (args.db.is_none()
+        || args.db.as_deref() == Some(deps.default_db_path.as_path()))
+        && is_live_non_symlink_socket(&deps.default_socket_path);
+    if use_daemon_socket {
+        match query_live_daemon_threads(&deps.default_socket_path).await {
+            Ok(threads) => return Ok(threads),
+            Err(err) => {
+                tracing::warn!(
+                    socket = %deps.default_socket_path.display(),
+                    error = %err,
+                    "failed to list threads via live daemon socket; falling back to read-only db"
+                );
+            }
+        }
+    }
     if !db_path.exists() {
         return Ok(Vec::new());
     }
-    let engine = (deps.open_thread_engine)(&db_path, &deps.cwd)
-        .map_err(|e| io::Error::other(format!("{e:?}")))?;
-    let summaries = engine
-        .list_threads()
+    let reader = Arc::clone(&deps.list_threads_read_only);
+    let db_for_task = db_path.clone();
+    let threads = tokio::task::spawn_blocking(move || (reader)(&db_for_task))
         .await
+        .map_err(|e| io::Error::other(format!("read-only db task failed: {e}")))?
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
-    Ok(summaries
-        .into_iter()
-        .map(|s| ThreadOutput {
-            thread_id: s.thread_id,
-            title: s.title,
-            custom_name: s.custom_name,
-            parent_node_id: s.parent_node_id,
-            active_leaf_id: s.active_leaf_id,
-            merged: s.merged,
-            status: serde_json::to_string(&s.status)
-                .map(|raw| raw.trim_matches('"').to_string())
-                .unwrap_or_else(|_| "idle".to_string()),
-        })
-        .collect())
+    Ok(threads)
 }
 
 pub async fn collect_threads_output(
@@ -158,28 +205,44 @@ pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) 
         format!("{env:?}")
     };
 
-    let socket_reachable = if socket_path.exists() {
-        UnixStream::connect(&socket_path).is_ok()
-    } else {
-        false
-    };
+    let socket_reachable = is_live_non_symlink_socket(&socket_path);
+    let use_daemon_socket = socket_reachable
+        && (args.db.is_none() || args.db.as_deref() == Some(deps.default_db_path.as_path()));
 
-    let thread_count = if db_path.exists() {
-        match (deps.open_thread_engine)(&db_path, &deps.cwd) {
-            Ok(engine) => match engine.list_threads().await {
-                Ok(threads) => threads.len(),
-                Err(err) => {
-                    tracing::warn!(path = %db_path.display(), error = %err, "failed to list threads from session.db");
-                    0
-                }
-            },
+    let thread_count = if use_daemon_socket {
+        match query_live_daemon_threads(&socket_path).await {
+            Ok(threads) => Some(threads.len()),
             Err(err) => {
-                tracing::warn!(path = %db_path.display(), error = %err, "failed to open session.db for status");
-                0
+                tracing::warn!(
+                    socket = %socket_path.display(),
+                    error = %err,
+                    "failed to query thread count via live daemon socket; falling back to read-only db"
+                );
+                None
             }
         }
     } else {
-        0
+        None
+    };
+
+    let thread_count = match thread_count {
+        Some(count) => count,
+        None if db_path.exists() => {
+            let reader = Arc::clone(&deps.list_threads_read_only);
+            let db_for_task = db_path.clone();
+            match tokio::task::spawn_blocking(move || (reader)(&db_for_task)).await {
+                Ok(Ok(threads)) => threads.len(),
+                Ok(Err(err)) => {
+                    tracing::warn!(path = %db_path.display(), error = %err, "failed to read threads from session.db");
+                    0
+                }
+                Err(err) => {
+                    tracing::warn!(path = %db_path.display(), error = %err, "read-only db task failed");
+                    0
+                }
+            }
+        }
+        None => 0,
     };
 
     StatusOutput {
@@ -266,6 +329,7 @@ pub async fn handle_agents(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::InProcessEngine;
 
     #[tokio::test]
     async fn test_headless_threads_and_status_reflect_hydrated_sqlite_state() {
@@ -320,6 +384,137 @@ mod tests {
         })
         .await
         .expect("handle_status");
+    }
+
+    #[tokio::test]
+    async fn test_headless_read_only_does_not_reset_inflight_threads_or_races() {
+        use grein_core::model::{RaceId, ThreadId, ThreadStatus};
+        use grein_core::port::dto::{RaceSnapshot, RaceStatus};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let db_path = temp.path().join("live.db");
+        let socket_path = temp.path().join("missing.sock");
+
+        let engine =
+            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+                .expect("open");
+        let main = engine.ensure_main_thread().await.expect("main");
+        drop(engine);
+
+        let tid: ThreadId = crate::engine::parse_typed_id(&main.thread_id).expect("tid");
+        let node_id: grein_core::model::NodeId =
+            crate::engine::parse_typed_id(&main.active_leaf_id).expect("leaf");
+        let storage = SqliteStorage::open(&db_path).expect("open rw");
+        storage
+            .update_thread_status(tid.0, ThreadStatus::Streaming)
+            .expect("set streaming");
+        let race_id = RaceId::new_v7();
+        storage
+            .upsert_race(&RaceSnapshot {
+                id: race_id,
+                parent_thread_id: tid,
+                fork_node_id: node_id,
+                prompt: "live race".to_string(),
+                workspace_root: temp.path().to_string_lossy().into_owned(),
+                base_cwd: temp.path().to_string_lossy().into_owned(),
+                base_ref: None,
+                base_branch: None,
+                base_dirty: false,
+                status: RaceStatus::Running,
+                winner_thread_id: None,
+                resolution_mode: None,
+                created_at_ms: 1_000,
+                resolved_at_ms: None,
+                racers: Vec::new(),
+            })
+            .expect("upsert race");
+        drop(storage);
+
+        let threads = collect_threads_output(&ThreadsArgs {
+            json: true,
+            db: Some(db_path.clone()),
+        })
+        .await
+        .expect("threads");
+        assert_eq!(
+            threads.iter().find(|t| t.thread_id == main.thread_id).map(|t| t.status.as_str()),
+            Some("streaming")
+        );
+
+        let status = collect_status_output(&StatusArgs {
+            json: true,
+            socket: Some(socket_path),
+            db: Some(db_path.clone()),
+        })
+        .await;
+        assert_eq!(status.thread_count, 2);
+
+        let verify = SqliteStorage::open_read_only(&db_path).expect("open ro");
+        assert_eq!(
+            verify.get_thread(&tid.0).expect("get thread").expect("exists").status,
+            ThreadStatus::Streaming
+        );
+        assert_eq!(
+            verify.get_race(&race_id).expect("get race").expect("exists").status,
+            RaceStatus::Running
+        );
+    }
+
+    #[tokio::test]
+    async fn test_headless_routes_through_live_daemon_socket_when_reachable() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("daemon.sock");
+        let missing_db = temp.path().join("absent.db");
+
+        let engine = Arc::new(InProcessEngine::in_memory().expect("in_memory"));
+        let main = engine.ensure_main_thread().await.expect("main");
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let sock_clone = sock.clone();
+        let eng_clone = Arc::clone(&engine);
+        let server = tokio::spawn(async move {
+            crate::daemon::run_daemon_with_engine_until(
+                sock_clone,
+                eng_clone,
+                async move {
+                    let _ = rx.await;
+                },
+                || async {},
+            )
+            .await
+        });
+
+        for _ in 0..100 {
+            if is_live_non_symlink_socket(&sock) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let mut deps = HeadlessDeps::from_env();
+        deps.cwd = temp.path().to_path_buf();
+        deps.default_db_path = missing_db;
+        deps.default_socket_path = sock.clone();
+
+        let threads = collect_threads_output_with(&ThreadsArgs { json: true, db: None }, &deps)
+            .await
+            .expect("threads via daemon socket");
+        assert_eq!(threads.len(), 2);
+        assert!(threads.iter().any(|t| t.thread_id == main.thread_id));
+
+        let status = collect_status_output_with(
+            &StatusArgs {
+                json: true,
+                socket: None,
+                db: None,
+            },
+            &deps,
+        )
+        .await;
+        assert!(status.socket_reachable);
+        assert_eq!(status.thread_count, 2);
+
+        let _ = tx.send(());
+        server.await.expect("join").expect("clean exit");
     }
 
     #[tokio::test]

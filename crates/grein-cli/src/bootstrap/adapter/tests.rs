@@ -196,7 +196,7 @@ done
 #[tokio::test]
 async fn test_engine_client_port_forwards_async_background_errors() {
     struct BgErrorEngine {
-        rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
+        rx: Mutex<Option<mpsc::Receiver<TuiEngineEvent>>>,
     }
 
     #[async_trait::async_trait]
@@ -302,21 +302,21 @@ async fn test_engine_client_port_forwards_async_background_errors() {
         }
         async fn subscribe_events(
             &self,
-        ) -> Result<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>, EngineError> {
+        ) -> Result<Option<mpsc::Receiver<TuiEngineEvent>>, EngineError> {
             Ok(self.rx.lock().await.take())
         }
     }
 
     super::impl_default_auxiliary_ports!(BgErrorEngine);
 
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(16);
     let port = EngineClientPort::new(BgErrorEngine {
         rx: Mutex::new(Some(rx)),
     });
     let _ = port.hydrate_session().await.expect("hydrate");
     let mut sub_rx = port.subscribe_events().await.expect("subscribe");
 
-    tx.send(TuiEngineEvent::Error {
+    tx.try_send(TuiEngineEvent::Error {
         message: "async wakeup failed".to_string(),
     })
     .expect("send bg error");
