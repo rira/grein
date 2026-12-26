@@ -133,12 +133,15 @@ impl ChildProcess {
                 let decoded = {
                     #[cfg(any(target_os = "linux", target_os = "android"))]
                     {
-                        // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD`, initializing
-                        // `si_status()` for `CLD_EXITED` / `CLD_KILLED` / `CLD_DUMPED`.
-                        let status = unsafe { info.si_status() };
                         match info.si_code {
-                            libc::CLD_EXITED => Some(status),
-                            libc::CLD_KILLED | libc::CLD_DUMPED => Some(128 + status),
+                            // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD` and
+                            // `si_code == CLD_EXITED`, initializing `si_status()`.
+                            libc::CLD_EXITED => Some(unsafe { info.si_status() }),
+                            // SAFETY: `waitid` returned 0 with `si_signo == SIGCHLD` and
+                            // `si_code` is `CLD_KILLED` or `CLD_DUMPED`, initializing `si_status()`.
+                            libc::CLD_KILLED | libc::CLD_DUMPED => {
+                                Some(128 + unsafe { info.si_status() })
+                            }
                             _ => None,
                         }
                     }

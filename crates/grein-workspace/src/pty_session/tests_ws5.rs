@@ -184,7 +184,7 @@ fn test_reader_reply_try_write_does_not_block_when_write_lock_contended() {
     use std::sync::atomic::AtomicUsize;
 
     use std::collections::VecDeque;
-    use super::reader::{drain_pending_replies, process_pty_chunk, SyncOutputState, DA1_REPLY};
+    use super::reader::{drain_pending_replies, process_pty_chunk, SyncOutputState};
     use super::scanner::TerminalScanner;
 
     let (master, slave) = open_pty_pair(24, 80).expect("open pty pair");
@@ -251,5 +251,5 @@ fn test_reader_reply_try_write_does_not_block_when_write_lock_contended() {
     // buffer of length `buf.len()`.
     let n = unsafe { libc::read(slave.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
     assert!(n > 0, "expected queued DA1+CPR replies on slave PTY fd, got {n}");
-    assert!(buf[..n as usize].starts_with(DA1_REPLY));
+    assert_eq!(&buf[..n as usize], b"\x1b[?62;c\x1b[1;1R");
 }

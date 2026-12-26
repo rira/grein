@@ -340,7 +340,7 @@ pub(super) fn process_pty_batch_with_sync(
 
 #[cfg(unix)]
 fn enqueue_reply_bytes(pending_replies: &mut VecDeque<u8>, bytes: &[u8]) {
-    if bytes.is_empty() || pending_replies.len() + bytes.len() > MAX_PENDING_REPLY_BYTES {
+    if bytes.is_empty() || pending_replies.len().saturating_add(bytes.len()) > MAX_PENDING_REPLY_BYTES {
         return;
     }
     pending_replies.extend(bytes.iter().copied());
@@ -414,10 +414,10 @@ fn reap_child_on_eof(ctx: &PtyReaderContext) {
                     super::signal_process_group_only(guard.pid, libc::SIGHUP);
                     confirmed_unreaped = true;
                 } else {
-                    exit_code = guard.try_wait();
+                    exit_code = guard.try_wait().or(code);
                 }
             } else {
-                exit_code = guard.try_wait();
+                exit_code = guard.try_wait().or(code);
             }
             break;
         }

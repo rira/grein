@@ -631,31 +631,34 @@ impl Drop for InteractivePtySession {
             let wait_for_teardown = |reaped: &mut bool, timeout: Duration, allow_reap: bool| {
                 let deadline = Instant::now() + timeout;
                 loop {
-                    let child_exited = if *reaped {
-                        true
-                    } else {
+                    let live_fg = live_fg_pgid(master_fd);
+                    let (child_exited, pid_group_alive) = {
                         let mut guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                        if allow_reap {
+                        let exited = if *reaped {
+                            true
+                        } else if allow_reap {
                             *reaped = guard.reaped || guard.try_wait().is_some();
                             *reaped
                         } else if guard.reaped {
                             *reaped = true;
                             true
                         } else {
-                            guard.exited_status_nowait().is_some()
+                            let exited = guard.exited_status_nowait().is_some();
+                            if guard.reaped {
+                                *reaped = true;
+                            }
+                            exited
+                        };
+                        let pg_alive =
+                            should_signal_pgid(pid, *reaped, live_fg) && process_group_alive(pid);
+                        if exited && !pg_alive && !*reaped {
+                            *reaped = guard.reaped || guard.try_wait().is_some();
                         }
+                        (exited, pg_alive)
                     };
-                    let live_fg = live_fg_pgid(master_fd);
-                    let pid_group_alive =
-                        should_signal_pgid(pid, *reaped, live_fg) && process_group_alive(pid);
                     let fg_group_alive =
                         live_fg.is_some_and(|fg| fg != pid && process_group_alive(fg));
                     if child_exited && !pid_group_alive && !fg_group_alive {
-                        if !*reaped {
-                            let mut guard =
-                                self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                            *reaped = guard.reaped || guard.try_wait().is_some();
-                        }
                         return true;
                     }
                     if Instant::now() >= deadline {
