@@ -117,26 +117,10 @@ pub fn restore_with_writer<W: Write>(
     }
 }
 
-const MODIFY_OTHER_KEYS_ENTER: &[u8] = b"\x1b[>4;2m";
-const MODIFY_OTHER_KEYS_LEAVE: &[u8] = b"\x1b[>4m";
-
-pub(crate) fn apply_kitty_probe_fallback(
-    adapter_kind: crate::terminal::port::TerminalKind,
-    plan: &mut TerminalProtocolPlan,
-) {
-    use crate::terminal::port::TerminalKind;
-    match adapter_kind {
-        TerminalKind::GenericXterm | TerminalKind::WezTerm | TerminalKind::Zellij => {
-            plan.enter_bytes = MODIFY_OTHER_KEYS_ENTER.to_vec();
-            plan.leave_bytes = MODIFY_OTHER_KEYS_LEAVE.to_vec();
-            plan.expects_kitty_pop = false;
-        }
-        _ => {
-            plan.enter_bytes.clear();
-            plan.leave_bytes.clear();
-            plan.expects_kitty_pop = false;
-        }
-    }
+pub(crate) fn apply_kitty_probe_fallback(plan: &mut TerminalProtocolPlan) {
+    plan.enter_bytes = std::mem::take(&mut plan.fallback_enter_bytes);
+    plan.leave_bytes = std::mem::take(&mut plan.fallback_leave_bytes);
+    plan.expects_kitty_pop = false;
 }
 
 pub struct TerminalSessionHost {
@@ -185,10 +169,10 @@ impl TerminalSessionHost {
             {
                 pending_input_bytes = probe.buffered_bytes;
                 if !probe.supported {
-                    apply_kitty_probe_fallback(adapter.kind(), &mut plan);
+                    apply_kitty_probe_fallback(&mut plan);
                 }
             } else {
-                apply_kitty_probe_fallback(adapter.kind(), &mut plan);
+                apply_kitty_probe_fallback(&mut plan);
             }
         }
         let mut active_modes = ActiveTerminalModes {
@@ -418,36 +402,32 @@ impl Drop for TerminalSessionHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::port::TerminalKind;
 
     #[test]
-    fn kitty_probe_fallback_uses_modify_other_keys_for_generic_wezterm_and_zellij() {
-        for kind in [
-            TerminalKind::GenericXterm,
-            TerminalKind::WezTerm,
-            TerminalKind::Zellij,
-        ] {
-            let mut plan = TerminalProtocolPlan {
-                enter_bytes: b"\x1b[>1u".to_vec(),
-                probe_kitty_timeout_ms: Some(120),
-                expects_kitty_pop: true,
-                leave_bytes: b"\x1b[<u".to_vec(),
-            };
-            apply_kitty_probe_fallback(kind, &mut plan);
-            assert_eq!(plan.enter_bytes, b"\x1b[>4;2m", "{kind:?}");
-            assert_eq!(plan.leave_bytes, b"\x1b[>4m", "{kind:?}");
-            assert!(!plan.expects_kitty_pop, "{kind:?}");
-        }
-
-        let mut other = TerminalProtocolPlan {
+    fn kitty_probe_fallback_swaps_provider_declared_fallback_bytes() {
+        let mut with_fallback = TerminalProtocolPlan {
             enter_bytes: b"\x1b[>1u".to_vec(),
             probe_kitty_timeout_ms: Some(120),
             expects_kitty_pop: true,
             leave_bytes: b"\x1b[<u".to_vec(),
+            fallback_enter_bytes: b"\x1b[>4;2m".to_vec(),
+            fallback_leave_bytes: b"\x1b[>4m".to_vec(),
         };
-        apply_kitty_probe_fallback(TerminalKind::AppleTerminal, &mut other);
-        assert!(other.enter_bytes.is_empty());
-        assert!(other.leave_bytes.is_empty());
-        assert!(!other.expects_kitty_pop);
+        apply_kitty_probe_fallback(&mut with_fallback);
+        assert_eq!(with_fallback.enter_bytes, b"\x1b[>4;2m");
+        assert_eq!(with_fallback.leave_bytes, b"\x1b[>4m");
+        assert!(!with_fallback.expects_kitty_pop);
+
+        let mut without_fallback = TerminalProtocolPlan {
+            enter_bytes: b"\x1b[>1u".to_vec(),
+            probe_kitty_timeout_ms: Some(120),
+            expects_kitty_pop: true,
+            leave_bytes: b"\x1b[<u".to_vec(),
+            ..TerminalProtocolPlan::default()
+        };
+        apply_kitty_probe_fallback(&mut without_fallback);
+        assert!(without_fallback.enter_bytes.is_empty());
+        assert!(without_fallback.leave_bytes.is_empty());
+        assert!(!without_fallback.expects_kitty_pop);
     }
 }

@@ -453,6 +453,7 @@ fn deny_hits_grace_window_after_vanishing_row_rebinds_selection() {
 
     app.open_control_tower(TowerScope::Workspace);
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert_eq!(
         app.interaction
             .control_tower
@@ -805,6 +806,15 @@ fn recent_filter_is_default_cycles_and_tracks_monotonic_activity() {
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert_eq!(
         app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::All)
+    );
+    let all_snap = app.build_current_tower_snapshot(&TowerScope::Workspace, TowerFilter::All);
+    assert_eq!(all_snap.rows.len(), 7);
+    assert_eq!(all_snap.hidden_quiet_count, 0);
+
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
         Some(TowerFilter::Attention)
     );
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
@@ -812,14 +822,6 @@ fn recent_filter_is_default_cycles_and_tracks_monotonic_activity() {
         app.interaction.control_tower.as_ref().map(|t| t.filter),
         Some(TowerFilter::Active)
     );
-    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
-    assert_eq!(
-        app.interaction.control_tower.as_ref().map(|t| t.filter),
-        Some(TowerFilter::All)
-    );
-    let all_snap = app.build_current_tower_snapshot(&TowerScope::Workspace, TowerFilter::All);
-    assert_eq!(all_snap.rows.len(), 7);
-    assert_eq!(all_snap.hidden_quiet_count, 0);
 
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert_eq!(

@@ -28,10 +28,10 @@ pub enum TowerFilter {
 impl TowerFilter {
     pub const fn next(self) -> Self {
         match self {
-            Self::Recent => Self::Attention,
+            Self::Recent => Self::All,
+            Self::All => Self::Attention,
             Self::Attention => Self::Active,
-            Self::Active => Self::All,
-            Self::All => Self::Recent,
+            Self::Active => Self::Recent,
         }
     }
 
@@ -111,6 +111,22 @@ pub struct TowerRow {
     pub is_pinned: bool,
     pub is_active: bool,
     pub has_unread: bool,
+    pub is_recent: bool,
+}
+
+impl TowerRow {
+    pub fn is_visible_in_recent(&self) -> bool {
+        self.is_recent
+            || matches!(
+                self.phase_tone,
+                TowerPhaseTone::Attention
+                    | TowerPhaseTone::Error
+                    | TowerPhaseTone::Active
+                    | TowerPhaseTone::Queued
+            )
+            || self.queued_turns > 0
+            || self.pending_permission.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -353,6 +369,12 @@ fn build_tower_snapshot_inner(
             TowerPhaseTone::Queued | TowerPhaseTone::Idle => snapshot.idle_count += 1,
         }
 
+        let is_recent = match recency {
+            Some((last_activity_at_ms, now_ms, recent_window_ms)) => last_activity_at_ms
+                .get(&thread.id)
+                .is_some_and(|&ts| now_ms.saturating_sub(ts) <= recent_window_ms),
+            None => true,
+        };
         if filter == TowerFilter::Recent {
             let always_visible = matches!(
                 phase_tone,
@@ -362,16 +384,9 @@ fn build_tower_snapshot_inner(
                     | TowerPhaseTone::Queued
             ) || queued_turns > 0
                 || pending_permission.is_some();
-            if !always_visible {
-                if let Some((last_activity_at_ms, now_ms, recent_window_ms)) = recency {
-                    let is_recent = last_activity_at_ms
-                        .get(&thread.id)
-                        .is_some_and(|&ts| now_ms.saturating_sub(ts) <= recent_window_ms);
-                    if !is_recent {
-                        snapshot.hidden_quiet_count += 1;
-                        continue;
-                    }
-                }
+            if !always_visible && !is_recent {
+                snapshot.hidden_quiet_count += 1;
+                continue;
             }
         } else if !filter.matches(phase_tone) {
             continue;
@@ -420,6 +435,7 @@ fn build_tower_snapshot_inner(
             is_pinned: input.pinned_threads.contains(&thread.id),
             is_active: thread.id == input.active_thread_id,
             has_unread: input.unread_attention_or_dirty.contains(&thread.id),
+            is_recent,
         });
     }
 
@@ -687,10 +703,10 @@ mod tests {
         assert_eq!(TowerFilter::Active.label(), "active");
         assert_eq!(TowerFilter::All.label(), "all");
 
-        assert_eq!(TowerFilter::Recent.next(), TowerFilter::Attention);
+        assert_eq!(TowerFilter::Recent.next(), TowerFilter::All);
+        assert_eq!(TowerFilter::All.next(), TowerFilter::Attention);
         assert_eq!(TowerFilter::Attention.next(), TowerFilter::Active);
-        assert_eq!(TowerFilter::Active.next(), TowerFilter::All);
-        assert_eq!(TowerFilter::All.next(), TowerFilter::Recent);
+        assert_eq!(TowerFilter::Active.next(), TowerFilter::Recent);
     }
 
     #[test]

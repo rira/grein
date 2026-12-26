@@ -54,6 +54,8 @@ impl TerminalAdapter for GenericXtermProvider {
                 probe_kitty_timeout_ms: Some(120),
                 expects_kitty_pop: true,
                 leave_bytes: b"\x1b[<u".to_vec(),
+                fallback_enter_bytes: b"\x1b[>4;2m".to_vec(),
+                fallback_leave_bytes: b"\x1b[>4m".to_vec(),
             }
         } else {
             TerminalProtocolPlan::default()

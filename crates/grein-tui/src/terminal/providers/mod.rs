@@ -62,6 +62,7 @@ pub(super) fn kitty_disambiguate_plan(opts: &TerminalSessionOptions) -> Terminal
             probe_kitty_timeout_ms: None,
             expects_kitty_pop: true,
             leave_bytes: b"\x1b[<u".to_vec(),
+            ..TerminalProtocolPlan::default()
         }
     } else {
         TerminalProtocolPlan::default()
@@ -78,6 +79,8 @@ pub(super) fn bounded_probe_kitty_plan(
             probe_kitty_timeout_ms: Some(timeout_ms),
             expects_kitty_pop: true,
             leave_bytes: b"\x1b[<u".to_vec(),
+            fallback_enter_bytes: b"\x1b[>4;2m".to_vec(),
+            fallback_leave_bytes: b"\x1b[>4m".to_vec(),
         }
     } else {
         TerminalProtocolPlan::default()

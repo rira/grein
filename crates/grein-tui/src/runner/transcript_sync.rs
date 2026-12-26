@@ -572,15 +572,23 @@ impl App {
                 return;
             }
             self.composer.editing_queued = None;
+            let mut prev_content = None;
             let updated = self
                 .thread_store
                 .thread_queued_turns
                 .get_mut(&edit.thread_id)
                 .and_then(|items| items.iter_mut().find(|i| i.queue_id == edit.queue_id))
                 .map(|item| {
+                    prev_content = Some(item.content.clone());
                     item.content = trimmed.to_string();
                 })
                 .is_some();
+            if let Some(orig) = prev_content {
+                self.composer
+                    .pending_edit_originals
+                    .entry((edit.thread_id.clone(), edit.queue_id.clone()))
+                    .or_insert(orig);
+            }
             if !updated {
                 self.composer.input_buffer = prompt;
                 self.composer.cursor_position = self.composer.input_buffer.len();

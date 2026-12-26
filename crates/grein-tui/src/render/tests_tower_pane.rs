@@ -40,6 +40,7 @@ fn sample_row(id: &str, title: &str, tone: TowerPhaseTone, phase_label: &str) ->
         is_pinned: false,
         is_active: false,
         has_unread: false,
+        is_recent: true,
     }
 }
 

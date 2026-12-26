@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::{ThreadKind, WorktreeDiffStat};
@@ -25,12 +25,6 @@ use super::tower_rows::{
     DEFAULT_TOWER_RECENT_WINDOW_MS,
 };
 
-fn current_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 use super::types::{App, AppAction, FocusedPane, SidebarView};
 
 impl App {
@@ -64,7 +58,7 @@ impl App {
     }
 
     pub fn touch_thread_activity(&mut self, thread_id: &str) {
-        self.touch_thread_activity_at(thread_id, current_epoch_ms());
+        self.touch_thread_activity_at(thread_id, crate::runner::now_epoch_ms());
     }
 
     pub fn reset_control_tower_state(&mut self) {
@@ -291,7 +285,7 @@ impl App {
             scope,
             filter,
             &self.interaction.thread_last_activity_ms,
-            current_epoch_ms(),
+            crate::runner::now_epoch_ms(),
             DEFAULT_TOWER_RECENT_WINDOW_MS,
         )
     }

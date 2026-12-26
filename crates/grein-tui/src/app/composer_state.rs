@@ -27,6 +27,7 @@ pub struct ComposerState {
     pub slash_popup_dismissed: bool,
     pub pending_attachments: Vec<grein_core::ImageAttachment>,
     pub editing_queued: Option<EditingQueuedTurn>,
+    pub pending_edit_originals: std::collections::HashMap<(String, String), String>,
 }
 
 impl Default for ComposerState {
@@ -52,6 +53,7 @@ impl Default for ComposerState {
             slash_popup_dismissed: false,
             pending_attachments: Vec::new(),
             editing_queued: None,
+            pending_edit_originals: std::collections::HashMap::new(),
         }
     }
 }

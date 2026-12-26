@@ -144,6 +144,10 @@ pub struct TerminalProtocolPlan {
     pub probe_kitty_timeout_ms: Option<u64>,
     pub expects_kitty_pop: bool,
     pub leave_bytes: Vec<u8>,
+    #[serde(default)]
+    pub fallback_enter_bytes: Vec<u8>,
+    #[serde(default)]
+    pub fallback_leave_bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -201,9 +201,7 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     assert!(frame.contains("kubectl apply -f k8s/"), "{frame}");
     assert!(!frame.contains('\u{2716}'));
 
-    for _ in 0..3 {
-        assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
-    }
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
     draw_frame_mut(&mut term, &mut app).expect("draw tower all");
     let all_frame = render_text(&term);

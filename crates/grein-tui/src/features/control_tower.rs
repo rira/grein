@@ -186,8 +186,32 @@ pub fn format_tower_permission_preview(description: &str, tool_name: Option<&str
 }
 
 pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> TowerSnapshot {
-    if matches!(filter, TowerFilter::All | TowerFilter::Recent) {
-        return base.clone();
+    if filter == TowerFilter::All {
+        return TowerSnapshot {
+            hidden_quiet_count: 0,
+            ..base.clone()
+        };
+    }
+    if filter == TowerFilter::Recent {
+        let mut hidden_quiet_count = 0usize;
+        let rows = base
+            .rows
+            .iter()
+            .filter(|r| {
+                if r.is_visible_in_recent() {
+                    true
+                } else {
+                    hidden_quiet_count += 1;
+                    false
+                }
+            })
+            .cloned()
+            .collect();
+        return TowerSnapshot {
+            rows,
+            hidden_quiet_count,
+            ..base.clone()
+        };
     }
     TowerSnapshot {
         rows: base
@@ -196,6 +220,7 @@ pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> Tower
             .filter(|r| filter.matches(r.phase_tone))
             .cloned()
             .collect(),
+        hidden_quiet_count: 0,
         ..base.clone()
     }
 }

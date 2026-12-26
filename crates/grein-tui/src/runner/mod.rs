@@ -401,7 +401,6 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
             }
             app.apply_preferences(&prefs);
-            app.ui_prefs.apply_stream_style_ui_prefs(&prefs.ui);
             loaded_prefs = Some(prefs);
         }
         Err(err) => {
@@ -597,10 +596,27 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     let mut needs_redraw = true;
     let mut last_draw_at: Option<tokio::time::Instant> = None;
+    let mut last_reveal_at: Option<tokio::time::Instant> = None;
+    let mut reveal_deadline: Option<tokio::time::Instant> = None;
     let mut pending_stream_redraw = false;
     let mut stream_redraw_deadline: Option<tokio::time::Instant> = None;
     loop {
         if needs_redraw {
+            let now = tokio::time::Instant::now();
+            if app.ui_prefs.stream_reveal.has_pending()
+                && last_reveal_at
+                    .is_none_or(|t| now.saturating_duration_since(t) >= STREAM_FRAME_INTERVAL)
+            {
+                let drained = app
+                    .ui_prefs
+                    .stream_reveal
+                    .drain_frame(app.ui_prefs.stream_style);
+                for (thread_id, chunk) in drained {
+                    engine_events::apply_stream_chunk_immediate(&mut app, thread_id, chunk);
+                }
+                last_reveal_at = Some(now);
+                reveal_deadline = None;
+            }
             draw_frame_mut(terminal, &mut app)?;
             needs_redraw = false;
             pending_stream_redraw = false;
@@ -612,9 +628,9 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         if app.should_quit() {
             break;
         }
-        if app.ui_prefs.stream_reveal.has_pending() && stream_redraw_deadline.is_none() {
-            let base = last_draw_at.unwrap_or_else(tokio::time::Instant::now);
-            stream_redraw_deadline = Some(base + STREAM_FRAME_INTERVAL);
+        if app.ui_prefs.stream_reveal.has_pending() && reveal_deadline.is_none() {
+            let base = last_reveal_at.unwrap_or_else(tokio::time::Instant::now);
+            reveal_deadline = Some(base + STREAM_FRAME_INTERVAL);
         }
 
         let paste_gated = dispatch_state.paste_deadline.is_some();
@@ -670,9 +686,9 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 if only_stream_deltas {
                     let now = tokio::time::Instant::now();
                     if app.ui_prefs.stream_reveal.has_pending() {
-                        if stream_redraw_deadline.is_none() {
-                            let base = last_draw_at.unwrap_or(now);
-                            stream_redraw_deadline = Some(base + STREAM_FRAME_INTERVAL);
+                        if reveal_deadline.is_none() {
+                            let base = last_reveal_at.unwrap_or(now);
+                            reveal_deadline = Some(base + STREAM_FRAME_INTERVAL);
                         }
                     } else {
                         match last_draw_at {
@@ -692,19 +708,20 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
             }
             _ = async {
+                if let Some(deadline) = reveal_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if reveal_deadline.is_some() => {
+                reveal_deadline = None;
+                needs_redraw = true;
+            }
+            _ = async {
                 if let Some(deadline) = stream_redraw_deadline {
                     tokio::time::sleep_until(deadline).await;
                 }
             }, if stream_redraw_deadline.is_some() => {
                 stream_redraw_deadline = None;
                 pending_stream_redraw = false;
-                let drained = app
-                    .ui_prefs
-                    .stream_reveal
-                    .drain_frame(app.ui_prefs.stream_style);
-                for (thread_id, chunk) in drained {
-                    engine_events::apply_stream_chunk_immediate(&mut app, thread_id, chunk);
-                }
                 needs_redraw = true;
             }
             Some(local_event) = local_ev_rx.recv() => {

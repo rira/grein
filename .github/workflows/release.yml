@@ -26,6 +26,7 @@ jobs:
             runner: macos-15
             extra_target: x86_64-apple-darwin
             targets: aarch64-apple-darwin,x86_64-apple-darwin
+            deployment_target: "13.0"
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
@@ -124,6 +125,7 @@ jobs:
       - name: Build release binary
         env:
           TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Smoke-test native binary version
@@ -185,6 +187,7 @@ jobs:
         if: matrix.extra_target != ''
         env:
           TARGET: ${{ matrix.extra_target }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Package cross-compiled archive and checksum

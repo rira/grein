@@ -181,6 +181,7 @@ impl App {
             && self.interaction.focused_pane == FocusedPane::Composer
             && !self.active_is_group()
             && !self.active_is_terminal()
+            && self.composer.editing_queued.is_none()
     }
 
     pub(super) fn push_attached_image(&mut self, att: grein_core::ImageAttachment) {
@@ -365,6 +366,10 @@ impl App {
             if self.can_attach_image_in_composer() {
                 self.push_attached_image(att);
                 return true;
+            }
+            if self.composer.editing_queued.is_some() {
+                self.interaction.status_notice =
+                    Some("Finish or cancel queued edit before attaching images".to_string());
             }
             return false;
         }

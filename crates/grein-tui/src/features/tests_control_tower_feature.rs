@@ -76,6 +76,7 @@ fn make_row(id: &str, title: &str, tone: TowerPhaseTone, rank: u8, phase: &str) 
         is_pinned: false,
         is_active: false,
         has_unread: false,
+        is_recent: true,
     }
 }
 
@@ -189,6 +190,10 @@ fn filter_cycling_navigation_scroll_and_jump() {
     assert_eq!(feature.state().unwrap().scroll_y, 0);
 
     feature.on_key(key(KeyCode::Char('f')), &view);
+    assert_eq!(feature.state().unwrap().filter, TowerFilter::All);
+    assert_eq!(feature.snapshot().rows.len(), 3);
+
+    feature.on_key(key(KeyCode::Char('f')), &view);
     assert_eq!(feature.state().unwrap().filter, TowerFilter::Attention);
     assert_eq!(feature.snapshot().rows.len(), 1);
     assert_eq!(
@@ -203,10 +208,6 @@ fn filter_cycling_navigation_scroll_and_jump() {
         feature.state().unwrap().selected_thread_id.as_deref(),
         Some("t-active")
     );
-
-    feature.on_key(key(KeyCode::Char('f')), &view);
-    assert_eq!(feature.state().unwrap().filter, TowerFilter::All);
-    assert_eq!(feature.snapshot().rows.len(), 3);
 
     let jump = feature.on_key(key(KeyCode::Enter), &view);
     assert!(jump.handled);
@@ -301,6 +302,7 @@ fn protected_approval_grace_two_step_arm_confirm_disarm_and_vanish_rebind() {
     let mut feature = ControlTowerFeature::new();
     feature.set_snapshot(make_snapshot(vec![prod, next]));
     feature.open(TowerScope::Workspace);
+    feature.on_key(key(KeyCode::Char('f')), &view);
     feature.on_key(key(KeyCode::Char('f')), &view);
 
     // Grace window blocks immediate approval.
@@ -502,4 +504,24 @@ fn esc_cascade_mouse_click_double_click_render_and_host_close() {
     assert_eq!(id, FeatureId::ControlTower);
     assert!(q_out.effects.contains(&HostEffect::CloseSelf));
     assert!(!host.has_active_stage());
+}
+
+#[test]
+fn filter_tower_snapshot_recent_hides_quiet_idle_rows_and_tracks_count() {
+    let mut quiet = make_row("t-quiet", "Quiet", TowerPhaseTone::Idle, 4, "idle");
+    quiet.is_recent = false;
+    let recent_idle = make_row("t-recent", "Recent", TowerPhaseTone::Idle, 4, "idle");
+    let active = make_row("t-active", "Active", TowerPhaseTone::Active, 2, "streaming");
+    let mut stale_queued = make_row("t-queued", "Queued", TowerPhaseTone::Queued, 3, "queued (1)");
+    stale_queued.is_recent = false;
+    stale_queued.queued_turns = 1;
+
+    let base = make_snapshot(vec![quiet, recent_idle, active, stale_queued]);
+    let filtered = super::control_tower::filter_tower_snapshot(&base, TowerFilter::Recent);
+    let ids: Vec<&str> = filtered.rows.iter().map(|r| r.thread_id.as_str()).collect();
+    assert_eq!(ids, vec!["t-recent", "t-active", "t-queued"]);
+    assert_eq!(filtered.hidden_quiet_count, 1);
+
+    let all = super::control_tower::filter_tower_snapshot(&filtered, TowerFilter::All);
+    assert_eq!(all.hidden_quiet_count, 0);
 }

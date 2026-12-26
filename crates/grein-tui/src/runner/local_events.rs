@@ -907,6 +907,9 @@ pub(super) fn process_runner_local_event(
             }
             app.set_persistent_notice(format!("Failed to recall queued prompt: {err}"));
         }
+        RunnerLocalEvent::QueuedPromptEditFailed { thread_id, queue_id, prompt, err } => {
+            super::dispatch_loop::handle_queued_prompt_edit_failed(app, thread_id, queue_id, prompt, err);
+        }
         RunnerLocalEvent::RacesListed(races) => {
             app.apply_races_listed(races);
         }

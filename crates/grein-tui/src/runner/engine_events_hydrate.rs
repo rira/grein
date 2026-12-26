@@ -242,6 +242,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_queued_turns.clear();
     app.thread_store.thread_queue_paused.clear();
     app.thread_store.cancelling_threads.clear();
+    app.interaction.thread_last_activity_ms.clear();
+    app.composer.pending_edit_originals.clear();
     app.thread_store.pty_screens.clear();
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();

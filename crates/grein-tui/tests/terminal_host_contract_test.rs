@@ -72,6 +72,7 @@ impl TerminalAdapter for StubTerminalAdapter {
                 probe_kitty_timeout_ms: Some(50),
                 expects_kitty_pop: self.expects_kitty_pop,
                 leave_bytes: self.leave_bytes.clone(),
+                ..TerminalProtocolPlan::default()
             }
         } else {
             TerminalProtocolPlan::default()

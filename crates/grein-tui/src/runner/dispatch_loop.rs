@@ -476,6 +476,65 @@ fn is_queued_turn_missing_err(err: &std::io::Error) -> bool {
         || lower.contains("missing")
 }
 
+pub(super) fn restore_prompt_as_draft(app: &mut App, thread_id: &str, prompt: String) {
+    if prompt.is_empty() {
+        return;
+    }
+    if thread_id == app.thread_store.active_thread_id {
+        app.composer.input_buffer = if app.composer.input_buffer.is_empty() {
+            prompt
+        } else {
+            format!("{prompt}\n\n{}", app.composer.input_buffer)
+        };
+        app.composer.cursor_position = app.composer.input_buffer.len();
+        if !app.active_is_terminal() && !app.active_is_group() {
+            app.set_focus(crate::app::FocusedPane::Composer);
+        }
+    } else {
+        let existing = app
+            .thread_store
+            .thread_drafts
+            .get(thread_id)
+            .cloned()
+            .unwrap_or_default();
+        let next = if existing.is_empty() {
+            prompt
+        } else {
+            format!("{prompt}\n\n{existing}")
+        };
+        app.thread_store
+            .thread_drafts
+            .insert(thread_id.to_string(), next);
+    }
+}
+
+pub(super) fn handle_queued_prompt_edit_failed(
+    app: &mut App,
+    thread_id: String,
+    queue_id: String,
+    prompt: String,
+    err: String,
+) {
+    if let Some(orig) = app
+        .composer
+        .pending_edit_originals
+        .remove(&(thread_id.clone(), queue_id.clone()))
+    {
+        if let Some(item) = app
+            .thread_store
+            .thread_queued_turns
+            .get_mut(&thread_id)
+            .and_then(|items| items.iter_mut().find(|i| i.queue_id == queue_id))
+        {
+            item.content = orig;
+        }
+    }
+    restore_prompt_as_draft(app, &thread_id, prompt);
+    app.set_error_notice(format!(
+        "Failed to edit queued prompt: {err} — kept edits as draft"
+    ));
+}
+
 pub(super) fn spawn_edit_queued_prompt(
     engine: Arc<dyn TuiEnginePort>,
     thread_id: String,
@@ -498,9 +557,12 @@ pub(super) fn spawn_edit_queued_prompt(
                     "Queued turn already started — kept edits as draft".to_string(),
                 ));
             } else {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Failed to edit queued prompt: {err}"
-                )));
+                let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptEditFailed {
+                    thread_id,
+                    queue_id,
+                    prompt,
+                    err: err.to_string(),
+                });
             }
         }
     });
@@ -536,30 +598,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
     };
     if result.started {
         if !had_deferred_pop {
-            if edit_tid == app.thread_store.active_thread_id {
-                app.composer.input_buffer = if app.composer.input_buffer.is_empty() {
-                    edit_prompt
-                } else {
-                    format!("{edit_prompt}\n\n{}", app.composer.input_buffer)
-                };
-                app.composer.cursor_position = app.composer.input_buffer.len();
-                if !app.active_is_terminal() && !app.active_is_group() {
-                    app.set_focus(crate::app::FocusedPane::Composer);
-                }
-            } else {
-                let existing = app
-                    .thread_store
-                    .thread_drafts
-                    .get(&edit_tid)
-                    .cloned()
-                    .unwrap_or_default();
-                let next = if existing.is_empty() {
-                    edit_prompt
-                } else {
-                    format!("{edit_prompt}\n\n{existing}")
-                };
-                app.thread_store.thread_drafts.insert(edit_tid, next);
-            }
+            restore_prompt_as_draft(app, &edit_tid, edit_prompt);
             app.set_persistent_notice("Queued turn already started — kept edits as draft");
         }
     } else if !had_deferred_pop && !result.queue_id.is_empty() {
@@ -569,6 +608,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
             prompt: edit_prompt,
         });
     } else if !had_deferred_pop && edit_tid == thread_id {
+        restore_prompt_as_draft(app, &edit_tid, edit_prompt);
         app.set_persistent_notice("Queued turn already started — kept edits as draft");
     }
 }

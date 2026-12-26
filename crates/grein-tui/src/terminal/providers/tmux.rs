@@ -51,6 +51,7 @@ impl TerminalAdapter for TmuxProvider {
                 probe_kitty_timeout_ms: None,
                 expects_kitty_pop: false,
                 leave_bytes: b"\x1b[>4m\x1b[>1m".to_vec(),
+                ..TerminalProtocolPlan::default()
             }
         } else {
             TerminalProtocolPlan::default()
