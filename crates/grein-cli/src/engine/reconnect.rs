@@ -165,6 +165,8 @@ pub(super) async fn connect_event_stream_with_timeout(
         .await
         .map_err(|_| EngineError::Transport("event stream connect timed out".to_string()))?
         .map_err(|e| EngineError::Transport(e.to_string()))?;
+    crate::daemon_ctl::verify_peer_euid(&stream)
+        .map_err(|e| EngineError::Transport(e.to_string()))?;
     let (read, mut writer) = stream.into_split();
     let req = json!({
         "jsonrpc": "2.0",
@@ -296,8 +298,11 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                     _ = tx.closed() => return,
                     _ = tokio::time::sleep(delay) => {}
                 }
-                if let Ok(Some((new_reader, new_writer))) = connect_event_stream(&socket_path).await
-                {
+                let connect_res = tokio::select! {
+                    _ = tx.closed() => return,
+                    res = connect_event_stream(&socket_path) => res,
+                };
+                if let Ok(Some((new_reader, new_writer))) = connect_res {
                     if tx.send(EngineStreamEvent::DaemonReconnected).await.is_err() {
                         return;
                     }

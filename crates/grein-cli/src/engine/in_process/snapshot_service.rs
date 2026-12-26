@@ -214,12 +214,12 @@ impl SnapshotService {
                     } else {
                         false
                     };
-                    if matches_root { dir } else { self.runtime.resolve_snapshot_anchor_dir(&snapshot) }
+                    if matches_root { dir } else { self.runtime.resolve_snapshot_anchor_dir(&snapshot).await }
                 }
-                None => self.runtime.resolve_snapshot_anchor_dir(&snapshot),
+                None => self.runtime.resolve_snapshot_anchor_dir(&snapshot).await,
             }
         } else {
-            self.runtime.resolve_snapshot_anchor_dir(&snapshot)
+            self.runtime.resolve_snapshot_anchor_dir(&snapshot).await
         };
         let from_handle = snapshot_to_handle(&snapshot);
         let to_handle = target_snapshot.as_ref().map(snapshot_to_handle);
@@ -291,7 +291,7 @@ impl SnapshotService {
         };
         let profile_id = self.runtime.resolve_thread_profile_id(&source);
 
-        let anchor_dir = self.runtime.resolve_snapshot_anchor_dir(&snapshot);
+        let anchor_dir = self.runtime.resolve_snapshot_anchor_dir(&snapshot).await;
         let tail_hex = SnapshotId::new_v7().0.simple().to_string();
         let short = &tail_hex[tail_hex.len().saturating_sub(12)..];
         let slug = format!("snap-{short}");
@@ -798,7 +798,7 @@ impl EngineRuntime {
                 .list_snapshots_for_thread(&thread.id)
                 .unwrap_or_default()
             {
-                let anchor = self.resolve_snapshot_anchor_dir(&snap);
+                let anchor = self.resolve_snapshot_anchor_dir(&snap).await;
                 by_anchor
                     .entry(anchor)
                     .or_default()
@@ -906,7 +906,7 @@ impl EngineRuntime {
         let mut by_anchor: HashMap<PathBuf, Vec<SnapshotHandle>> = HashMap::new();
         for old in pruned {
             pruned_ids.push(old.id);
-            let anchor = self.resolve_snapshot_anchor_dir(&old);
+            let anchor = self.resolve_snapshot_anchor_dir(&old).await;
             by_anchor
                 .entry(anchor)
                 .or_default()
@@ -924,13 +924,13 @@ impl EngineRuntime {
         });
     }
 
-    fn resolve_snapshot_anchor_dir(&self, snap: &WorkspaceSnapshot) -> PathBuf {
+    async fn resolve_snapshot_anchor_dir(&self, snap: &WorkspaceSnapshot) -> PathBuf {
         let wt = Path::new(&snap.worktree_path);
-        if wt.is_dir() {
+        if tokio::fs::metadata(wt).await.is_ok_and(|m| m.is_dir()) {
             return wt.to_path_buf();
         }
         let ws = Path::new(&snap.workspace_root);
-        if ws.is_dir() {
+        if tokio::fs::metadata(ws).await.is_ok_and(|m| m.is_dir()) {
             return ws.to_path_buf();
         }
         self.cwd.clone()

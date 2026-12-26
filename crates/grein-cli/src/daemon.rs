@@ -134,7 +134,7 @@ fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut file = match opts.open(pid_path) {
         Ok(f) => f,
@@ -277,15 +277,15 @@ pub async fn run_daemon_with_socket_and_db(
     socket_path: PathBuf,
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let sock_for_prep = socket_path.clone();
-    tokio::task::spawn_blocking(move || prepare_daemon_socket(&sock_for_prep))
-        .await
-        .map_err(|e| std::io::Error::other(format!("prepare socket task failed: {e}")))??;
-    let engine = Arc::new(
-        InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
-            crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
-        )),
-    );
+    let engine = tokio::task::spawn_blocking(move || {
+        Ok::<_, crate::engine::EngineError>(Arc::new(
+            InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
+                crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+            )),
+        ))
+    })
+    .await
+    .map_err(|e| std::io::Error::other(format!("open engine task failed: {e}")))??;
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     let res = run_daemon_with_engine(socket_path, dyn_engine).await;
     engine.shutdown().await;
@@ -472,31 +472,35 @@ fn bind_socket_with_private_permissions(
     } else {
         parent_meta
     };
-    let staging_dir = tempfile::Builder::new().prefix(".gs").tempdir_in(parent)?;
-    std::fs::set_permissions(staging_dir.path(), std::fs::Permissions::from_mode(0o700))?;
-    let staged_sock = staging_dir.path().join("s");
-    if staged_sock.as_os_str().len() < 100 {
-        let listener = std::os::unix::net::UnixListener::bind(&staged_sock)?;
-        std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
-        std::fs::rename(&staged_sock, socket_path)?;
+    let expected_staged = parent.join(".gs000000").join("s");
+    if expected_staged.as_os_str().len() >= 100 {
+        if is_shared_sticky_temp_dir(parent, &effective_parent_meta)
+            || effective_parent_meta.uid() != current_euid()
+            || (effective_parent_meta.permissions().mode() & 0o077) != 0
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to bind long socket path {} directly in non-private directory {}",
+                    socket_path.display(),
+                    parent.display()
+                ),
+            ));
+        }
+        let listener = std::os::unix::net::UnixListener::bind(socket_path)?;
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         return Ok(listener);
     }
-    if is_shared_sticky_temp_dir(parent, &effective_parent_meta)
-        || effective_parent_meta.uid() != current_euid()
-        || (effective_parent_meta.permissions().mode() & 0o077) != 0
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!(
-                "refusing to bind long socket path {} directly in non-private directory {}",
-                socket_path.display(),
-                parent.display()
-            ),
-        ));
-    }
-    let listener = std::os::unix::net::UnixListener::bind(socket_path)?;
-    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
+    let staging_dir = tempfile::Builder::new()
+        .prefix(".gs")
+        .rand_bytes(6)
+        .tempdir_in(parent)?;
+    std::fs::set_permissions(staging_dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    let staged_sock = staging_dir.path().join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&staged_sock)?;
+    std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::rename(&staged_sock, socket_path)?;
     listener.set_nonblocking(true)?;
     Ok(listener)
 }
@@ -848,5 +852,34 @@ mod tests {
         assert!(!is_shared_sticky_temp_dir(&sticky_dir, &sticky_meta));
         let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
         assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_socket_refuses_symlinked_non_temp_parent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real_parent = temp.path().join("real-dir");
+        std::fs::create_dir(&real_parent).expect("mkdir real parent");
+        let link_parent = temp.path().join("link-dir");
+        std::os::unix::fs::symlink(&real_parent, &link_parent).expect("symlink parent");
+        let sock_path = link_parent.join("daemon.sock");
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("symlinked non-temp parent must be rejected");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("symlinked parent directory"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_socket_refuses_non_directory_parent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file_parent = temp.path().join("not-a-dir");
+        std::fs::write(&file_parent, "file").expect("write file");
+        let sock_path = file_parent.join("daemon.sock");
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("non-directory parent must be rejected");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 }

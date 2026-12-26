@@ -24,6 +24,8 @@ impl SocketIo {
         let stream = UnixStream::connect(socket_path)
             .await
             .map_err(|e| EngineError::Transport(e.to_string()))?;
+        crate::daemon_ctl::verify_peer_euid(&stream)
+            .map_err(|e| EngineError::Transport(e.to_string()))?;
         let (read, writer) = stream.into_split();
         Ok(Self {
             reader: BufReader::new(read),

@@ -290,10 +290,18 @@ pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) 
         .clone()
         .unwrap_or_else(|| deps.default_socket_path.clone());
 
-    let workspace_mode = {
-        let env = grein_workspace::environment::detect_environment(&deps.cwd);
-        format!("{env:?}")
-    };
+    let cwd_for_env = deps.cwd.clone();
+    let workspace_mode = tokio::task::spawn_blocking(move || {
+        format!(
+            "{:?}",
+            grein_workspace::environment::detect_environment(&cwd_for_env)
+        )
+    })
+    .await
+    .unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "detect_environment task failed");
+        "Unknown".to_string()
+    });
 
     let explicit_socket = args.socket.is_some();
     let explicit_db = args.db.is_some();
