@@ -8,6 +8,8 @@ use crate::render::live_phase::LiveThreadPhase;
 use super::thread_store::{ThreadAgentMetaTuple, ThreadItem};
 use super::threads::display_thread_title;
 
+pub const DEFAULT_TOWER_RECENT_WINDOW_MS: u64 = 30 * 60 * 1000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TowerScope {
     Workspace,
@@ -17,31 +19,34 @@ pub enum TowerScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TowerFilter {
     #[default]
-    All,
+    Recent,
     Attention,
     Active,
+    All,
 }
 
 impl TowerFilter {
     pub const fn next(self) -> Self {
         match self {
-            Self::All => Self::Attention,
+            Self::Recent => Self::Attention,
             Self::Attention => Self::Active,
             Self::Active => Self::All,
+            Self::All => Self::Recent,
         }
     }
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::All => "all",
+            Self::Recent => "recent",
             Self::Attention => "attention",
             Self::Active => "active",
+            Self::All => "all",
         }
     }
 
     pub fn matches(self, tone: TowerPhaseTone) -> bool {
         match self {
-            Self::All => true,
+            Self::Recent | Self::All => true,
             Self::Attention => matches!(tone, TowerPhaseTone::Attention | TowerPhaseTone::Error),
             Self::Active => tone == TowerPhaseTone::Active,
         }
@@ -117,6 +122,7 @@ pub struct TowerSnapshot {
     pub subagent_count: usize,
     pub queued_count: usize,
     pub total_threads: usize,
+    pub hidden_quiet_count: usize,
 }
 
 pub struct TowerProjectionInput<'a> {
@@ -268,6 +274,31 @@ pub fn build_tower_snapshot(
     scope: &TowerScope,
     filter: TowerFilter,
 ) -> TowerSnapshot {
+    build_tower_snapshot_inner(input, scope, filter, None)
+}
+
+pub fn build_tower_snapshot_with_recency(
+    input: &TowerProjectionInput<'_>,
+    scope: &TowerScope,
+    filter: TowerFilter,
+    last_activity_at_ms: &HashMap<String, u64>,
+    now_ms: u64,
+    recent_window_ms: u64,
+) -> TowerSnapshot {
+    build_tower_snapshot_inner(
+        input,
+        scope,
+        filter,
+        Some((last_activity_at_ms, now_ms, recent_window_ms)),
+    )
+}
+
+fn build_tower_snapshot_inner(
+    input: &TowerProjectionInput<'_>,
+    scope: &TowerScope,
+    filter: TowerFilter,
+    recency: Option<(&HashMap<String, u64>, u64, u64)>,
+) -> TowerSnapshot {
     let group_descendants = match scope {
         TowerScope::Workspace => None,
         TowerScope::Group(group_id) => Some(collect_group_descendants(input.thread_meta, group_id)),
@@ -322,7 +353,27 @@ pub fn build_tower_snapshot(
             TowerPhaseTone::Queued | TowerPhaseTone::Idle => snapshot.idle_count += 1,
         }
 
-        if !filter.matches(phase_tone) {
+        if filter == TowerFilter::Recent {
+            let always_visible = matches!(
+                phase_tone,
+                TowerPhaseTone::Attention
+                    | TowerPhaseTone::Error
+                    | TowerPhaseTone::Active
+                    | TowerPhaseTone::Queued
+            ) || queued_turns > 0
+                || pending_permission.is_some();
+            if !always_visible {
+                if let Some((last_activity_at_ms, now_ms, recent_window_ms)) = recency {
+                    let is_recent = last_activity_at_ms
+                        .get(&thread.id)
+                        .is_some_and(|&ts| now_ms.saturating_sub(ts) <= recent_window_ms);
+                    if !is_recent {
+                        snapshot.hidden_quiet_count += 1;
+                        continue;
+                    }
+                }
+            }
+        } else if !filter.matches(phase_tone) {
             continue;
         }
 
@@ -626,5 +677,136 @@ mod tests {
         assert_eq!(active.idle_count, 1);
         assert_eq!(active.subagent_count, 1);
         assert_eq!(active.queued_count, 1);
+    }
+
+    #[test]
+    fn tower_filter_default_cycle_and_labels() {
+        assert_eq!(TowerFilter::default(), TowerFilter::Recent);
+        assert_eq!(TowerFilter::Recent.label(), "recent");
+        assert_eq!(TowerFilter::Attention.label(), "attention");
+        assert_eq!(TowerFilter::Active.label(), "active");
+        assert_eq!(TowerFilter::All.label(), "all");
+
+        assert_eq!(TowerFilter::Recent.next(), TowerFilter::Attention);
+        assert_eq!(TowerFilter::Attention.next(), TowerFilter::Active);
+        assert_eq!(TowerFilter::Active.next(), TowerFilter::All);
+        assert_eq!(TowerFilter::All.next(), TowerFilter::Recent);
+    }
+
+    #[test]
+    fn recent_filter_hides_stale_or_untouched_idle_threads_and_keeps_active_signals() {
+        let now_ms = 10_000_000u64;
+        let threads = vec![
+            make_thread("t-stale-idle", "Stale Idle"),
+            make_thread("t-missing-idle", "Missing Idle"),
+            make_thread("t-cutoff-idle", "Cutoff Idle"),
+            make_thread("t-fresh-idle", "Fresh Idle"),
+            make_thread("t-perm-stale", "Perm Stale"),
+            make_thread("t-err-missing", "Err Missing"),
+            make_thread("t-active-missing", "Active Missing"),
+            make_thread("t-queued-stale", "Queued Stale"),
+        ];
+        let meta = HashMap::new();
+        let statuses = BTreeMap::new();
+        let mut live_phases = HashMap::new();
+        live_phases.insert("t-err-missing".to_string(), LiveThreadPhase::Error);
+        live_phases.insert(
+            "t-active-missing".to_string(),
+            LiveThreadPhase::Thinking {
+                snippet: None,
+                elapsed_s: 1,
+            },
+        );
+        let mut pending = HashMap::new();
+        pending.insert(
+            "t-perm-stale".to_string(),
+            TowerPendingPermissionPreview {
+                request_id: "req-1".to_string(),
+                tool_name: Some("bash".to_string()),
+                command_preview: "ls".to_string(),
+                option_count: 2,
+            },
+        );
+        let mut queued = HashMap::new();
+        queued.insert("t-queued-stale".to_string(), 1);
+        let subagents = HashMap::new();
+        let queue_paused = HashSet::new();
+        let billed = HashMap::new();
+        let context = HashMap::new();
+        let agent_meta = HashMap::new();
+        let pinned = HashSet::new();
+        let unread = HashSet::new();
+        let profile_overrides = HashMap::new();
+
+        let mut last_activity = HashMap::new();
+        last_activity.insert(
+            "t-stale-idle".to_string(),
+            now_ms - DEFAULT_TOWER_RECENT_WINDOW_MS - 1,
+        );
+        last_activity.insert(
+            "t-cutoff-idle".to_string(),
+            now_ms - DEFAULT_TOWER_RECENT_WINDOW_MS,
+        );
+        last_activity.insert("t-fresh-idle".to_string(), now_ms - 60_000);
+        last_activity.insert(
+            "t-perm-stale".to_string(),
+            now_ms - DEFAULT_TOWER_RECENT_WINDOW_MS - 500_000,
+        );
+        last_activity.insert(
+            "t-queued-stale".to_string(),
+            now_ms - DEFAULT_TOWER_RECENT_WINDOW_MS - 500_000,
+        );
+
+        let input = TowerProjectionInput {
+            threads: &threads,
+            thread_meta: &meta,
+            thread_statuses: &statuses,
+            live_phases: &live_phases,
+            thread_subagents: &subagents,
+            thread_queued_turns: &queued,
+            thread_queue_paused: &queue_paused,
+            thread_billed_tokens: &billed,
+            thread_context_usage: &context,
+            thread_agent_meta: &agent_meta,
+            pending_permissions: &pending,
+            pinned_threads: &pinned,
+            active_thread_id: "t-stale-idle",
+            unread_attention_or_dirty: &unread,
+            profile_overrides: &profile_overrides,
+        };
+
+        let recent = build_tower_snapshot_with_recency(
+            &input,
+            &TowerScope::Workspace,
+            TowerFilter::Recent,
+            &last_activity,
+            now_ms,
+            DEFAULT_TOWER_RECENT_WINDOW_MS,
+        );
+        let visible: HashSet<&str> = recent.rows.iter().map(|r| r.thread_id.as_str()).collect();
+        assert!(visible.contains("t-cutoff-idle"));
+        assert!(visible.contains("t-fresh-idle"));
+        assert!(visible.contains("t-perm-stale"));
+        assert!(visible.contains("t-err-missing"));
+        assert!(visible.contains("t-active-missing"));
+        assert!(visible.contains("t-queued-stale"));
+        assert!(!visible.contains("t-stale-idle"));
+        assert!(!visible.contains("t-missing-idle"));
+        assert_eq!(recent.hidden_quiet_count, 2);
+        assert_eq!(recent.total_threads, 8);
+        assert_eq!(recent.attention_count, 2);
+        assert_eq!(recent.active_count, 1);
+        assert_eq!(recent.idle_count, 5);
+
+        let all = build_tower_snapshot_with_recency(
+            &input,
+            &TowerScope::Workspace,
+            TowerFilter::All,
+            &last_activity,
+            now_ms,
+            DEFAULT_TOWER_RECENT_WINDOW_MS,
+        );
+        assert_eq!(all.rows.len(), 8);
+        assert_eq!(all.hidden_quiet_count, 0);
     }
 }

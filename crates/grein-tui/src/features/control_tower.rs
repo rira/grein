@@ -99,7 +99,7 @@ impl ControlTowerState {
     pub fn new(scope: TowerScope) -> Self {
         Self {
             scope,
-            filter: TowerFilter::All,
+            filter: TowerFilter::Recent,
             selected_row: 0,
             selected_thread_id: None,
             selected_at: Instant::now(),
@@ -186,7 +186,7 @@ pub fn format_tower_permission_preview(description: &str, tool_name: Option<&str
 }
 
 pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> TowerSnapshot {
-    if filter == TowerFilter::All {
+    if matches!(filter, TowerFilter::All | TowerFilter::Recent) {
         return base.clone();
     }
     TowerSnapshot {

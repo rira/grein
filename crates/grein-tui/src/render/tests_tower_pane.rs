@@ -98,6 +98,7 @@ fn renders_summary_columns_and_bottom_preview_strip_for_permission() {
         subagent_count: 2,
         queued_count: 0,
         total_threads: 2,
+        hidden_quiet_count: 0,
     };
     let input = TowerViewInput {
         scope_label: "Workspace",
@@ -172,6 +173,7 @@ fn clamps_scroll_to_keep_selected_row_visible_and_renders_narrow_widths_safely()
         subagent_count: 0,
         queued_count: 0,
         total_threads: 10,
+        hidden_quiet_count: 0,
     };
     let input = TowerViewInput {
         scope_label: "Workspace",
@@ -218,6 +220,7 @@ fn render_group_fleet_lines_formats_empty_and_populated_snapshots() {
         subagent_count: 0,
         queued_count: 0,
         total_threads: 1,
+        hidden_quiet_count: 0,
     };
     let lines = render_group_fleet_lines(&snap, 90, &theme);
     assert_eq!(lines.len(), 3);
@@ -243,4 +246,55 @@ fn compute_tower_modal_rect_centers_wide_modal_and_handles_tiny_terminals() {
 
     let zero = compute_tower_modal_rect(Rect::new(0, 0, 0, 0));
     assert_eq!(zero, Rect::new(0, 0, 0, 0));
+}
+
+#[test]
+fn recent_filter_renders_single_border_pill_quiet_hint_and_empty_state() {
+    let snap = TowerSnapshot {
+        rows: vec![sample_row("t1", "Fresh Worker", TowerPhaseTone::Active, "thinking")],
+        attention_count: 0,
+        active_count: 1,
+        idle_count: 3,
+        subagent_count: 0,
+        queued_count: 0,
+        total_threads: 4,
+        hidden_quiet_count: 3,
+    };
+    let input = TowerViewInput {
+        scope_label: "Workspace",
+        filter: TowerFilter::Recent,
+        selected_row: 0,
+        armed_protected_approval: None,
+        scroll_y: 0,
+        ensure_selected_visible: true,
+        borders: Borders::ALL,
+        pane_focused: true,
+        slot_badge: None,
+    };
+
+    let (out, _) = render_buffer_text(112, 12, &snap, &input);
+    assert_eq!(out.matches("[Filter: Recent]").count(), 1, "{out}");
+    assert!(out.contains("+3 quiet (f: All)"), "{out}");
+
+    let no_hidden = TowerSnapshot {
+        hidden_quiet_count: 0,
+        ..snap
+    };
+    let (out_none, _) = render_buffer_text(112, 12, &no_hidden, &input);
+    assert!(!out_none.contains("quiet (f: All)"), "{out_none}");
+
+    let empty = TowerSnapshot {
+        rows: Vec::new(),
+        hidden_quiet_count: 2,
+        total_threads: 2,
+        idle_count: 2,
+        ..TowerSnapshot::default()
+    };
+    let (empty_out, _) = render_buffer_text(112, 12, &empty, &input);
+    assert!(
+        empty_out.contains("No recent activity in the last 30m (press f for All)."),
+        "{empty_out}"
+    );
+    assert!(empty_out.contains("+2 quiet (f: All)"), "{empty_out}");
+    assert_eq!(empty_out.matches("[Filter: Recent]").count(), 1, "{empty_out}");
 }
