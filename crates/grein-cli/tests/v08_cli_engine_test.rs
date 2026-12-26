@@ -16,11 +16,12 @@ use grein_acp::{
 };
 use grein_cli::args::{Cli, Command as CliCommand, DaemonCommand, DaemonStatusArgs};
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use grein_cli::bootstrap::{engine_deps_for_storage, in_memory_engine};
 use grein_cli::daemon::{pid_path_for_socket, run_daemon_with_engine};
 use grein_cli::engine::{
-    dispatch_json_rpc, AgentTurnPort, EngineClient, EngineDependencies, EngineError,
-    ImageAttachment, InProcessEngine, RegisteredAgentProvider, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AgentTurnPort, EngineClient, EngineError, ImageAttachment, InProcessEngine,
+    RegisteredAgentProvider, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient,
 };
 use grein_cli::sandbox_prefs::SandboxPreferenceRepository;
 use grein_cli::subagent_watch::NoopSubagentObserver;
@@ -378,7 +379,7 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
         available_commands: Vec::new(),
     };
 
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), None);
     deps.providers = vec![
         make_provider("alpha", Arc::clone(&driver_a)),
         make_provider("beta", Arc::clone(&driver_b)),
@@ -526,7 +527,7 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
     let rec = Arc::new(Mutex::new(RecordedPrompts::default()));
     let driver = Arc::new(V08Driver::new(false, Arc::clone(&rec)));
 
-    let mut deps = EngineDependencies::for_storage(storage, dir_a.clone(), None);
+    let mut deps = engine_deps_for_storage(storage, dir_a.clone(), None);
     deps.providers = vec![make_provider("alpha", Arc::clone(&driver))];
     deps.prefs = Some(Arc::new(LazyPrefsRepository::for_path(Some(prefs_db))));
 
@@ -619,7 +620,7 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
     let rec_img = Arc::new(Mutex::new(RecordedPrompts::default()));
     let driver_img = Arc::new(V08Driver::new(true, Arc::clone(&rec_img)));
     let storage_img = Arc::new(SqliteStorage::open(temp.path().join("img.db")).expect("sqlite"));
-    let mut deps_img = EngineDependencies::for_storage(storage_img, dir_a.clone(), None);
+    let mut deps_img = engine_deps_for_storage(storage_img, dir_a.clone(), None);
     deps_img.providers = vec![make_provider("alpha", Arc::clone(&driver_img))];
     let engine_img = Arc::new(InProcessEngine::with_dependencies(deps_img).expect("engine_img"));
     let main_img = engine_img.ensure_main_thread().await.expect("main_img");
@@ -1246,7 +1247,7 @@ async fn test_daemon_start_rejects_live_socket_without_clobbering_pid_or_socket(
 
     // In-process run_daemon_with_engine against active socket must also return Err and preserve socket & .pid
     let eng2: Arc<dyn grein_cli::engine::GreinEngine> =
-        Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+        Arc::new(in_memory_engine().expect("in-memory engine"));
     let in_proc_err = run_daemon_with_engine(sock.clone(), eng2)
         .await
         .expect_err("in-process daemon start on active socket must fail");
@@ -1326,7 +1327,7 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
     let rec = Arc::new(Mutex::new(RecordedPrompts::default()));
     let driver = Arc::new(V08Driver::new(false, Arc::clone(&rec)));
     let repo: Arc<dyn SessionRepository> = Arc::clone(&storage) as Arc<dyn SessionRepository>;
-    let mut deps = EngineDependencies::for_storage(repo, temp.path().to_path_buf(), None);
+    let mut deps = engine_deps_for_storage(repo, temp.path().to_path_buf(), None);
     deps.providers = vec![make_provider("alpha", Arc::clone(&driver))];
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
@@ -1388,7 +1389,7 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
     let rec2 = Arc::new(Mutex::new(RecordedPrompts::default()));
     let driver2 = Arc::new(V08Driver::new(false, Arc::clone(&rec2)));
     let repo2: Arc<dyn SessionRepository> = Arc::clone(&storage2) as Arc<dyn SessionRepository>;
-    let mut deps2 = EngineDependencies::for_storage(repo2, temp2.path().to_path_buf(), None);
+    let mut deps2 = engine_deps_for_storage(repo2, temp2.path().to_path_buf(), None);
     deps2.providers = vec![make_provider("alpha", Arc::clone(&driver2))];
     let engine2 = Arc::new(InProcessEngine::with_dependencies(deps2).expect("engine2"));
     let main2 = engine2.ensure_main_thread().await.expect("main2");

@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,6 +11,7 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
+#[cfg(test)]
 use grein_core::storage::sqlite::SqliteStorage;
 #[cfg(test)]
 use grein_workspace::driver::ShadowCopyIsolator;
@@ -705,12 +708,14 @@ impl InProcessEngine {
         })
     }
 
+    #[cfg(test)]
     pub fn open(db_path: &Path) -> Result<Self, EngineError> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let acp_config = AcpBackendConfig::discover_default(cwd.clone());
         Self::open_with_config(db_path, cwd, acp_config)
     }
 
+    #[cfg(test)]
     pub fn open_with_config(
         db_path: &Path,
         cwd: PathBuf,
@@ -752,17 +757,20 @@ impl InProcessEngine {
         self
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> Result<Self, EngineError> {
         let storage = SqliteStorage::in_memory().map_err(storage_err)?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self::from_storage_with_config(storage, cwd, None)
     }
 
+    #[cfg(test)]
     pub fn from_storage(storage: SqliteStorage) -> Result<Self, EngineError> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self::from_storage_with_config(storage, cwd, None)
     }
 
+    #[cfg(test)]
     pub fn from_storage_with_config(
         storage: SqliteStorage,
         cwd: PathBuf,

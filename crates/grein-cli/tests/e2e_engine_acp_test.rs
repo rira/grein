@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use grein_cli::bootstrap::open_engine_with_config;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, EngineError, InProcessEngine, PermissionDecisionPayload,
-    ShellUseCasePort, ThreadUseCasePort,
+    AcpBackendConfig, AgentTurnPort, EngineError, PermissionDecisionPayload, ShellUseCasePort,
+    ThreadUseCasePort,
 };
 use grein_core::blackboard::{BlackboardEntry, BlackboardEntryKind};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -64,7 +65,7 @@ async fn test_e2e_hydration_across_restart_streaming_branch_isolation_and_legacy
     let cfg = fake_acp_config(temp.path());
 
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
             .expect("open engine"),
     );
 
@@ -173,7 +174,7 @@ async fn test_e2e_hydration_across_restart_streaming_branch_isolation_and_legacy
     // Close DB and reopen engine -> verify SQLite hydration across restart.
     drop(engine);
     let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("reopen engine");
 
     let hydrated_threads = reopened.list_threads().await.expect("list threads");
@@ -204,7 +205,7 @@ async fn test_e2e_permissions_approve_deny_cancel_and_shell_command() {
     let cfg = fake_acp_config(temp.path());
 
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("open engine"),
     );
     let main = engine.ensure_main_thread().await.expect("ensure main");
@@ -309,7 +310,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
     let db_path = temp.path().join("wakeup.db");
     let cfg = fake_acp_config(temp.path());
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
@@ -376,7 +377,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
     // Verify SQLite persistence across full engine reopen.
     drop(engine);
     let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
             .expect("reopen engine");
     let persisted_main = reopened
         .get_thread_transcript(&main.thread_id)
@@ -459,7 +460,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
 
     drop(reopened);
     let reopened_again =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("reopen after delete");
     assert_eq!(reopened_again.list_threads().await.expect("threads").len(), 2);
 }
@@ -477,7 +478,7 @@ async fn live_agy_acp_smoke() {
         cwd: temp.path().to_path_buf(),
     };
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
         .expect("open live engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
@@ -548,7 +549,7 @@ async fn test_e2e_join_landmark_preservation_and_blank_root_context_invariant() 
 
     let cfg = fake_acp_config_with_log(temp.path(), &log_path);
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
@@ -800,7 +801,7 @@ async fn test_e2e_agent_options_before_turn1_config_set_and_default_propagation(
     let log_path = temp.path().join("cfg_wire.jsonl");
     let cfg = fake_acp_config_with_flags(temp.path(), Some(&log_path), &["--emit-commands"]);
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
         .expect("open engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
     let mut rx = engine.subscribe_tui_events();
@@ -1036,7 +1037,7 @@ async fn test_e2e_agent_options_before_turn1_config_set_and_default_propagation(
     let legacy_db = temp.path().join("legacy_cfg.db");
     let legacy_cfg = fake_acp_config_with_flags(temp.path(), None, &["--legacy-config"]);
     let legacy_engine =
-        InProcessEngine::open_with_config(&legacy_db, temp.path().to_path_buf(), Some(legacy_cfg))
+        open_engine_with_config(&legacy_db, temp.path().to_path_buf(), Some(legacy_cfg))
             .expect("open legacy");
     let legacy_main = legacy_engine.ensure_main_thread().await.expect("legacy main");
     let legacy_opts = legacy_engine
@@ -1096,7 +1097,7 @@ async fn test_e2e_concurrent_turn_serialization_and_enriched_tool_events() {
     let cfg = fake_acp_config(temp.path());
 
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("open engine"),
     );
     let main = engine.ensure_main_thread().await.expect("ensure main");

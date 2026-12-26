@@ -6,9 +6,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use grein_cli::bootstrap::open_engine_with_config;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, InProcessEngine, ShellUseCasePort, ThreadUseCasePort,
-    WorktreeUseCasePort,
+    AcpBackendConfig, AgentTurnPort, ShellUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use grein_core::blackboard::DecisionLandmark;
 use grein_core::port::dto::EngineStreamEvent;
@@ -165,7 +165,7 @@ async fn thread_metadata_and_list_worktrees_surface_diff_stats_and_join_landmark
     // Clean worktree initially -> 0/0
     let db_path = temp.path().join("session.db");
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, repo.clone(), None).expect("open engine"),
+        open_engine_with_config(&db_path, repo.clone(), None).expect("open engine"),
     );
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
@@ -249,7 +249,7 @@ async fn prompt_completed_and_shell_command_emit_background_thread_metadata_upda
     let db_path = temp.path().join("acp.db");
     let cfg = fake_acp_config(&repo);
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, repo.clone(), Some(cfg)).expect("open engine"),
+        open_engine_with_config(&db_path, repo.clone(), Some(cfg)).expect("open engine"),
     );
 
     let main = engine.ensure_main_thread().await.expect("ensure main");

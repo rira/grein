@@ -2,10 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use grein_cli::bootstrap::open_engine;
 use grein_cli::daemon::{run_daemon_with_engine, run_daemon_with_socket_and_db};
 use grein_cli::engine::{
-    EngineEventPort, GreinEngine, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    EngineEventPort, GreinEngine, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_core::port::dto::{EngineStreamEvent, PtyCell, PtyColor, PtyScreenSnapshot};
 use tokio::net::UnixStream;
@@ -28,7 +28,7 @@ async fn test_daemon_persistent_pty_write_socket_and_restart_recovery() {
     let db_path = temp.path().join("pty_perf.db");
 
     let sock_1 = socket_path.clone();
-    let engine_1 = Arc::new(InProcessEngine::open(&db_path).expect("open engine 1"));
+    let engine_1 = Arc::new(open_engine(&db_path).expect("open engine 1"));
     let dyn_engine_1: Arc<dyn GreinEngine> = Arc::clone(&engine_1) as Arc<dyn GreinEngine>;
     let server_1 = tokio::spawn(async move {
         let _ = run_daemon_with_engine(sock_1, dyn_engine_1).await;

@@ -926,16 +926,54 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
     normalized
 }
 
+fn parse_workspace_dependencies(cargo_toml: &str) -> BTreeMap<String, toml::Value> {
+    let value: toml::Value =
+        toml::from_str(cargo_toml).expect("parse workspace Cargo.toml as TOML");
+    value
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .map(|table| table.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
 fn collect_table_internal_deps(
     table: &toml::map::Map<String, toml::Value>,
     member_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
     member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    workspace_deps: Option<&BTreeMap<String, toml::Value>>,
     deps: &mut BTreeSet<String>,
 ) {
     for (dep_key, spec) in table {
         if let Some(pkg) = spec.get("package").and_then(toml::Value::as_str) {
             if pkg.starts_with("grein-") {
                 deps.insert(pkg.to_string());
+            }
+            continue;
+        }
+        if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+            if let Some(ws_spec) = workspace_deps.and_then(|map| map.get(dep_key)) {
+                if let Some(pkg) = ws_spec.get("package").and_then(toml::Value::as_str) {
+                    if pkg.starts_with("grein-") {
+                        deps.insert(pkg.to_string());
+                    }
+                    continue;
+                }
+                if let (Some(ws_root), Some(map), Some(rel_dep_path)) = (
+                    workspace_root,
+                    member_dir_to_pkg,
+                    ws_spec.get("path").and_then(toml::Value::as_str),
+                ) {
+                    let resolved = normalize_lexical_path(&ws_root.join(rel_dep_path));
+                    if let Some(pkg) = map.get(&resolved) {
+                        deps.insert(pkg.clone());
+                        continue;
+                    }
+                }
+            }
+            if dep_key.starts_with("grein-") {
+                deps.insert(dep_key.clone());
             }
             continue;
         }
@@ -956,17 +994,26 @@ fn collect_table_internal_deps(
     }
 }
 
-fn parse_cargo_internal_deps_with_map(
+fn parse_cargo_internal_deps_with_workspace(
     cargo_toml: &str,
     member_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
     member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    workspace_deps: Option<&BTreeMap<String, toml::Value>>,
 ) -> BTreeSet<String> {
     let value: toml::Value = toml::from_str(cargo_toml).expect("parse crate Cargo.toml as TOML");
     let mut deps = BTreeSet::new();
     const SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
     for section in SECTIONS {
         if let Some(table) = value.get(*section).and_then(toml::Value::as_table) {
-            collect_table_internal_deps(table, member_dir, member_dir_to_pkg, &mut deps);
+            collect_table_internal_deps(
+                table,
+                member_dir,
+                workspace_root,
+                member_dir_to_pkg,
+                workspace_deps,
+                &mut deps,
+            );
         }
     }
     if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
@@ -978,7 +1025,9 @@ fn parse_cargo_internal_deps_with_map(
                         collect_table_internal_deps(
                             table,
                             member_dir,
+                            workspace_root,
                             member_dir_to_pkg,
+                            workspace_deps,
                             &mut deps,
                         );
                     }
@@ -987,6 +1036,14 @@ fn parse_cargo_internal_deps_with_map(
         }
     }
     deps
+}
+
+fn parse_cargo_internal_deps_with_map(
+    cargo_toml: &str,
+    member_dir: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+) -> BTreeSet<String> {
+    parse_cargo_internal_deps_with_workspace(cargo_toml, member_dir, None, member_dir_to_pkg, None)
 }
 
 fn parse_cargo_internal_deps(cargo_toml: &str) -> BTreeSet<String> {
@@ -1531,6 +1588,7 @@ fn rule_9_workspace_crate_dag() {
     let root = workspace_root();
     let root_manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read root Cargo.toml");
     let members = parse_workspace_members(&root_manifest);
+    let workspace_deps = parse_workspace_dependencies(&root_manifest);
     assert!(
         !members.is_empty(),
         "expected workspace members in root Cargo.toml"
@@ -1567,9 +1625,13 @@ fn rule_9_workspace_crate_dag() {
             ));
             continue;
         };
-        for dep in
-            parse_cargo_internal_deps_with_map(&manifest, Some(&member_dir), Some(&member_dir_to_pkg))
-        {
+        for dep in parse_cargo_internal_deps_with_workspace(
+            &manifest,
+            Some(&member_dir),
+            Some(&root),
+            Some(&member_dir_to_pkg),
+            Some(&workspace_deps),
+        ) {
             if !allowed_deps.contains(&dep.as_str()) {
                 violations.push(format!(
                     "{member}/Cargo.toml: forbidden internal dependency `{dep}` for `{pkg}` (allowed: {allowed_deps:?})"
@@ -1753,4 +1815,34 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
         Some(&dir_map),
     );
     assert!(mapped_deps.contains("grein-cli"));
+
+    let ws_deps = parse_workspace_dependencies(
+        "[workspace.dependencies]\n\
+         evil_alias = { path = \"crates/grein-cli\", package = \"grein-cli\" }\n\
+         ws_path_alias = { path = \"crates/custom-dir\" }\n\
+         grein-core = { path = \"crates/grein-core\" }\n\
+         serde = \"1\"\n",
+    );
+    let resolved_ws_deps = parse_cargo_internal_deps_with_workspace(
+        "[dependencies]\n\
+         evil_alias = { workspace = true }\n\
+         ws_path_alias = { workspace = true }\n\
+         grein-core = { workspace = true }\n\
+         serde = { workspace = true }\n",
+        Some(Path::new("/ws/crates/grein-acp")),
+        Some(Path::new("/ws")),
+        Some(&dir_map),
+        Some(&ws_deps),
+    );
+    assert!(resolved_ws_deps.contains("grein-cli"));
+    assert!(resolved_ws_deps.contains("grein-core"));
+    assert!(!resolved_ws_deps.contains("serde"));
+    let ws_path_only = parse_cargo_internal_deps_with_workspace(
+        "[dependencies]\nws_path_alias = { workspace = true }\n",
+        Some(Path::new("/ws/crates/grein-acp")),
+        Some(Path::new("/ws")),
+        Some(&dir_map),
+        Some(&ws_deps),
+    );
+    assert_eq!(ws_path_only, BTreeSet::from(["grein-cli".to_string()]));
 }

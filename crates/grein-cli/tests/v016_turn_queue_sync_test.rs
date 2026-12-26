@@ -15,10 +15,11 @@ use grein_acp::{
     AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use grein_cli::bootstrap::{engine_deps_for_storage, open_engine_with_config};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies, InProcessEngine,
-    RegisteredAgentProvider, ThreadUseCasePort, UnixSocketEngineClient,
+    AcpBackendConfig, AgentTurnPort, EngineClient, InProcessEngine, RegisteredAgentProvider,
+    ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{
@@ -280,7 +281,7 @@ async fn spawn_daemon_with_controlled_driver(
         quota_provider: None,
     };
 
-    let mut deps = EngineDependencies::for_storage(storage, temp_dir.to_path_buf(), None);
+    let mut deps = engine_deps_for_storage(storage, temp_dir.to_path_buf(), None);
     deps.providers = vec![provider];
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     engine.set_state_dir(temp_dir.to_path_buf());
@@ -770,7 +771,7 @@ async fn fake_acp_server_socket_enqueue_and_steer_smoke() {
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("open engine"),
     );
     let main = engine.ensure_main_thread().await.expect("main");

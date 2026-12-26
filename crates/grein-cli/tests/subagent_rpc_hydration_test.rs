@@ -10,11 +10,11 @@ use grein_acp::{
     AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::connect_to_daemon;
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    AcpBackendConfig, AgentTurnPort, InProcessEngine, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::{AntigravityBrainObserver, SubagentObserverPort};
 use grein_core::port::dto::{
@@ -353,7 +353,7 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(StubDriverFactory(Arc::clone(&driver)));
     deps.subagent_observer = Arc::clone(&observer) as Arc<dyn SubagentObserverPort>;
 
@@ -487,7 +487,7 @@ async fn retention_50_list_hydration_guard3_reset_and_guard4_reconciliation() {
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(StubDriverFactory(Arc::clone(&driver)));
     deps.subagent_observer = Arc::clone(&observer) as Arc<dyn SubagentObserverPort>;
 

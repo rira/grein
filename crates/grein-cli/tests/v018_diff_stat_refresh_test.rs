@@ -11,9 +11,10 @@ use grein_acp::{
     AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{
-    dispatch_json_rpc, AgentTurnPort, EngineDependencies, InProcessEngine, RegisteredAgentProvider,
-    ShellUseCasePort, ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
+    dispatch_json_rpc, AgentTurnPort, InProcessEngine, RegisteredAgentProvider, ShellUseCasePort,
+    ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{EngineStreamEvent, WorktreeDiffStat};
@@ -345,7 +346,7 @@ fn build_engine(repo_dir: &Path, driver: Arc<ScriptedDiffDriver>) -> Arc<InProce
         subagent_observer: Arc::new(NoopSubagentObserver::new()),
         quota_provider: None,
     };
-    let mut deps = EngineDependencies::for_storage(
+    let mut deps = engine_deps_for_storage(
         storage as Arc<dyn SessionRepository>,
         repo_dir.to_path_buf(),
         None,

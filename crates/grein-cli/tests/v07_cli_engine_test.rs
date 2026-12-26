@@ -11,10 +11,11 @@ use grein_acp::{
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
 use grein_cli::daemon::run_daemon_with_engine;
+use grein_cli::bootstrap::{engine_deps_for_storage, in_memory_engine};
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies,
-    EngineError, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient, WorktreeUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError,
+    InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    WorktreeUseCasePort,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::model::ThreadKind;
@@ -541,7 +542,7 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(StubDriverFactory(Arc::clone(&driver)));
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
@@ -763,7 +764,7 @@ async fn test_claude_task_tracker_description_usage_and_git_remote_cache() {
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(StubDriverFactory(Arc::clone(&driver)));
     deps.git_inspector = Arc::clone(&git_inspector) as Arc<dyn GitInspectorPort>;
 
@@ -908,7 +909,7 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(StubDriverFactory(Arc::clone(&driver)));
     deps.subagent_observer = Arc::new(NoopSubagentObserver::new());
 
@@ -1074,7 +1075,7 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
 
 #[tokio::test]
 async fn test_send_turn_no_provider_group_only_workspace_reports_group_thread() {
-    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let engine = in_memory_engine().expect("in_memory");
     let _group = engine
         .create_group(Some("Only Group"), None)
         .await

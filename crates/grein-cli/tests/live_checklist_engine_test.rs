@@ -10,9 +10,9 @@ use grein_acp::{
     AgentDriverError, AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies, InProcessEngine,
-    ThreadUseCasePort,
+    AcpBackendConfig, AgentTurnPort, EngineClient, InProcessEngine, ThreadUseCasePort,
 };
 use grein_core::port::dto::{PlanEntry, PlanEntryStatus, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -345,7 +345,7 @@ async fn test_live_checklist_plan_updates_tool_progress_parallel_activity_and_hy
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), Some(acp_cfg));
     deps.agent_factory = Arc::new(ChecklistDriverFactory);
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));

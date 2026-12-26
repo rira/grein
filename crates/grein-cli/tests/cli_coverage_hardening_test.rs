@@ -17,9 +17,10 @@ use grein_cli::discovery::{
     discover_acp_agents, resolve_agents_configuration, AcpAgentKind, DiscoveryError,
 };
 use grein_cli::doctor::{collect_doctor_report, handle_doctor, CheckStatus};
+use grein_cli::bootstrap::{engine_deps_for_storage, open_engine_with_config};
 use grein_cli::engine::{
-    EngineDependencies, EngineEventPort, InProcessEngine, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    EngineEventPort, InProcessEngine, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient,
 };
 use grein_cli::headless::{handle_agents, handle_status, handle_threads};
 use grein_cli::settings_cmd::{handle_settings, handle_theme};
@@ -161,7 +162,7 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
     // 2. Unset SHELL, empty PATH, unset TERM, existing GREIN_ACP_BIN, valid session.db + reachable socket -> report.ok == true
     fs::remove_dir_all(&db_path).expect("rm corrupt db dir");
     let _engine =
-        InProcessEngine::open_with_config(&db_path, ws_dir.clone(), None)
+        open_engine_with_config(&db_path, ws_dir.clone(), None)
             .expect("create valid session.db");
 
     std::env::remove_var("SHELL");
@@ -399,7 +400,7 @@ async fn test_headless_non_json_tables_corrupt_db_reachable_socket_and_agents_er
     let db_path = temp.path().join("session.db");
     {
         let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).unwrap();
+            open_engine_with_config(&db_path, temp.path().to_path_buf(), None).unwrap();
         let main = engine.ensure_main_thread().await.unwrap();
         engine
             .fork_thread_with_title(Some(&main.thread_id), Some("named-branch"))
@@ -548,7 +549,7 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
     fs::write(&sock_path, "stale").expect("write stale file");
 
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
     );
     let sock_clone = sock_path.clone();
     let engine_clone = Arc::clone(&engine);
@@ -637,7 +638,7 @@ async fn test_daemon_legacy_send_turn_error_when_only_terminal_thread_exists() {
     let db_path = temp.path().join("term_only.db");
 
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
     );
     engine
         .create_terminal(None, Some("only-term"), None, 24, 80)
@@ -812,7 +813,7 @@ async fn test_unix_socket_run_shell_command_uses_dedicated_connection_nonblockin
     let (release_tx, release_rx) = oneshot::channel::<()>();
 
     let storage = Arc::new(grein_core::storage::sqlite::SqliteStorage::open(&db_path).expect("open"));
-    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), None);
     deps.shell = Arc::new(StubBlockingShellExecutor {
         started_tx: std::sync::Mutex::new(Some(started_tx)),
         release_rx: std::sync::Mutex::new(Some(release_rx)),
