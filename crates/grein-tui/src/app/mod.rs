@@ -41,6 +41,7 @@ pub mod snapshots;
 mod split_mouse;
 mod split_ops;
 mod stage_overlays;
+pub mod stream_reveal;
 mod subagent_inspector;
 #[cfg(test)]
 mod tests;
@@ -106,6 +107,7 @@ pub use render_cache::{
 pub use session_picker::SessionPickerModal;
 pub use side_question::{SideQuestionExchange, SideQuestionModal};
 pub use slash_popup::SlashPopupCandidate;
+pub use stream_reveal::StreamStyle;
 pub use snapshots::{
     ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
     SnapshotsTimelineState,

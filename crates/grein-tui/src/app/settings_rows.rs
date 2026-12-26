@@ -65,6 +65,7 @@ pub(crate) enum SettingRowId {
     DesktopNotifications,
     MouseCapture,
     ToolApprovalPolicy,
+    StreamStyle,
     DefaultAgentProvider,
     DefaultProfile,
 }
@@ -187,6 +188,11 @@ pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static
         SettingRowId::ToolApprovalPolicy,
         "Tool approvals",
         tool_approval_policy_label(&app.ui_prefs.tool_approval_policy).to_string(),
+    ));
+    rows.push((
+        SettingRowId::StreamStyle,
+        "Streaming style",
+        app.ui_prefs.stream_style.label().to_string(),
     ));
 
     if app.ui_prefs.agent_providers.len() > 1 {
@@ -440,6 +446,19 @@ impl App {
                 });
                 self.interaction.status_notice =
                     Some(format!("Tool approvals: {}", tool_approval_policy_label(next)));
+            }
+            SettingRowId::StreamStyle => {
+                let next = self.ui_prefs.stream_style.next();
+                self.ui_prefs.stream_style = next;
+                if next == crate::app::StreamStyle::Instant {
+                    crate::runner::flush_all_stream_reveal(self);
+                }
+                self.pending_actions.push_back(AppAction::SaveUiPreference {
+                    key: "stream_style".to_string(),
+                    value: next.as_str().to_string(),
+                });
+                self.interaction.status_notice =
+                    Some(format!("Streaming style: {}", next.label()));
             }
             SettingRowId::DefaultAgentProvider => {
                 if self.ui_prefs.agent_providers.len() <= 1 {

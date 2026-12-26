@@ -16,7 +16,7 @@ pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
 
-pub(crate) use engine_events::merge_entries_into_snapshot;
+pub(crate) use engine_events::{flush_all_stream_reveal, merge_entries_into_snapshot};
 pub use engine_events::{
     apply_engine_event, apply_hydrated_session, apply_subagent_transcript_updated,
     hydration_thread_is_active, hydration_thread_status_str,
@@ -401,6 +401,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
             }
             app.apply_preferences(&prefs);
+            app.ui_prefs.apply_stream_style_ui_prefs(&prefs.ui);
             loaded_prefs = Some(prefs);
         }
         Err(err) => {
@@ -432,15 +433,26 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
         if loaded_prefs
             .as_ref()
-            .is_none_or(|p| !p.ui.contains_key("mouse_capture"))
+            .is_none_or(|p| !p.ui.contains_key("mouse_capture") || !p.ui.contains_key("stream_style"))
         {
             if let Ok(ui) = repo.ui_prefs() {
-                if let Some(val) = ui.get("mouse_capture") {
-                    match val.trim().to_ascii_lowercase().as_str() {
-                        "true" | "1" | "yes" | "on" => app.ui_prefs.mouse_capture = true,
-                        "false" | "0" | "no" | "off" => app.ui_prefs.mouse_capture = false,
-                        _ => {}
+                if loaded_prefs
+                    .as_ref()
+                    .is_none_or(|p| !p.ui.contains_key("mouse_capture"))
+                {
+                    if let Some(val) = ui.get("mouse_capture") {
+                        match val.trim().to_ascii_lowercase().as_str() {
+                            "true" | "1" | "yes" | "on" => app.ui_prefs.mouse_capture = true,
+                            "false" | "0" | "no" | "off" => app.ui_prefs.mouse_capture = false,
+                            _ => {}
+                        }
                     }
+                }
+                if loaded_prefs
+                    .as_ref()
+                    .is_none_or(|p| !p.ui.contains_key("stream_style"))
+                {
+                    app.ui_prefs.apply_stream_style_ui_prefs(&ui);
                 }
             }
         }
@@ -600,6 +612,10 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         if app.should_quit() {
             break;
         }
+        if app.ui_prefs.stream_reveal.has_pending() && stream_redraw_deadline.is_none() {
+            let base = last_draw_at.unwrap_or_else(tokio::time::Instant::now);
+            stream_redraw_deadline = Some(base + STREAM_FRAME_INTERVAL);
+        }
 
         let paste_gated = dispatch_state.paste_deadline.is_some();
         tokio::select! {
@@ -653,13 +669,20 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
                 if only_stream_deltas {
                     let now = tokio::time::Instant::now();
-                    match last_draw_at {
-                        Some(prev) if now.saturating_duration_since(prev) < STREAM_FRAME_INTERVAL => {
-                            pending_stream_redraw = true;
-                            stream_redraw_deadline = Some(prev + STREAM_FRAME_INTERVAL);
+                    if app.ui_prefs.stream_reveal.has_pending() {
+                        if stream_redraw_deadline.is_none() {
+                            let base = last_draw_at.unwrap_or(now);
+                            stream_redraw_deadline = Some(base + STREAM_FRAME_INTERVAL);
                         }
-                        _ => {
-                            needs_redraw = true;
+                    } else {
+                        match last_draw_at {
+                            Some(prev) if now.saturating_duration_since(prev) < STREAM_FRAME_INTERVAL => {
+                                pending_stream_redraw = true;
+                                stream_redraw_deadline = Some(prev + STREAM_FRAME_INTERVAL);
+                            }
+                            _ => {
+                                needs_redraw = true;
+                            }
                         }
                     }
                 } else {
@@ -675,6 +698,13 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             }, if stream_redraw_deadline.is_some() => {
                 stream_redraw_deadline = None;
                 pending_stream_redraw = false;
+                let drained = app
+                    .ui_prefs
+                    .stream_reveal
+                    .drain_frame(app.ui_prefs.stream_style);
+                for (thread_id, chunk) in drained {
+                    engine_events::apply_stream_chunk_immediate(&mut app, thread_id, chunk);
+                }
                 needs_redraw = true;
             }
             Some(local_event) = local_ev_rx.recv() => {
@@ -720,7 +750,11 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
     }
 
-    if pending_stream_redraw || needs_redraw {
+    let flushed_on_exit = app.ui_prefs.stream_reveal.has_pending();
+    if flushed_on_exit {
+        flush_all_stream_reveal(&mut app);
+    }
+    if flushed_on_exit || pending_stream_redraw || needs_redraw {
         draw_frame_mut(terminal, &mut app)?;
     }
 

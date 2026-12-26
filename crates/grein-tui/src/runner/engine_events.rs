@@ -137,6 +137,67 @@ pub(super) fn apply_user_turn_started(
     }
 }
 
+pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
+    app.thread_store.thread_thoughts.remove(&thread_id);
+    if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
+        app.thread_store
+            .thread_turn_started_ms
+            .insert(thread_id.clone(), now_epoch_ms());
+    }
+    let base_ctx = app
+        .thread_store
+        .thread_context_usage
+        .get(&thread_id)
+        .map_or(0, |u| u.used_tokens);
+    app.dopamine
+        .turn_metrics
+        .record_turn_start_ctx(&thread_id, base_ctx);
+    if !content.is_empty() {
+        app.dopamine.turn_metrics.record_assistant_output(&thread_id);
+    }
+    if app
+        .thread_store
+        .thread_statuses
+        .get(&thread_id)
+        .map(String::as_str)
+        != Some("streaming")
+    {
+        app.thread_store
+            .thread_statuses
+            .insert(thread_id.clone(), "streaming".to_string());
+    }
+    let is_first = !app
+        .thread_store
+        .streaming_assistant_threads
+        .contains(&thread_id)
+        && app
+            .thread_store
+            .streaming_assistant_threads
+            .insert(thread_id.clone());
+    append_stream_chunk_md(app, &thread_id, is_first, &content);
+    if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+        blocks.append_assistant_chunk(&content);
+    } else {
+        let mut blocks = crate::transcript::ThreadTranscript::new();
+        blocks.append_assistant_chunk(&content);
+        app.thread_store
+            .thread_blocks
+            .insert(thread_id.clone(), blocks);
+    }
+}
+
+pub(crate) fn flush_thread_stream_reveal(app: &mut App, thread_id: &str) {
+    if let Some(remaining) = app.ui_prefs.stream_reveal.flush_thread(thread_id) {
+        apply_stream_chunk_immediate(app, thread_id.to_string(), remaining);
+    }
+}
+
+pub(crate) fn flush_all_stream_reveal(app: &mut App) {
+    for (thread_id, remaining) in app.ui_prefs.stream_reveal.flush_all() {
+        apply_stream_chunk_immediate(app, thread_id, remaining);
+    }
+}
+
 /// Folds a streamed engine event into the app state.
 pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
     match event {
@@ -207,51 +268,22 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
-            app.thread_store.thread_thoughts.remove(&thread_id);
-            if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
-                app.thread_store
-                    .thread_turn_started_ms
-                    .insert(thread_id.clone(), now_epoch_ms());
-            }
-            let base_ctx = app
-                .thread_store
-                .thread_context_usage
-                .get(&thread_id)
-                .map_or(0, |u| u.used_tokens);
-            app.dopamine
-                .turn_metrics
-                .record_turn_start_ctx(&thread_id, base_ctx);
-            if !content.is_empty() {
-                app.dopamine.turn_metrics.record_assistant_output(&thread_id);
-            }
-            if app
-                .thread_store
-                .thread_statuses
-                .get(&thread_id)
-                .map(String::as_str)
-                != Some("streaming")
-            {
-                app.thread_store
-                    .thread_statuses
-                    .insert(thread_id.clone(), "streaming".to_string());
-            }
-            let is_first = !app
-                .thread_store
-                .streaming_assistant_threads
-                .contains(&thread_id)
-                && app
-                    .thread_store
-                    .streaming_assistant_threads
-                    .insert(thread_id.clone());
-            append_stream_chunk_md(app, &thread_id, is_first, &content);
-            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
-                blocks.append_assistant_chunk(&content);
+            if app.ui_prefs.stream_style == crate::app::StreamStyle::Instant {
+                apply_stream_chunk_immediate(app, thread_id, content);
             } else {
-                let mut blocks = crate::transcript::ThreadTranscript::new();
-                blocks.append_assistant_chunk(&content);
-                app.thread_store
-                    .thread_blocks
-                    .insert(thread_id.clone(), blocks);
+                app.thread_store.thread_thoughts.remove(&thread_id);
+                if app
+                    .thread_store
+                    .thread_statuses
+                    .get(&thread_id)
+                    .map(String::as_str)
+                    != Some("streaming")
+                {
+                    app.thread_store
+                        .thread_statuses
+                        .insert(thread_id.clone(), "streaming".to_string());
+                }
+                app.ui_prefs.stream_reveal.push(&thread_id, &content);
             }
         }
         TuiEngineEvent::ThoughtChunk { thread_id, content } => {
@@ -279,6 +311,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             summary,
             started_at_ms,
         } => {
+            flush_thread_stream_reveal(app, &thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_turn_started_ms
                 .entry(thread_id.clone())
@@ -691,6 +724,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             next_active_thread_id,
         } => {
+            let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
             cleanup_removed_thread_state(app, &thread_id);
             app.clear_status_notice();
             if app.thread_store.active_thread_id == thread_id
@@ -898,7 +932,21 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::WorktreeDiffStatsUpdated { stats } => app.apply_worktree_diff_stats(stats),
-        other => turn::apply_turn_or_status_event(app, other),
+        other => {
+            match &other {
+                TuiEngineEvent::TurnCompleted { thread_id, .. }
+                | TuiEngineEvent::TurnCancelled { thread_id, .. }
+                | TuiEngineEvent::ThreadError { thread_id, .. } => {
+                    flush_thread_stream_reveal(app, thread_id);
+                }
+                TuiEngineEvent::Error { .. } => {
+                    let active = app.thread_store.active_thread_id.clone();
+                    flush_thread_stream_reveal(app, &active);
+                }
+                _ => {}
+            }
+            turn::apply_turn_or_status_event(app, other);
+        }
     }
 }
 

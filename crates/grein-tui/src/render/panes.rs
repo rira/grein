@@ -749,7 +749,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         .saturating_add(inner.height as usize)
         .min(base_lines.len());
     let effective_for_hl = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
-    let visible_lines: Vec<Line<'static>> = if base_lines.is_empty()
+    let mut visible_lines: Vec<Line<'static>> = if base_lines.is_empty()
         && inner.width >= 16
         && inner.height >= 2
     {
@@ -800,6 +800,21 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     } else {
         base_lines[start..end].to_vec()
     };
+    if state.ui_prefs.stream_style == crate::app::StreamStyle::Retro
+        && (state
+            .thread_store
+            .streaming_assistant_threads
+            .contains(display_thread_id)
+            || state.ui_prefs.stream_reveal.has_pending_for(display_thread_id))
+        && (state.tick_count / 6) % 2 == 0
+    {
+        let cursor_span = Span::styled("█", Style::default().fg(theme.accent));
+        if let Some(last) = visible_lines.last_mut() {
+            last.spans.push(cursor_span);
+        } else {
+            visible_lines.push(Line::from(cursor_span));
+        }
+    }
     let link_runs = match (state.interaction.screen_link_overlay.as_ref(), inner_rect) {
         (Some(_), Some(rect)) => {
             super::screen_links::collect_screen_link_runs_from_meta(rect, scroll_y, &base_meta)
