@@ -96,37 +96,109 @@ fn has_cfg_test_mod_decl(tokens: &[Token], expected_mod_name: &str) -> bool {
     false
 }
 
-fn has_cfg_test_path_mod_decl(src: &str, file_name: &str) -> bool {
-    let expected_path_attr = format!("path = \"{file_name}\"");
-    let lines: Vec<&str> = src
-        .lines()
-        .map(|l| l.split("//").next().unwrap_or("").trim())
-        .collect();
-    for (idx, line) in lines.iter().enumerate() {
-        let is_cfg_test = *line == "#[cfg(test)]"
-            || line
-                .strip_prefix("#[cfg(all(")
-                .and_then(|s| s.strip_suffix("))]"))
-                .is_some_and(|args| args.split(',').any(|arg| arg.trim() == "test"));
-        if !is_cfg_test {
-            continue;
+fn attr_matches_path(tokens: &[Token], attr_start: usize, file_name: &str) -> bool {
+    let is_punct = |pos: usize, ch: char| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::Punct(c),
+                ..
+            }) if *c == ch
+        )
+    };
+    let is_ident = |pos: usize, s: &str| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::Ident(id),
+                ..
+            }) if id == s
+        )
+    };
+    let is_string = |pos: usize, s: &str| {
+        matches!(
+            tokens.get(pos),
+            Some(Token {
+                kind: TokenKind::StringLit(val),
+                ..
+            }) if val == s
+        )
+    };
+
+    is_punct(attr_start, '#')
+        && is_punct(attr_start + 1, '[')
+        && is_ident(attr_start + 2, "path")
+        && is_punct(attr_start + 3, '=')
+        && is_string(attr_start + 4, file_name)
+        && is_punct(attr_start + 5, ']')
+}
+
+fn skip_optional_visibility(tokens: &[Token], mut idx: usize) -> usize {
+    if matches!(
+        tokens.get(idx),
+        Some(Token {
+            kind: TokenKind::Ident(id),
+            ..
+        }) if id == "pub"
+    ) {
+        idx += 1;
+        if matches!(
+            tokens.get(idx),
+            Some(Token {
+                kind: TokenKind::Punct('('),
+                ..
+            })
+        ) {
+            idx = skip_balanced_bracket_group(tokens, idx, '(', ')');
         }
-        let mut saw_matching_path = false;
-        for next in lines.iter().skip(idx + 1) {
-            if next.is_empty() {
-                continue;
+    }
+    idx
+}
+
+fn has_cfg_test_path_mod_decl(tokens: &[Token], file_name: &str) -> bool {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let Some(first_end) = skip_attribute(tokens, i) else {
+            i += 1;
+            continue;
+        };
+        let mut saw_cfg_test = match_cfg_test_attr(tokens, i).is_some();
+        let mut saw_path = attr_matches_path(tokens, i, file_name);
+        let mut probe = first_end;
+        while let Some(next_end) = skip_attribute(tokens, probe) {
+            if match_cfg_test_attr(tokens, probe).is_some() {
+                saw_cfg_test = true;
             }
-            if next.starts_with("#[") {
-                if next.contains(&expected_path_attr) {
-                    saw_matching_path = true;
-                }
-                continue;
+            if attr_matches_path(tokens, probe, file_name) {
+                saw_path = true;
             }
-            if saw_matching_path && next.starts_with("mod ") && next.ends_with(';') {
+            probe = next_end;
+        }
+        if saw_cfg_test && saw_path {
+            let mod_idx = skip_optional_visibility(tokens, probe);
+            if matches!(
+                tokens.get(mod_idx),
+                Some(Token {
+                    kind: TokenKind::Ident(id),
+                    ..
+                }) if id == "mod"
+            ) && matches!(
+                tokens.get(mod_idx + 1),
+                Some(Token {
+                    kind: TokenKind::Ident(_),
+                    ..
+                })
+            ) && matches!(
+                tokens.get(mod_idx + 2),
+                Some(Token {
+                    kind: TokenKind::Punct(';'),
+                    ..
+                })
+            ) {
                 return true;
             }
-            break;
         }
+        i = probe;
     }
     false
 }
@@ -206,7 +278,7 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
             .unwrap_or_else(|e| panic!("read {}: {e}", owner.display()));
         let owner_tokens = tokenize_rust_code(&owner_src);
         has_cfg_test_mod_decl(&owner_tokens, &expected_mod_name)
-            || has_cfg_test_path_mod_decl(&owner_src, file_name)
+            || has_cfg_test_path_mod_decl(&owner_tokens, file_name)
     });
     if !found_gated {
         if let Ok(entries) = fs::read_dir(parent) {
@@ -221,7 +293,8 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
                 }
                 let owner_src = fs::read_to_string(&sibling)
                     .unwrap_or_else(|e| panic!("read {}: {e}", sibling.display()));
-                if has_cfg_test_path_mod_decl(&owner_src, file_name) {
+                let owner_tokens = tokenize_rust_code(&owner_src);
+                if has_cfg_test_path_mod_decl(&owner_tokens, file_name) {
                     found_gated = true;
                     break;
                 }
@@ -240,6 +313,7 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
 enum TokenKind {
     Ident(String),
     Punct(char),
+    StringLit(String),
 }
 
 #[derive(Debug, Clone)]
@@ -256,7 +330,7 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+fn try_raw_string_span(bytes: &[u8], start: usize) -> Option<(usize, usize, usize, usize)> {
     let mut i = start;
     if bytes.get(i) == Some(&b'b') {
         i += 1;
@@ -274,6 +348,7 @@ fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
         return None;
     }
     i += 1;
+    let content_start = i;
     let mut newlines = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'\n' {
@@ -287,12 +362,12 @@ fn try_raw_string_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
                 matched += 1;
             }
             if matched == hashes {
-                return Some((i + 1 + hashes, newlines));
+                return Some((content_start, i, i + 1 + hashes, newlines));
             }
         }
         i += 1;
     }
-    Some((bytes.len(), newlines))
+    Some((content_start, bytes.len(), bytes.len(), newlines))
 }
 
 fn try_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
@@ -304,7 +379,14 @@ fn try_char_literal_end(bytes: &[u8], start: usize) -> Option<usize> {
         return None;
     }
     if next == b'\\' {
-        let mut i = start + 2;
+        let esc = *bytes.get(start + 2)?;
+        if esc == b'\n' || esc == b'\r' {
+            return None;
+        }
+        if matches!(esc, b'\'' | b'\\' | b'"' | b'n' | b'r' | b't' | b'0') {
+            return (bytes.get(start + 3) == Some(&b'\'')).then_some(start + 4);
+        }
+        let mut i = start + 3;
         while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
             if bytes[i] == b'\'' {
                 return Some(i + 1);
@@ -373,31 +455,110 @@ fn tokenize_rust_code(source: &str) -> Vec<Token> {
             continue;
         }
         // Raw string literal (r"...", r#"..."#, br#"..."#)
-        if (b == b'r' || b == b'b') && try_raw_string_end(bytes, i).is_some() {
-            let (end, newlines) = try_raw_string_end(bytes, i).unwrap();
-            line += newlines;
-            i = end;
-            continue;
+        if b == b'r' || b == b'b' {
+            if let Some((content_start, content_end, end, newlines)) = try_raw_string_span(bytes, i)
+            {
+                if b == b'r' && content_start <= content_end {
+                    tokens.push(Token {
+                        kind: TokenKind::StringLit(source[content_start..content_end].to_string()),
+                        line,
+                    });
+                }
+                line += newlines;
+                i = end;
+                continue;
+            }
         }
         // Normal or byte string literal
         if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
-            i += if b == b'b' { 2 } else { 1 };
+            let is_byte_string = b == b'b';
+            i += if is_byte_string { 2 } else { 1 };
+            let start_line = line;
+            let mut content = String::new();
             while i < bytes.len() {
                 if bytes[i] == b'\\' {
-                    if bytes.get(i + 1) == Some(&b'\n') {
-                        line += 1;
+                    if let Some(&esc) = bytes.get(i + 1) {
+                        match esc {
+                            b'\n' => {
+                                line += 1;
+                                i += 2;
+                            }
+                            b'"' => {
+                                if !is_byte_string {
+                                    content.push('"');
+                                }
+                                i += 2;
+                            }
+                            b'\\' => {
+                                if !is_byte_string {
+                                    content.push('\\');
+                                }
+                                i += 2;
+                            }
+                            b'n' => {
+                                if !is_byte_string {
+                                    content.push('\n');
+                                }
+                                i += 2;
+                            }
+                            b'r' => {
+                                if !is_byte_string {
+                                    content.push('\r');
+                                }
+                                i += 2;
+                            }
+                            b't' => {
+                                if !is_byte_string {
+                                    content.push('\t');
+                                }
+                                i += 2;
+                            }
+                            b'\'' => {
+                                if !is_byte_string {
+                                    content.push('\'');
+                                }
+                                i += 2;
+                            }
+                            b'0' => {
+                                if !is_byte_string {
+                                    content.push('\0');
+                                }
+                                i += 2;
+                            }
+                            _ => {
+                                if let Some(ch) = source[i + 1..].chars().next() {
+                                    if !is_byte_string {
+                                        content.push(ch);
+                                    }
+                                    i += 1 + ch.len_utf8();
+                                } else {
+                                    i += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        i += 1;
                     }
-                    i = (i + 2).min(bytes.len());
                     continue;
-                }
-                if bytes[i] == b'\n' {
-                    line += 1;
                 }
                 if bytes[i] == b'"' {
                     i += 1;
                     break;
                 }
-                i += 1;
+                let ch = source[i..].chars().next().expect("valid utf8 boundary");
+                if ch == '\n' {
+                    line += 1;
+                }
+                if !is_byte_string {
+                    content.push(ch);
+                }
+                i += ch.len_utf8();
+            }
+            if !is_byte_string {
+                tokens.push(Token {
+                    kind: TokenKind::StringLit(content),
+                    line: start_line,
+                });
             }
             continue;
         }
@@ -723,101 +884,104 @@ fn is_providers_mod_decl(tokens: &[Token], idx: usize) -> bool {
 }
 
 fn parse_workspace_members(cargo_toml: &str) -> Vec<String> {
-    let mut members = Vec::new();
-    let mut in_workspace = false;
-    let mut in_members = false;
-    for raw_line in cargo_toml.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            in_workspace = line == "[workspace]";
-            in_members = false;
-            continue;
-        }
-        if !in_workspace {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("members") {
-            let trimmed = rest.trim();
-            if let Some(after_eq) = trimmed.strip_prefix('=') {
-                in_members = true;
-                for part in after_eq.split('"').skip(1).step_by(2) {
-                    members.push(part.to_string());
+    let value: toml::Value =
+        toml::from_str(cargo_toml).expect("parse workspace Cargo.toml as TOML");
+    value
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(toml::Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_package_name(cargo_toml: &str, manifest_desc: &str) -> String {
+    let value: toml::Value = toml::from_str(cargo_toml)
+        .unwrap_or_else(|e| panic!("parse {manifest_desc} as TOML: {e}"));
+    value
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| panic!("{manifest_desc}: missing [package].name"))
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
                 }
-                if after_eq.contains(']') {
-                    in_members = false;
-                }
+            }
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn collect_table_internal_deps(
+    table: &toml::map::Map<String, toml::Value>,
+    member_dir: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    deps: &mut BTreeSet<String>,
+) {
+    for (dep_key, spec) in table {
+        if let Some(pkg) = spec.get("package").and_then(toml::Value::as_str) {
+            if pkg.starts_with("grein-") {
+                deps.insert(pkg.to_string());
             }
             continue;
         }
-        if in_members {
-            for part in line.split('"').skip(1).step_by(2) {
-                members.push(part.to_string());
-            }
-            if line.contains(']') {
-                in_members = false;
+        if let (Some(base), Some(map), Some(rel_dep_path)) = (
+            member_dir,
+            member_dir_to_pkg,
+            spec.get("path").and_then(toml::Value::as_str),
+        ) {
+            let resolved = normalize_lexical_path(&base.join(rel_dep_path));
+            if let Some(pkg) = map.get(&resolved) {
+                deps.insert(pkg.clone());
+                continue;
             }
         }
-    }
-    members
-}
-
-fn is_dependency_section(header: &str) -> Option<&str> {
-    if matches!(
-        header,
-        "dependencies" | "dev-dependencies" | "build-dependencies"
-    ) {
-        return None;
-    }
-    for prefix in [
-        "dependencies.",
-        "dev-dependencies.",
-        "build-dependencies.",
-    ] {
-        if let Some(pkg) = header.strip_prefix(prefix) {
-            return Some(pkg.trim_matches('"').trim_matches('\''));
+        if dep_key.starts_with("grein-") {
+            deps.insert(dep_key.clone());
         }
     }
-    None
 }
 
-fn is_dependency_table_header(header: &str) -> bool {
-    matches!(
-        header,
-        "dependencies" | "dev-dependencies" | "build-dependencies"
-    ) || (header.starts_with("target.")
-        && (header.ends_with(".dependencies")
-            || header.ends_with(".dev-dependencies")
-            || header.ends_with(".build-dependencies")))
-}
-
-fn parse_cargo_internal_deps(cargo_toml: &str) -> BTreeSet<String> {
+fn parse_cargo_internal_deps_with_map(
+    cargo_toml: &str,
+    member_dir: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+) -> BTreeSet<String> {
+    let value: toml::Value = toml::from_str(cargo_toml).expect("parse crate Cargo.toml as TOML");
     let mut deps = BTreeSet::new();
-    let mut in_dep_section = false;
-    for raw_line in cargo_toml.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
+    const SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+    for section in SECTIONS {
+        if let Some(table) = value.get(*section).and_then(toml::Value::as_table) {
+            collect_table_internal_deps(table, member_dir, member_dir_to_pkg, &mut deps);
         }
-        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            let header = header.trim();
-            if let Some(sub_dep) = is_dependency_section(header) {
-                if sub_dep.starts_with("grein-") {
-                    deps.insert(sub_dep.to_string());
-                }
-                in_dep_section = false;
-            } else {
-                in_dep_section = is_dependency_table_header(header);
-            }
-            continue;
-        }
-        if in_dep_section {
-            if let Some((key, _)) = line.split_once('=') {
-                let dep = key.trim().trim_matches('"').trim_matches('\'');
-                if dep.starts_with("grein-") {
-                    deps.insert(dep.to_string());
+    }
+    if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
+        for target_spec in targets.values() {
+            if let Some(target_table) = target_spec.as_table() {
+                for section in SECTIONS {
+                    if let Some(table) = target_table.get(*section).and_then(toml::Value::as_table)
+                    {
+                        collect_table_internal_deps(
+                            table,
+                            member_dir,
+                            member_dir_to_pkg,
+                            &mut deps,
+                        );
+                    }
                 }
             }
         }
@@ -825,21 +989,140 @@ fn parse_cargo_internal_deps(cargo_toml: &str) -> BTreeSet<String> {
     deps
 }
 
+fn parse_cargo_internal_deps(cargo_toml: &str) -> BTreeSet<String> {
+    parse_cargo_internal_deps_with_map(cargo_toml, None, None)
+}
+
+fn comment_body_has_non_empty_safety(body: &str) -> bool {
+    let Some(pos) = body.find("SAFETY:") else {
+        return false;
+    };
+    !body[pos + "SAFETY:".len()..].trim().is_empty()
+}
+
+fn line_has_inline_safety_comment(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            return comment_body_has_non_empty_safety(&line[i + 2..]);
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i + 2;
+            let mut depth = 1usize;
+            i += 2;
+            let mut body_end = bytes.len();
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    if depth == 0 {
+                        body_end = i;
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if comment_body_has_non_empty_safety(&line[start..body_end]) {
+                return true;
+            }
+            continue;
+        }
+        if b == b'r' || b == b'b' {
+            if let Some((_, _, end, _)) = try_raw_string_span(bytes, i) {
+                i = end;
+                continue;
+            }
+        }
+        if b == b'"' || (b == b'b' && bytes.get(i + 1) == Some(&b'"')) {
+            i += if b == b'b' { 2 } else { 1 };
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
+            if let Some(end) = try_char_literal_end(bytes, i + 1) {
+                i = end;
+                continue;
+            }
+        }
+        if b == b'\'' {
+            if let Some(end) = try_char_literal_end(bytes, i) {
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn has_safety_comment(lines: &[&str], unsafe_line: usize) -> bool {
     let idx = unsafe_line.saturating_sub(1);
     if let Some(line) = lines.get(idx) {
-        if line.contains("SAFETY:") {
+        if line_has_inline_safety_comment(line) {
             return true;
         }
     }
     let mut cur = idx;
+    let mut in_block_comment = false;
+    let mut block_text = String::new();
     while cur > 0 {
         cur -= 1;
         let trimmed = lines[cur].trim();
+        if in_block_comment {
+            if let Some(start) = trimmed.find("/*") {
+                block_text.insert_str(0, &trimmed[start + 2..]);
+                in_block_comment = false;
+                if comment_body_has_non_empty_safety(&block_text) {
+                    return true;
+                }
+                block_text.clear();
+            } else {
+                block_text.insert_str(0, " ");
+                block_text.insert_str(0, trimmed);
+            }
+            continue;
+        }
         if trimmed.starts_with("//") {
-            if trimmed.contains("SAFETY:") {
+            if comment_body_has_non_empty_safety(&trimmed[2..]) {
                 return true;
             }
+            continue;
+        }
+        if trimmed.starts_with("/*") && trimmed.ends_with("*/") && trimmed.len() >= 4 {
+            if comment_body_has_non_empty_safety(&trimmed[2..trimmed.len() - 2]) {
+                return true;
+            }
+            continue;
+        }
+        if trimmed.ends_with("*/") {
+            let without_end = &trimmed[..trimmed.len() - 2];
+            if let Some(start) = without_end.find("/*") {
+                let prefix = without_end[..start].trim();
+                if prefix.is_empty()
+                    && comment_body_has_non_empty_safety(&without_end[start + 2..])
+                {
+                    return true;
+                }
+                break;
+            }
+            block_text.clear();
+            block_text.push_str(without_end);
+            in_block_comment = true;
             continue;
         }
         if trimmed.starts_with("#[") || trimmed.starts_with("#![") {
@@ -1179,7 +1462,17 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         targets.len()
     );
 
-    const ENGINE_ALLOWLIST: &[&str] = &[];
+    const ENGINE_ALLOWLIST: &[&str] = &[
+        // Staged migration: still references GitWorktreeDriver, GitCliInspector,
+        // UnixPtySpawner, PtyShellExecutor, StdioAgentDriverFactory, SubagentWatcher,
+        // and SqliteStorage in convenience constructors. RoutingWorkspaceIsolator and
+        // ShadowCopyIsolator were removed from production code in I1.
+        "crates/grein-cli/src/engine/in_process/mod.rs",
+        // Staged migration: still references PolicyGate directly.
+        "crates/grein-cli/src/engine/in_process/profile_spawn.rs",
+        // Staged migration: still references PolicyGate directly.
+        "crates/grein-cli/src/engine/in_process/registries.rs",
+    ];
     let forbidden = [
         "PodmanCliRuntime",
         "HostIsolatedConfigProvider",
@@ -1197,6 +1490,16 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         "CustomAcpAgentPlugin",
         "ClaudeSubagentObserver",
         "FsAgentCommandDiscoveryProvider",
+        "GitWorktreeDriver",
+        "ShadowCopyIsolator",
+        "RoutingWorkspaceIsolator",
+        "GitCliInspector",
+        "UnixPtySpawner",
+        "PtyShellExecutor",
+        "StdioAgentDriverFactory",
+        "PolicyGate",
+        "SubagentWatcher",
+        "SqliteStorage",
     ];
     let mut violations = Vec::new();
     for path in targets {
@@ -1244,19 +1547,29 @@ fn rule_9_workspace_crate_dag() {
         ),
     ]);
 
+    let mut member_manifests = Vec::new();
+    let mut member_dir_to_pkg = BTreeMap::new();
+    for member in &members {
+        let member_dir = normalize_lexical_path(&root.join(member));
+        let manifest_path = member_dir.join("Cargo.toml");
+        let manifest = fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", manifest_path.display()));
+        let pkg = parse_package_name(&manifest, &format!("{member}/Cargo.toml"));
+        member_dir_to_pkg.insert(member_dir.clone(), pkg.clone());
+        member_manifests.push((member.clone(), member_dir, pkg, manifest));
+    }
+
     let mut violations = Vec::new();
-    for member in members {
-        let pkg = member.rsplit('/').next().unwrap_or(&member);
-        let Some(allowed_deps) = allowed.get(pkg) else {
+    for (member, member_dir, pkg, manifest) in member_manifests {
+        let Some(allowed_deps) = allowed.get(pkg.as_str()) else {
             violations.push(format!(
                 "{member}: crate `{pkg}` is not registered in rule_9_workspace_crate_dag"
             ));
             continue;
         };
-        let manifest_path = root.join(&member).join("Cargo.toml");
-        let manifest = fs::read_to_string(&manifest_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", manifest_path.display()));
-        for dep in parse_cargo_internal_deps(&manifest) {
+        for dep in
+            parse_cargo_internal_deps_with_map(&manifest, Some(&member_dir), Some(&member_dir_to_pkg))
+        {
             if !allowed_deps.contains(&dep.as_str()) {
                 violations.push(format!(
                     "{member}/Cargo.toml: forbidden internal dependency `{dep}` for `{pkg}` (allowed: {allowed_deps:?})"
@@ -1363,17 +1676,81 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
 
     let fake_gated = tokenize_rust_code("// #[cfg(test)]\nmod tests_fake;\n");
     assert!(!has_cfg_test_mod_decl(&fake_gated, "tests_fake"));
-    let real_gated = tokenize_rust_code("#[cfg(all(unix, test))]\n#[allow(dead_code)]\nmod tests_real;\n");
+    let real_gated =
+        tokenize_rust_code("#[cfg(all(unix, test))]\n#[allow(dead_code)]\nmod tests_real;\n");
     assert!(has_cfg_test_mod_decl(&real_gated, "tests_real"));
+
+    let nested_any_cfg = tokenize_rust_code(
+        "#[cfg(all(any(feature = \"x\", test), unix))]\n#[path = \"tests_nested.rs\"]\nmod tests_nested;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&nested_any_cfg, "tests_nested.rs"));
+    let block_comment_cfg = tokenize_rust_code(
+        "/* #[cfg(test)] */\n#[path = \"tests_comment.rs\"]\nmod tests_comment;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&block_comment_cfg, "tests_comment.rs"));
+    let raw_string_path = tokenize_rust_code(
+        "#[cfg(test)]\nconst S: &str = r#\"#[path = \"tests_raw.rs\"] mod tests_raw;\"#;\n",
+    );
+    assert!(!has_cfg_test_path_mod_decl(&raw_string_path, "tests_raw.rs"));
+    let valid_path_gated =
+        tokenize_rust_code("#[cfg(test)]\n#[path = \"tests_ok.rs\"]\nmod tests_ok;\n");
+    assert!(has_cfg_test_path_mod_decl(&valid_path_gated, "tests_ok.rs"));
+    let valid_path_reversed =
+        tokenize_rust_code("#[path = \"tests_rev.rs\"]\n#[cfg(all(test, unix))]\npub(crate) mod tests_rev;\n");
+    assert!(has_cfg_test_path_mod_decl(&valid_path_reversed, "tests_rev.rs"));
+
+    let escaped_quote_tokens =
+        production_tokens("fn f() { let _ = '\\''; let _ = grein_tui::Leak; }");
+    assert_eq!(
+        find_forbidden_idents(&escaped_quote_tokens, &["grein_tui"]),
+        vec![(1, "grein_tui".to_string())]
+    );
 
     let safety_ok = ["// SAFETY: valid proof", "#[allow(clippy::all)]", "unsafe { }"];
     assert!(has_safety_comment(&safety_ok, 3));
     let safety_missing = ["let x = 1;", "unsafe { }"];
     assert!(!has_safety_comment(&safety_missing, 2));
+    let safety_string = ["let s = \"SAFETY: not a comment\";", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_string, 2));
+    let safety_empty = ["// SAFETY:   ", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_empty, 2));
+    let safety_block = ["/* SAFETY: valid block proof */", "unsafe { }"];
+    assert!(has_safety_comment(&safety_block, 2));
+    let safety_block_empty = ["/* SAFETY: */", "unsafe { }"];
+    assert!(!has_safety_comment(&safety_block_empty, 2));
+    let safety_multiline = ["/*", " * SAFETY: upheld across boundary", " */", "unsafe { }"];
+    assert!(has_safety_comment(&safety_multiline, 4));
+    let safety_inline = ["/* SAFETY: inline */ unsafe { }"];
+    assert!(has_safety_comment(&safety_inline, 1));
+    let safety_inline_str = ["let _ = \"SAFETY: fake\"; unsafe { }"];
+    assert!(!has_safety_comment(&safety_inline_str, 1));
 
     let deps = parse_cargo_internal_deps(
-        "[dependencies]\ngrein-core = { path = \"../grein-core\" }\n[target.'cfg(unix)'.dev-dependencies]\ngrein-cli = { path = \"../grein-cli\" }\n",
+        "[dependencies]\n\
+         grein-core = { path = \"../grein-core\" }\n\
+         evil = { path = \"../grein-cli\", package = \"grein-cli\" }\n\
+         [build-dependencies]\n\
+         grein-acp = { path = \"../grein-acp\" }\n\
+         [target.'cfg(unix)'.dev-dependencies]\n\
+         grein-workspace = { path = \"../grein-workspace\" }\n\
+         [target.'cfg(unix)'.dependencies.grein-tui]\n\
+         path = \"../grein-tui\"\n",
     );
     assert!(deps.contains("grein-core"));
     assert!(deps.contains("grein-cli"));
+    assert!(deps.contains("grein-acp"));
+    assert!(deps.contains("grein-workspace"));
+    assert!(deps.contains("grein-tui"));
+
+    let mut dir_map = BTreeMap::new();
+    dir_map.insert(
+        normalize_lexical_path(Path::new("/ws/crates/custom-dir")),
+        "grein-cli".to_string(),
+    );
+    let mapped_deps = parse_cargo_internal_deps_with_map(
+        "[dependencies]\nhelper = { path = \"../custom-dir\" }\n",
+        Some(Path::new("/ws/crates/grein-core")),
+        Some(&dir_map),
+    );
+    assert!(mapped_deps.contains("grein-cli"));
 }

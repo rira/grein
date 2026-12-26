@@ -121,6 +121,10 @@ impl MainConfigHook for ZellijBlockHook {
         has_marked_block(content, BEGIN_MARKER, END_MARKER) && has_active_kdl_setting(content)
     }
 
+    fn validate(&self, content: &str) -> Result<(), TerminalSetupError> {
+        strip_marked_block(&self.main_path, content, BEGIN_MARKER, END_MARKER).map(|_| ())
+    }
+
     fn plan_change(&self, _existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
         Ok(MainPlanChange {
             summary: "Insert marked support_kitty_keyboard_protocol block into config.kdl"

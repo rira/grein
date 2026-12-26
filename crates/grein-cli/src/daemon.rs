@@ -278,11 +278,26 @@ pub async fn run_daemon_with_socket_and_db(
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let engine = tokio::task::spawn_blocking(move || {
-        Ok::<_, crate::engine::EngineError>(Arc::new(
-            InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
-                crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
-            )),
-        ))
+        if let Some(parent) = db_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| crate::engine::EngineError::Storage(e.to_string()))?;
+            }
+        }
+        let storage = grein_core::storage::sqlite::SqliteStorage::open(&db_path)
+            .map_err(|e| crate::engine::EngineError::Storage(e.to_string()))?;
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let acp_config = crate::engine::AcpBackendConfig::discover_default(cwd.clone());
+        let mut deps =
+            crate::engine::EngineDependencies::for_storage(Arc::new(storage), cwd, acp_config);
+        deps.workspace_routing_factory = Some(crate::bootstrap::workspace_routing_factory());
+        let engine = InProcessEngine::with_dependencies(deps)?;
+        if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            engine.set_state_dir(parent.to_path_buf());
+        }
+        Ok::<_, crate::engine::EngineError>(Arc::new(engine.with_command_discovery(Arc::new(
+            crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+        ))))
     })
     .await
     .map_err(|e| std::io::Error::other(format!("open engine task failed: {e}")))??;

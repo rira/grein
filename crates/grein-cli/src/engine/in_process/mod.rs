@@ -10,13 +10,16 @@ use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
+#[cfg(test)]
+use grein_workspace::driver::ShadowCopyIsolator;
 use grein_workspace::driver::{
-    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner,
 };
 use grein_workspace::port::{
     GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
     WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
 };
+#[cfg(test)]
 use grein_workspace::RoutingWorkspaceIsolator;
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
@@ -177,29 +180,10 @@ impl EngineDependencies {
             workspace: Arc::new(GitWorktreeDriver::new()),
             worktree_patch: None,
             worktree_snapshot: None,
-            workspace_routing_factory: Some(Arc::new(
-                |worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
-                    let git_patch = match worktrees_base_dir {
-                        Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base)),
-                        None => Arc::new(GitWorktreeDriver::new()),
-                    };
-                    let shadow_patch = match shadow_base_dir.as_ref() {
-                        Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
-                        None => Arc::new(ShadowCopyIsolator::new()),
-                    };
-                    let effective_snapshots_base = snapshots_base_dir
-                        .or_else(|| shadow_base_dir.map(|sb| sb.with_file_name("snapshots")))
-                        .unwrap_or_else(grein_core::paths::snapshots_base_dir);
-                    let routing = Arc::new(
-                        RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
-                            .with_snapshots_base_dir(effective_snapshots_base),
-                    );
-                    (
-                        Arc::clone(&routing) as Arc<dyn WorktreePatchPort>,
-                        routing as Arc<dyn WorkspaceSnapshotPort>,
-                    )
-                },
-            )),
+            #[cfg(test)]
+            workspace_routing_factory: Some(test_workspace_routing_factory()),
+            #[cfg(not(test))]
+            workspace_routing_factory: None,
             git_inspector: Arc::new(GitCliInspector::new()),
             shell: Arc::new(PtyShellExecutor::new()),
             subagent_observer: SubagentWatcher::unattached(brain_root),
@@ -218,6 +202,7 @@ impl EngineDependencies {
         }
     }
 
+    #[cfg(test)]
     pub fn set_isolated_workspace_bases(&mut self, worktrees_base: PathBuf, shadow_base: PathBuf) {
         self.worktrees_base_dir = Some(worktrees_base.clone());
         self.shadow_base_dir = Some(shadow_base.clone());
@@ -227,6 +212,31 @@ impl EngineDependencies {
             Arc::new(ShadowCopyIsolator::with_shadow_base(shadow_base)),
         ));
     }
+}
+
+#[cfg(test)]
+fn test_workspace_routing_factory() -> WorkspaceRoutingFactory {
+    Arc::new(|worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
+        let git_patch = match worktrees_base_dir {
+            Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base)),
+            None => Arc::new(GitWorktreeDriver::new()),
+        };
+        let shadow_patch = match shadow_base_dir.as_ref() {
+            Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
+            None => Arc::new(ShadowCopyIsolator::new()),
+        };
+        let effective_snapshots_base = snapshots_base_dir
+            .or_else(|| shadow_base_dir.map(|sb| sb.with_file_name("snapshots")))
+            .unwrap_or_else(grein_core::paths::snapshots_base_dir);
+        let routing = Arc::new(
+            RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
+                .with_snapshots_base_dir(effective_snapshots_base),
+        );
+        (
+            Arc::clone(&routing) as Arc<dyn WorktreePatchPort>,
+            routing as Arc<dyn WorkspaceSnapshotPort>,
+        )
+    })
 }
 
 pub(in crate::engine) struct EngineRuntime {

@@ -7,14 +7,17 @@ use grein_tui::terminal::{TerminalEnv, TerminalKind};
 use crate::terminal::host::TerminalSetupHost;
 use crate::terminal::port::{ConfigFsPort, OsFamily, TerminalSetupError, TerminalSetupProvider};
 use crate::terminal::providers::{
-    default_providers, strip_marked_block, upsert_marked_block, AlacrittySetupProvider,
-    AppleTerminalSetupProvider, KittySetupProvider, WezTermSetupProvider, ZellijSetupProvider,
+    default_providers, has_marked_block, strip_marked_block, upsert_marked_block,
+    AlacrittySetupProvider, AppleTerminalSetupProvider, KittySetupProvider, WezTermSetupProvider,
+    ZellijSetupProvider,
 };
 
 #[derive(Default)]
 struct MemoryFsState {
     files: HashMap<PathBuf, Vec<u8>>,
     fail_write_path: Option<PathBuf>,
+    fail_write_on_attempt: HashMap<PathBuf, usize>,
+    write_attempts: HashMap<PathBuf, usize>,
     fail_command: Option<(String, String)>,
     commands: Vec<(String, Vec<String>)>,
 }
@@ -97,7 +100,14 @@ impl ConfigFsPort for MemoryConfigFs {
 
     fn write_bytes_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), TerminalSetupError> {
         let mut state = self.state.lock().expect("lock");
-        if state.fail_write_path.as_deref() == Some(path) {
+        let attempt = {
+            let entry = state.write_attempts.entry(path.to_path_buf()).or_insert(0);
+            *entry += 1;
+            *entry
+        };
+        if state.fail_write_path.as_deref() == Some(path)
+            || state.fail_write_on_attempt.get(path).copied() == Some(attempt)
+        {
             return Err(TerminalSetupError::Io {
                 path: path.to_path_buf(),
                 message: "simulated write failure".to_string(),
@@ -641,4 +651,154 @@ fn apple_terminal_revert_refuses_diverged_plist_and_restores_unmodified() {
     );
     assert!(!fs_clean.exists(&bak_path));
     assert!(!fs_clean.exists_str("/home/alice/.config/grein/apple-terminal/grein.terminal"));
+}
+
+#[test]
+fn snippet_write_failure_removes_newly_created_backup() {
+    let env = TerminalEnv::default();
+
+    let kitty_fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
+    kitty_fs.seed("/home/alice/.config/kitty/kitty.conf", "font_size 12\n");
+    kitty_fs.seed("/home/alice/.config/kitty/grein.conf", "old_snippet 1\n");
+    kitty_fs.state.lock().expect("lock").fail_write_path =
+        Some(PathBuf::from("/home/alice/.config/kitty/grein.conf"));
+    let err = KittySetupProvider
+        .apply_setup(&env, &kitty_fs)
+        .expect_err("simulated snippet write failure");
+    assert!(matches!(err, TerminalSetupError::Io { .. }));
+    assert!(!kitty_fs.exists_str("/home/alice/.config/kitty/grein.conf.grein.bak"));
+    assert_eq!(
+        kitty_fs
+            .read("/home/alice/.config/kitty/grein.conf")
+            .as_deref(),
+        Some("old_snippet 1\n")
+    );
+
+    let apple_fs = MemoryConfigFs::new("/home/alice", OsFamily::MacOs);
+    let plist_path = PathBuf::from("/home/alice/Library/Preferences/com.apple.Terminal.plist");
+    apple_fs
+        .state
+        .lock()
+        .expect("lock")
+        .files
+        .insert(plist_path, make_terminal_plist(Some("SFMono")));
+    apple_fs.seed(
+        "/home/alice/.config/grein/apple-terminal/grein.terminal",
+        "<plist>old</plist>\n",
+    );
+    apple_fs.state.lock().expect("lock").fail_write_path = Some(PathBuf::from(
+        "/home/alice/.config/grein/apple-terminal/grein.terminal",
+    ));
+    let err = AppleTerminalSetupProvider
+        .apply_setup(&env, &apple_fs)
+        .expect_err("simulated apple snippet write failure");
+    assert!(matches!(err, TerminalSetupError::Io { .. }));
+    assert!(!apple_fs.exists_str("/home/alice/.config/grein/apple-terminal/grein.terminal.grein.bak"));
+    assert_eq!(
+        apple_fs
+            .read("/home/alice/.config/grein/apple-terminal/grein.terminal")
+            .as_deref(),
+        Some("<plist>old</plist>\n")
+    );
+}
+
+#[test]
+fn rollback_restore_failure_preserves_snippet_backup() {
+    let env = TerminalEnv::default();
+    let fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
+    fs.seed("/home/alice/.config/kitty/kitty.conf", "font_size 12\n");
+    fs.seed("/home/alice/.config/kitty/grein.conf", "old_snippet 1\n");
+    {
+        let mut state = fs.state.lock().expect("lock");
+        state.fail_write_path = Some(PathBuf::from("/home/alice/.config/kitty/kitty.conf"));
+        state
+            .fail_write_on_attempt
+            .insert(PathBuf::from("/home/alice/.config/kitty/grein.conf"), 2);
+    }
+
+    let err = KittySetupProvider
+        .apply_setup(&env, &fs)
+        .expect_err("expected simulated main write failure");
+    assert!(matches!(err, TerminalSetupError::Io { .. }));
+    assert_eq!(
+        fs.read("/home/alice/.config/kitty/grein.conf.grein.bak")
+            .as_deref(),
+        Some("old_snippet 1\n")
+    );
+    assert!(!fs.exists_str("/home/alice/.config/kitty/kitty.conf.grein.bak"));
+}
+
+#[test]
+fn mixed_valid_and_malformed_markers_fail_closed() {
+    let begin = "-- BEGIN GREIN TERMINAL CONFIG";
+    let end = "-- END GREIN TERMINAL CONFIG";
+
+    let valid_plus_unterminated = format!("a\n{begin}\nx\n{end}\n{begin}\ndangling\n");
+    assert!(!has_marked_block(&valid_plus_unterminated, begin, end));
+
+    let valid_plus_stray_end = format!("a\n{begin}\nx\n{end}\n{end}\n");
+    assert!(!has_marked_block(&valid_plus_stray_end, begin, end));
+
+    let nested = format!("a\n{begin}\n{begin}\nx\n{end}\n{end}\n");
+    assert!(!has_marked_block(&nested, begin, end));
+
+    let stray_end_then_valid = format!("{end}\n{begin}\nx\n{end}\n");
+    assert!(!has_marked_block(&stray_end_then_valid, begin, end));
+
+    let env = TerminalEnv::default();
+
+    let wez_fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
+    let wez_snippet = "/home/alice/.config/wezterm/grein.lua";
+    wez_fs.seed(wez_snippet, "-- snippet\n");
+    wez_fs.seed("/home/alice/.wezterm.lua", &valid_plus_unterminated);
+    assert!(matches!(
+        WezTermSetupProvider.detect_status(&env, &wez_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+    assert!(matches!(
+        WezTermSetupProvider.apply_setup(&env, &wez_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+    assert!(matches!(
+        WezTermSetupProvider.revert_setup(&env, &wez_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+
+    let z_begin = "// BEGIN GREIN TERMINAL CONFIG";
+    let z_end = "// END GREIN TERMINAL CONFIG";
+    let zellij_mixed = format!("theme \"nord\"\n{z_begin}\ninside\n{z_end}\n{z_end}\n");
+    let zellij_fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
+    zellij_fs.seed("/home/alice/.config/zellij/grein-snippet.kdl", "// snippet\n");
+    zellij_fs.seed("/home/alice/.config/zellij/config.kdl", &zellij_mixed);
+    assert!(matches!(
+        ZellijSetupProvider.detect_status(&env, &zellij_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+    assert!(matches!(
+        ZellijSetupProvider.apply_setup(&env, &zellij_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+    assert!(matches!(
+        ZellijSetupProvider.revert_setup(&env, &zellij_fs),
+        Err(TerminalSetupError::InvalidConfig { .. })
+    ));
+}
+
+#[test]
+fn strip_marked_block_preserves_unrelated_eof_blank_line() {
+    let path = Path::new("/home/alice/.config/zellij/config.kdl");
+    let begin = "BEGIN";
+    let end = "END";
+
+    let middle = "line1\n\nBEGIN\nsetting\nEND\n\nline2\n\n";
+    assert_eq!(
+        strip_marked_block(path, middle, begin, end).expect("strip middle"),
+        "line1\n\nline2\n\n"
+    );
+
+    let leading = "BEGIN\nsetting\nEND\n\nline2\n\n";
+    assert_eq!(
+        strip_marked_block(path, leading, begin, end).expect("strip leading"),
+        "line2\n\n"
+    );
 }

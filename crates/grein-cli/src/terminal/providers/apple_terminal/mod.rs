@@ -10,7 +10,7 @@ use crate::terminal::port::{
     SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    backup_path_for, ensure_single_backup, home_dir, rollback_snippet_write, xdg_config_dir,
+    backup_path_for, home_dir, rollback_snippet_write, write_snippet_with_backup, xdg_config_dir,
 };
 
 use self::plist::{
@@ -269,7 +269,6 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut changed_paths = Vec::new();
         let mut backup_paths = Vec::new();
 
-        let existing_snippet = fs.read_to_string(&snippet)?;
         let live_bytes = read_live_plist_bytes(fs, &plist)?;
         let mut value = match live_bytes.as_deref() {
             Some(bytes) if !bytes.is_empty() => parse_plist_value(bytes, &plist)?,
@@ -283,15 +282,13 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             None
         };
 
-        let mut snippet_written = false;
-        let mut snippet_backup_created = None;
-        if existing_snippet.as_deref() != Some(GREIN_TERMINAL_XML) {
-            snippet_backup_created = ensure_single_backup(fs, &snippet)?;
+        let (existing_snippet, snippet_backup_created) =
+            write_snippet_with_backup(fs, &snippet, GREIN_TERMINAL_XML)?;
+        let snippet_written = existing_snippet.as_deref() != Some(GREIN_TERMINAL_XML);
+        if snippet_written {
             if let Some(ref backup) = snippet_backup_created {
                 backup_paths.push(backup.clone());
             }
-            fs.write_atomic(&snippet, GREIN_TERMINAL_XML)?;
-            snippet_written = true;
             changed_paths.push(snippet.clone());
         }
 

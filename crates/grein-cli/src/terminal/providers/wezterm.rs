@@ -431,6 +431,10 @@ impl MainConfigHook for WezTermBlockHook {
         has_marked_block(content, BEGIN_MARKER, END_MARKER)
     }
 
+    fn validate(&self, content: &str) -> Result<(), TerminalSetupError> {
+        strip_marked_block(&self.main_path, content, BEGIN_MARKER, END_MARKER).map(|_| ())
+    }
+
     fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
         let (updated, warning) =
             build_updated_wezterm_lua(existing, &self.main_path, &self.snippet_path)?;
