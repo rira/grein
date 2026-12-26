@@ -591,7 +591,7 @@ impl EngineEventPort for InProcessEngine {
 
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         Ok(Some(InProcessEngine::subscribe_tui_events(self)))
     }
 

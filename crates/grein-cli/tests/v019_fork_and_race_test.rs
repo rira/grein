@@ -388,7 +388,7 @@ fn build_race_engine(
 }
 
 async fn wait_for_race_status(
-    rx: &mut mpsc::UnboundedReceiver<EngineStreamEvent>,
+    rx: &mut mpsc::Receiver<EngineStreamEvent>,
     race_id: &RaceId,
     expected: RaceStatus,
 ) -> RaceSnapshot {

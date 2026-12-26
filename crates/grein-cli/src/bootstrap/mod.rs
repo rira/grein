@@ -446,74 +446,16 @@ pub fn build_doctor_deps(config: &BootstrapConfig, registry: &FrozenPluginRegist
 
 pub fn build_headless_deps(
     config: &BootstrapConfig,
-    registry: &FrozenPluginRegistry,
+    _registry: &FrozenPluginRegistry,
 ) -> HeadlessDeps {
-    let ws_plugin = registry.select_workspace_plugin(&config.cwd);
-    let workspace = ws_plugin
-        .map(|p| p.workspace_isolator())
-        .unwrap_or_else(|| Arc::new(GitWorktreeDriver::new()));
-    let git_inspector = ws_plugin
-        .map(|p| p.git_inspector())
-        .unwrap_or_else(|| Arc::new(GitCliInspector::new()));
     let search_path = config.search_path.clone();
-
-    let worktrees_base_dir = config.worktrees_base_dir.clone();
-    let shadow_base_dir = config.shadow_base_dir.clone();
 
     HeadlessDeps {
         cwd: config.cwd.clone(),
         state_dir: config.state_dir.clone(),
         default_db_path: config.default_db_path.clone(),
         default_socket_path: config.default_socket_path.clone(),
-        open_thread_engine: Arc::new(move |db_path, cwd| {
-            let storage = SqliteStorage::open(db_path)
-                .map_err(|e| EngineError::Storage(e.to_string()))?;
-            let policy_gate: Arc<dyn PermissionPolicyPort> =
-                Arc::new(PolicyGate::new(policy::build_runtime_policy("safe", cwd)));
-            let mut isolation_backends: HashMap<IsolationBackendKey, Arc<dyn AgentIsolationPort>> =
-                HashMap::new();
-            isolation_backends.insert(
-                IsolationBackend::Host.into(),
-                Arc::new(profile_runtime::HostIsolatedConfigProvider::new()),
-            );
-            isolation_backends.insert(
-                IsolationBackend::Podman.into(),
-                Arc::new(profile_runtime::PodmanPodIsolationProvider::default()),
-            );
-            let (worktree_patch, worktree_snapshot, snapshots_base_dir) =
-                build_routing_patch_and_snapshot(
-                    worktrees_base_dir.as_ref(),
-                    shadow_base_dir.as_ref(),
-                );
-            let deps = EngineDependencies {
-                storage: Arc::new(storage),
-                agent_factory: Arc::new(StdioAgentDriverFactory::new()),
-                policy: Some(policy_gate),
-                pty_spawner: Arc::new(UnixPtySpawner::new()),
-                workspace: Arc::clone(&workspace),
-                worktree_patch: Some(worktree_patch),
-                worktree_snapshot: Some(worktree_snapshot),
-                git_inspector: Arc::clone(&git_inspector),
-                shell: Arc::new(PtyShellExecutor::new()),
-                subagent_observer: Arc::new(NoopSubagentObserver::new()),
-                cwd: cwd.to_path_buf(),
-                acp_config: None,
-                providers: Vec::new(),
-                prefs: None,
-                isolation_backends,
-                policy_resolver: Arc::new(policy::BootstrapPolicyResolver),
-                profile_name: None,
-                worktrees_base_dir: worktrees_base_dir.clone(),
-                shadow_base_dir: shadow_base_dir.clone(),
-                snapshots_base_dir: Some(snapshots_base_dir),
-                session_rpc_timeout: None,
-                command_discovery: Some(Arc::new(
-                    crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
-                )),
-            };
-            let engine = InProcessEngine::with_dependencies(deps)?;
-            Ok(Arc::new(engine) as Arc<dyn ThreadUseCasePort>)
-        }),
+        list_threads_read_only: Arc::new(crate::headless::read_threads_read_only),
         resolve_agents: Arc::new(move |cfg| resolve_agents_configuration(cfg, search_path.as_deref())),
     }
 }

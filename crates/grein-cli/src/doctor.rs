@@ -1,5 +1,4 @@
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -325,7 +324,7 @@ fn check_workspace_state(
     socket_path: &Path,
     probe: &DbProbe,
 ) -> DoctorCheck {
-    let socket_reachable = socket_path.exists() && UnixStream::connect(socket_path).is_ok();
+    let socket_reachable = crate::daemon_ctl::is_live_non_symlink_socket(socket_path);
 
     if db_path.exists() {
         match (probe)(db_path) {

@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, OwnedMutexG
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
 use super::super::types::EngineError;
-use super::providers::{build_provider_registry, AcpProviderRuntime};
+use super::providers::{build_provider_registry, AcpProviderRuntime, DRIVER_SHUTDOWN_TIMEOUT};
 use super::{EngineDependencies, EventBus};
 use crate::subagent_watch::SubagentObserverPort;
 
@@ -674,27 +674,63 @@ impl DriverRegistry {
         }
     }
 
+    /// Best-effort teardown invoked from `Drop`, where async `.await` is unavailable.
+    /// Detaches a `JoinSet` bounded by [`DRIVER_SHUTDOWN_TIMEOUT`] (on the current Tokio
+    /// runtime when present, or a temporary OS thread otherwise) to shut down live ACP
+    /// drivers without blocking `Drop`. `AcpDriver` handles only send shutdown commands
+    /// over channels/process handles that remain safe when driven on the fallback
+    /// `current_thread` runtime. Callers should prefer explicit `engine.shutdown().await`
+    /// for deterministic, awaited teardown.
     pub(super) fn shutdown_all_drivers_on_drop(&self) {
         let mut live_drivers = Vec::new();
+        let mut contended_providers = Vec::new();
         for id in &self.provider_order {
             if let Some(p) = self.providers.get(id) {
-                if let Ok(mut guard) = p.acp_drivers.try_lock() {
-                    for (_, slot) in guard.drain() {
-                        if slot.driver.is_running() {
-                            live_drivers.push(slot.driver);
+                match p.acp_drivers.try_lock() {
+                    Ok(mut guard) => {
+                        for (_, slot) in guard.drain() {
+                            if slot.driver.is_running() {
+                                live_drivers.push(slot.driver);
+                            }
                         }
                     }
+                    Err(_) => contended_providers.push(Arc::clone(p)),
                 }
             }
         }
-        if !live_drivers.is_empty() {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    for driver in live_drivers {
+        if live_drivers.is_empty() && contended_providers.is_empty() {
+            return;
+        }
+        let shutdown_fut = async move {
+            let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, async move {
+                let mut tasks = tokio::task::JoinSet::new();
+                for driver in live_drivers {
+                    tasks.spawn(async move {
                         let _ = driver.shutdown().await;
+                    });
+                }
+                for provider in contended_providers {
+                    tasks.spawn(async move {
+                        provider.shutdown_driver().await;
+                    });
+                }
+                while tasks.join_next().await.is_some() {}
+            })
+            .await;
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(shutdown_fut);
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("grein-driver-shutdown".to_string())
+                .spawn(move || {
+                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        rt.block_on(shutdown_fut);
                     }
                 });
-            }
         }
     }
 }

@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use super::EngineClientPort;
 
-struct StreamOnlyEngine(Mutex<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>>);
+struct StreamOnlyEngine(Mutex<Option<mpsc::Receiver<EngineStreamEvent>>>);
 #[async_trait::async_trait]
 impl ThreadUseCasePort for StreamOnlyEngine {
     async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
@@ -49,18 +49,18 @@ impl AutocompleteContextPort for StreamOnlyEngine {}
 #[async_trait::async_trait]
 impl EngineEventPort for StreamOnlyEngine {
     async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
-    async fn subscribe_events(&self) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    async fn subscribe_events(&self) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         Ok(self.0.lock().await.take())
     }
 }
 
 #[tokio::test]
 async fn subscribe_events_forwards_reconnect_and_emits_disconnect_on_unexpected_close() {
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
     let port = EngineClientPort::new(StreamOnlyEngine(Mutex::new(Some(rx))));
     let mut sub_rx = port.subscribe_events().await.expect("subscribe");
-    tx.send(EngineStreamEvent::DaemonDisconnected { reason: "restarting".into() }).unwrap();
-    tx.send(EngineStreamEvent::DaemonReconnected).unwrap();
+    tx.try_send(EngineStreamEvent::DaemonDisconnected { reason: "restarting".into() }).unwrap();
+    tx.try_send(EngineStreamEvent::DaemonReconnected).unwrap();
     assert!(matches!(tokio::time::timeout(Duration::from_millis(150), sub_rx.recv()).await.unwrap().unwrap(), TuiEngineEvent::DaemonDisconnected { reason } if reason == "restarting"));
     assert!(matches!(tokio::time::timeout(Duration::from_millis(150), sub_rx.recv()).await.unwrap().unwrap(), TuiEngineEvent::DaemonReconnected));
     drop(tx);

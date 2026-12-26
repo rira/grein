@@ -69,6 +69,30 @@ fn acp_cfg(cwd: &Path, script: &Path) -> AcpBackendConfig {
 }
 
 async fn wait_for_event<F>(
+    rx: &mut tokio::sync::mpsc::Receiver<TuiEngineEvent>,
+    predicate: F,
+) -> TuiEngineEvent
+where
+    F: Fn(&TuiEngineEvent) -> bool,
+{
+    let mut seen = Vec::new();
+    match timeout(Duration::from_secs(5), async {
+        loop {
+            let ev = rx.recv().await.expect("event stream open");
+            if predicate(&ev) {
+                return ev;
+            }
+            seen.push(ev);
+        }
+    })
+    .await
+    {
+        Ok(ev) => ev,
+        Err(_) => panic!("timed out waiting for event; seen={seen:?}"),
+    }
+}
+
+async fn wait_for_unbounded_event<F>(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<TuiEngineEvent>,
     predicate: F,
 ) -> TuiEngineEvent
@@ -513,7 +537,7 @@ async fn daemon_unix_socket_tui_port_roundtrip_for_queue_methods() {
         .await
         .expect("enqueue 1");
     assert!(r1.started);
-    wait_for_event(&mut rx, |e| {
+    wait_for_unbounded_event(&mut rx, |e| {
         matches!(e, TuiEngineEvent::UserTurnStarted { thread_id, .. } if thread_id == &main.thread_id)
     })
     .await;
@@ -544,7 +568,7 @@ async fn daemon_unix_socket_tui_port_roundtrip_for_queue_methods() {
     assert_eq!(removed.content, "daemon edited");
 
     std::fs::write(&gate, "go").unwrap();
-    wait_for_event(&mut rx, |e| {
+    wait_for_unbounded_event(&mut rx, |e| {
         matches!(
             e,
             TuiEngineEvent::ThreadStatusChanged { thread_id, status }

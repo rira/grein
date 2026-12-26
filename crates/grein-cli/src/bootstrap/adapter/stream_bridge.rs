@@ -12,7 +12,7 @@ use super::turn_error_dedup::TurnErrorDedup;
 use crate::engine::{truncate_chars_with_ellipsis, GreinEngine, ThreadSummary};
 
 pub(super) fn spawn_event_bridge(
-    mut engine_rx: mpsc::UnboundedReceiver<TuiEngineEvent>,
+    mut engine_rx: mpsc::Receiver<TuiEngineEvent>,
     tx: mpsc::UnboundedSender<TuiEngineEvent>,
     turn_dedup: Arc<TurnErrorDedup>,
     has_live_stream: Arc<AtomicBool>,
@@ -351,7 +351,7 @@ mod tests {
 
     #[tokio::test]
     async fn stream_bridge_exits_promptly_when_receiver_drops() {
-        let (engine_tx, engine_rx) = mpsc::unbounded_channel();
+        let (engine_tx, engine_rx) = mpsc::channel(16);
         let (tx, rx) = mpsc::unbounded_channel();
         let dedup = Arc::new(TurnErrorDedup::default());
         let live = Arc::new(AtomicBool::new(true));

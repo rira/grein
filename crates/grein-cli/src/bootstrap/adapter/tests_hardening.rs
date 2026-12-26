@@ -26,12 +26,12 @@ struct MockEngineState {
 }
 
 struct MockPortEngine {
-    rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
+    rx: Mutex<Option<mpsc::Receiver<TuiEngineEvent>>>,
     state: StdMutex<MockEngineState>,
 }
 
 impl MockPortEngine {
-    fn new(rx: Option<mpsc::UnboundedReceiver<TuiEngineEvent>>) -> Self {
+    fn new(rx: Option<mpsc::Receiver<TuiEngineEvent>>) -> Self {
         Self {
             rx: Mutex::new(rx),
             state: StdMutex::new(MockEngineState::default()),
@@ -308,7 +308,7 @@ impl EngineEventPort for MockPortEngine {
     }
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<TuiEngineEvent>>, EngineError> {
         Ok(self.rx.lock().await.take())
     }
 }
@@ -383,7 +383,7 @@ async fn test_fork_thread_uuid_vs_title_heuristic_and_non_live_events() {
 
 #[tokio::test]
 async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
     let engine = MockPortEngine::new(Some(rx));
     let port = Arc::new(EngineClientPort::new(engine));
 
@@ -403,7 +403,7 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
     let h1 = tokio::spawn(async move { p1.send_turn("t-main", "hi").await });
     started.notified().await;
 
-    tx.send(TuiEngineEvent::Error {
+    tx.try_send(TuiEngineEvent::Error {
         message: "unrelated bg warning".into(),
     })
     .unwrap();
@@ -436,7 +436,7 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
     let p2 = Arc::clone(&port);
     let h2 = tokio::spawn(async move { p2.send_turn("t-main", "fail").await });
     started2.notified().await;
-    tx.send(TuiEngineEvent::Error {
+    tx.try_send(TuiEngineEvent::Error {
         message: "buffered-sync".into(),
     })
     .unwrap();
@@ -456,7 +456,7 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
         st.turn_error = Some("fresh-sync".into());
     }
     assert!(port.send_turn("t-main", "fail fast").await.is_err());
-    tx.send(TuiEngineEvent::Error {
+    tx.try_send(TuiEngineEvent::Error {
         message: "fresh-sync".into(),
     })
     .unwrap();
@@ -474,7 +474,7 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
             Instant::now() - Duration::from_secs(6),
         ));
     }
-    tx.send(TuiEngineEvent::Error {
+    tx.try_send(TuiEngineEvent::Error {
         message: "expired-sync".into(),
     })
     .unwrap();

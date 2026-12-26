@@ -51,6 +51,8 @@ pub enum InProcessRequest {
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// Legacy process-global registry retained only for backwards compatibility with
+/// `run_standalone` / `create_in_process_client`. Prefer `spawn_standalone_pair`.
 static ACTIVE_DAEMONS: Mutex<Vec<(u64, mpsc::Sender<InProcessRequest>)>> = Mutex::new(Vec::new());
 
 struct DaemonGuard(u64);
@@ -151,6 +153,8 @@ pub async fn run_standalone_with_channel(
     run_standalone_with_engine(Arc::new(engine), rx, shutdown_rx).await
 }
 
+/// Legacy standalone entrypoint using the process-global `ACTIVE_DAEMONS` registry.
+/// Prefer `spawn_standalone_pair` or `spawn_standalone_pair_with_engine`.
 pub async fn run_standalone(shutdown_rx: oneshot::Receiver<()>) -> Result<(), StandaloneError> {
     run_standalone_with_engine_and_register(
         Arc::new(
@@ -294,6 +298,8 @@ impl InProcessClient {
     }
 }
 
+/// Legacy client lookup using the process-global `ACTIVE_DAEMONS` registry.
+/// Prefer `spawn_standalone_pair` or `spawn_standalone_pair_with_engine`.
 pub async fn create_in_process_client() -> Result<InProcessClient, StandaloneError> {
     for _ in 0..50 {
         if let Some(tx) = last_sender() {

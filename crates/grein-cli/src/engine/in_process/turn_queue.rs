@@ -540,17 +540,18 @@ impl TurnQueueRegistry {
         }
         let next_is_steer = entry.queue.front().is_some_and(|q| q.steer);
         if next_is_steer || (!entry.paused && !entry.queue.is_empty()) {
-            let item = entry.queue.pop_front().expect("checked non-empty");
-            entry.active_queue_id = Some(item.queue_id.clone());
-            if item.steer && entry.queue.is_empty() {
-                entry.paused = false;
+            if let Some(item) = entry.queue.pop_front() {
+                entry.active_queue_id = Some(item.queue_id.clone());
+                if item.steer && entry.queue.is_empty() {
+                    entry.paused = false;
+                }
+                let event = EngineStreamEvent::TurnQueueUpdated {
+                    thread_id: thread_id.to_string(),
+                    queued: to_summaries(&entry.queue),
+                    paused: entry.paused,
+                };
+                return PopOutcome::Run { item, event };
             }
-            let event = EngineStreamEvent::TurnQueueUpdated {
-                thread_id: thread_id.to_string(),
-                queued: to_summaries(&entry.queue),
-                paused: entry.paused,
-            };
-            return PopOutcome::Run { item, event };
         }
         let event = if entry.queue.is_empty() && entry.paused {
             entry.paused = false;

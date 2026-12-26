@@ -536,7 +536,7 @@ impl EngineEventPort for EngineClient {
     }
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         self.inner.subscribe_events().await
     }
     async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {

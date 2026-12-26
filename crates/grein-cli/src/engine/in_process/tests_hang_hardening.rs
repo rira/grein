@@ -68,7 +68,7 @@ fn tool_update_ev(
 }
 
 async fn wait_for_turn_completed(
-    rx: &mut mpsc::UnboundedReceiver<TuiEngineEvent>,
+    rx: &mut mpsc::Receiver<TuiEngineEvent>,
     target_thread_id: &str,
     context: &str,
 ) {

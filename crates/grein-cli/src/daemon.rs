@@ -1,10 +1,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use tokio::sync::Semaphore;
 
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
@@ -12,7 +15,22 @@ pub(crate) const MAX_NDJSON_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const NDJSON_BURST_INITIAL_CAP: usize = 16 * 1024;
 const NDJSON_BURST_MAX_RETAINED_CAP: usize = 256 * 1024;
 const NDJSON_BURST_MAX_EVENTS: usize = 64;
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+const SUBSCRIBER_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const SPAWN_LOCK_PPID_ENV: &str = "GREIN_DAEMON_LOCK_PPID";
+
+static CAPTURED_SPAWN_LOCK_PPID: OnceLock<Option<u32>> = OnceLock::new();
+static SPAWN_LOCK_PPID_CONSUMED: AtomicBool = AtomicBool::new(false);
+
+/// Captures `GREIN_DAEMON_LOCK_PPID` before the multi-threaded Tokio runtime starts so daemon
+/// startup never mutates process `environ` concurrently across threads.
+pub fn capture_spawn_lock_ppid_before_runtime() {
+    let _ = CAPTURED_SPAWN_LOCK_PPID.get_or_init(|| {
+        std::env::var(SPAWN_LOCK_PPID_ENV)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    });
+}
 
 pub(crate) async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -111,12 +129,12 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut file = match opts.open(pid_path) {
         Ok(f) => f,
@@ -155,6 +173,7 @@ fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
     }
+    file.set_len(0)?;
     writeln!(file, "{pid}")?;
     Ok(())
 }
@@ -258,12 +277,15 @@ pub async fn run_daemon_with_socket_and_db(
     socket_path: PathBuf,
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    prepare_daemon_socket(&socket_path)?;
-    let engine = Arc::new(
-        InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
-            crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
-        )),
-    );
+    let engine = tokio::task::spawn_blocking(move || {
+        Ok::<_, crate::engine::EngineError>(Arc::new(
+            InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
+                crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+            )),
+        ))
+    })
+    .await
+    .map_err(|e| std::io::Error::other(format!("open engine task failed: {e}")))??;
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     let res = run_daemon_with_engine(socket_path, dyn_engine).await;
     engine.shutdown().await;
@@ -367,44 +389,125 @@ pub async fn run_daemon_with_engine(
 }
 
 fn is_spawned_under_parent_lock() -> bool {
+    if SPAWN_LOCK_PPID_CONSUMED.swap(true, Ordering::AcqRel) {
+        return false;
+    }
     #[cfg(unix)]
     {
-        let raw = std::env::var(SPAWN_LOCK_PPID_ENV).ok();
-        std::env::remove_var(SPAWN_LOCK_PPID_ENV);
-        if let Some(ppid_str) = raw {
-            if let Ok(expected_ppid) = ppid_str.trim().parse::<u32>() {
-                return expected_ppid == std::os::unix::process::parent_id();
-            }
+        let expected = CAPTURED_SPAWN_LOCK_PPID.get().copied().flatten().or_else(|| {
+            std::env::var(SPAWN_LOCK_PPID_ENV)
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+        });
+        if let Some(expected_ppid) = expected {
+            return expected_ppid == std::os::unix::process::parent_id();
         }
     }
     false
 }
 
-fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<UnixListener> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let parent = socket_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let staging_dir = tempfile::Builder::new().prefix(".gs").tempdir_in(parent)?;
-        std::fs::set_permissions(staging_dir.path(), std::fs::Permissions::from_mode(0o700))?;
-        let staged_sock = staging_dir.path().join("s");
-        if staged_sock.as_os_str().len() < 100 {
-            let listener = UnixListener::bind(&staged_sock)?;
-            std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
-            std::fs::rename(&staged_sock, socket_path)?;
-            return Ok(listener);
+async fn write_frame_with_timeout<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    tokio::time::timeout(SUBSCRIBER_WRITE_TIMEOUT, async {
+        writer.write_all(bytes).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "timed out writing daemon socket response",
+        )
+    })?
+}
+
+#[cfg(unix)]
+fn bind_socket_with_private_permissions(
+    socket_path: &Path,
+) -> std::io::Result<std::os::unix::net::UnixListener> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let parent = socket_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent_meta = std::fs::symlink_metadata(parent).map_err(|err| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing to bind socket {} without verifying parent directory {}: {err}",
+                socket_path.display(),
+                parent.display()
+            ),
+        )
+    })?;
+    let effective_parent_meta = if parent_meta.file_type().is_symlink() {
+        let target_meta = std::fs::metadata(parent).map_err(|err| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing symlinked parent directory {} for socket {}: {err}",
+                    parent.display(),
+                    socket_path.display()
+                ),
+            )
+        })?;
+        if !target_meta.is_dir() || !is_shared_sticky_temp_dir(parent, &target_meta) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing symlinked parent directory {} for socket {}",
+                    parent.display(),
+                    socket_path.display()
+                ),
+            ));
         }
-        let listener = UnixListener::bind(socket_path)?;
+        target_meta
+    } else if !parent_meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("socket parent {} is not a directory", parent.display()),
+        ));
+    } else {
+        parent_meta
+    };
+    let expected_staged = parent.join(".gs000000").join("s");
+    if expected_staged.as_os_str().len() >= 100 {
+        if is_shared_sticky_temp_dir(parent, &effective_parent_meta)
+            || effective_parent_meta.uid() != current_euid()
+            || (effective_parent_meta.permissions().mode() & 0o077) != 0
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to bind long socket path {} directly in non-private directory {}",
+                    socket_path.display(),
+                    parent.display()
+                ),
+            ));
+        }
+        let listener = std::os::unix::net::UnixListener::bind(socket_path)?;
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(listener)
+        listener.set_nonblocking(true)?;
+        return Ok(listener);
     }
-    #[cfg(not(unix))]
-    {
-        UnixListener::bind(socket_path)
-    }
+    let staging_dir = tempfile::Builder::new()
+        .prefix(".gs")
+        .rand_bytes(6)
+        .tempdir_in(parent)?;
+    std::fs::set_permissions(staging_dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    let staged_sock = staging_dir.path().join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&staged_sock)?;
+    std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::rename(&staged_sock, socket_path)?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+#[cfg(not(unix))]
+fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<UnixListener> {
+    UnixListener::bind(socket_path)
 }
 
 fn socket_file_identity(socket_path: &Path) -> Option<(u64, u64)> {
@@ -433,19 +536,44 @@ where
     let _spawn_lock = if is_spawned_under_parent_lock() {
         None
     } else {
-        Some(crate::daemon_spawn::acquire_spawn_lock_for_direct_start(
-            socket_path,
-        )?)
+        let sock_for_lock = socket_path.to_path_buf();
+        let guard = tokio::task::spawn_blocking(move || {
+            crate::daemon_spawn::acquire_spawn_lock_for_direct_start(&sock_for_lock)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(format!("spawn lock task failed: {e}")))??;
+        Some(guard)
     };
 
-    prepare_daemon_socket(socket_path)?;
+    let sock_for_prep = socket_path.to_path_buf();
+    tokio::task::spawn_blocking(move || prepare_daemon_socket(&sock_for_prep))
+        .await
+        .map_err(|e| std::io::Error::other(format!("prepare socket task failed: {e}")))??;
 
+    #[cfg(unix)]
+    let listener = {
+        let sock_for_bind = socket_path.to_path_buf();
+        let std_listener = tokio::task::spawn_blocking(move || {
+            bind_socket_with_private_permissions(&sock_for_bind)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
+        UnixListener::from_std(std_listener)?
+    };
+    #[cfg(not(unix))]
     let listener = bind_socket_with_private_permissions(socket_path)?;
-    *bound_identity = socket_file_identity(socket_path);
+    let sock_for_id = socket_path.to_path_buf();
+    *bound_identity = tokio::task::spawn_blocking(move || socket_file_identity(&sock_for_id))
+        .await
+        .map_err(|e| std::io::Error::other(format!("socket identity task failed: {e}")))?;
     let pid_path = pid_path_for_socket(socket_path);
-    write_pid_file(&pid_path, std::process::id())?;
+    let current_pid = std::process::id();
+    tokio::task::spawn_blocking(move || write_pid_file(&pid_path, current_pid))
+        .await
+        .map_err(|e| std::io::Error::other(format!("write pid file task failed: {e}")))??;
     drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let mut conn_tasks = tokio::task::JoinSet::new();
 
     loop {
@@ -454,8 +582,17 @@ where
             result = listener.accept() => {
                 match result {
                     Ok((stream, _addr)) => {
+                        let Ok(_permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                            tracing::warn!(
+                                max_connections = MAX_CONCURRENT_CONNECTIONS,
+                                "rejecting daemon socket connection: limit reached"
+                            );
+                            drop(stream);
+                            continue;
+                        };
                         let engine = Arc::clone(&engine);
                         conn_tasks.spawn(async move {
+                            let _permit = _permit;
                             let (reader, mut writer) = stream.into_split();
                             let mut buf_reader = BufReader::new(reader);
                             let mut line = String::new();
@@ -470,8 +607,7 @@ where
                                                 "id": Value::Null,
                                                 "error": {"code": -32600, "message": err.to_string()}
                                             });
-                                            let _ = writer.write_all(format!("{resp}\n").as_bytes()).await;
-                                            let _ = writer.flush().await;
+                                            let _ = write_frame_with_timeout(&mut writer, format!("{resp}\n").as_bytes()).await;
                                         }
                                         break;
                                     }
@@ -489,13 +625,22 @@ where
                                                     "id": id,
                                                     "result": {"subscribed": true}
                                                 });
-                                                if writer.write_all(format!("{ack}\n").as_bytes()).await.is_err()
-                                                    || writer.flush().await.is_err()
-                                                {
+                                                if write_frame_with_timeout(&mut writer, format!("{ack}\n").as_bytes()).await.is_err() {
                                                     break;
                                                 }
                                                 let mut buf = Vec::with_capacity(NDJSON_BURST_INITIAL_CAP);
-                                                while let Some(first) = rx.recv().await {
+                                                let mut eof_buf = [0u8; 64];
+                                                loop {
+                                                    let first = tokio::select! {
+                                                        maybe_ev = rx.recv() => match maybe_ev {
+                                                            Some(ev) => ev,
+                                                            None => break,
+                                                        },
+                                                        read_res = buf_reader.read(&mut eof_buf) => match read_res {
+                                                            Ok(0) | Err(_) => break,
+                                                            Ok(_) => continue,
+                                                        },
+                                                    };
                                                     if serde_json::to_writer(&mut buf, &first).is_ok() {
                                                         buf.push(b'\n');
                                                     } else {
@@ -513,8 +658,7 @@ where
                                                         }
                                                     }
                                                     if !buf.is_empty()
-                                                        && (writer.write_all(&buf).await.is_err()
-                                                            || writer.flush().await.is_err())
+                                                        && write_frame_with_timeout(&mut writer, &buf).await.is_err()
                                                     {
                                                         break;
                                                     }
@@ -530,8 +674,9 @@ where
                                                     "id": id,
                                                     "error": {"code": -32000, "message": "event stream unavailable"}
                                                 });
-                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
-                                                let _ = writer.flush().await;
+                                                if write_frame_with_timeout(&mut writer, format!("{err}\n").as_bytes()).await.is_err() {
+                                                    break;
+                                                }
                                             }
                                             Err(e) => {
                                                 let code = match e {
@@ -546,23 +691,20 @@ where
                                                     "id": id,
                                                     "error": {"code": code, "message": e.to_string()}
                                                 });
-                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
-                                                let _ = writer.flush().await;
+                                                if write_frame_with_timeout(&mut writer, format!("{err}\n").as_bytes()).await.is_err() {
+                                                    break;
+                                                }
                                             }
                                         }
                                         break;
                                     }
                                     let response = format!("{}\n", dispatch_json_rpc(engine.as_ref(), trimmed).await);
-                                    if writer.write_all(response.as_bytes()).await.is_err()
-                                        || writer.flush().await.is_err()
-                                    {
+                                    if write_frame_with_timeout(&mut writer, response.as_bytes()).await.is_err() {
                                         break;
                                     }
                                 } else {
                                     let response = handle_legacy(engine.as_ref(), trimmed).await;
-                                    if writer.write_all(response.as_bytes()).await.is_err()
-                                        || writer.flush().await.is_err()
-                                    {
+                                    if write_frame_with_timeout(&mut writer, response.as_bytes()).await.is_err() {
                                         break;
                                     }
                                 }
@@ -608,17 +750,136 @@ where
         run_daemon_accept_loop(&socket_path, engine, shutdown_signal, &mut bound_identity).await;
 
     if let Some(expected_id) = bound_identity {
-        if socket_file_identity(&socket_path) == Some(expected_id) {
-            let _ = std::fs::remove_file(&socket_path);
-        }
+        let sock_for_cleanup = socket_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if socket_file_identity(&sock_for_cleanup) == Some(expected_id) {
+                let _ = std::fs::remove_file(&sock_for_cleanup);
+            }
+        })
+        .await;
     }
     on_shutdown().await;
     if bound_identity.is_some() {
         let pid_path = pid_path_for_socket(&socket_path);
-        if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
-            let _ = std::fs::remove_file(&pid_path);
-        }
+        let current_pid = std::process::id();
+        let _ = tokio::task::spawn_blocking(move || {
+            if crate::daemon_ctl::read_pid_file(&pid_path) == Some(current_pid) {
+                let _ = std::fs::remove_file(&pid_path);
+            }
+        })
+        .await;
     }
 
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_pid_file_sets_0600_and_overwrites_safely_without_pre_truncating() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let pid_path = temp.path().join("daemon.pid");
+        std::fs::write(&pid_path, "99999999\n").expect("seed pid");
+        std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 644");
+
+        write_pid_file(&pid_path, 42).expect("write pid");
+        assert_eq!(std::fs::read_to_string(&pid_path).unwrap(), "42\n");
+        let mode = std::fs::symlink_metadata(&pid_path)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_sticky_temp_dir_detected_for_tmp_and_private_dir_rejected() {
+        let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
+        assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let private_meta = std::fs::metadata(temp.path()).expect("tempdir meta");
+        assert!(!is_shared_sticky_temp_dir(temp.path(), &private_meta));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_socket_succeeds_atomically_via_short_staging_dir_even_for_long_filename_in_tmp() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::Builder::new()
+            .prefix("gs-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
+        let sock_path = temp.path().join("daemon.sock");
+        let _listener = bind_socket_with_private_permissions(&sock_path)
+            .expect("bind socket via staging dir");
+        let mode = std::fs::symlink_metadata(&sock_path)
+            .expect("sock meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_socket_refuses_long_path_in_sticky_shared_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::Builder::new()
+            .prefix("gs-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
+        let sticky_dir = temp.path().join("a".repeat(95));
+        std::fs::create_dir(&sticky_dir).expect("mkdir sticky");
+        std::fs::set_permissions(&sticky_dir, std::fs::Permissions::from_mode(0o1777))
+            .expect("chmod 1777");
+        let sock_path = sticky_dir.join("daemon.sock");
+        assert!(sock_path.as_os_str().len() > 100);
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("long socket path in sticky dir must fail closed");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let sticky_meta = std::fs::metadata(&sticky_dir).expect("sticky meta");
+        assert!(!is_shared_sticky_temp_dir(&sticky_dir, &sticky_meta));
+        let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
+        assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_socket_refuses_symlinked_non_temp_parent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real_parent = temp.path().join("real-dir");
+        std::fs::create_dir(&real_parent).expect("mkdir real parent");
+        let link_parent = temp.path().join("link-dir");
+        std::os::unix::fs::symlink(&real_parent, &link_parent).expect("symlink parent");
+        let sock_path = link_parent.join("daemon.sock");
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("symlinked non-temp parent must be rejected");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("symlinked parent directory"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bind_socket_refuses_non_directory_parent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file_parent = temp.path().join("not-a-dir");
+        std::fs::write(&file_parent, "file").expect("write file");
+        let sock_path = file_parent.join("daemon.sock");
+
+        let err = bind_socket_with_private_permissions(&sock_path)
+            .expect_err("non-directory parent must be rejected");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
 }

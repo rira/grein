@@ -381,7 +381,7 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
     #[async_trait::async_trait]
     impl EngineEventPort for SubMockEngine {
         async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
-        async fn subscribe_events(&self) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+        async fn subscribe_events(&self) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
             if self.fail { Err(EngineError::Transport("stream boom".into())) } else { Ok(None) }
         }
     }

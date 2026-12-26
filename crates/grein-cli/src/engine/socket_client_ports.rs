@@ -621,10 +621,11 @@ impl AgentTurnPort for UnixSocketEngineClient {
                 json!({"thread_id": thread_id}),
             )
             .await?;
-        Ok(value
+        let count = value
             .get("dismissed_count")
             .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0) as usize)
+            .unwrap_or(0);
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     async fn list_execution_spans(
@@ -833,7 +834,7 @@ impl EngineEventPort for UnixSocketEngineClient {
 
     async fn subscribe_events(
         &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+    ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
         let Some((reader, writer)) = reconnect::connect_event_stream(&self.socket_path).await?
         else {
             return Ok(None);

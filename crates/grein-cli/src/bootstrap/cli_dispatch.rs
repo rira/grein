@@ -36,12 +36,14 @@ pub(super) async fn dispatch_cli(
     match command {
         None => {
             if !config.sandbox && std::io::stdout().is_terminal() {
+                let sock = config.default_socket_path.clone();
+                let db = config.default_db_path.clone();
                 let log_path = default_daemon_log_path();
-                crate::daemon_spawn::ensure_background_daemon_running(
-                    &config.default_socket_path,
-                    &config.default_db_path,
-                    &log_path,
-                )?;
+                tokio::task::spawn_blocking(move || {
+                    crate::daemon_spawn::ensure_background_daemon_running(&sock, &db, &log_path)
+                })
+                .await
+                .map_err(|e| io::Error::other(format!("daemon spawn task failed: {e}")))??;
                 let reason =
                     run_attached_tui_session(&config.default_socket_path, config, prefs).await?;
                 return Ok(exit_disposition_for(reason, &config.default_socket_path));

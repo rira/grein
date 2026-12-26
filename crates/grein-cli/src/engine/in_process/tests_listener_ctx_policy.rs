@@ -297,13 +297,29 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
             .mode = Some(m.into());
     };
 
+    let wait_for_responses = |expected_len: usize| {
+        let rec_driver = Arc::clone(&rec_driver);
+        async move {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if rec_driver.responses.lock().unwrap().len() >= expected_len {
+                        return;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("timed out waiting for driver permission responses");
+        }
+    };
+
     for (idx, mode) in ["auto", "bypassPermissions", "dontAsk"].into_iter().enumerate() {
         set_mode(mode);
         let base = (idx as u64 + 1) * 10;
         send_perm(base + 1, "Bash", "execute", Some("Bash"), json!({ "command": "ls" }));
         send_perm(base + 2, "Bash", "execute", Some("Bash"), json!({ "command": "rm -rf /" }));
         send_perm(base + 3, "dangerous_tool", "edit", None, json!({}));
-        tokio::time::sleep(Duration::from_millis(35)).await;
+        wait_for_responses(3).await;
         assert_eq!(
             rec_driver.take(),
             vec![
@@ -321,7 +337,25 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
         send_perm(base + 1, "write_file", "edit", Some("Edit"), json!({ "Path": "a.rs" }));
         send_perm(base + 2, "dangerous_tool", "edit", None, json!({}));
         send_perm(base + 3, "Bash", "execute", Some("Bash"), json!({ "command": "cargo test" }));
-        tokio::time::sleep(Duration::from_millis(35)).await;
+        let mut prompted = false;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !prompted {
+                match tokio::time::timeout(Duration::from_millis(20), rx.recv()).await {
+                    Ok(Some(TuiEngineEvent::PermissionRequested {
+                        tool_name: Some(ref t),
+                        ..
+                    })) if t == "Bash" => {
+                        prompted = true;
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => panic!("event bus closed while waiting for Bash prompt under {mode}"),
+                    Err(_) => {}
+                }
+            }
+        })
+        .await
+        .expect("Bash must prompt under accept-edits mode");
+        wait_for_responses(2).await;
         assert_eq!(
             rec_driver.take(),
             vec![
@@ -330,18 +364,6 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
             ],
             "mode {mode}"
         );
-        let mut prompted = false;
-        while let Ok(ev) = rx.try_recv() {
-            if matches!(
-                ev,
-                TuiEngineEvent::PermissionRequested {
-                    tool_name: Some(ref t),
-                    ..
-                } if t == "Bash"
-            ) {
-                prompted = true;
-            }
-        }
         assert!(prompted, "Bash must prompt under {mode}");
     }
 
@@ -349,20 +371,26 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
         set_mode(mode);
         let base = (idx as u64 + 6) * 10;
         send_perm(base + 1, "write_file", "edit", Some("Edit"), json!({ "Path": "b.rs" }));
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        assert!(rec_driver.take().is_empty(), "write must prompt under {mode}");
         let mut prompted = false;
-        while let Ok(ev) = rx.try_recv() {
-            if matches!(
-                ev,
-                TuiEngineEvent::PermissionRequested {
-                    tool_name: Some(ref t),
-                    ..
-                } if t == "Edit"
-            ) {
-                prompted = true;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !prompted {
+                match tokio::time::timeout(Duration::from_millis(20), rx.recv()).await {
+                    Ok(Some(TuiEngineEvent::PermissionRequested {
+                        tool_name: Some(ref t),
+                        ..
+                    })) if t == "Edit" => {
+                        prompted = true;
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => panic!("event bus closed while waiting for Edit prompt under {mode}"),
+                    Err(_) => {}
+                }
             }
-        }
+        })
+        .await
+        .expect("Edit must prompt under default/plan mode");
+        tokio::task::yield_now().await;
+        assert!(rec_driver.take().is_empty(), "write must prompt under {mode}");
         assert!(prompted, "Edit must prompt under {mode}");
     }
 

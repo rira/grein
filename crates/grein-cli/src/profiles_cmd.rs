@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use grein_core::port::outbound::PreferenceRepository;
@@ -271,6 +271,7 @@ fn handle_create(
 
 struct TempEditDir {
     dir: Option<tempfile::TempDir>,
+    path: PathBuf,
     preserve: bool,
 }
 
@@ -286,17 +287,16 @@ impl TempEditDir {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))
                 .map_err(|e| format!("failed to chmod temporary directory: {e}"))?;
         }
+        let path = dir.path().to_path_buf();
         Ok(Self {
             dir: Some(dir),
+            path,
             preserve: false,
         })
     }
 
     fn path(&self) -> &Path {
-        self.dir
-            .as_ref()
-            .expect("temp edit dir present before drop")
-            .path()
+        &self.path
     }
 }
 

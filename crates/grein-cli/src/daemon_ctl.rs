@@ -11,6 +11,7 @@ use crate::daemon::pid_path_for_socket;
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const SOCKET_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DaemonStatusOutput {
@@ -31,7 +32,7 @@ pub fn read_pid_file(pid_path: &Path) -> Option<u32> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = opts.open(pid_path).ok()?;
     #[cfg(unix)]
@@ -257,12 +258,194 @@ fn send_sigterm(pid: u32) -> io::Result<()> {
     LibcProcessControl.terminate(pid)
 }
 
-fn path_exists_or_symlink(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok()
+#[cfg(unix)]
+pub(crate) fn verify_peer_euid(stream: &tokio::net::UnixStream) -> io::Result<()> {
+    let cred = stream.peer_cred()?;
+    let peer_uid = cred.uid();
+    let expected_uid = current_euid();
+    if peer_uid != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
+            ),
+        ));
+    }
+    Ok(())
 }
 
-fn is_symlink_path(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+#[cfg(not(unix))]
+pub(crate) fn verify_peer_euid(_stream: &tokio::net::UnixStream) -> io::Result<()> {
+    Ok(())
+}
+
+fn check_peer_euid(peer_uid: u32) -> io::Result<()> {
+    let expected_uid = current_euid();
+    if peer_uid != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn verify_peer_euid_std(stream: &UnixStream) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+
+    let mut cred = std::mem::MaybeUninit::<libc::ucred>::uninit();
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `stream.as_raw_fd()` is a live Unix socket fd and `cred`/`len` point to valid writable memory.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            cred.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != std::mem::size_of::<libc::ucred>() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected SO_PEERCRED payload size",
+        ));
+    }
+    // SAFETY: `getsockopt(SO_PEERCRED)` succeeded and returned the full `libc::ucred` struct size.
+    let cred = unsafe { cred.assume_init() };
+    check_peer_euid(cred.uid as u32)
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+pub(crate) fn verify_peer_euid_std(stream: &UnixStream) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+
+    let mut euid: libc::uid_t = 0;
+    let mut egid: libc::gid_t = 0;
+    // SAFETY: `stream.as_raw_fd()` is a live Unix socket fd and `euid`/`egid` point to valid writable memory.
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    check_peer_euid(euid as u32)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+pub(crate) fn verify_peer_euid_std(_stream: &UnixStream) -> io::Result<()> {
+    Ok(())
+}
+
+pub(crate) fn is_owned_non_symlink_socket_meta(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        if !meta.file_type().is_socket() || meta.uid() != current_euid() {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SocketProbe {
+    AbsentOrStale,
+    LiveSameUid,
+    LiveOrUntrusted,
+}
+
+#[cfg(unix)]
+fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+fn file_identity(_meta: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
+}
+
+pub(crate) async fn probe_socket_async(socket_path: &Path) -> SocketProbe {
+    let meta = match tokio::fs::symlink_metadata(socket_path).await {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return SocketProbe::AbsentOrStale,
+        Err(_) => return SocketProbe::LiveOrUntrusted,
+    };
+    if !is_owned_non_symlink_socket_meta(&meta) {
+        return SocketProbe::LiveOrUntrusted;
+    }
+    match tokio::time::timeout(
+        SOCKET_CONNECT_TIMEOUT,
+        tokio::net::UnixStream::connect(socket_path),
+    )
+    .await
+    {
+        Ok(Ok(stream)) => {
+            if verify_peer_euid(&stream).is_ok() {
+                SocketProbe::LiveSameUid
+            } else {
+                SocketProbe::LiveOrUntrusted
+            }
+        }
+        Ok(Err(err))
+            if matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            ) =>
+        {
+            SocketProbe::AbsentOrStale
+        }
+        Ok(Err(_)) | Err(_) => SocketProbe::LiveOrUntrusted,
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn is_live_non_symlink_socket_async(socket_path: &Path) -> bool {
+    matches!(probe_socket_async(socket_path).await, SocketProbe::LiveSameUid)
+}
+
+async fn path_exists_or_symlink_async(path: &Path) -> bool {
+    tokio::fs::symlink_metadata(path).await.is_ok()
+}
+
+async fn is_symlink_path_async(path: &Path) -> bool {
+    tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+pub fn is_live_non_symlink_socket(socket_path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(socket_path) else {
+        return false;
+    };
+    if !is_owned_non_symlink_socket_meta(&meta) {
+        return false;
+    }
+    UnixStream::connect(socket_path).is_ok_and(|stream| verify_peer_euid_std(&stream).is_ok())
 }
 
 pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
@@ -277,14 +460,10 @@ pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
     } else {
         None
     };
-    let pid_alive = pid.is_some_and(is_pid_alive);
+    let pid_alive = pid.is_some_and(|p| is_pid_alive(p) && is_grein_process(p));
     let socket_meta = std::fs::symlink_metadata(socket_path).ok();
     let socket_exists = socket_meta.is_some();
-    let socket_is_symlink = socket_meta
-        .as_ref()
-        .is_some_and(|meta| meta.file_type().is_symlink());
-    let socket_reachable =
-        socket_exists && !socket_is_symlink && UnixStream::connect(socket_path).is_ok();
+    let socket_reachable = is_live_non_symlink_socket(socket_path);
     let running = socket_reachable || pid_alive;
     let stale = !running && (socket_exists || pid_exists);
     DaemonStatusOutput {
@@ -326,11 +505,47 @@ pub fn handle_daemon_status(
     Ok(())
 }
 
-fn cleanup_stale_socket(socket_path: &Path) {
-    if let Ok(meta) = std::fs::symlink_metadata(socket_path) {
-        if meta.file_type().is_symlink() || UnixStream::connect(socket_path).is_err() {
-            let _ = std::fs::remove_file(socket_path);
+async fn cleanup_stale_socket_async(socket_path: &Path) -> bool {
+    let Ok(meta) = tokio::fs::symlink_metadata(socket_path).await else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != current_euid() {
+                return false;
+            }
         }
+        return tokio::fs::remove_file(socket_path).await.is_ok();
+    }
+    if !is_owned_non_symlink_socket_meta(&meta) {
+        return false;
+    }
+    let expected_id = file_identity(&meta);
+    match tokio::time::timeout(
+        SOCKET_CONNECT_TIMEOUT,
+        tokio::net::UnixStream::connect(socket_path),
+    )
+    .await
+    {
+        Ok(Err(err))
+            if matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            ) =>
+        {
+            let Ok(recheck) = tokio::fs::symlink_metadata(socket_path).await else {
+                return false;
+            };
+            if file_identity(&recheck) != expected_id
+                || !is_owned_non_symlink_socket_meta(&recheck)
+            {
+                return false;
+            }
+            tokio::fs::remove_file(socket_path).await.is_ok()
+        }
+        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => false,
     }
 }
 
@@ -338,66 +553,165 @@ pub async fn stop_daemon(
     socket_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pid_path = pid_path_for_socket(socket_path);
-    if !path_exists_or_symlink(&pid_path) {
-        if let Ok(sock_meta) = std::fs::symlink_metadata(socket_path) {
-            if !sock_meta.file_type().is_symlink() && UnixStream::connect(socket_path).is_ok() {
+    if !path_exists_or_symlink_async(&pid_path).await {
+        match tokio::fs::symlink_metadata(socket_path).await {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if cleanup_stale_socket_async(socket_path).await {
+                    println!("Removed stale daemon socket {}.", socket_path.display());
+                    return Ok(());
+                }
                 return Err(io::Error::other(format!(
-                    "daemon socket {} is reachable, but PID file {} is missing",
+                    "refusing to remove daemon socket {} without confirming it is stale and owned by current user",
+                    socket_path.display()
+                ))
+                .into());
+            }
+            Ok(_) => match probe_socket_async(socket_path).await {
+                SocketProbe::LiveSameUid => {
+                    return Err(io::Error::other(format!(
+                        "daemon socket {} is reachable, but PID file {} is missing",
+                        socket_path.display(),
+                        pid_path.display()
+                    ))
+                    .into());
+                }
+                SocketProbe::LiveOrUntrusted => {
+                    return Err(io::Error::other(format!(
+                        "refusing to remove live or untrusted daemon socket {} while PID file {} is missing",
+                        socket_path.display(),
+                        pid_path.display()
+                    ))
+                    .into());
+                }
+                SocketProbe::AbsentOrStale => {
+                    if cleanup_stale_socket_async(socket_path).await {
+                        println!("Removed stale daemon socket {}.", socket_path.display());
+                        return Ok(());
+                    }
+                    return Err(io::Error::other(format!(
+                        "refusing to remove daemon socket {} without confirming it is stale and owned by current user",
+                        socket_path.display()
+                    ))
+                    .into());
+                }
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                println!("Daemon is not running.");
+                return Ok(());
+            }
+            Err(err) => {
+                return Err(io::Error::other(format!(
+                    "failed to inspect daemon socket {}: {err}",
+                    socket_path.display()
+                ))
+                .into());
+            }
+        }
+    }
+
+    if is_symlink_path_async(&pid_path).await {
+        let _ = tokio::fs::remove_file(&pid_path).await;
+        let _ = cleanup_stale_socket_async(socket_path).await;
+        println!("Removed symlink daemon PID file.");
+        return Ok(());
+    }
+
+    let pid_path_for_read = pid_path.clone();
+    let pid_opt = tokio::task::spawn_blocking(move || read_pid_file(&pid_path_for_read))
+        .await
+        .map_err(|e| io::Error::other(format!("read_pid_file task failed: {e}")))?;
+    let Some(pid) = pid_opt else {
+        match probe_socket_async(socket_path).await {
+            SocketProbe::AbsentOrStale => {
+                let _ = tokio::fs::remove_file(&pid_path).await;
+                let _ = cleanup_stale_socket_async(socket_path).await;
+                println!("Removed invalid daemon PID file.");
+                return Ok(());
+            }
+            SocketProbe::LiveSameUid => {
+                return Err(io::Error::other(format!(
+                    "daemon socket {} is reachable, but PID file {} is invalid",
                     socket_path.display(),
                     pid_path.display()
                 ))
                 .into());
             }
-            let _ = std::fs::remove_file(socket_path);
-            println!(
-                "Removed stale daemon socket {}.",
-                socket_path.display()
-            );
-            return Ok(());
+            SocketProbe::LiveOrUntrusted => {
+                return Err(io::Error::other(format!(
+                    "refusing to remove invalid daemon PID file {}: socket {} is live or untrusted",
+                    pid_path.display(),
+                    socket_path.display()
+                ))
+                .into());
+            }
         }
-        println!("Daemon is not running.");
-        return Ok(());
-    }
-
-    if is_symlink_path(&pid_path) {
-        let _ = std::fs::remove_file(&pid_path);
-        cleanup_stale_socket(socket_path);
-        println!("Removed symlink daemon PID file.");
-        return Ok(());
-    }
-
-    let Some(pid) = read_pid_file(&pid_path) else {
-        let _ = std::fs::remove_file(&pid_path);
-        cleanup_stale_socket(socket_path);
-        println!("Removed invalid daemon PID file.");
-        return Ok(());
     };
 
-    if !is_pid_alive(pid) {
-        let _ = std::fs::remove_file(&pid_path);
-        cleanup_stale_socket(socket_path);
-        println!("Cleaned up stale daemon PID file (pid {pid} not running).");
-        return Ok(());
+    let alive = tokio::task::spawn_blocking(move || is_pid_alive(pid))
+        .await
+        .map_err(|e| io::Error::other(format!("is_pid_alive task failed: {e}")))?;
+    if !alive {
+        match probe_socket_async(socket_path).await {
+            SocketProbe::AbsentOrStale => {
+                let _ = tokio::fs::remove_file(&pid_path).await;
+                let _ = cleanup_stale_socket_async(socket_path).await;
+                println!("Cleaned up stale daemon PID file (pid {pid} not running).");
+                return Ok(());
+            }
+            SocketProbe::LiveSameUid => {
+                return Err(io::Error::other(format!(
+                    "daemon pid {pid} is not running, but daemon socket {} is reachable",
+                    socket_path.display()
+                ))
+                .into());
+            }
+            SocketProbe::LiveOrUntrusted => {
+                return Err(io::Error::other(format!(
+                    "refusing to clean up daemon PID file (pid {pid} not running): socket {} is live or untrusted",
+                    socket_path.display()
+                ))
+                .into());
+            }
+        }
     }
 
-    if !is_grein_process(pid) {
-        if UnixStream::connect(socket_path).is_ok() {
-            return Err(io::Error::other(format!(
-                "refusing to signal pid {pid} (not a grein process), and daemon socket {} is reachable",
-                socket_path.display()
-            ))
-            .into());
+    let is_grein = tokio::task::spawn_blocking(move || is_grein_process(pid))
+        .await
+        .map_err(|e| io::Error::other(format!("is_grein_process task failed: {e}")))?;
+    if !is_grein {
+        match probe_socket_async(socket_path).await {
+            SocketProbe::AbsentOrStale => {
+                let _ = tokio::fs::remove_file(&pid_path).await;
+                let _ = cleanup_stale_socket_async(socket_path).await;
+                println!(
+                    "Refused to signal non-grein pid {pid}; cleaned up stale daemon PID file."
+                );
+                return Ok(());
+            }
+            SocketProbe::LiveSameUid => {
+                return Err(io::Error::other(format!(
+                    "refusing to signal pid {pid} (not a grein process), and daemon socket {} is reachable",
+                    socket_path.display()
+                ))
+                .into());
+            }
+            SocketProbe::LiveOrUntrusted => {
+                return Err(io::Error::other(format!(
+                    "refusing to signal pid {pid} (not a grein process), and daemon socket {} is live or untrusted",
+                    socket_path.display()
+                ))
+                .into());
+            }
         }
-        let _ = std::fs::remove_file(&pid_path);
-        cleanup_stale_socket(socket_path);
-        println!("Refused to signal non-grein pid {pid}; cleaned up stale daemon PID file.");
-        return Ok(());
     }
 
     send_sigterm(pid)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
-        if !is_pid_alive(pid) {
+        let alive = tokio::task::spawn_blocking(move || is_pid_alive(pid))
+            .await
+            .map_err(|e| io::Error::other(format!("is_pid_alive task failed: {e}")))?;
+        if !alive {
             break;
         }
         if Instant::now() >= deadline {
@@ -409,10 +723,10 @@ pub async fn stop_daemon(
         tokio::time::sleep(STOP_POLL_INTERVAL).await;
     }
 
-    if path_exists_or_symlink(&pid_path) {
-        let _ = std::fs::remove_file(&pid_path);
+    if path_exists_or_symlink_async(&pid_path).await {
+        let _ = tokio::fs::remove_file(&pid_path).await;
     }
-    cleanup_stale_socket(socket_path);
+    let _ = cleanup_stale_socket_async(socket_path).await;
     println!("Stopped grein daemon (pid {pid}).");
     Ok(())
 }
@@ -420,6 +734,15 @@ pub async fn stop_daemon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct ChildGuard(std::process::Child);
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
 
     #[test]
     fn collect_daemon_status_uses_global_socket_and_pid_paths() {
@@ -490,11 +813,13 @@ mod tests {
         let sock = temp.path().join("recycled.sock");
         let pid_path = pid_path_for_socket(&sock);
 
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .expect("spawn sleep");
-        let sleep_pid = child.id();
+        let child = ChildGuard(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .expect("spawn sleep"),
+        );
+        let sleep_pid = child.0.id();
         std::fs::write(&pid_path, format!("{sleep_pid}\n")).expect("write pid");
 
         let res = stop_daemon(&sock).await;
@@ -507,9 +832,6 @@ mod tests {
             std::fs::symlink_metadata(&pid_path).is_err(),
             "stale pid file must be cleaned up"
         );
-
-        let _ = child.kill();
-        let _ = child.wait();
     }
 
     #[test]
@@ -525,5 +847,59 @@ mod tests {
             None,
             "read_pid_file must refuse symlink via O_NOFOLLOW"
         );
+    }
+
+    #[test]
+    fn collect_daemon_status_ignores_recycled_non_grein_pid_and_checks_socket_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("recycled_status.sock");
+        let pid_path = pid_path_for_socket(&sock);
+
+        let child = ChildGuard(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .expect("spawn sleep"),
+        );
+        let sleep_pid = child.0.id();
+        std::fs::write(&pid_path, format!("{sleep_pid}\n")).expect("write pid");
+
+        let status = collect_daemon_status(&sock);
+        assert!(!status.pid_alive, "non-grein PID must not be reported alive");
+        assert!(!status.running, "daemon must not be reported running for non-grein PID");
+        assert!(status.stale);
+
+        drop(child);
+
+        let real_sock = temp.path().join("real.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&real_sock).expect("bind real");
+        assert!(is_live_non_symlink_socket(&real_sock));
+
+        let sym_sock = temp.path().join("sym.sock");
+        std::os::unix::fs::symlink(&real_sock, &sym_sock).expect("symlink sock");
+        assert!(!is_live_non_symlink_socket(&sym_sock));
+
+        let regular_file = temp.path().join("regular.txt");
+        std::fs::write(&regular_file, "hi").expect("write regular");
+        assert!(!is_live_non_symlink_socket(&regular_file));
+    }
+
+    #[tokio::test]
+    async fn stop_daemon_preserves_invalid_pid_when_socket_path_is_regular_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("untrusted.sock");
+        let pid_path = pid_path_for_socket(&sock);
+        std::fs::write(&sock, "not-a-socket").expect("write regular file at socket path");
+        std::fs::write(&pid_path, "not-a-pid\n").expect("write invalid pid");
+
+        let err = stop_daemon(&sock)
+            .await
+            .expect_err("must refuse removing PID file when socket path is untrusted");
+        assert!(
+            err.to_string().contains("live or untrusted"),
+            "unexpected error: {err}"
+        );
+        assert!(pid_path.exists(), "PID file must be preserved");
+        assert!(sock.exists(), "regular file at socket path must be preserved");
     }
 }

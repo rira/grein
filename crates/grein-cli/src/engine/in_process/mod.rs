@@ -781,7 +781,7 @@ impl InProcessEngine {
             .set_subagent_terminal_ttls_all(done_ttl, stale_ttl);
     }
 
-    pub fn subscribe_tui_events(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
+    pub fn subscribe_tui_events(&self) -> mpsc::Receiver<EngineStreamEvent> {
         self.runtime.event_bus.subscribe()
     }
 

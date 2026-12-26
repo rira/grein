@@ -87,6 +87,20 @@ impl SqliteStorage {
         Self::new(conn)
     }
 
+    pub fn open_read_only<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA query_only = ON;",
+        )?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            initialized: true,
+        })
+    }
+
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         Self::new(conn)
