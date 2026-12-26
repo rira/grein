@@ -897,7 +897,8 @@ fn app_production_code_has_no_upward_runner_or_concrete_provider_refs() {
     let mut tokenized: HashMap<PathBuf, Vec<Token>> = HashMap::new();
     let mut parents: HashMap<PathBuf, (PathBuf, String)> = HashMap::new();
     let mut gated_edges: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    let mut ungated_decls: HashSet<PathBuf> = HashSet::new();
+    let mut inner_cfg_test: HashSet<PathBuf> = HashSet::new();
+    let mut ungated_edges: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut cfg_test_gated: HashSet<PathBuf> = HashSet::new();
 
     for path in &files {
@@ -905,6 +906,7 @@ fn app_production_code_has_no_upward_runner_or_concrete_provider_refs() {
         let tokens = tokenize_rust_code(&src);
         let (has_inner_cfg_test, decls) = scan_mod_decls(&tokens);
         if has_inner_cfg_test {
+            inner_cfg_test.insert(path.clone());
             cfg_test_gated.insert(path.clone());
         }
         for decl in decls {
@@ -915,7 +917,7 @@ fn app_production_code_has_no_upward_runner_or_concrete_provider_refs() {
                 if decl.is_cfg_test {
                     cfg_test_gated.insert(target.clone());
                 } else {
-                    ungated_decls.insert(target.clone());
+                    ungated_edges.push((path.clone(), target.clone()));
                     gated_edges.entry(path.clone()).or_default().push(target);
                 }
             }
@@ -933,6 +935,14 @@ fn app_production_code_has_no_upward_runner_or_concrete_provider_refs() {
             }
         }
     }
+
+    let ungated_decls: HashSet<PathBuf> = ungated_edges
+        .into_iter()
+        .filter(|(parent, target)| {
+            !cfg_test_gated.contains(parent) && !inner_cfg_test.contains(target)
+        })
+        .map(|(_, target)| target)
+        .collect();
 
     let mut violations = Vec::new();
     for path in &files {
