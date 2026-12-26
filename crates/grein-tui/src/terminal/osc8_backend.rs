@@ -201,7 +201,7 @@ impl<W: Write> RawOscWriter for CrosstermBackend<W> {
 }
 
 pub struct Osc8Backend<B> {
-    inner: B,
+    inner: Option<B>,
     overlay: ScreenLinkOverlay,
     enabled: bool,
     sync_output: bool,
@@ -218,8 +218,8 @@ impl<B> Drop for Osc8Backend<B> {
     fn drop(&mut self) {
         if self.sync_frame_open {
             self.sync_frame_open = false;
-            if let Some(close) = self.sync_close {
-                close(&mut self.inner);
+            if let (Some(close), Some(inner)) = (self.sync_close, self.inner.as_mut()) {
+                close(inner);
             }
         }
     }
@@ -228,7 +228,7 @@ impl<B> Drop for Osc8Backend<B> {
 impl<B> Osc8Backend<B> {
     pub fn new(inner: B, overlay: ScreenLinkOverlay, enabled: bool) -> Self {
         Self {
-            inner,
+            inner: Some(inner),
             overlay,
             enabled,
             sync_output: false,
@@ -238,15 +238,21 @@ impl<B> Osc8Backend<B> {
     }
 
     pub fn inner(&self) -> &B {
-        &self.inner
+        self.inner.as_ref().expect("Osc8Backend inner present")
     }
 
     pub fn inner_mut(&mut self) -> &mut B {
-        &mut self.inner
+        self.inner.as_mut().expect("Osc8Backend inner present")
     }
 
-    pub fn into_inner(self) -> B {
-        self.inner
+    pub fn into_inner(mut self) -> B {
+        if self.sync_frame_open {
+            self.sync_frame_open = false;
+            if let (Some(close), Some(inner)) = (self.sync_close, self.inner.as_mut()) {
+                close(inner);
+            }
+        }
+        self.inner.take().expect("Osc8Backend inner present")
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -282,7 +288,7 @@ where
 
     fn begin_sync_frame(&mut self) -> io::Result<()> {
         if self.sync_output && !self.sync_frame_open {
-            self.inner.write_osc_bytes(SYNC_OUTPUT_START_SEQ)?;
+            self.inner_mut().write_osc_bytes(SYNC_OUTPUT_START_SEQ)?;
             self.sync_frame_open = true;
         }
         Ok(())
@@ -294,10 +300,10 @@ where
         osc_open: &mut bool,
     ) -> io::Result<()> {
         if !batch.is_empty() {
-            self.inner.draw(batch.drain(..))?;
+            self.inner_mut().draw(batch.drain(..))?;
         }
         if *osc_open {
-            self.inner.write_osc_bytes(OSC8_CLOSE_SEQ)?;
+            self.inner_mut().write_osc_bytes(OSC8_CLOSE_SEQ)?;
             *osc_open = false;
         }
         Ok(())
@@ -332,7 +338,7 @@ where
                     self.flush_batch(&mut batch, &mut osc_open)?;
                     batch_url = link_url;
                     if let Some(url) = link_url {
-                        write_osc8_open(&mut self.inner, url)?;
+                        write_osc8_open(self.inner_mut(), url)?;
                         osc_open = true;
                     }
                     batch.push((x, y, cell));
@@ -343,7 +349,7 @@ where
         })();
 
         if res.is_err() && osc_open {
-            let _ = self.inner.write_osc_bytes(OSC8_CLOSE_SEQ);
+            let _ = self.inner_mut().write_osc_bytes(OSC8_CLOSE_SEQ);
         }
         res
     }
@@ -359,57 +365,57 @@ where
     {
         self.begin_sync_frame()?;
         if !self.enabled || !self.overlay.has_runs() {
-            return self.inner.draw(content);
+            return self.inner_mut().draw(content);
         }
         let runs = self.overlay.snapshot();
         if runs.is_empty() {
-            return self.inner.draw(content);
+            return self.inner_mut().draw(content);
         }
         self.draw_with_runs(content, &runs)
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
-        self.inner.append_lines(n)
+        self.inner_mut().append_lines(n)
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        self.inner.hide_cursor()
+        self.inner_mut().hide_cursor()
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.inner.show_cursor()
+        self.inner_mut().show_cursor()
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        self.inner.get_cursor_position()
+        self.inner_mut().get_cursor_position()
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
-        self.inner.set_cursor_position(position)
+        self.inner_mut().set_cursor_position(position)
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        self.inner.clear()
+        self.inner_mut().clear()
     }
 
     fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
-        self.inner.clear_region(clear_type)
+        self.inner_mut().clear_region(clear_type)
     }
 
     fn size(&self) -> io::Result<Size> {
-        self.inner.size()
+        self.inner().size()
     }
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
-        self.inner.window_size()
+        self.inner_mut().window_size()
     }
 
     fn flush(&mut self) -> io::Result<()> {
         if self.sync_frame_open {
-            self.inner.write_osc_bytes(SYNC_OUTPUT_END_SEQ)?;
+            self.inner_mut().write_osc_bytes(SYNC_OUTPUT_END_SEQ)?;
             self.sync_frame_open = false;
         }
-        self.inner.flush()
+        self.inner_mut().flush()
     }
 }
 
