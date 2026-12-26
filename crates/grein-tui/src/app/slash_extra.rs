@@ -306,7 +306,7 @@ impl App {
             if let Some(thread) = self.thread_store.threads.iter_mut().find(|t| t.id == target_id) {
                 thread.anchors.clear();
             }
-            super::super::tree_order::rebuild_tree_nodes(self);
+            crate::app::tree_order::rebuild_tree_nodes(self);
         }
 
         self.set_positive_toast("Cleared session & transcript");

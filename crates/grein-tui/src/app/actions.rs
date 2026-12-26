@@ -57,10 +57,30 @@ pub struct TuiServices {
     pub attached_to_daemon: bool,
     pub server_version_mismatch: Option<(String, String)>,
     pub preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
-    pub(crate) has_custom_preferences: bool,
+    has_custom_preferences: bool,
 }
 
 impl TuiServices {
+    pub(crate) fn from_parts(
+        clipboard: Arc<dyn ClipboardPort>,
+        pager: Arc<dyn PagerRunner>,
+        link_opener: Arc<dyn LinkOpenerPort>,
+        preferences: Arc<dyn PreferencesPort>,
+        terminal: Arc<dyn TerminalAdapter>,
+    ) -> Self {
+        Self {
+            clipboard,
+            pager,
+            link_opener,
+            preferences,
+            terminal,
+            sandbox_mode: false,
+            attached_to_daemon: false,
+            server_version_mismatch: None,
+            preference_repo: None,
+            has_custom_preferences: false,
+        }
+    }
     pub fn with_clipboard(mut self, clipboard: Arc<dyn ClipboardPort>) -> Self {
         self.clipboard = clipboard;
         self

@@ -258,7 +258,12 @@ pub(super) fn process_queue_or_race_local_event(
                 app.set_positive_toast(summary);
             }
         }
-        _ => {}
+        _ => {
+            debug_assert!(
+                false,
+                "unexpected local event variant routed to queue/race handler"
+            );
+        }
     }
 }
 

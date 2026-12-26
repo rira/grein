@@ -352,6 +352,45 @@ impl Keymap {
         next
     }
 
+    pub(crate) fn from_prefs_with_resolver<P: KeymapPrefs + ?Sized>(
+        prefs: &P,
+        default_preset: KeymapPreset,
+        resolve: impl FnOnce(KeymapPreset) -> Box<dyn KeymapProfileProvider>,
+    ) -> Self {
+        let entries = prefs.collect_prefs();
+        let mut preset = default_preset;
+        for &(key, val) in &entries {
+            if key.eq_ignore_ascii_case(PRESET_PREF_KEY) {
+                if let Ok(parsed) = KeymapPreset::from_str(val) {
+                    preset = parsed;
+                }
+            }
+        }
+        let provider = resolve(preset);
+        let mut keymap = Self::from_provider(&*provider);
+        for (action_name, spec) in entries {
+            if let Some(action) = BindableAction::from_str(action_name) {
+                let _ = keymap.bind(action, spec);
+            }
+        }
+        keymap
+    }
+
+    pub(crate) fn apply_keymap_command_with_resolver(
+        &mut self,
+        rest: &str,
+        resolve: impl FnOnce(KeymapPreset) -> Box<dyn KeymapProfileProvider>,
+    ) -> Result<Option<KeymapPreset>, String> {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let preset = KeymapPreset::from_str(trimmed)?;
+        let provider = resolve(preset);
+        *self = self.with_provider_preserving_custom(&*provider);
+        Ok(Some(preset))
+    }
+
     fn default_chords_for(&self, action: BindableAction) -> &[KeyChord] {
         self.defaults
             .get(&action)

@@ -4,11 +4,8 @@ pub mod macos;
 pub use linux::LinuxKeymapProvider;
 pub use macos::MacOsKeymapProvider;
 
-use std::str::FromStr;
-
 use crate::keymap::{
     BindableAction, KeyChord, Keymap, KeymapPrefs, KeymapPreset, KeymapProfileProvider,
-    PRESET_PREF_KEY,
 };
 
 pub(super) fn standard_default_bindings() -> Vec<(BindableAction, Vec<KeyChord>)> {
@@ -86,32 +83,15 @@ impl Keymap {
         prefs: &P,
         default_preset: KeymapPreset,
     ) -> Self {
-        let entries = prefs.collect_prefs();
-        let mut preset = default_preset;
-        for &(key, val) in &entries {
-            if key.eq_ignore_ascii_case(PRESET_PREF_KEY) {
-                if let Ok(parsed) = KeymapPreset::from_str(val) {
-                    preset = parsed;
-                }
-            }
-        }
-        let mut keymap = Self::with_preset(preset);
-        for (action_name, spec) in entries {
-            if let Some(action) = BindableAction::from_str(action_name) {
-                let _ = keymap.bind(action, spec);
-            }
-        }
-        keymap
+        Self::from_prefs_with_resolver(prefs, default_preset, |preset| {
+            resolve_provider(Some(preset.as_str()))
+        })
     }
 
     pub fn apply_keymap_command(&mut self, rest: &str) -> Result<Option<KeymapPreset>, String> {
-        let trimmed = rest.trim();
-        if trimmed.is_empty() {
-            return Ok(None);
-        }
-        let preset = KeymapPreset::from_str(trimmed)?;
-        self.set_preset(preset);
-        Ok(Some(preset))
+        self.apply_keymap_command_with_resolver(rest, |preset| {
+            resolve_provider(Some(preset.as_str()))
+        })
     }
 }
 
