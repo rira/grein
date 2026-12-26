@@ -387,6 +387,7 @@ impl App {
                         "Cancelled queued edit",
                         None,
                     );
+                    self.promote_eligible_deferred_permissions();
                 } else if self.active_thread_is_busy() {
                     self.initiate_active_turn_cancel();
                 } else {

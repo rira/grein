@@ -819,10 +819,12 @@ impl App {
         if trimmed.is_empty() && self.composer.pending_attachments.is_empty() {
             if self.thread_store.thread_queue_paused.contains(&active_id) {
                 self.resume_turn_queue_for(&active_id);
-            } else if self.is_thread_busy_or_permission(&active_id) {
+            } else if self.is_thread_busy(&active_id) {
                 self.set_persistent_notice(
                     "Type a message to steer, or press Esc / Ctrl+C to cancel",
                 );
+            } else if self.is_thread_busy_or_permission(&active_id) {
+                self.set_persistent_notice("Type a message to steer");
             }
             return;
         }

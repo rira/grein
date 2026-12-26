@@ -808,7 +808,7 @@ pub(super) fn render_composer_pane(
         && state.is_thread_busy_or_permission(thread_id)
         && composer_inner_width >= 18
     {
-        let busy_hint = if composer_inner_width >= 48 {
+        let busy_hint = if composer_inner_width >= 48 && state.is_thread_busy(thread_id) {
             " Enter queue · Ctrl+Enter steer · Ctrl+C cancel "
         } else if composer_inner_width >= 32 {
             " Enter queue · Ctrl+Enter steer "

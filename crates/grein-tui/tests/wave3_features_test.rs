@@ -638,7 +638,7 @@ fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_heigh
     }
     assert_eq!(dot_colors.as_slice(), &expected_swatch);
 
-    // Scroll to bottom (index 15 = Rose Pine Dawn, light tone)
+    // Scroll to bottom (index 18 = Matrix, dark tone)
     app.handle_key_event(key(KeyCode::End));
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Matrix);
     draw_frame_mut(&mut short_term, &mut app).unwrap();

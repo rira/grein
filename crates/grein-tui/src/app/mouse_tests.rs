@@ -521,7 +521,7 @@ fn steer_reliability_permission_required_paused_draft_empty_toast_and_slash_comm
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
     assert_eq!(
         app.interaction.status_notice.as_deref(),
-        Some("Type a message to steer, or press Esc / Ctrl+C to cancel")
+        Some("Type a message to steer")
     );
     assert!(app.pending_actions.is_empty());
 

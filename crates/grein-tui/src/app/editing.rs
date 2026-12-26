@@ -453,7 +453,6 @@ impl App {
         self.composer.composer_desired_col = None;
         self.composer.composer_history.reset_navigation();
         self.composer.composer_completion = None;
-        self.composer.composer_completion = None;
         self.composer.composer_completion_dismissed = true;
         self.composer.slash_popup_dismissed = false;
         self.composer.slash_popup_idx = 0;
