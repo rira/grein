@@ -359,6 +359,7 @@ async fn cancellation_guards_clean_up_load_session_rpc_and_send_prompt() {
     .await;
     assert!(sp_res.is_err(), "send_prompt should time out on full stdin");
     assert_eq!(driver.pending_rpc_count(), 0, "send_prompt guard must clean pending rpc");
+    assert!(!driver.has_prompt_sink("cancel-prompt"), "send_prompt guard must remove prompt sink");
 
     driver.shutdown().await.expect("shutdown");
 }
@@ -508,24 +509,33 @@ printf '%s\n' "$line"
     assert_eq!(resp.id, "ok-after-big");
     runner.shutdown().await.expect("shutdown");
 
-    let capture = std::env::temp_dir().join(format!(
+    struct TempFileGuard(std::path::PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let capture = TempFileGuard(std::env::temp_dir().join(format!(
         "grein-ws6-closed-stdout-{}-{}.log",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
-    ));
-    let _ = std::fs::remove_file(&capture);
-    let closed_script = format!("exec 1>&-; cat > '{}'", capture.display());
+    )));
+    let _ = std::fs::remove_file(&capture.0);
+    let closed_script = format!("exec 1>&-; cat > '{}'", capture.0.display());
     let mut closed_runner = SubprocessRunner::spawn(SubprocessConfig::new(
         "/bin/sh",
         vec!["-c".to_string(), closed_script],
     ))
-            .await
-            .expect("spawn closed stdout");
+    .await
+    .expect("spawn closed stdout");
 
-    // Wait briefly for stdout_task to observe EOF and set stdout_closed = true.
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !closed_runner.is_stdout_closed() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(closed_runner.is_stdout_closed(), "stdout_task did not observe EOF in time");
 
     let err = closed_runner
         .send_request(RunnerReq::new("must-not-write", "ping", json!({})))
@@ -537,8 +547,7 @@ printf '%s\n' "$line"
     );
     closed_runner.shutdown().await.expect("shutdown closed");
 
-    let written = std::fs::read_to_string(&capture).unwrap_or_default();
-    let _ = std::fs::remove_file(&capture);
+    let written = std::fs::read_to_string(&capture.0).unwrap_or_default();
     assert!(
         written.is_empty(),
         "send_request must return NotRunning BEFORE writing to stdin, got: {written}"
@@ -630,4 +639,115 @@ fn router_preserves_early_prompt_completed_and_avoids_temp_load_permission_swall
     };
     assert!(router2.dispatch_permission("s-active-no-sink", None, own_perm).is_err());
     assert!(idle_rx.try_recv().is_err());
+}
+
+#[test]
+fn router_finish_temp_load_preserves_order_and_protects_prompt_completed_from_eviction() {
+    let router = SessionRouter::new();
+    let (sender_tx, _sender_rx) = mpsc::channel(1);
+    let sender_lock = Mutex::new(Some(sender_tx));
+
+    let token = router.register_temp_load_sink("s-order").expect("temp token");
+    for i in 0..70 {
+        router.dispatch(
+            "s-order",
+            DriverEvent::StreamChunk {
+                session_id: "s-order".into(),
+                text: format!("c{i}"),
+                parent_tool_use_id: None,
+            },
+        );
+    }
+    router.dispatch_to_persistent(
+        "s-order",
+        DriverEvent::PromptCompleted {
+            session_id: "s-order".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        },
+    );
+    router.finish_temp_load_sink("s-order", Some(token));
+
+    let mut rx = router.subscribe_session("s-order", &sender_lock);
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(
+        matches!(events.last(), Some(DriverEvent::PromptCompleted { .. })),
+        "PromptCompleted must survive >=64 replay chunks and remain last"
+    );
+}
+
+#[test]
+fn undecodable_response_ignores_malformed_request_with_method_key() {
+    let raw = r#"{"jsonrpc":"2.0","id":7,"method":"fs/read_text_file","result":{}}"#;
+    assert!(super::parser::undecodable_response_to_error(raw, "bad").is_none());
+}
+
+#[test]
+fn router_send_or_prune_buffers_event_when_concurrent_resubscribe_races() {
+    let router = SessionRouter::new();
+    let (sender_tx, _sender_rx) = mpsc::channel(1);
+    let sender_lock = Mutex::new(Some(sender_tx));
+    let sub1 = router.subscribe_session("s-race", &sender_lock);
+    let mut sub2 = router.subscribe_session("s-race", &sender_lock);
+    drop(sub1);
+    router.dispatch_to_persistent(
+        "s-race",
+        DriverEvent::PromptCompleted {
+            session_id: "s-race".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        },
+    );
+    assert!(matches!(
+        sub2.try_recv().ok(),
+        Some(DriverEvent::PromptCompleted { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn subprocess_runner_oversized_json_response_fails_only_matching_id() {
+    use crate::runner::{JsonRpcRequest as RunnerReq, SubprocessConfig, SubprocessRunner};
+
+    let script = r#"
+IFS= read -r _req1
+IFS= read -r _req2
+printf '{"jsonrpc":"2.0","id":"big-1","result":"'
+head -c 17000000 /dev/zero | tr '\0' 'x'
+printf '"}\n'
+printf '{"jsonrpc":"2.0","id":"ok-2","result":{"ok":true}}\n'
+"#;
+    let mut runner = SubprocessRunner::spawn(SubprocessConfig::new(
+        "/bin/sh",
+        vec!["-c".to_string(), script.to_string()],
+    ))
+    .await
+    .expect("spawn");
+
+    let rx_big = runner
+        .send_request(RunnerReq::new("big-1", "ping", json!({})))
+        .await
+        .expect("send big-1");
+    let rx_ok = runner
+        .send_request(RunnerReq::new("ok-2", "ping", json!({})))
+        .await
+        .expect("send ok-2");
+
+    assert!(
+        timeout(Duration::from_secs(5), rx_big)
+            .await
+            .expect("big-1 must fail fast")
+            .is_err(),
+        "oversized JSON response must drop only matching pending sender"
+    );
+    let ok_resp = timeout(Duration::from_secs(5), rx_ok)
+        .await
+        .expect("ok-2 must resolve")
+        .expect("ok-2 oneshot ok");
+    assert_eq!(ok_resp.id, "ok-2");
+
+    runner.shutdown().await.expect("shutdown");
 }

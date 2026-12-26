@@ -18,10 +18,19 @@ use super::session_router::SessionRouter;
 const FALLBACK_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_INFLIGHT_FALLBACK_REPLIES: usize = 64;
 
-pub(super) fn track_task(tasks: &Arc<Mutex<Vec<JoinHandle<()>>>>, handle: JoinHandle<()>) {
+pub(super) fn track_task_if_open(
+    tasks: &Arc<Mutex<Vec<JoinHandle<()>>>>,
+    rpc_client: &RpcClient,
+    handle: JoinHandle<()>,
+) -> bool {
     let mut guard = lock(tasks);
+    if rpc_client.is_shut_down() {
+        handle.abort();
+        return false;
+    }
     guard.retain(|h| !h.is_finished());
     guard.push(handle);
+    true
 }
 
 fn fail_pending_waiters(rpc_client: &RpcClient, router: &SessionRouter, message: &str) {
@@ -83,11 +92,7 @@ fn enqueue_fallback_reply(
                     }
                 }
             });
-            if rpc_client.is_shut_down() {
-                handle.abort();
-            } else {
-                track_task(background_tasks, handle);
-            }
+            let _ = track_task_if_open(background_tasks, rpc_client, handle);
         }
     }
 }

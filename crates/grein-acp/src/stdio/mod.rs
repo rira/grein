@@ -1,6 +1,6 @@
 pub(crate) mod codec;
 mod driver;
-mod parser;
+pub(crate) mod parser;
 mod process;
 mod protocol;
 mod provider_ext;

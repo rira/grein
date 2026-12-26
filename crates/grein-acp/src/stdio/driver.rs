@@ -21,7 +21,7 @@ use super::protocol::{
     DriverEvent, JsonRpcMessage, JsonRpcRequest, StdioRunnerError, JSONRPC_VERSION,
 };
 use super::provider_ext::{default_provider_extension, merge_session_meta};
-use super::pump::{pump, track_task};
+use super::pump::{pump, track_task_if_open};
 use super::rpc_client::{JsonRpcTransport, RpcClient};
 #[cfg(test)]
 pub(super) use super::rpc_client::{format_stderr_snippet, format_terminated_detail};
@@ -83,6 +83,11 @@ impl AcpStdioDriver {
     #[cfg(test)]
     pub(super) fn has_persistent_sink(&self, session_id: &str) -> bool {
         self.router.has_persistent_sink(session_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_prompt_sink(&self, session_id: &str) -> bool {
+        self.router.has_prompt_sink(session_id)
     }
 
     #[cfg(test)]
@@ -515,27 +520,28 @@ impl AcpStdioDriver {
         guard.armed = false;
         drop(guard);
         let router_for_waiter = self.router.clone();
+        let sid_for_waiter = session_id_owned.clone();
+        let tx_for_waiter = event_tx.clone();
         let waiter = tokio::spawn(async move {
             let terminal_event = match rpc_rx.await {
-                Ok(Ok(result)) => build_prompt_completed(&session_id_owned, &result),
+                Ok(Ok(result)) => build_prompt_completed(&sid_for_waiter, &result),
                 Ok(Err(message)) => DriverEvent::Error {
-                    session_id: Some(session_id_owned.clone()),
+                    session_id: Some(sid_for_waiter.clone()),
                     message,
                 },
                 Err(_) => DriverEvent::Error {
-                    session_id: Some(session_id_owned.clone()),
+                    session_id: Some(sid_for_waiter.clone()),
                     message: "agent process closed before completing prompt".to_string(),
                 },
             };
             if !delivered.swap(true, Ordering::SeqCst) {
-                let _ = event_tx.send(terminal_event);
+                let _ = tx_for_waiter.send(terminal_event);
             }
-            router_for_waiter.remove_prompt_sink_if_same(&session_id_owned, &event_tx);
+            router_for_waiter.remove_prompt_sink_if_same(&sid_for_waiter, &tx_for_waiter);
         });
-        if self.rpc.is_shut_down() {
-            waiter.abort();
-        } else {
-            track_task(&self.background_tasks, waiter);
+        if !track_task_if_open(&self.background_tasks, &self.rpc, waiter) {
+            self.router
+                .remove_prompt_sink_if_same(&session_id_owned, &event_tx);
         }
 
         Ok(event_rx)

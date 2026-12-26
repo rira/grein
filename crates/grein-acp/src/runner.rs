@@ -130,8 +130,23 @@ impl SubprocessRunner {
             while let Some(ev) = reader.next_event().await {
                 let line = match ev {
                     ReadLineEvent::Line(line) => line,
-                    ReadLineEvent::OversizedFrame { .. } => {
+                    ReadLineEvent::OversizedFrame { head, tail } => {
                         tracing::warn!("subprocess runner dropped oversized stdout frame");
+                        if head.trim_start().starts_with('{') {
+                            if let Some(id_opt) =
+                                crate::stdio::parser::extract_oversized_response_id(&head, &tail)
+                            {
+                                let mut pending = pending_requests_clone.lock().await;
+                                match id_opt.and_then(|v| v.as_str().map(str::to_string)) {
+                                    Some(id) => {
+                                        pending.remove(&id);
+                                    }
+                                    None => {
+                                        pending.clear();
+                                    }
+                                }
+                            }
+                        }
                         continue;
                     }
                 };
@@ -247,6 +262,13 @@ impl SubprocessRunner {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl SubprocessRunner {
+    pub(crate) fn is_stdout_closed(&self) -> bool {
+        self.stdout_closed.load(Ordering::SeqCst)
     }
 }
 

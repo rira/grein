@@ -53,7 +53,14 @@ fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: 
         .entry(session_id.to_string())
         .or_default();
     if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
-        queue.pop_front();
+        if let Some(idx) = queue
+            .iter()
+            .position(|ev| !matches!(ev, DriverEvent::PromptCompleted { .. } | DriverEvent::Error { .. }))
+        {
+            queue.remove(idx);
+        } else {
+            queue.pop_front();
+        }
     }
     queue.push_back(event);
 }
@@ -219,11 +226,14 @@ impl SessionRouter {
             return;
         };
         if state.sinks.contains_key(&canonical) {
+            deliver_or_buffer(&mut state, &canonical, events);
             if let Some(existing_early) = state.early_events.remove(&canonical) {
                 deliver_or_buffer(&mut state, &canonical, existing_early);
             }
+        } else {
+            let existing_early = state.early_events.remove(&canonical).unwrap_or_default();
+            deliver_or_buffer(&mut state, &canonical, events.into_iter().chain(existing_early));
         }
-        deliver_or_buffer(&mut state, &canonical, events);
     }
 
     pub(super) fn discard_temp_load_sink(&self, session_id: &str, temp: Option<u64>) {
@@ -251,6 +261,12 @@ impl SessionRouter {
         let state = lock(&self.persistent_state);
         let canonical = resolve_alias_locked(&state.aliases, session_id);
         state.sinks.contains_key(&canonical)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_prompt_sink(&self, session_id: &str) -> bool {
+        let canonical = self.resolve_session_id(session_id);
+        lock(&self.session_sinks).contains_key(&canonical)
     }
 
     pub(super) fn subscribe_session(
@@ -358,9 +374,7 @@ impl SessionRouter {
         if let Err(err) = tx.send(event) {
             let mut state = lock(&self.persistent_state);
             remove_sink_from_map_if_same(&mut state.sinks, session_id, tx);
-            if !state.sinks.contains_key(session_id) {
-                buffer_early_event(&mut state, session_id, err.0);
-            }
+            deliver_or_buffer(&mut state, session_id, [err.0]);
         }
     }
 
@@ -490,6 +504,10 @@ impl SessionRouter {
             .map(|(k, _)| k.clone())
             .collect();
 
+        if active_prompt_ids.contains(&canonical_session_id) {
+            return Err(Box::new(event));
+        }
+
         let all_live: HashSet<String> = live_prompt_sinks
             .union(&live_persistent_sinks)
             .filter(|sid| sid.as_str() != canonical_session_id)
@@ -506,10 +524,7 @@ impl SessionRouter {
             return self.try_send_to_session(&active_candidates[0], event);
         }
 
-        if active_candidates.is_empty()
-            && all_live.len() == 1
-            && !active_prompt_ids.contains(&canonical_session_id)
-        {
+        if active_candidates.is_empty() && all_live.len() == 1 {
             if let Some(only_live) = all_live.into_iter().next() {
                 return self.try_send_to_session(&only_live, event);
             }
