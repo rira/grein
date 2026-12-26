@@ -543,30 +543,38 @@ impl ListenerContext {
                 }
                 let rt_for_wt = Arc::clone(&self.runtime);
                 let tid = self.tid;
-                let isolated = tokio::task::spawn_blocking(move || {
-                    is_thread_in_isolated_worktree(&rt_for_wt, tid)
+                let worktree_root = tokio::task::spawn_blocking(move || {
+                    if !is_thread_in_isolated_worktree(&rt_for_wt, tid) {
+                        return None;
+                    }
+                    let thread = rt_for_wt.storage.get_thread(&tid).ok().flatten()?;
+                    let raw = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+                    let path = std::path::PathBuf::from(raw);
+                    Some(std::fs::canonicalize(&path).unwrap_or(path))
                 })
                 .await
-                .unwrap_or(false);
+                .unwrap_or(None);
                 let mut tool_request = ToolInvocationRequest::new(&tool_name, args.clone())
-                    .with_isolated_worktree(isolated)
+                    .with_isolated_worktree(worktree_root.is_some())
                     .with_title(&title);
+                if let Some(root) = worktree_root {
+                    tool_request = tool_request.with_worktree_root(root);
+                }
                 if let Some(ref k) = kind {
                     tool_request = tool_request.with_kind(k);
                 }
                 if let Some(ref cn) = claude_tool_name {
                     tool_request = tool_request.with_claude_tool_name(cn);
                 }
-                let policy_gate = self.runtime.resolve_policy_port_for_thread(self.tid);
-                let decision = if let Some(policy) = policy_gate.as_ref() {
-                    policy.evaluate_scoped(
-                        &AcpSessionId::new(&self.session_id),
-                        &AcpThreadId::new(&self.thread_id),
-                        &tool_request,
-                    )
-                } else {
-                    PolicyDecision::PromptUser
-                };
+                let (rt_for_pol, tid_for_pol) = (Arc::clone(&self.runtime), self.tid);
+                let (sid, tid, req) = (AcpSessionId::new(&self.session_id), AcpThreadId::new(&self.thread_id), tool_request.clone());
+                let (policy_gate, decision) = tokio::task::spawn_blocking(move || {
+                    let gate = rt_for_pol.resolve_policy_port_for_thread(tid_for_pol);
+                    let dec = gate.as_ref().map_or(PolicyDecision::PromptUser, |p| p.evaluate_scoped(&sid, &tid, &req));
+                    (gate, dec)
+                })
+                .await
+                .unwrap_or((None, PolicyDecision::Deny));
                 if !matches!(decision, PolicyDecision::Deny) {
                     self.runtime
                         .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &tool_name, kind.as_deref(), claude_tool_name.as_deref(), &args)

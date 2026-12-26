@@ -1,6 +1,37 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use grein_acp::permissions::{PermissionDecision, ToolInvocationRequest};
 use grein_acp::policy::{PolicyDecision, PolicyError, PolicyGate, SecurityPolicy};
 use grein_acp::session::{SessionId, SessionManager, ThreadId};
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(label: &str) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "grein-policy-gate-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp wt dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
 
 #[test]
 fn test_auto_approves_preauthorized_read_tools() {
@@ -242,7 +273,21 @@ fn test_worktree_auto_allow_writes_requires_isolated_worktree() {
     assert!(plain.is_write_tool());
     assert_eq!(gate.evaluate(&plain), PolicyDecision::PromptUser);
 
-    let isolated = plain.with_isolated_worktree(true);
+    let isolated_without_root = plain.clone().with_isolated_worktree(true);
+    assert!(isolated_without_root.is_in_isolated_worktree());
+    assert_eq!(
+        gate.evaluate(&isolated_without_root),
+        PolicyDecision::PromptUser
+    );
+
+    let wt_dir = TestDir::new("wt");
+    let wt_file = wt_dir.path().join("a.rs");
+    let isolated = ToolInvocationRequest::new(
+        "write_file",
+        serde_json::json!({"Path": wt_file.to_string_lossy()}),
+    )
+    .with_isolated_worktree(true)
+    .with_worktree_root(wt_dir.path());
     assert!(isolated.is_in_isolated_worktree());
     assert_eq!(gate.evaluate(&isolated), PolicyDecision::Allow);
 }
@@ -460,20 +505,31 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
     let edit_non_wt = ToolInvocationRequest::new("edit_file", serde_json::json!({}));
     assert_eq!(gate.evaluate(&edit_non_wt), PolicyDecision::PromptUser);
 
+    let wt_dir = TestDir::new("default-wt");
+    let wt_file = wt_dir.path().join("target.rs");
+    let wt_params = serde_json::json!({ "Path": wt_file.to_string_lossy() });
+
     for write_req in [
-        ToolInvocationRequest::new("edit_file", serde_json::json!({})).with_isolated_worktree(true),
-        ToolInvocationRequest::new("replace_file_content", serde_json::json!({}))
-            .with_isolated_worktree(true),
-        ToolInvocationRequest::new("multi_replace_file_content", serde_json::json!({}))
-            .with_isolated_worktree(true),
-        ToolInvocationRequest::new("write_to_file", serde_json::json!({}))
-            .with_isolated_worktree(true),
-        ToolInvocationRequest::new("acp_write", serde_json::json!({}))
+        ToolInvocationRequest::new("edit_file", wt_params.clone())
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
+        ToolInvocationRequest::new("replace_file_content", wt_params.clone())
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
+        ToolInvocationRequest::new("multi_replace_file_content", wt_params.clone())
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
+        ToolInvocationRequest::new("write_to_file", wt_params.clone())
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
+        ToolInvocationRequest::new("acp_write", wt_params.clone())
             .with_kind("edit")
-            .with_isolated_worktree(true),
-        ToolInvocationRequest::new("acp_write", serde_json::json!({}))
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
+        ToolInvocationRequest::new("acp_write", wt_params)
             .with_claude_tool_name("Edit")
-            .with_isolated_worktree(true),
+            .with_isolated_worktree(true)
+            .with_worktree_root(wt_dir.path()),
     ] {
         assert_eq!(
             gate.evaluate(&write_req),

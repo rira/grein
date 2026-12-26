@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,6 +17,7 @@ pub struct ToolInvocationRequest {
     tool_name: String,
     parameters: Value,
     in_isolated_worktree: bool,
+    worktree_root: Option<PathBuf>,
     pub kind: Option<String>,
     pub claude_tool_name: Option<String>,
     pub title: Option<String>,
@@ -55,6 +58,14 @@ const WRITE_TOOL_ALIASES: &[&str] = &[
 
 const COMMAND_KINDS: &[&str] = &["execute"];
 const COMMAND_TOOL_ALIASES: &[&str] = &["run_command", "bash", "execute", "shell", "terminal"];
+const COMMAND_PARAM_KEYS: &[&str] = &[
+    "CommandLine",
+    "command",
+    "cmd",
+    "script",
+    "shell_command",
+    "code",
+];
 
 fn matches_any_ci(value: &str, candidates: &[&str]) -> bool {
     let trimmed = value.trim();
@@ -67,6 +78,7 @@ impl ToolInvocationRequest {
             tool_name: tool_name.into(),
             parameters,
             in_isolated_worktree: false,
+            worktree_root: None,
             kind: None,
             claude_tool_name: None,
             title: None,
@@ -75,6 +87,11 @@ impl ToolInvocationRequest {
 
     pub fn with_isolated_worktree(mut self, isolated: bool) -> Self {
         self.in_isolated_worktree = isolated;
+        self
+    }
+
+    pub fn with_worktree_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.worktree_root = Some(root.into());
         self
     }
 
@@ -100,6 +117,10 @@ impl ToolInvocationRequest {
         self.in_isolated_worktree
     }
 
+    pub fn worktree_root(&self) -> Option<&Path> {
+        self.worktree_root.as_deref()
+    }
+
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
     }
@@ -112,23 +133,61 @@ impl ToolInvocationRequest {
         self.title.as_deref()
     }
 
-    fn matches_classification(&self, kinds: &[&str], aliases: &[&str]) -> bool {
-        self.kind
-            .as_deref()
-            .is_some_and(|k| matches_any_ci(k, kinds))
-            || matches_any_ci(&self.tool_name, aliases)
+    fn name_matches_any(&self, aliases: &[&str]) -> bool {
+        matches_any_ci(&self.tool_name, aliases)
             || self
                 .claude_tool_name
                 .as_deref()
                 .is_some_and(|n| matches_any_ci(n, aliases))
     }
 
+    fn kind_matches_any(&self, kinds: &[&str]) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(|k| matches_any_ci(k, kinds))
+    }
+
+    fn has_command_like_param(&self) -> bool {
+        COMMAND_PARAM_KEYS
+            .iter()
+            .any(|key| match self.parameters.get(*key) {
+                Some(Value::String(s)) => !s.trim().is_empty(),
+                Some(Value::Array(arr)) => !arr.is_empty(),
+                _ => false,
+            })
+    }
+
+    fn is_mcp_tool(&self) -> bool {
+        let is_mcp = |s: &str| {
+            s.trim()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mcp__"))
+        };
+        is_mcp(&self.tool_name) || self.claude_tool_name.as_deref().is_some_and(is_mcp)
+    }
+
     pub fn is_read_tool(&self) -> bool {
-        self.matches_classification(READ_KINDS, READ_TOOL_ALIASES)
+        if self.is_mcp_tool()
+            || self.name_matches_any(COMMAND_TOOL_ALIASES)
+            || self.name_matches_any(WRITE_TOOL_ALIASES)
+            || self.kind_matches_any(COMMAND_KINDS)
+            || self.kind_matches_any(WRITE_KINDS)
+            || self.has_command_like_param()
+        {
+            return false;
+        }
+        self.name_matches_any(READ_TOOL_ALIASES) || self.kind_matches_any(READ_KINDS)
     }
 
     pub fn is_write_tool(&self) -> bool {
-        self.matches_classification(WRITE_KINDS, WRITE_TOOL_ALIASES)
+        if self.is_mcp_tool()
+            || self.name_matches_any(COMMAND_TOOL_ALIASES)
+            || self.kind_matches_any(COMMAND_KINDS)
+            || self.has_command_like_param()
+        {
+            return false;
+        }
+        self.name_matches_any(WRITE_TOOL_ALIASES) || self.kind_matches_any(WRITE_KINDS)
     }
 
     pub fn is_write_or_edit_tool(&self) -> bool {
@@ -136,7 +195,7 @@ impl ToolInvocationRequest {
     }
 
     pub fn is_command_tool(&self) -> bool {
-        self.matches_classification(COMMAND_KINDS, COMMAND_TOOL_ALIASES)
+        self.name_matches_any(COMMAND_TOOL_ALIASES) || self.kind_matches_any(COMMAND_KINDS)
     }
 
     pub fn tool_name(&self) -> &str {
@@ -145,6 +204,35 @@ impl ToolInvocationRequest {
 
     pub fn parameters(&self) -> &Value {
         &self.parameters
+    }
+
+    pub(crate) fn extracted_command_texts(&self) -> Vec<String> {
+        let mut commands = Vec::new();
+        for key in COMMAND_PARAM_KEYS {
+            match self.parameters.get(*key) {
+                Some(Value::String(s)) => {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        commands.push(trimmed.to_string());
+                    }
+                }
+                Some(Value::Array(arr)) => {
+                    let parts: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
+                    if !parts.is_empty() {
+                        let joined = parts
+                            .into_iter()
+                            .map(|arg| shell_words::quote(arg))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !joined.trim().is_empty() {
+                            commands.push(joined);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        commands
     }
 
     pub fn command_line(&self) -> Option<&str> {

@@ -1,15 +1,35 @@
+use std::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpEnvVar {
     pub name: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for AcpEnvVar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AcpEnvVar")
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpHttpHeader {
     pub name: String,
     pub value: String,
+}
+
+impl fmt::Debug for AcpHttpHeader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AcpHttpHeader")
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -20,7 +40,7 @@ pub struct AcpMcpCapabilities {
     pub sse: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AcpMcpServer {
     Stdio {
         name: String,
@@ -38,6 +58,37 @@ pub enum AcpMcpServer {
         url: String,
         headers: Vec<AcpHttpHeader>,
     },
+}
+
+impl fmt::Debug for AcpMcpServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stdio {
+                name,
+                command,
+                args,
+                env,
+            } => f
+                .debug_struct("Stdio")
+                .field("name", name)
+                .field("command", command)
+                .field("args", args)
+                .field("env", env)
+                .finish(),
+            Self::Http { name, url, headers } => f
+                .debug_struct("Http")
+                .field("name", name)
+                .field("url", url)
+                .field("headers", headers)
+                .finish(),
+            Self::Sse { name, url, headers } => f
+                .debug_struct("Sse")
+                .field("name", name)
+                .field("url", url)
+                .field("headers", headers)
+                .finish(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests_security;
+
 mod codec;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -197,7 +200,19 @@ impl McpTransport {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+struct RedactedMap<'a>(&'a BTreeMap<String, String>);
+
+impl fmt::Debug for RedactedMap<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut map = f.debug_map();
+        for key in self.0.keys() {
+            map.entry(key, &"[REDACTED]");
+        }
+        map.finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct McpServerConfig {
     pub name: String,
     #[serde(default)]
@@ -224,6 +239,25 @@ pub struct McpServerConfig {
     pub mounts: Vec<MountSpec>,
 }
 
+impl fmt::Debug for McpServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpServerConfig")
+            .field("name", &self.name)
+            .field("transport", &self.transport)
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("url", &self.url)
+            .field("headers", &RedactedMap(&self.headers))
+            .field("env", &RedactedMap(&self.env))
+            .field("env_from_host", &self.env_from_host)
+            .field("image", &self.image)
+            .field("network", &self.network)
+            .field("read_only_root", &self.read_only_root)
+            .field("mounts", &self.mounts)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ProfileSummary {
     pub name: String,
@@ -243,7 +277,7 @@ pub struct ProfileSummary {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ProfileConfig {
     pub name: String,
     #[serde(default)]
@@ -268,6 +302,25 @@ pub struct ProfileConfig {
     pub env_from_host: Vec<String>,
     #[serde(default)]
     pub env_remove: Vec<String>,
+}
+
+impl fmt::Debug for ProfileConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProfileConfig")
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("badge", &self.badge)
+            .field("badge_tone", &self.badge_tone)
+            .field("prompt_on_enter", &self.prompt_on_enter)
+            .field("default_agent_provider", &self.default_agent_provider)
+            .field("isolation", &self.isolation)
+            .field("policy", &self.policy)
+            .field("mcp_servers", &self.mcp_servers)
+            .field("env", &RedactedMap(&self.env))
+            .field("env_from_host", &self.env_from_host)
+            .field("env_remove", &self.env_remove)
+            .finish()
+    }
 }
 
 pub fn validate_profile_name(raw: &str) -> Result<String> {
@@ -380,6 +433,88 @@ fn validate_container_network(context: &str, raw: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()> {
+    const FORBIDDEN_PRIVILEGED_FLAGS: &[&str] = &[
+        "--privileged",
+        "--cap-add",
+        "--security-opt",
+        "--device",
+        "--device-cgroup-rule",
+        "--pid",
+        "--network",
+        "--net",
+        "--ipc",
+        "--uts",
+        "--cgroupns",
+        "--userns",
+        "--pod",
+        "--volume",
+        "--volumes-from",
+        "--mount",
+        "--rootfs",
+        "--hooks-dir",
+        "--group-add",
+        "--uidmap",
+        "--gidmap",
+        "--env-file",
+        "--env-host",
+        "--secret",
+        "--oom-kill-disable",
+        "--runtime",
+        "--runtime-flag",
+        "--init-path",
+        "--cdi-spec-dir",
+        "--subuidname",
+        "--subgidname",
+        "--hostuser",
+        "--chrootdirs",
+        "--user",
+        "--pod-id-file",
+        "--pidfile",
+        "--cidfile",
+        "--conmon-pidfile",
+        "--authfile",
+        "--cgroup-parent",
+        "--log-opt",
+    ];
+    for arg in extra_args {
+        if arg.contains(['\0', '\n', '\r']) {
+            return Err(CoreError::SyncError(format!(
+                "{context}: extra_args cannot contain NUL or newline characters"
+            )));
+        }
+        let flag_name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        if FORBIDDEN_PRIVILEGED_FLAGS.contains(&flag_name)
+            || flag_name.starts_with("-v")
+            || flag_name.starts_with("-u")
+            || short_bundle_contains_forbidden_flag(flag_name)
+        {
+            return Err(CoreError::SyncError(format!(
+                "{context}: privileged or disallowed flag '{flag_name}' is not allowed in extra_args"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn short_bundle_contains_forbidden_flag(flag_name: &str) -> bool {
+    let Some(flags) = flag_name.strip_prefix('-') else {
+        return false;
+    };
+    if flags.is_empty() || flags.starts_with('-') {
+        return false;
+    }
+    for ch in flags.chars() {
+        if matches!(ch, 'u' | 'v') {
+            return true;
+        }
+        if matches!(ch, 'a' | 'c' | 'e' | 'h' | 'l' | 'm' | 'p' | 'w') {
+            return false;
+        }
+    }
+    false
+}
+
 fn validate_policy_mode(mode: Option<&str>) -> Result<()> {
     let Some(raw) = mode else {
         return Ok(());
@@ -450,6 +585,7 @@ impl ProfileConfig {
             validate_container_image("podman isolation", &podman.image)?;
             validate_container_network("podman isolation", &podman.network)?;
             validate_mounts("podman auth_mounts", &podman.auth_mounts)?;
+            validate_podman_extra_args("podman isolation", &podman.extra_args)?;
         } else if let Some(podman) = &self.isolation.podman {
             if !podman.image.trim().is_empty() {
                 validate_container_image("podman isolation", &podman.image)?;
@@ -458,6 +594,7 @@ impl ProfileConfig {
                 validate_container_network("podman isolation", &podman.network)?;
             }
             validate_mounts("podman auth_mounts", &podman.auth_mounts)?;
+            validate_podman_extra_args("podman isolation", &podman.extra_args)?;
         }
 
         let mut seen_mcp = BTreeSet::new();

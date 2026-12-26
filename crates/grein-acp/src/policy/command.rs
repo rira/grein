@@ -28,10 +28,11 @@ pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
 ];
 
 const INTERPRETER_OR_WRAPPER_BINS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "fish", "python", "python3", "node", "perl", "ruby", "sudo",
-    "env", "xargs", "find", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf",
-    "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt", "taskset", "setsid",
-    "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript", "pwsh", "powershell",
+    "sh", "bash", "zsh", "dash", "fish", "ksh", "ash", "busybox", "python", "python3", "node",
+    "perl", "ruby", "sudo", "env", "xargs", "find", "command", "exec", "nohup", "nice", "time",
+    "timeout", "stdbuf", "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt",
+    "taskset", "setsid", "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript",
+    "pwsh", "powershell",
 ];
 
 fn is_shell_prefix_or_keyword(token: &str, base_lower: &str) -> bool {
@@ -256,11 +257,115 @@ impl CommandSafetyRule for GitBranchSafetyRule {
     }
 }
 
+struct CargoSafetyRule;
+
+impl CommandSafetyRule for CargoSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        if !(command_matches("cargo check", seg) || command_matches("cargo test", seg)) {
+            return false;
+        }
+        let cargo_args = match words.iter().position(|t| t == "--") {
+            Some(pos) => &words[..pos],
+            None => words,
+        };
+        cargo_args.iter().any(|tok| {
+            if tok == "--config" || tok.starts_with("--config=") {
+                !pattern.contains("--config")
+            } else if tok == "--manifest-path" || tok.starts_with("--manifest-path=") {
+                !pattern.contains("--manifest-path")
+            } else if tok.starts_with('-') && tok != "-" && !tok.starts_with("--") {
+                if pattern.contains("-Z") {
+                    return false;
+                }
+                for ch in tok[1..].chars() {
+                    if ch == 'Z' {
+                        return true;
+                    }
+                    if matches!(ch, 'p' | 'F' | 'j') {
+                        break;
+                    }
+                }
+                false
+            } else {
+                false
+            }
+        })
+    }
+}
+
+fn is_readonly_nix_flake_check_flag(tok: &str) -> bool {
+    if matches!(
+        tok,
+        "--no-build"
+            | "--keep-going"
+            | "--all-systems"
+            | "--show-trace"
+            | "-L"
+            | "--print-build-logs"
+            | "-v"
+            | "-vv"
+            | "--quiet"
+            | "--offline"
+            | "--no-write-lock-file"
+            | "--no-update-lock-file"
+            | "--json"
+    ) {
+        return true;
+    }
+    if let Some(short) = tok.strip_prefix('-') {
+        return !short.is_empty()
+            && !short.starts_with('-')
+            && short.chars().all(|c| c == 'v');
+    }
+    false
+}
+
+fn is_safe_local_flake_ref(tok: &str) -> bool {
+    if tok == "." {
+        return true;
+    }
+    let Some(rest) = tok.strip_prefix("./") else {
+        return false;
+    };
+    !rest.contains('?') && !rest.split(['/', '#']).any(|seg| seg == "..")
+}
+
+struct NixFlakeSafetyRule;
+
+impl CommandSafetyRule for NixFlakeSafetyRule {
+    fn is_unsafe(&self, _pattern: &str, seg: &str, words: &[String]) -> bool {
+        if !command_matches("nix flake check", seg) {
+            return false;
+        }
+        let mut after_double_dash = false;
+        let mut saw_flake_ref = false;
+        for tok in words.get(3..).unwrap_or(&[]) {
+            if !after_double_dash && tok == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if !after_double_dash && tok.starts_with('-') {
+                if !is_readonly_nix_flake_check_flag(tok) {
+                    return true;
+                }
+                continue;
+            }
+            if saw_flake_ref || !is_safe_local_flake_ref(tok) {
+                return true;
+            }
+            saw_flake_ref = true;
+        }
+        false
+    }
+}
+
 static COMMAND_SAFETY_RULES: &[&dyn CommandSafetyRule] = &[
     &FindSafetyRule,
     &RgSafetyRule,
     &GitDiffShowSafetyRule,
     &GitBranchSafetyRule,
+    &CargoSafetyRule,
+    &NixFlakeSafetyRule,
 ];
 
 fn is_unsafe_command_for_pattern(pattern: &str, seg: &str) -> bool {

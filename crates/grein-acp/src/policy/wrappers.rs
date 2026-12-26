@@ -24,14 +24,35 @@ fn push_basename_candidate(words: &[String], out: &mut Vec<String>) {
     }
 }
 
-fn skip_flag_args(words: &[String], mut idx: usize, value_flags: &[&str]) -> usize {
+pub(super) fn short_bundle_takes_next_arg(tok: &str, short_value_flags: &[char]) -> bool {
+    let Some(flags) = tok.strip_prefix('-') else {
+        return false;
+    };
+    if flags.is_empty() || flags.starts_with('-') {
+        return false;
+    }
+    let mut chars = flags.chars();
+    while let Some(ch) = chars.next() {
+        if short_value_flags.contains(&ch) {
+            return chars.as_str().is_empty();
+        }
+    }
+    false
+}
+
+pub(super) fn skip_flag_args(
+    words: &[String],
+    mut idx: usize,
+    value_flags: &[&str],
+    short_value_flags: &[char],
+) -> usize {
     idx += 1;
     while idx < words.len() {
         let tok = words[idx].as_str();
         if tok == "--" {
             return idx + 1;
         }
-        if value_flags.contains(&tok) {
+        if value_flags.contains(&tok) || short_bundle_takes_next_arg(tok, short_value_flags) {
             idx += 2;
             continue;
         }
@@ -44,7 +65,7 @@ fn skip_flag_args(words: &[String], mut idx: usize, value_flags: &[&str]) -> usi
     idx
 }
 
-fn word_basename(word: &str) -> &str {
+pub(super) fn word_basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
@@ -340,13 +361,14 @@ fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
     }
 }
 
-enum WrapperUnwrap {
+pub(super) enum WrapperUnwrap {
     Advance(usize),
     Reparse(String),
+    ReparseMany(Vec<String>),
     FailClosed,
 }
 
-trait WrapperUnwrapper: Send + Sync {
+pub(super) trait WrapperUnwrapper: Send + Sync {
     fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap>;
 }
 
@@ -427,10 +449,11 @@ impl WrapperUnwrapper for EnvCommandUnwrapper {
     }
 }
 
-struct FlagSkipWrapper {
-    names: &'static [&'static str],
-    value_flags: &'static [&'static str],
-    skip_positional_count: usize,
+pub(super) struct FlagSkipWrapper {
+    pub(super) names: &'static [&'static str],
+    pub(super) value_flags: &'static [&'static str],
+    pub(super) short_value_flags: &'static [char],
+    pub(super) skip_positional_count: usize,
 }
 
 impl WrapperUnwrapper for FlagSkipWrapper {
@@ -439,7 +462,8 @@ impl WrapperUnwrapper for FlagSkipWrapper {
         if !self.names.contains(&base) {
             return None;
         }
-        let next = skip_flag_args(words, idx, self.value_flags) + self.skip_positional_count;
+        let next = skip_flag_args(words, idx, self.value_flags, self.short_value_flags)
+            + self.skip_positional_count;
         Some(WrapperUnwrap::Advance(next))
     }
 }
@@ -485,11 +509,13 @@ struct ShellDashCUnwrapper;
 impl WrapperUnwrapper for ShellDashCUnwrapper {
     fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
         let base = word_basename(words[idx].as_str());
-        if !matches!(base, "sh" | "bash" | "zsh" | "dash") {
+        if !matches!(base, "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh" | "ash") {
             return None;
         }
+        let is_fish = base == "fish";
         let mut cur = idx + 1;
         let mut saw_dash_c = false;
+        let mut init_commands: Vec<String> = Vec::new();
         while cur < words.len() {
             let tok = words[cur].as_str();
             if tok == "--" || tok == "-" {
@@ -499,6 +525,54 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
             if tok == "+" {
                 cur += 1;
                 continue;
+            }
+            if is_fish && matches!(tok, "-C" | "--init-command" | "--command") {
+                if let Some(payload) = words.get(cur + 1) {
+                    init_commands.push(payload.clone());
+                } else {
+                    return Some(WrapperUnwrap::FailClosed);
+                }
+                cur += 2;
+                continue;
+            }
+            if is_fish {
+                if let Some(payload) = tok
+                    .strip_prefix("--init-command=")
+                    .or_else(|| tok.strip_prefix("--command="))
+                {
+                    init_commands.push(payload.to_string());
+                    cur += 1;
+                    continue;
+                }
+                if matches!(
+                    tok,
+                    "-p" | "--profile"
+                        | "--profile-startup"
+                        | "-d"
+                        | "--debug"
+                        | "--debug-output"
+                        | "-f"
+                        | "--features"
+                ) {
+                    cur += 2;
+                    continue;
+                }
+                if tok.starts_with("--profile=")
+                    || tok.starts_with("--profile-startup=")
+                    || tok.starts_with("--debug=")
+                    || tok.starts_with("--debug-output=")
+                    || tok.starts_with("--features=")
+                {
+                    cur += 1;
+                    continue;
+                }
+                if tok == "-P" {
+                    let consume_next = words
+                        .get(cur + 1)
+                        .is_some_and(|next| !next.starts_with('-'));
+                    cur += if consume_next { 2 } else { 1 };
+                    continue;
+                }
             }
             if matches!(tok, "--rcfile" | "--init-file" | "-rcfile" | "-init-file") {
                 cur += 2;
@@ -518,7 +592,22 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 while let Some(ch) = chars.next() {
                     if is_dash && ch == 'c' {
                         saw_dash_c = true;
-                    } else if matches!(ch, 'o' | 'O') {
+                    } else if is_fish && is_dash && ch == 'C' {
+                        let rest = chars.as_str();
+                        if rest.is_empty() {
+                            if let Some(payload) = words.get(cur + 1) {
+                                init_commands.push(payload.clone());
+                                consumed_next = true;
+                            } else {
+                                return Some(WrapperUnwrap::FailClosed);
+                            }
+                        } else {
+                            init_commands.push(rest.to_string());
+                        }
+                        break;
+                    } else if (is_fish && is_dash && matches!(ch, 'p' | 'd' | 'f'))
+                        || matches!(ch, 'o' | 'O')
+                    {
                         if chars.as_str().is_empty() {
                             consumed_next = true;
                         }
@@ -531,53 +620,147 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
             break;
         }
         if saw_dash_c {
-            words
-                .get(cur)
-                .map(|script| WrapperUnwrap::Reparse(script.clone()))
-        } else {
-            None
+            if let Some(script) = words.get(cur) {
+                init_commands.push(script.clone());
+            }
+        }
+        match init_commands.len() {
+            0 => None,
+            1 => init_commands.pop().map(WrapperUnwrap::Reparse),
+            _ => Some(WrapperUnwrap::ReparseMany(init_commands)),
         }
     }
 }
 
-static SUDO_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
-    names: &["sudo"],
-    value_flags: &["-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-U", "-T"],
-    skip_positional_count: 0,
-};
+struct SudoUnwrapper;
+
+impl WrapperUnwrapper for SudoUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        if word_basename(words[idx].as_str()) != "sudo" {
+            return None;
+        }
+        const VALUE_FLAGS: &[&str] = &[
+            "-u",
+            "-g",
+            "-p",
+            "-C",
+            "-D",
+            "-h",
+            "-r",
+            "-t",
+            "-U",
+            "-T",
+            "-R",
+            "--user",
+            "--group",
+            "--chdir",
+            "--chroot",
+            "--prompt",
+            "--host",
+            "--role",
+            "--type",
+            "--other-user",
+            "--command-timeout",
+            "--close-from",
+        ];
+        const SHORT_VALUE_FLAGS: &[char] = &[
+            'u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'T', 'R',
+        ];
+        let mut cur = idx + 1;
+        let mut shell_mode = false;
+        while cur < words.len() {
+            let tok = words[cur].as_str();
+            if tok == "--" {
+                cur += 1;
+                break;
+            }
+            if matches!(tok, "-i" | "-s" | "--login" | "--shell") {
+                shell_mode = true;
+                cur += 1;
+                continue;
+            }
+            if VALUE_FLAGS.contains(&tok) {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with('-') && tok != "-" && !tok.starts_with("--") {
+                let mut chars = tok[1..].chars();
+                let mut consumed_next = false;
+                while let Some(ch) = chars.next() {
+                    if matches!(ch, 'i' | 's') {
+                        shell_mode = true;
+                    } else if SHORT_VALUE_FLAGS.contains(&ch) {
+                        consumed_next = chars.as_str().is_empty();
+                        break;
+                    }
+                }
+                cur += if consumed_next { 2 } else { 1 };
+                continue;
+            }
+            if tok.starts_with("--") {
+                cur += 1;
+                continue;
+            }
+            break;
+        }
+        if shell_mode && cur < words.len() {
+            let quoted = words[cur..]
+                .iter()
+                .map(|arg| shell_words::quote(arg))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if words.len() - cur == 1 {
+                let raw = words[cur].clone();
+                if raw != quoted {
+                    return Some(WrapperUnwrap::ReparseMany(vec![raw, quoted]));
+                }
+                return Some(WrapperUnwrap::Reparse(raw));
+            }
+            return Some(WrapperUnwrap::Reparse(quoted));
+        }
+        Some(WrapperUnwrap::Advance(cur))
+    }
+}
 static COMMAND_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["command"],
     value_flags: &[],
+    short_value_flags: &[],
     skip_positional_count: 0,
 };
 static EXEC_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["exec"],
     value_flags: &["-a"],
+    short_value_flags: &['a'],
     skip_positional_count: 0,
 };
 static NOHUP_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["nohup"],
     value_flags: &[],
+    short_value_flags: &[],
     skip_positional_count: 0,
 };
 static NICE_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["nice"],
     value_flags: &["-n", "--adjustment"],
+    short_value_flags: &['n'],
     skip_positional_count: 0,
 };
 static TIME_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["time"],
     value_flags: &["-f", "--format", "-o", "--output"],
+    short_value_flags: &['f', 'o'],
     skip_positional_count: 0,
 };
 static TIMEOUT_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["timeout"],
     value_flags: &["-k", "--kill-after", "-s", "--signal"],
+    short_value_flags: &['k', 's'],
     skip_positional_count: 1,
 };
 static STDBUF_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
     names: &["stdbuf"],
     value_flags: &["-i", "--input", "-o", "--output", "-e", "--error"],
+    short_value_flags: &['i', 'o', 'e'],
     skip_positional_count: 0,
 };
 
@@ -585,7 +768,20 @@ static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
     &EnvAssignmentUnwrapper,
     &NegationUnwrapper,
     &EnvCommandUnwrapper,
-    &SUDO_UNWRAPPER,
+    &SudoUnwrapper,
+    &super::wrappers_extra::DOAS_UNWRAPPER,
+    &super::wrappers_extra::PKEXEC_UNWRAPPER,
+    &super::wrappers_extra::SuUnwrapper,
+    &super::wrappers_extra::XARGS_UNWRAPPER,
+    &super::wrappers_extra::SETSID_UNWRAPPER,
+    &super::wrappers_extra::IONICE_UNWRAPPER,
+    &super::wrappers_extra::ChrtUnwrapper,
+    &super::wrappers_extra::TasksetUnwrapper,
+    &super::wrappers_extra::STRACE_UNWRAPPER,
+    &super::wrappers_extra::LTRACE_UNWRAPPER,
+    &super::wrappers_extra::WatchUnwrapper,
+    &super::wrappers_extra::BUILTIN_UNWRAPPER,
+    &super::wrappers_extra::BUSYBOX_UNWRAPPER,
     &COMMAND_UNWRAPPER,
     &EXEC_UNWRAPPER,
     &NOHUP_UNWRAPPER,
@@ -639,6 +835,16 @@ fn collect_candidates_for_segment(
                 collect_subcommands_inner(&payload, &mut nested, depth + 1)?;
                 for sub in nested {
                     collect_candidates_for_segment(&sub, depth + 1, candidates)?;
+                }
+                break;
+            }
+            WrapperUnwrap::ReparseMany(payloads) => {
+                for payload in payloads {
+                    let mut nested = Vec::new();
+                    collect_subcommands_inner(&payload, &mut nested, depth + 1)?;
+                    for sub in nested {
+                        collect_candidates_for_segment(&sub, depth + 1, candidates)?;
+                    }
                 }
                 break;
             }

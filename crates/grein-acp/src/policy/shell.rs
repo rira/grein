@@ -7,7 +7,122 @@ pub(super) fn has_forbidden_shell_operator(cmd: &str) -> bool {
         || cmd.contains("$(")
 }
 
+fn unescape_backtick(inner: &str, in_double: bool) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some(next) if matches!(next, '$' | '`' | '\\') || (in_double && next == '"') => {
+                    out.push(next);
+                }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(super) fn contains_ansi_c_quoting(input: &str) -> bool {
+    contains_ansi_c_quoting_inner(input, 0)
+}
+
+fn contains_ansi_c_quoting_inner(input: &str, depth: usize) -> bool {
+    if depth > MAX_PARSE_DEPTH {
+        return true;
+    }
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut idx = 0usize;
+
+    while idx < input.len() {
+        let rest = &input[idx..];
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        let ch_len = ch.len_utf8();
+        if escaped {
+            escaped = false;
+            idx += ch_len;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            idx += ch_len;
+            continue;
+        }
+        if in_double {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            } else if rest.starts_with("$(") {
+                match extract_dollar_paren(input, idx + 2, depth + 1) {
+                    Some((inner, next_idx)) => {
+                        if contains_ansi_c_quoting_inner(inner, depth + 1) {
+                            return true;
+                        }
+                        idx = next_idx;
+                        continue;
+                    }
+                    None => return true,
+                }
+            } else if ch == '`' {
+                match extract_backtick(input, idx + 1) {
+                    Some((inner, next_idx)) => {
+                        let unescaped = unescape_backtick(inner, true);
+                        if contains_ansi_c_quoting_inner(&unescaped, depth + 1) {
+                            return true;
+                        }
+                        idx = next_idx;
+                        continue;
+                    }
+                    None => return true,
+                }
+            }
+            idx += ch_len;
+            continue;
+        }
+        if rest.starts_with("$'") {
+            return true;
+        }
+        if ch == '`' {
+            match extract_backtick(input, idx + 1) {
+                Some((inner, next_idx)) => {
+                    let unescaped = unescape_backtick(inner, false);
+                    if contains_ansi_c_quoting_inner(&unescaped, depth + 1) {
+                        return true;
+                    }
+                    idx = next_idx;
+                    continue;
+                }
+                None => return true,
+            }
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            _ => {}
+        }
+        idx += ch_len;
+    }
+    false
+}
+
 pub(super) fn shell_words_checked(input: &str) -> Option<Vec<String>> {
+    if contains_ansi_c_quoting(input) {
+        return None;
+    }
     shell_words::split(input).ok()
 }
 
@@ -208,6 +323,10 @@ fn extract_dollar_paren(
             }
             continue;
         }
+        if rest.starts_with("$'") {
+            return None;
+        }
+
         match ch {
             '\\' => {
                 if word.is_empty() && !word_has_quotes {
@@ -388,22 +507,29 @@ fn try_collect_command_substitution(
     idx: usize,
     out: &mut Vec<String>,
     depth: usize,
+    in_double: bool,
 ) -> SubParse {
     let rest = &input[idx..];
-    let extracted = if rest.starts_with("$(") {
-        extract_dollar_paren(input, idx + 2, depth + 1)
-    } else if rest.starts_with('`') {
-        extract_backtick(input, idx + 1)
-    } else {
-        return SubParse::None;
-    };
-    let Some((inner, next_idx)) = extracted else {
-        return SubParse::Invalid;
-    };
-    if collect_subcommands_inner(inner, out, depth + 1).is_none() {
-        return SubParse::Invalid;
+    if rest.starts_with("$(") {
+        let Some((inner, next_idx)) = extract_dollar_paren(input, idx + 2, depth + 1) else {
+            return SubParse::Invalid;
+        };
+        if collect_subcommands_inner(inner, out, depth + 1).is_none() {
+            return SubParse::Invalid;
+        }
+        return SubParse::Consumed(next_idx);
     }
-    SubParse::Consumed(next_idx)
+    if rest.starts_with('`') {
+        let Some((inner, next_idx)) = extract_backtick(input, idx + 1) else {
+            return SubParse::Invalid;
+        };
+        let unescaped = unescape_backtick(inner, in_double);
+        if collect_subcommands_inner(&unescaped, out, depth + 1).is_none() {
+            return SubParse::Invalid;
+        }
+        return SubParse::Consumed(next_idx);
+    }
+    SubParse::None
 }
 
 enum RedirParse {
@@ -473,7 +599,7 @@ fn consume_leading_redirection(
             pos += ch_len;
             continue;
         }
-        match try_collect_command_substitution(input, pos, out, depth) {
+        match try_collect_command_substitution(input, pos, out, depth, in_double) {
             SubParse::Consumed(next_idx) => {
                 consumed_target = true;
                 pos = next_idx;
@@ -492,6 +618,10 @@ fn consume_leading_redirection(
             pos += ch_len;
             continue;
         }
+        if input[pos..].starts_with("$'") {
+            return RedirParse::Invalid;
+        }
+
         match ch {
             '\\' => {
                 escaped = true;
@@ -539,6 +669,7 @@ pub(super) fn collect_subcommands_inner(
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut in_comment = false;
     let mut current = String::new();
     let mut idx = 0usize;
 
@@ -547,6 +678,18 @@ pub(super) fn collect_subcommands_inner(
         let ch = rest.chars().next()?;
         let ch_len = ch.len_utf8();
 
+        if in_comment {
+            if ch == '\n' {
+                in_comment = false;
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+                current.clear();
+            }
+            idx += ch_len;
+            continue;
+        }
         if escaped {
             current.push(ch);
             escaped = false;
@@ -571,7 +714,7 @@ pub(super) fn collect_subcommands_inner(
                 current.push(ch);
                 idx += ch_len;
             } else {
-                match try_collect_command_substitution(input, idx, out, depth) {
+                match try_collect_command_substitution(input, idx, out, depth, true) {
                     SubParse::Consumed(next_idx) => {
                         current.push_str(&input[idx..next_idx]);
                         idx = next_idx;
@@ -611,7 +754,7 @@ pub(super) fn collect_subcommands_inner(
             }
         }
 
-        match try_collect_command_substitution(input, idx, out, depth) {
+        match try_collect_command_substitution(input, idx, out, depth, false) {
             SubParse::Consumed(next_idx) => {
                 current.push_str(&input[idx..next_idx]);
                 idx = next_idx;
@@ -621,7 +764,15 @@ pub(super) fn collect_subcommands_inner(
             SubParse::None => {}
         }
 
+        if rest.starts_with("$'") {
+            return None;
+        }
+
         match ch {
+            '#' if current.chars().last().is_none_or(char::is_whitespace) => {
+                in_comment = true;
+                idx += ch_len;
+            }
             '\\' => {
                 escaped = true;
                 current.push(ch);

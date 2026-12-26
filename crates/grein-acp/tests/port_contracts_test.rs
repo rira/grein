@@ -1,6 +1,35 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(label: &str) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "grein-acp-port-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create test worktree dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
 
 use grein_acp::{
     AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
@@ -207,8 +236,13 @@ fn permission_policy_port_trait_object_evaluates_and_records_scoped_decisions() 
     let deny_req = ToolInvocationRequest::new("run_command", json!({"CommandLine": "rm -rf /tmp"}));
     assert_eq!(gate.evaluate(&deny_req), PolicyDecision::Deny);
 
-    let wt_write = ToolInvocationRequest::new("write_file", json!({"Path": "src/a.rs"}))
-        .with_isolated_worktree(true);
+    let wt_dir = TestDir::new("wt");
+    let wt_write = ToolInvocationRequest::new(
+        "write_file",
+        json!({"Path": wt_dir.path().join("src/a.rs")}),
+    )
+    .with_isolated_worktree(true)
+    .with_worktree_root(wt_dir.path());
     assert_eq!(gate.evaluate(&wt_write), PolicyDecision::Allow);
 
     let s1 = SessionId::new("sess-1");
