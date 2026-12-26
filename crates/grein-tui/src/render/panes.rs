@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use crate::app::render_cache::compute_transcript_cache_keys_with_theme;
 use crate::app::{
-    compute_transcript_cache_key_with_theme, search_matches_fingerprint,
-    worktree_display_label, AppState, FocusedPane, SearchHighlightCacheKey,
+    search_matches_fingerprint, worktree_display_label, AppState, FocusedPane,
     TranscriptCacheKey, TranscriptRenderCache,
 };
 use crate::markdown::{LineMeta, WrappableLine};
@@ -288,6 +288,70 @@ pub(super) fn render_worktree_diff_pane_opts(
     }
 }
 
+fn resolve_display_md<'a>(state: &'a AppState, display_thread_id: &str) -> &'a str {
+    if display_thread_id == state.active_thread_id() {
+        &state.thread_store.active_transcript_md
+    } else {
+        state
+            .thread_store
+            .thread_transcripts
+            .get(display_thread_id)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+}
+
+fn build_fork_banner_lines(
+    state: &AppState,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    use_blocks: bool,
+    display_md: &str,
+) -> Vec<WrappableLine> {
+    let mut lines = Vec::new();
+    if let Some(meta) = state.thread_store.thread_meta.get(display_thread_id) {
+        if meta.kind != grein_core::ThreadKind::Group {
+            if let Some(ref parent_id) = meta.parent_thread_id {
+                let parent_is_group = state
+                    .thread_store
+                    .thread_meta
+                    .get(parent_id)
+                    .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
+                if !parent_is_group {
+                    let parent_title = state
+                        .thread_store
+                        .threads
+                        .iter()
+                        .find(|t| t.id == *parent_id)
+                        .map(|t| t.title.as_str())
+                        .unwrap_or(parent_id.as_str());
+                    let banner = format!(
+                        "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
+                        meta.inherited_turn_count
+                    );
+                    lines.push(WrappableLine::plain(Line::from(Span::styled(
+                        banner,
+                        Style::default().fg(theme.muted),
+                    ))));
+                    let has_body = if use_blocks {
+                        state
+                            .thread_store
+                            .thread_blocks
+                            .get(display_thread_id)
+                            .is_some_and(|b| !b.is_empty())
+                    } else {
+                        !display_md.trim().is_empty()
+                    };
+                    if has_body {
+                        lines.push(WrappableLine::plain(Line::raw("")));
+                    }
+                }
+            }
+        }
+    }
+    lines
+}
+
 pub(super) fn cached_transcript_wrapped_lines_with_meta(
     state: &AppState,
     theme: &ThemePalette,
@@ -296,7 +360,7 @@ pub(super) fn cached_transcript_wrapped_lines_with_meta(
     truecolor: bool,
     cache: Option<&mut TranscriptRenderCache>,
 ) -> (TranscriptCacheKey, Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>) {
-    let key = compute_transcript_cache_key_with_theme(
+    let (key, prefix_key, use_blocks) = compute_transcript_cache_keys_with_theme(
         state,
         theme,
         display_thread_id,
@@ -308,20 +372,92 @@ pub(super) fn cached_transcript_wrapped_lines_with_meta(
         if let Some((lines, meta)) = c.get_base(&key) {
             return (key, lines, meta);
         }
-        let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme(
+        if let (Some(pk), true) = (prefix_key, use_blocks) {
+            if let Some(blocks) = state.thread_store.thread_blocks.get(display_thread_id) {
+                let show_receipts = state.ui_prefs.chrome_visibility.show_turn_receipts;
+                let split = pk.prefix_block_count;
+                if blocks.blocks.len() == split + 1 {
+                    let (prefix_lines, prefix_meta) = if let Some(hit) = c.get_prefix(&pk) {
+                        hit
+                    } else {
+                        let display_md = resolve_display_md(state, display_thread_id);
+                        let mut prefix_tagged = build_fork_banner_lines(
+                            state,
+                            theme,
+                            display_thread_id,
+                            true,
+                            display_md,
+                        );
+                        prefix_tagged.extend(
+                            crate::transcript::ThreadTranscript::render_tagged_slice_with_options(
+                                &blocks.blocks[..split],
+                                inner_width,
+                                theme,
+                                show_receipts,
+                            ),
+                        );
+                        let (pl, pm) =
+                            crate::markdown::wrap_tagged_lines_with_meta(prefix_tagged, inner_width);
+                        (Arc::new(pl), Arc::new(pm))
+                    };
+                    let tail_tagged =
+                        crate::transcript::ThreadTranscript::render_tagged_slice_with_options(
+                            &blocks.blocks[split..],
+                            inner_width,
+                            theme,
+                            show_receipts,
+                        );
+                    let (tail_lines, tail_meta) =
+                        crate::markdown::wrap_tagged_lines_with_meta(tail_tagged, inner_width);
+                    let insert_blank = !tail_lines.is_empty()
+                        && crate::transcript::ThreadTranscript::tail_needs_leading_blank(
+                            &blocks.blocks[..split],
+                            &blocks.blocks[split],
+                            show_receipts,
+                        );
+                    let sep = usize::from(insert_blank);
+                    let mut combined_lines =
+                        Vec::with_capacity(prefix_lines.len() + sep + tail_lines.len());
+                    combined_lines.extend(prefix_lines.iter().cloned());
+                    if insert_blank {
+                        combined_lines.push(Line::raw(""));
+                    }
+                    combined_lines.extend(tail_lines);
+
+                    let mut combined_meta =
+                        Vec::with_capacity(prefix_meta.len() + sep + tail_meta.len());
+                    combined_meta.extend(prefix_meta.iter().cloned());
+                    if insert_blank {
+                        combined_meta.push(LineMeta::default());
+                    }
+                    combined_meta.extend(tail_meta);
+
+                    let (lines_arc, meta_arc) = c.insert_base_with_prefix(
+                        key.clone(),
+                        combined_lines,
+                        combined_meta,
+                        Some((pk, prefix_lines, prefix_meta)),
+                    );
+                    return (key, lines_arc, meta_arc);
+                }
+            }
+        }
+        let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme_and_sync(
             state,
             theme,
             display_thread_id,
             inner_width,
+            use_blocks,
         );
         let (lines_arc, meta_arc) = c.insert_base(key.clone(), lines, meta);
         return (key, lines_arc, meta_arc);
     }
-    let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme(
+    let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme_and_sync(
         state,
         theme,
         display_thread_id,
         inner_width,
+        use_blocks,
     );
     (key, Arc::new(lines), Arc::new(meta))
 }
@@ -355,56 +491,27 @@ pub(super) fn build_transcript_wrapped_lines_with_meta_theme(
     display_thread_id: &str,
     inner_width: usize,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
-    let active_id = state.active_thread_id();
-    let display_md: &str = if display_thread_id == active_id {
-        &state.thread_store.active_transcript_md
-    } else {
-        state
-            .thread_store.thread_transcripts
-            .get(display_thread_id)
-            .map(String::as_str)
-            .unwrap_or("")
-    };
+    let display_md = resolve_display_md(state, display_thread_id);
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
+    build_transcript_wrapped_lines_with_meta_theme_and_sync(
+        state,
+        theme,
+        display_thread_id,
+        inner_width,
+        use_blocks,
+    )
+}
 
-    let mut transcript_lines: Vec<WrappableLine> = Vec::new();
-    if let Some(meta) = state.thread_store.thread_meta.get(display_thread_id) {
-        if meta.kind != grein_core::ThreadKind::Group {
-            if let Some(ref parent_id) = meta.parent_thread_id {
-                let parent_is_group = state
-                    .thread_store.thread_meta
-                    .get(parent_id)
-                    .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
-                if !parent_is_group {
-                    let parent_title = state
-                        .thread_store.threads
-                        .iter()
-                        .find(|t| t.id == *parent_id)
-                        .map(|t| t.title.as_str())
-                        .unwrap_or(parent_id.as_str());
-                    let banner = format!(
-                        "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
-                        meta.inherited_turn_count
-                    );
-                    transcript_lines.push(WrappableLine::plain(Line::from(Span::styled(
-                        banner,
-                        Style::default().fg(theme.muted),
-                    ))));
-                    let has_body = if use_blocks {
-                        state
-                            .thread_store.thread_blocks
-                            .get(display_thread_id)
-                            .is_some_and(|b| !b.is_empty())
-                    } else {
-                        !display_md.trim().is_empty()
-                    };
-                    if has_body {
-                        transcript_lines.push(WrappableLine::plain(Line::raw("")));
-                    }
-                }
-            }
-        }
-    }
+fn build_transcript_wrapped_lines_with_meta_theme_and_sync(
+    state: &AppState,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    inner_width: usize,
+    use_blocks: bool,
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
+    let display_md = resolve_display_md(state, display_thread_id);
+    let mut transcript_lines =
+        build_fork_banner_lines(state, theme, display_thread_id, use_blocks, display_md);
 
     if use_blocks {
         if let Some(blocks) = state.thread_store.thread_blocks.get(display_thread_id) {
@@ -597,38 +704,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         }
     }
 
-    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
-    let display_lines: Arc<Vec<Line<'static>>> =
-        if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
-            let hl_key = SearchHighlightCacheKey {
-                base_key,
-                editing: effective_for_hl.editing,
-                direction: effective_for_hl.direction,
-                query: effective_for_hl.query.clone(),
-                current_index: effective_for_hl.current_index,
-                matches_fp: search_matches_fingerprint(&effective_for_hl.matches),
-                matches_len: effective_for_hl.matches.len(),
-            };
-            if let Some(cached_hl) = cache.as_deref().and_then(|c| c.get_highlighted(&hl_key)) {
-                cached_hl
-            } else {
-                let highlighted = highlight_lines_with_matches_themed(
-                    (*base_lines).clone(),
-                    &effective_for_hl.matches,
-                    effective_for_hl.current_index,
-                    theme,
-                );
-                if let Some(ref mut c) = cache {
-                    c.insert_highlighted(hl_key, highlighted)
-                } else {
-                    Arc::new(highlighted)
-                }
-            }
-        } else {
-            Arc::clone(&base_lines)
-        };
-
-    let visual_lines = display_lines.len();
+    let visual_lines = base_lines.len();
     let max_scroll = visual_lines.saturating_sub(transcript_inner_height as usize);
     let vp = state.transcript_viewport(display_thread_id);
     let scroll_y = if vp.auto_scroll() {
@@ -668,11 +744,12 @@ pub(super) fn render_agent_transcript_pane_for_slot(
 
     let inner = block.inner(area);
     let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
-    let start = scroll_y.min(display_lines.len());
+    let start = scroll_y.min(base_lines.len());
     let end = start
         .saturating_add(inner.height as usize)
-        .min(display_lines.len());
-    let visible_lines: Vec<Line<'static>> = if display_lines.is_empty()
+        .min(base_lines.len());
+    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
+    let visible_lines: Vec<Line<'static>> = if base_lines.is_empty()
         && inner.width >= 16
         && inner.height >= 2
     {
@@ -699,8 +776,29 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             muted,
         )));
         hints
+    } else if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
+        let mut visible_matches = Vec::new();
+        let mut visible_current = None;
+        for (idx, m) in effective_for_hl.matches.iter().enumerate() {
+            if m.line_index >= start && m.line_index < end {
+                if effective_for_hl.current_index == Some(idx) {
+                    visible_current = Some(visible_matches.len());
+                }
+                visible_matches.push(crate::search::SearchMatch {
+                    line_index: m.line_index - start,
+                    byte_start: m.byte_start,
+                    byte_end: m.byte_end,
+                });
+            }
+        }
+        highlight_lines_with_matches_themed(
+            base_lines[start..end].to_vec(),
+            &visible_matches,
+            visible_current,
+            theme,
+        )
     } else {
-        display_lines[start..end].to_vec()
+        base_lines[start..end].to_vec()
     };
     let link_runs = match (state.interaction.screen_link_overlay.as_ref(), inner_rect) {
         (Some(_), Some(rect)) => {
@@ -709,7 +807,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         _ => Vec::new(),
     };
     let lines = if capture_lines {
-        display_lines
+        base_lines
     } else {
         Arc::new(Vec::new())
     };

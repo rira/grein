@@ -28,9 +28,9 @@ use crate::engine_port::{SubagentStatus, ThreadMeta, TuiEngineEvent};
 use crate::transcript::UserTurnStatus;
 
 use super::transcript_sync::{
-    build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
+    append_stream_chunk_md, build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
     format_user_display_prompt, now_epoch_ms, parse_anchors_for_transcript, render_node,
-    strip_trailing_shell_stub, sync_thread_blocks_md, with_thread_transcript_mut, ASSISTANT_HEADER,
+    strip_trailing_shell_stub, sync_thread_blocks_md, with_thread_transcript_mut,
 };
 use super::tree_order::rebuild_tree_nodes;
 
@@ -208,11 +208,14 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
             app.thread_store.thread_thoughts.remove(&thread_id);
-            app.thread_store.thread_turn_started_ms
-                .entry(thread_id.clone())
-                .or_insert_with(now_epoch_ms);
+            if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
+                app.thread_store
+                    .thread_turn_started_ms
+                    .insert(thread_id.clone(), now_epoch_ms());
+            }
             let base_ctx = app
-                .thread_store.thread_context_usage
+                .thread_store
+                .thread_context_usage
                 .get(&thread_id)
                 .map_or(0, |u| u.used_tokens);
             app.dopamine
@@ -221,22 +224,35 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             if !content.is_empty() {
                 app.dopamine.turn_metrics.record_assistant_output(&thread_id);
             }
-            app.thread_store.thread_statuses
-                .insert(thread_id.clone(), "streaming".to_string());
-            let is_first = app.thread_store.streaming_assistant_threads.insert(thread_id.clone());
-            with_thread_transcript_mut(app, &thread_id, |buf| {
-                if is_first {
-                    ensure_paragraph_break(buf);
-                    buf.push_str(ASSISTANT_HEADER);
-                    buf.push('\n');
-                }
-                buf.push_str(&content);
-            });
-            app.thread_store.thread_blocks
-                .entry(thread_id.clone())
-                .or_default()
-                .append_assistant_chunk(&content);
-            sync_thread_blocks_md(app, &thread_id);
+            if app
+                .thread_store
+                .thread_statuses
+                .get(&thread_id)
+                .map(String::as_str)
+                != Some("streaming")
+            {
+                app.thread_store
+                    .thread_statuses
+                    .insert(thread_id.clone(), "streaming".to_string());
+            }
+            let is_first = !app
+                .thread_store
+                .streaming_assistant_threads
+                .contains(&thread_id)
+                && app
+                    .thread_store
+                    .streaming_assistant_threads
+                    .insert(thread_id.clone());
+            append_stream_chunk_md(app, &thread_id, is_first, &content);
+            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                blocks.append_assistant_chunk(&content);
+            } else {
+                let mut blocks = crate::transcript::ThreadTranscript::new();
+                blocks.append_assistant_chunk(&content);
+                app.thread_store
+                    .thread_blocks
+                    .insert(thread_id.clone(), blocks);
+            }
         }
         TuiEngineEvent::ThoughtChunk { thread_id, content } => {
             app.thread_store.thread_turn_started_ms
