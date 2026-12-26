@@ -279,6 +279,84 @@ pub(crate) fn verify_peer_euid(_stream: &tokio::net::UnixStream) -> io::Result<(
     Ok(())
 }
 
+fn check_peer_euid(peer_uid: u32) -> io::Result<()> {
+    let expected_uid = current_euid();
+    if peer_uid != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn verify_peer_euid_std(stream: &UnixStream) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+
+    let mut cred = std::mem::MaybeUninit::<libc::ucred>::uninit();
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `stream.as_raw_fd()` is a live Unix socket fd and `cred`/`len` point to valid writable memory.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            cred.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != std::mem::size_of::<libc::ucred>() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected SO_PEERCRED payload size",
+        ));
+    }
+    // SAFETY: `getsockopt(SO_PEERCRED)` succeeded and returned the full `libc::ucred` struct size.
+    let cred = unsafe { cred.assume_init() };
+    check_peer_euid(cred.uid as u32)
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+pub(crate) fn verify_peer_euid_std(stream: &UnixStream) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+
+    let mut euid: libc::uid_t = 0;
+    let mut egid: libc::gid_t = 0;
+    // SAFETY: `stream.as_raw_fd()` is a live Unix socket fd and `euid`/`egid` point to valid writable memory.
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    check_peer_euid(euid as u32)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+pub(crate) fn verify_peer_euid_std(_stream: &UnixStream) -> io::Result<()> {
+    Ok(())
+}
+
 pub(crate) fn is_owned_non_symlink_socket_meta(meta: &std::fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return false;
@@ -367,7 +445,7 @@ pub fn is_live_non_symlink_socket(socket_path: &Path) -> bool {
     if !is_owned_non_symlink_socket_meta(&meta) {
         return false;
     }
-    UnixStream::connect(socket_path).is_ok()
+    UnixStream::connect(socket_path).is_ok_and(|stream| verify_peer_euid_std(&stream).is_ok())
 }
 
 pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
@@ -804,5 +882,24 @@ mod tests {
         let regular_file = temp.path().join("regular.txt");
         std::fs::write(&regular_file, "hi").expect("write regular");
         assert!(!is_live_non_symlink_socket(&regular_file));
+    }
+
+    #[tokio::test]
+    async fn stop_daemon_preserves_invalid_pid_when_socket_path_is_regular_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("untrusted.sock");
+        let pid_path = pid_path_for_socket(&sock);
+        std::fs::write(&sock, "not-a-socket").expect("write regular file at socket path");
+        std::fs::write(&pid_path, "not-a-pid\n").expect("write invalid pid");
+
+        let err = stop_daemon(&sock)
+            .await
+            .expect_err("must refuse removing PID file when socket path is untrusted");
+        assert!(
+            err.to_string().contains("live or untrusted"),
+            "unexpected error: {err}"
+        );
+        assert!(pid_path.exists(), "PID file must be preserved");
+        assert!(sock.exists(), "regular file at socket path must be preserved");
     }
 }

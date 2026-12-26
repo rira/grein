@@ -139,7 +139,11 @@ pub(super) async fn connect_dedicated_with_retry(
     let mut attempt = 0usize;
     loop {
         match UnixStream::connect(socket_path).await {
-            Ok(stream) => return Ok(stream),
+            Ok(stream) => {
+                crate::daemon_ctl::verify_peer_euid(&stream)
+                    .map_err(|e| EngineError::Transport(e.to_string()))?;
+                return Ok(stream);
+            }
             Err(err)
                 if attempt < DEDICATED_TRANSIENT_RETRIES && is_transient_connect_error(&err) =>
             {
