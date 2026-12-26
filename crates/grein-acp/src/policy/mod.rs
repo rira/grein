@@ -748,8 +748,7 @@ fn request_key(request: &ToolInvocationRequest) -> String {
     let tool = normalized_tool_name(request);
     let cmds = request.extracted_command_texts();
     if cmds.len() > 1 {
-        let encoded = serde_json::to_string(&cmds).unwrap_or_default();
-        return format!("{tool}:{encoded}");
+        return serde_json::to_string(&(tool, "multi", &cmds)).unwrap_or_default();
     }
     let cmd_owned = cmds.into_iter().next().or_else(|| {
         request
@@ -763,14 +762,16 @@ fn request_key(request: &ToolInvocationRequest) -> String {
             .flatten()
     });
     let Some(cmd) = cmd_owned else {
-        return tool;
+        return serde_json::to_string(&(tool, "none", "")).unwrap_or_default();
     };
-    if has_forbidden_shell_operator(&cmd)
+    let key_cmd = if has_forbidden_shell_operator(&cmd)
         || split_top_level_pipes(&cmd).is_none_or(|segments| segments.len() != 1)
     {
-        return format!("{tool}:{cmd}");
-    }
-    format!("{tool}:{}", extract_base_command(&cmd))
+        cmd
+    } else {
+        extract_base_command(&cmd)
+    };
+    serde_json::to_string(&(tool, "single", key_cmd)).unwrap_or_default()
 }
 
 fn canonicalize_json(value: &serde_json::Value) -> String {

@@ -514,7 +514,16 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
         "strace --summary-syscall-overhead 50 rm -rf /",
         "strace --syscall-limit 100 rm -rf /",
         "strace --trace-fds 1,2 rm -rf /",
-        "strace --silence attach rm -rf /",
+        "strace --silence rm -rf /",
+        "strace --silence=attach rm -rf /",
+        "strace --const-print-style abbrev rm -rf /",
+        "strace --signals all rm -rf /",
+        "strace --abbrev all rm -rf /",
+        "strace --verbose all rm -rf /",
+        "strace --raw all rm -rf /",
+        "strace --kvm vcpu rm -rf /",
+        "strace --color always rm -rf /",
+        "strace --stack-trace-frame-limit 16 rm -rf /",
         "strace --syscall-times rm -rf /",
         "strace --syscall-times=ns rm -rf /",
         "strace --tips rm -rf /",
@@ -771,4 +780,12 @@ fn pr153_multi_key_decoy_command_masking_is_blocked() {
         exact_request_key(&decoy_script_benign),
         exact_request_key(&decoy_script)
     );
+
+    let forged_single = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": r#"["echo ok","ls"]"# }),
+    );
+    assert_ne!(request_key(&forged_single), request_key(&decoy_script_benign));
+    let forged_none = ToolInvocationRequest::new("run_command", serde_json::json!({}));
+    assert_ne!(request_key(&forged_none), request_key(&single_echo));
 }

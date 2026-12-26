@@ -469,7 +469,7 @@ fn validate_podman_extra_args(context: &str, extra_args: &[String]) -> Result<()
         "--hostuser",
         "--chrootdirs",
         "--user",
-        "-u",
+        "--pod-id-file",
         "--pidfile",
         "--cidfile",
         "--conmon-pidfile",
