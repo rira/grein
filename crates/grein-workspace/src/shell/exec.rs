@@ -125,6 +125,10 @@ fn kill_and_reap_child(child: &mut Child) {
     #[cfg(unix)]
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         if pid > 1 {
+            // SAFETY: `child` was spawned with `attach_session_isolation`, which calls
+            // `libc::setsid()` in `pre_exec`, making `pid` the leader of its own process group.
+            // Checking `pid > 1` guarantees `-pid` targets only that group (never 0 or -1),
+            // and `child` has not yet been reaped so its PID/PGID cannot be recycled.
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }

@@ -91,15 +91,23 @@ fn extra_args_rejects_log_driver_log_opt_oom_kill_and_env_values() {
         vec!["--log-opt", "path=/tmp/pwn"],
         vec!["--env=SECRET=value"],
         vec!["--env", "SECRET=value"],
+        vec!["--env", "-API_KEY=secret"],
         vec!["-e", "SECRET=value"],
+        vec!["-e", "-API_KEY=secret"],
+        vec!["-e=SECRET=value"],
         vec!["-eSECRET=value"],
         vec!["-te", "SECRET=value"],
+        vec!["SECRET=value"],
     ] {
         let mut spec = base_run_spec();
         spec.extra_args = bad.iter().map(|s| (*s).to_string()).collect();
+        let err = rt
+            .build_stdio_command(&spec)
+            .expect_err(&format!("expected rejection for extra_args {bad:?}"))
+            .to_string();
         assert!(
-            rt.build_stdio_command(&spec).is_err(),
-            "expected rejection for extra_args {bad:?}"
+            !err.contains("SECRET") && !err.contains("secret") && !err.contains("=value"),
+            "error message leaked secret for {bad:?}: {err}"
         );
     }
 
@@ -129,21 +137,50 @@ fn extra_args_hardens_tmpfs_targets_and_options() {
             rt.build_stdio_command(&spec).is_err(),
             "expected tmpfs rejection for {bad:?}"
         );
+        let mut inline_spec = base_run_spec();
+        inline_spec.extra_args = vec![format!("--tmpfs={bad}")];
+        assert!(
+            rt.build_stdio_command(&inline_spec).is_err(),
+            "expected inline --tmpfs= rejection for {bad:?}"
+        );
     }
 
-    let mut ok_spec = base_run_spec();
-    ok_spec.extra_args = vec![
-        "--tmpfs".to_string(),
-        "/tmp:rw,noexec,nosuid,nodev,size=64m".to_string(),
-    ];
-    assert!(rt.build_stdio_command(&ok_spec).is_ok());
+    for ok_args in [
+        vec![
+            "--tmpfs".to_string(),
+            "/tmp:rw,noexec,nosuid,nodev,size=64m".to_string(),
+        ],
+        vec!["--tmpfs".to_string(), "/tmp".to_string()],
+        vec!["--tmpfs=/tmp:rw,noexec,nosuid,nodev".to_string()],
+        vec!["--tmpfs=/tmp".to_string()],
+    ] {
+        let mut ok_spec = base_run_spec();
+        ok_spec.extra_args = ok_args.clone();
+        assert!(
+            rt.build_stdio_command(&ok_spec).is_ok(),
+            "expected tmpfs acceptance for {ok_args:?}"
+        );
+    }
 }
 
 #[test]
 fn network_rejects_host_container_and_ns_modes() {
     let runner = ScriptedRunner::new(vec![]);
     let rt = PodmanCliRuntime::with_runner("podman", runner);
-    for bad_net in ["host", "HOST", "container:abc", "ns:/proc/1/ns/net"] {
+    for bad_net in [
+        "host",
+        "HOST",
+        "container:abc",
+        "CONTAINER:abc",
+        "ns:/proc/1/ns/net",
+        "NS:/proc/1/ns/net",
+        "slirp4netns:allow_host_loopback=true",
+        "SLIRP4NETNS:ALLOW_HOST_LOOPBACK=true",
+        "pasta:--map-gw",
+        "pasta:--map-host-loopback=10.0.2.2",
+        "pasta:--map-guest-addr=10.0.2.2",
+        "bridge:host-gw",
+    ] {
         let mut run_spec = base_run_spec();
         run_spec.network = Some(bad_net.to_string());
         assert!(
@@ -161,9 +198,14 @@ fn network_rejects_host_container_and_ns_modes() {
         );
     }
 
-    let mut ok_spec = base_run_spec();
-    ok_spec.network = Some("none".to_string());
-    assert!(rt.build_stdio_command(&ok_spec).is_ok());
+    for ok_net in ["none", "pasta:--no-map-gw"] {
+        let mut ok_spec = base_run_spec();
+        ok_spec.network = Some(ok_net.to_string());
+        assert!(
+            rt.build_stdio_command(&ok_spec).is_ok(),
+            "expected network acceptance for {ok_net:?}"
+        );
+    }
 }
 
 #[test]
@@ -173,10 +215,18 @@ fn mount_source_rejects_traversal_and_sensitive_host_paths() {
         "/",
         "/etc",
         "/etc/passwd",
+        "/private/etc",
+        "/private/etc/hosts",
         "/proc",
         "/proc/self/environ",
         "/sys",
         "/dev",
+        "/run",
+        "/var/run",
+        "/private/var/run",
+        "/run/podman",
+        "/run/user",
+        "/run/user/1000/podman",
         "/var/run/docker.sock",
         "/run/podman/podman.sock",
         "/run/user/1000/podman/podman.sock",
@@ -208,6 +258,37 @@ fn mount_source_rejects_traversal_and_sensitive_host_paths() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn mount_source_rejects_symlink_targeting_sensitive_host_path() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let link_to_etc = temp.path().join("etc-link");
+    symlink("/etc", &link_to_etc).expect("symlink /etc");
+    let dangling_link = temp.path().join("dangling-link");
+    symlink("/etc/definitely-missing-grein-test", &dangling_link).expect("dangling symlink");
+
+    let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));
+    for bad_src in [
+        link_to_etc.clone(),
+        link_to_etc.join("nonexistent-child"),
+        dangling_link,
+    ] {
+        let mut spec = base_run_spec();
+        spec.mounts = vec![ContainerMount {
+            source: bad_src.clone(),
+            target: "/workspace".to_string(),
+            read_only: true,
+        }];
+        assert!(
+            rt.build_stdio_command(&spec).is_err(),
+            "expected symlink mount source rejection for {}",
+            bad_src.display()
+        );
+    }
+}
+
 #[test]
 fn validate_workdir_requires_leading_slash_and_rejects_control_chars() {
     let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));
@@ -226,70 +307,133 @@ fn validate_workdir_requires_leading_slash_and_rejects_control_chars() {
 }
 
 #[test]
-fn ensure_pod_and_remove_pod_enforce_managed_label() {
+fn ensure_pod_rejects_reusing_existing_unmanaged_pod() {
     let unmanaged_spec = PodSpec {
         name: "grein-pod-unmanaged".to_string(),
         network: "none".to_string(),
         ..Default::default()
     };
-
-    let reuse_unmanaged_runner = ScriptedRunner::new(vec![
+    let runner = ScriptedRunner::new(vec![
         ok_out(""),
         ok_out(r#"{"Name":"grein-pod-unmanaged","Labels":{"owner":"other"}}"#),
     ]);
-    let rt = PodmanCliRuntime::with_runner("podman", reuse_unmanaged_runner);
+    let rt = PodmanCliRuntime::with_runner("podman", runner);
     assert!(rt.ensure_pod(&unmanaged_spec).is_err());
+}
 
-    let race_unmanaged_runner = ScriptedRunner::new(vec![
+#[test]
+fn ensure_pod_rejects_raced_unmanaged_pod() {
+    let unmanaged_spec = PodSpec {
+        name: "grein-pod-unmanaged".to_string(),
+        network: "none".to_string(),
+        ..Default::default()
+    };
+    let runner = ScriptedRunner::new(vec![
         err_out(1, ""),
         err_out(125, "name is already exists"),
         ok_out(r#"[{"Name":"grein-pod-unmanaged","Labels":null}]"#),
     ]);
-    let rt_race = PodmanCliRuntime::with_runner("podman", race_unmanaged_runner);
-    assert!(rt_race.ensure_pod(&unmanaged_spec).is_err());
+    let rt = PodmanCliRuntime::with_runner("podman", runner);
+    assert!(rt.ensure_pod(&unmanaged_spec).is_err());
+}
 
-    let reuse_managed_runner = ScriptedRunner::new(vec![
+#[test]
+fn ensure_pod_reuses_existing_managed_pod() {
+    let runner = ScriptedRunner::new(vec![
         ok_out(""),
         ok_out(r#"[{"Name":"grein-pod-managed","Labels":{"grein.managed":"true"}}]"#),
     ]);
-    let rt_ok = PodmanCliRuntime::with_runner("podman", reuse_managed_runner);
+    let rt = PodmanCliRuntime::with_runner("podman", runner);
     assert_eq!(
-        rt_ok
-            .ensure_pod(&PodSpec {
-                name: "grein-pod-managed".to_string(),
-                network: "none".to_string(),
-                ..Default::default()
-            })
-            .expect("reuse managed pod"),
+        rt.ensure_pod(&PodSpec {
+            name: "grein-pod-managed".to_string(),
+            network: "none".to_string(),
+            ..Default::default()
+        })
+        .expect("reuse managed pod"),
         "grein-pod-managed"
     );
+}
 
-    let rm_unmanaged_runner = ScriptedRunner::new(vec![ok_out(
+#[test]
+fn ensure_pod_fails_closed_when_pod_exists_exits_unexpectedly_with_empty_stderr() {
+    let runner = ScriptedRunner::new(vec![err_out(125, "")]);
+    let rt = PodmanCliRuntime::with_runner("podman", runner.clone());
+    let err = rt.ensure_pod(&PodSpec {
+        name: "grein-pod-check".to_string(),
+        network: "none".to_string(),
+        ..Default::default()
+    });
+    assert!(err.is_err());
+    assert!(
+        !runner
+            .calls()
+            .iter()
+            .any(|args| args.iter().any(|a| a == "create")),
+        "must not invoke pod create when pod exists fails unexpectedly"
+    );
+}
+
+#[test]
+fn ensure_pod_fails_closed_when_pod_inspect_fails() {
+    let runner = ScriptedRunner::new(vec![ok_out(""), err_out(125, "internal podman failure")]);
+    let rt = PodmanCliRuntime::with_runner("podman", runner);
+    assert!(rt
+        .ensure_pod(&PodSpec {
+            name: "grein-pod-inspect-fail".to_string(),
+            network: "none".to_string(),
+            ..Default::default()
+        })
+        .is_err());
+}
+
+#[test]
+fn remove_pod_rejects_unmanaged_pod_without_invoking_rm() {
+    let runner = ScriptedRunner::new(vec![ok_out(
         r#"{"Name":"grein-pod-unmanaged","Labels":{}}"#,
     )]);
-    let rt_rm_bad = PodmanCliRuntime::with_runner("podman", rm_unmanaged_runner.clone());
-    assert!(rt_rm_bad.remove_pod("grein-pod-unmanaged", true).is_err());
+    let rt = PodmanCliRuntime::with_runner("podman", runner.clone());
+    assert!(rt.remove_pod("grein-pod-unmanaged", true).is_err());
     assert!(
-        !rm_unmanaged_runner
+        !runner
             .calls()
             .iter()
             .any(|args| args.iter().any(|a| a == "rm")),
         "must not invoke pod rm on unmanaged pod"
     );
+}
 
-    let rm_missing_runner =
-        ScriptedRunner::new(vec![err_out(125, "no pod with name or id found")]);
-    let rt_rm_missing = PodmanCliRuntime::with_runner("podman", rm_missing_runner);
-    assert!(rt_rm_missing.remove_pod("grein-pod-missing", true).is_ok());
+#[test]
+fn remove_pod_is_idempotent_when_pod_is_missing() {
+    let runner = ScriptedRunner::new(vec![err_out(125, "no pod with name or id found")]);
+    let rt = PodmanCliRuntime::with_runner("podman", runner);
+    assert!(rt.remove_pod("grein-pod-missing", true).is_ok());
+}
 
-    let rm_managed_runner = ScriptedRunner::new(vec![
+#[test]
+fn remove_pod_removes_managed_pod_with_force() {
+    let runner = ScriptedRunner::new(vec![
         ok_out(r#"{"Name":"grein-pod-managed","Labels":{"grein.managed":"true"}}"#),
         ok_out(""),
     ]);
-    let rt_rm_ok = PodmanCliRuntime::with_runner("podman", rm_managed_runner.clone());
-    assert!(rt_rm_ok.remove_pod("grein-pod-managed", true).is_ok());
-    assert!(rm_managed_runner
+    let rt = PodmanCliRuntime::with_runner("podman", runner.clone());
+    assert!(rt.remove_pod("grein-pod-managed", true).is_ok());
+    assert!(runner
         .calls()
         .iter()
         .any(|args| args.as_slice() == ["pod", "rm", "-f", "grein-pod-managed"]));
+}
+
+#[test]
+fn remove_pod_fails_closed_when_pod_inspect_fails() {
+    let runner = ScriptedRunner::new(vec![err_out(125, "storage lock timeout")]);
+    let rt = PodmanCliRuntime::with_runner("podman", runner.clone());
+    assert!(rt.remove_pod("grein-pod-inspect-fail", true).is_err());
+    assert!(
+        !runner
+            .calls()
+            .iter()
+            .any(|args| args.iter().any(|a| a == "rm")),
+        "must not invoke pod rm when pod inspect fails"
+    );
 }

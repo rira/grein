@@ -40,11 +40,8 @@ pub(crate) fn run_git_capture(
         .arg(dir)
         .args(args)
         .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE");
+        .env("GIT_TERMINAL_PROMPT", "0");
+    process_runner::scrub_git_env(&mut cmd);
     if optional_locks {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
@@ -566,6 +563,11 @@ pub(crate) fn compute_delta_from_base(
             "git diff --numstat",
         )));
     }
+    if numstat_out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --numstat output truncated".to_string(),
+        ));
+    }
 
     let stdout = String::from_utf8_lossy(&numstat_out.stdout);
     let (files_changed, insertions, deletions) = parse_numstat_with_files(&stdout);
@@ -798,6 +800,11 @@ pub(crate) fn apply_winner_3way(
         &[],
         true,
     )?;
+    if unmerged_out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --name-only --diff-filter=U output truncated".to_string(),
+        ));
+    }
     let conflicting_files: Vec<String> = if unmerged_out.status.success() {
         String::from_utf8_lossy(&unmerged_out.stdout)
             .lines()

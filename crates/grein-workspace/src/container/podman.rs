@@ -305,7 +305,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
             self.ensure_managed_pod_label(pod_name, "reuse")?;
             return Ok(pod_name.to_string());
         }
-        if exists_out.status_code != 1 && !exists_out.stderr.trim().is_empty() {
+        if exists_out.status_code != 1 {
             return Err(ContainerError::CommandFailed {
                 command: format_redacted_command(&self.program, &exists_args),
                 code: exists_out.status_code,

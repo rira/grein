@@ -132,7 +132,27 @@ pub(super) fn validate_non_flag_token<'a>(
 pub(super) fn validate_network<'a>(net: &'a str, kind: &str) -> Result<&'a str, ContainerError> {
     validate_non_flag_token(net, kind)?;
     let lower = net.to_ascii_lowercase();
-    if lower == "host" || lower.starts_with("container:") || lower.starts_with("ns:") {
+    let has_disallowed_opt = lower.split([':', ',', ';']).any(|part| {
+        let key = part.split_once('=').map_or(part, |(k, _)| k);
+        matches!(
+            key,
+            "allow_host_loopback"
+                | "host_loopback"
+                | "host-gw"
+                | "--map-gw"
+                | "map-gw"
+                | "--map-guest-addr"
+                | "map-guest-addr"
+                | "--map-host-loopback"
+                | "map-host-loopback"
+                | "--host-loopback"
+        )
+    });
+    if lower == "host"
+        || lower.starts_with("container:")
+        || lower.starts_with("ns:")
+        || has_disallowed_opt
+    {
         return Err(ContainerError::InvalidSpec(format!(
             "{kind} `{net}` is disallowed for container isolation"
         )));
@@ -211,6 +231,53 @@ fn normalize_mount_source(source: &std::path::Path, source_str: &str) -> Result<
     Ok(format!("/{}", parts.join("/")))
 }
 
+fn canonicalize_mount_source_or_ancestor(
+    source: &std::path::Path,
+    source_str: &str,
+) -> Result<String, ContainerError> {
+    let mut current = source;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        match std::fs::canonicalize(current) {
+            Ok(mut resolved) => {
+                for segment in tail.iter().rev() {
+                    resolved.push(segment);
+                }
+                return normalize_mount_source(&resolved, source_str);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(current)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "mount source `{source_str}` contains unresolvable symlink `{}`",
+                        current.display()
+                    )));
+                }
+                let Some(parent) = current.parent() else {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "failed to canonicalize mount source `{source_str}`: {err}"
+                    )));
+                };
+                if parent == current {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "failed to canonicalize mount source `{source_str}`: {err}"
+                    )));
+                }
+                if let Some(name) = current.file_name() {
+                    tail.push(name);
+                }
+                current = parent;
+            }
+            Err(err) => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "failed to canonicalize mount source `{source_str}`: {err}"
+                )));
+            }
+        }
+    }
+}
+
 fn is_sensitive_mount_source(normalized: &str) -> bool {
     if normalized == "/"
         || normalized.ends_with("/docker.sock")
@@ -220,9 +287,15 @@ fn is_sensitive_mount_source(normalized: &str) -> bool {
     }
     for prefix in [
         "/etc",
+        "/private/etc",
         "/proc",
         "/sys",
         "/dev",
+        "/run",
+        "/var/run",
+        "/private/var/run",
+        "/run/podman",
+        "/run/user",
         "/var/run/docker.sock",
         "/run/podman/podman.sock",
     ] {
@@ -290,6 +363,12 @@ fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
             "mount source `{source_str}` targets a sensitive host path"
         )));
     }
+    let canonical_source = canonicalize_mount_source_or_ancestor(&mount.source, &source_str)?;
+    if is_sensitive_mount_source(&canonical_source) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` targets a sensitive host path"
+        )));
+    }
     let normalized = normalize_mount_target(&mount.target)?;
     if matches!(normalized.as_str(), "/" | "/etc" | "/etc/grein") {
         return Err(ContainerError::InvalidSpec(format!(
@@ -319,24 +398,33 @@ pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<(), Container
     Ok(())
 }
 
+fn redact_if_kv(token: &str) -> &str {
+    if token.contains('=') {
+        "<redacted>"
+    } else {
+        token
+    }
+}
+
 fn validate_extra_value(val: &str, context: &str) -> Result<(), ContainerError> {
     if val.is_empty() {
         return Err(ContainerError::InvalidSpec(format!(
             "empty value for podman flag `{context}` in extra_args"
         )));
     }
-    if val.starts_with('-') {
-        return Err(ContainerError::InvalidSpec(format!(
-            "value `{val}` for podman flag `{context}` must not start with `-`"
-        )));
-    }
-    if context == "--tmpfs" {
-        validate_tmpfs_value(val)?;
-    }
     if matches!(context, "--env" | "-e") && val.contains('=') {
         return Err(ContainerError::InvalidSpec(format!(
             "podman flag `{context}` in extra_args must not contain `=` values; use ContainerRunSpec::env"
         )));
+    }
+    if val.starts_with('-') {
+        let display_val = redact_if_kv(val);
+        return Err(ContainerError::InvalidSpec(format!(
+            "value `{display_val}` for podman flag `{context}` must not start with `-`"
+        )));
+    }
+    if context == "--tmpfs" {
+        validate_tmpfs_value(val)?;
     }
     Ok(())
 }
@@ -354,8 +442,9 @@ pub(super) fn validate_extra_args(extra_args: &[String]) -> Result<(), Container
             continue;
         }
         if !arg.starts_with('-') || arg == "-" || arg == "--" {
+            let display_arg = redact_if_kv(arg);
             return Err(ContainerError::InvalidSpec(format!(
-                "invalid extra_args token `{arg}`"
+                "invalid extra_args token `{display_arg}`"
             )));
         }
         if arg.starts_with("--") {

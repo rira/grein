@@ -125,6 +125,11 @@ fn diff_numstat_between(
             "git diff --numstat",
         )));
     }
+    if out.stdout_truncated {
+        return Err(WorkspaceError::GitError(
+            "git diff --numstat output truncated".to_string(),
+        ));
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     Ok(parse_numstat_with_files(&stdout))
 }
@@ -632,9 +637,28 @@ fn validate_snapshot_ref(raw_ref: &str) -> Result<&str, WorkspaceError> {
     Ok(git_ref)
 }
 
+fn kill_update_ref_child(child: &mut std::process::Child) {
+    use wait_timeout::ChildExt;
+
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        if pid > 1 {
+            // SAFETY: `child` was spawned with `cmd.process_group(0)`, making `pid`
+            // its own process group leader. Checking `pid > 1` prevents targeting
+            // process group 0 or all processes (-1), and `child` has not been reaped yet.
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait_timeout(std::time::Duration::from_millis(500));
+}
+
 fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Result<(), WorkspaceError> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
     use std::time::Duration;
     use wait_timeout::ChildExt;
 
@@ -644,62 +668,80 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
         .args(["update-ref", "--stdin", "-z"])
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    crate::process_runner::scrub_git_env(&mut cmd);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let mut child = cmd.spawn().map_err(WorkspaceError::Io)?;
+    let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
     let stderr_pipe = child.stderr.take();
-    let stderr_handle = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-        let mut buf = Vec::new();
-        if let Some(err_reader) = stderr_pipe {
-            err_reader.take(64 * 1024).read_to_end(&mut buf)?;
-        }
-        Ok(buf)
+    std::thread::spawn(move || {
+        let res = (|| -> std::io::Result<Vec<u8>> {
+            let mut buf = Vec::new();
+            if let Some(err_reader) = stderr_pipe {
+                err_reader.take(64 * 1024).read_to_end(&mut buf)?;
+            }
+            Ok(buf)
+        })();
+        let _ = stderr_tx.send(res);
     });
+    let (stdin_tx, stdin_rx) = mpsc::sync_channel(1);
     let stdin_pipe = child.stdin.take();
-    let stdin_handle = std::thread::spawn(move || -> std::io::Result<()> {
-        if let Some(mut stdin) = stdin_pipe {
-            if let Err(err) = stdin.write_all(&stdin_payload) {
-                if err.kind() != ErrorKind::BrokenPipe {
-                    return Err(err);
+    std::thread::spawn(move || {
+        let res = (|| -> std::io::Result<()> {
+            if let Some(mut stdin) = stdin_pipe {
+                if let Err(err) = stdin.write_all(&stdin_payload) {
+                    if err.kind() != ErrorKind::BrokenPipe {
+                        return Err(err);
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        let _ = stdin_tx.send(res);
     });
 
     let wait_result = child.wait_timeout(Duration::from_secs(30));
     let status = match wait_result {
         Ok(Some(status)) => status,
         Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait_timeout(Duration::from_millis(500));
-            let _ = stdin_handle.join();
-            let _ = stderr_handle.join();
+            kill_update_ref_child(&mut child);
+            let _ = stdin_rx.recv_timeout(Duration::from_millis(100));
+            let _ = stderr_rx.recv_timeout(Duration::from_millis(100));
             return Err(WorkspaceError::GitError(
                 "git update-ref --stdin timed out after 30000ms".to_string(),
             ));
         }
         Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait_timeout(Duration::from_millis(500));
-            let _ = stdin_handle.join();
-            let _ = stderr_handle.join();
+            kill_update_ref_child(&mut child);
+            let _ = stdin_rx.recv_timeout(Duration::from_millis(100));
+            let _ = stderr_rx.recv_timeout(Duration::from_millis(100));
             return Err(WorkspaceError::Io(err));
         }
     };
-    let stdin_res = stdin_handle
-        .join()
-        .map_err(|_| WorkspaceError::GitError("git update-ref stdin thread panicked".to_string()))?;
-    let stderr_bytes = stderr_handle
-        .join()
-        .map_err(|_| WorkspaceError::GitError("git update-ref stderr thread panicked".to_string()))?
-        .map_err(WorkspaceError::Io)?;
+    let drain_timeout = Duration::from_millis(250);
+    let stdin_res = match stdin_rx.recv_timeout(drain_timeout) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "git update-ref stdin writer did not finish before drain timeout",
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(std::io::Error::new(
+            ErrorKind::BrokenPipe,
+            "git update-ref stdin writer thread exited unexpectedly",
+        )),
+    };
+    let stderr_bytes = match stderr_rx.recv_timeout(drain_timeout) {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(err)) => return Err(WorkspaceError::Io(err)),
+        Err(_) => Vec::new(),
+    };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         return Err(WorkspaceError::GitError(if stderr.is_empty() {

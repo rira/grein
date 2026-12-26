@@ -8,6 +8,33 @@ use std::time::{Duration, Instant};
 
 use wait_timeout::ChildExt;
 
+pub(crate) const GIT_SCRUB_ENV_VARS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_NAMESPACE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NO_REPLACE_OBJECTS",
+];
+
+pub(crate) fn scrub_git_env(cmd: &mut Command) {
+    for var in GIT_SCRUB_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy();
+        if name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_") {
+            cmd.env_remove(&key);
+        }
+    }
+}
+
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_KILL_REAP_TIMEOUT: Duration = Duration::from_millis(500);
 const DEFAULT_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -46,6 +73,7 @@ pub(crate) struct ProcessOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub stdout_truncated: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub stderr_truncated: bool,
 }
 
@@ -145,7 +173,7 @@ fn collect_pipe(
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok((take_captured(), true)),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Ok((take_captured(), false)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok((take_captured(), true)),
         },
         None => match rx.recv() {
             Ok(Ok(truncated)) => {
@@ -153,7 +181,7 @@ fn collect_pipe(
                 Ok((take_captured(), truncated))
             }
             Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
-            Err(_) => Ok((take_captured(), false)),
+            Err(_) => Ok((take_captured(), true)),
         },
     }
 }
@@ -169,7 +197,11 @@ fn terminate_and_drain_bounded(
     #[cfg(unix)]
     if isolate_process_group {
         if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-            if pid > 0 {
+            if pid > 1 {
+                // SAFETY: `cmd` was spawned with `process_group(0)` when
+                // `isolate_process_group` is true, so `pid` is its own process group leader.
+                // `pid > 1` guarantees `-pid` never targets process group 0 or all processes (-1),
+                // and `child` has not yet been reaped so its PID/PGID cannot be recycled.
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
                 }

@@ -161,11 +161,15 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
         ]
     );
 
-    let runner_exists = Arc::new(ScriptedCommandRunner::new(vec![ok_out("")]));
+    let managed_inspect = ok_out(r#"[{"Labels":{"grein.managed":"true"}}]"#);
+    let runner_exists = Arc::new(ScriptedCommandRunner::new(vec![
+        ok_out(""),
+        managed_inspect.clone(),
+    ]));
     let runtime_exists = PodmanCliRuntime::with_runner("podman", runner_exists.clone());
     let existing = runtime_exists.ensure_pod(&spec).expect("existing pod");
     assert_eq!(existing, "grein-pod-strict-abc123");
-    assert_eq!(runner_exists.calls().len(), 1);
+    assert_eq!(runner_exists.calls().len(), 2);
 
     let runner_race = Arc::new(ScriptedCommandRunner::new(vec![
         err_out(1, ""),
@@ -173,13 +177,14 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
             125,
             "Error: adding pod to state: name \"grein-pod-strict-abc123\" is in use: pod already exists",
         ),
+        managed_inspect,
     ]));
     let runtime_race = PodmanCliRuntime::with_runner("podman", runner_race.clone());
     let raced = runtime_race
         .ensure_pod(&spec)
         .expect("ensure_pod must recover from concurrent create race");
     assert_eq!(raced, "grein-pod-strict-abc123");
-    assert_eq!(runner_race.calls().len(), 2);
+    assert_eq!(runner_race.calls().len(), 3);
 }
 
 #[test]
@@ -216,6 +221,7 @@ fn start_sidecar_passes_hardened_pod_flags_and_returns_container_id() {
                 "run",
                 "-d",
                 "--rm",
+                "--security-opt=no-new-privileges:true",
                 "--pod",
                 "grein-pod-dev-123",
                 "--name",
@@ -281,6 +287,7 @@ fn build_stdio_command_supports_pod_and_standalone_and_validates_inputs() {
             "run",
             "-i",
             "--rm",
+            "--security-opt=no-new-privileges:true",
             "--pod",
             "grein-pod-mcp-1",
             "--cap-drop=ALL",
@@ -407,7 +414,9 @@ fn build_exec_command_handles_tty_and_non_tty_and_validates() {
 
 #[test]
 fn remove_pod_is_idempotent_on_missing_pod_and_propagates_real_errors() {
+    let managed_inspect = ok_out(r#"[{"Labels":{"grein.managed":"true"}}]"#);
     let runner = Arc::new(ScriptedCommandRunner::new(vec![
+        managed_inspect.clone(),
         ok_out(""),
         err_out(1, "Error: no such pod grein-pod-1"),
         err_out(1, "Error: No pod with name or ID \"grein-pod-2\" found"),
@@ -436,9 +445,13 @@ fn remove_pod_is_idempotent_on_missing_pod_and_propagates_real_errors() {
     let calls = runner.calls();
     assert_eq!(
         calls[0].args,
+        vec!["pod", "inspect", "grein-pod-0"]
+    );
+    assert_eq!(
+        calls[1].args,
         vec!["pod", "rm", "-f", "grein-pod-0"]
     );
-    assert_eq!(calls[1].args, vec!["pod", "rm", "grein-pod-1"]);
+    assert_eq!(calls[2].args, vec!["pod", "inspect", "grein-pod-1"]);
 }
 
 #[test]
@@ -744,14 +757,7 @@ fn command_failed_redacts_env_secrets() {
             ("API_SECRET".to_string(), "super-secret-token-123".to_string()),
             ("PUBLIC_FLAG".to_string(), "value=with=equals".to_string()),
         ],
-        extra_args: vec![
-            "--env=INLINE_SECRET=top-secret-456".to_string(),
-            "-eSHORT_SECRET=short-secret-789".to_string(),
-            "-te".to_string(),
-            "BUNDLED_SPACE_SECRET=bundled-space-secret-111".to_string(),
-            "-te=BUNDLED_EQ_SECRET=bundled-eq-secret-222".to_string(),
-            "-teBUNDLED_INLINE_SECRET=bundled-inline-secret-333".to_string(),
-        ],
+        extra_args: vec!["--pids-limit=64".to_string()],
         ..Default::default()
     };
 
@@ -760,17 +766,21 @@ fn command_failed_redacts_env_secrets() {
         panic!("expected CommandFailed, got {err:?}");
     };
     assert!(!command.contains("super-secret-token-123"), "leaked secret: {command}");
-    assert!(!command.contains("top-secret-456"), "leaked secret: {command}");
-    assert!(!command.contains("short-secret-789"), "leaked secret: {command}");
-    assert!(!command.contains("bundled-space-secret-111"), "leaked secret: {command}");
-    assert!(!command.contains("bundled-eq-secret-222"), "leaked secret: {command}");
-    assert!(!command.contains("bundled-inline-secret-333"), "leaked secret: {command}");
     assert!(!command.contains("value=with=equals"), "leaked secret: {command}");
     assert!(command.contains("-e API_SECRET"), "missing env key flag: {command}");
     assert!(!command.contains("API_SECRET="), "secret assignment must not be in argv: {command}");
-    assert!(command.contains("--env=INLINE_SECRET=[REDACTED]"), "missing redacted form: {command}");
-    assert!(command.contains("-eSHORT_SECRET=[REDACTED]"), "missing redacted form: {command}");
-    assert!(command.contains("-te BUNDLED_SPACE_SECRET=[REDACTED]"), "missing bundled -te form: {command}");
-    assert!(command.contains("-te=BUNDLED_EQ_SECRET=[REDACTED]"), "missing bundled -te= form: {command}");
-    assert!(command.contains("-teBUNDLED_INLINE_SECRET=[REDACTED]"), "missing bundled inline -te form: {command}");
+
+    let rejected_inline_env = ContainerRunSpec {
+        image: "alpine:3.20".to_string(),
+        extra_args: vec!["--env=INLINE_SECRET=top-secret-456".to_string()],
+        ..Default::default()
+    };
+    let inline_err = runtime
+        .start_sidecar(&rejected_inline_env)
+        .expect_err("inline --env=SECRET must be rejected");
+    assert!(matches!(inline_err, ContainerError::InvalidSpec(_)));
+    assert!(
+        !inline_err.to_string().contains("top-secret-456"),
+        "leaked inline secret in validation error: {inline_err}"
+    );
 }

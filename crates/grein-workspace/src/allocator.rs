@@ -231,11 +231,8 @@ impl WorktreeSession {
         cmd.current_dir(dir)
             .args(args)
             .env("LC_ALL", "C")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_INDEX_FILE");
+            .env("GIT_TERMINAL_PROMPT", "0");
+        process_runner::scrub_git_env(&mut cmd);
         let options = ProcessRunOptions {
             timeout: Some(std::time::Duration::from_secs(30)),
             isolate_process_group: true,
@@ -392,6 +389,11 @@ impl WorktreeSession {
             self.repo.root(),
             &["diff", "--name-only", "--diff-filter=U", "--"],
         )?;
+        if diff_output.stdout_truncated {
+            return Err(WorkspaceError::GitError(
+                "git diff --name-only --diff-filter=U output truncated".to_string(),
+            ));
+        }
         let files_str = String::from_utf8_lossy(&diff_output.stdout);
         let conflicting_files: Vec<String> = files_str
             .lines()

@@ -120,7 +120,7 @@ fn open_nofollow_read(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     opts.open(path)
 }
@@ -147,20 +147,29 @@ fn read_with_eintr(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     }
 }
 
-fn read_bounded_or_none(path: &Path) -> io::Result<Option<Vec<u8>>> {
+enum ReadFileOutcome {
+    Bytes(Vec<u8>),
+    TooLarge,
+    Skipped,
+}
+
+fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
     let file = match open_nofollow_read(path) {
         Ok(f) => f,
-        Err(err) if err.kind() == io::ErrorKind::NotFound || is_symlink_open_error(&err) => {
-            return Ok(Some(Vec::new()));
+        Err(err) if is_symlink_open_error(&err) => {
+            return Ok(ReadFileOutcome::Skipped);
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(ReadFileOutcome::Bytes(Vec::new()));
         }
         Err(err) => return Err(err),
     };
     let meta = file.metadata()?;
     if !meta.file_type().is_file() {
-        return Ok(Some(Vec::new()));
+        return Ok(ReadFileOutcome::Skipped);
     }
     if meta.len() > MAX_DIFF_FILE_BYTES as u64 {
-        return Ok(None);
+        return Ok(ReadFileOutcome::TooLarge);
     }
     let mut limited = file.take((MAX_DIFF_FILE_BYTES as u64).saturating_add(1));
     let mut buf = Vec::with_capacity((meta.len() as usize).min(MAX_DIFF_FILE_BYTES));
@@ -171,14 +180,14 @@ fn read_bounded_or_none(path: &Path) -> io::Result<Option<Vec<u8>>> {
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
                 if buf.len() > MAX_DIFF_FILE_BYTES {
-                    return Ok(None);
+                    return Ok(ReadFileOutcome::TooLarge);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => return Err(err),
         }
     }
-    Ok(Some(buf))
+    Ok(ReadFileOutcome::Bytes(buf))
 }
 
 fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
@@ -319,29 +328,35 @@ pub fn compute_directory_diff_stats_with_excludes(
             continue;
         }
 
-        files_changed = files_changed.saturating_add(1);
-
         if p_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
             || s_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
         {
+            files_changed = files_changed.saturating_add(1);
             continue;
         }
 
         let p_bytes = if in_primary {
-            match read_bounded_or_none(&p_path)? {
-                Some(b) => b,
-                None => continue,
+            match read_bounded(&p_path)? {
+                ReadFileOutcome::Bytes(b) => Some(b),
+                ReadFileOutcome::TooLarge => None,
+                ReadFileOutcome::Skipped => continue,
             }
         } else {
-            Vec::new()
+            Some(Vec::new())
         };
         let s_bytes = if in_shadow {
-            match read_bounded_or_none(&s_path)? {
-                Some(b) => b,
-                None => continue,
+            match read_bounded(&s_path)? {
+                ReadFileOutcome::Bytes(b) => Some(b),
+                ReadFileOutcome::TooLarge => None,
+                ReadFileOutcome::Skipped => continue,
             }
         } else {
-            Vec::new()
+            Some(Vec::new())
+        };
+
+        files_changed = files_changed.saturating_add(1);
+        let (Some(p_bytes), Some(s_bytes)) = (p_bytes, s_bytes) else {
+            continue;
         };
 
         if let (Some(p_text), Some(s_text)) = (as_text(&p_bytes), as_text(&s_bytes)) {
@@ -364,14 +379,14 @@ pub fn compute_directory_diff_stats_with_excludes(
 }
 
 pub fn compute_directory_diff(primary: &Path, shadow: &Path) -> io::Result<String> {
-    compute_directory_diff_with_excludes(primary, shadow, &[])
+    compute_directory_diff_with_excludes(primary, shadow, &[]).map(|(diff, _)| diff)
 }
 
 pub fn compute_directory_diff_with_excludes(
     primary: &Path,
     shadow: &Path,
     exclude_paths: &[PathBuf],
-) -> io::Result<String> {
+) -> io::Result<(String, bool)> {
     compute_directory_diff_with_differ(primary, shadow, exclude_paths, &SimilarTextDiffer)
 }
 
@@ -380,13 +395,14 @@ pub fn compute_directory_diff_with_differ(
     shadow: &Path,
     exclude_paths: &[PathBuf],
     differ: &dyn TextDiffer,
-) -> io::Result<String> {
+) -> io::Result<(String, bool)> {
     let primary_files = collect_all_relative_files(primary, exclude_paths)?;
     let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
     let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
 
     let mut diff_output = String::new();
     let mut emitted_files = 0usize;
+    let mut truncated = false;
     for rel_path in all_files {
         let in_primary = primary_files.contains(&rel_path);
         let in_shadow = shadow_files.contains(&rel_path);
@@ -405,15 +421,18 @@ pub fn compute_directory_diff_with_differ(
         };
         let rel_str = rel_path.to_string_lossy();
         let append_omitted = |out: &mut String, count: &mut usize| -> bool {
-            if *count >= MAX_TOTAL_DIFF_FILES || out.len() >= MAX_TOTAL_DIFF_BYTES {
+            let line = format!(
+                "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
+            );
+            if *count >= MAX_TOTAL_DIFF_FILES
+                || out.len().saturating_add(line.len()) > MAX_TOTAL_DIFF_BYTES
+            {
                 out.push_str(&format!(
                     "... (diff truncated: exceeded {MAX_TOTAL_DIFF_FILES} files or {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
                 ));
                 return true;
             }
-            out.push_str(&format!(
-                "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
-            ));
+            out.push_str(&line);
             *count += 1;
             false
         };
@@ -424,33 +443,38 @@ pub fn compute_directory_diff_with_differ(
                 continue;
             }
             if append_omitted(&mut diff_output, &mut emitted_files) {
+                truncated = true;
                 break;
             }
             continue;
         }
 
         let p_bytes = if in_primary {
-            match read_bounded_or_none(&p_path)? {
-                Some(b) => b,
-                None => {
+            match read_bounded(&p_path)? {
+                ReadFileOutcome::Bytes(b) => b,
+                ReadFileOutcome::TooLarge => {
                     if append_omitted(&mut diff_output, &mut emitted_files) {
+                        truncated = true;
                         break;
                     }
                     continue;
                 }
+                ReadFileOutcome::Skipped => continue,
             }
         } else {
             Vec::new()
         };
         let s_bytes = if in_shadow {
-            match read_bounded_or_none(&s_path)? {
-                Some(b) => b,
-                None => {
+            match read_bounded(&s_path)? {
+                ReadFileOutcome::Bytes(b) => b,
+                ReadFileOutcome::TooLarge => {
                     if append_omitted(&mut diff_output, &mut emitted_files) {
+                        truncated = true;
                         break;
                     }
                     continue;
                 }
+                ReadFileOutcome::Skipped => continue,
             }
         } else {
             Vec::new()
@@ -464,6 +488,7 @@ pub fn compute_directory_diff_with_differ(
             diff_output.push_str(&format!(
                 "... (diff truncated: exceeded {MAX_TOTAL_DIFF_FILES} files or {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
             ));
+            truncated = true;
             break;
         }
         emitted_files += 1;
@@ -490,6 +515,7 @@ pub fn compute_directory_diff_with_differ(
                     diff_output.push_str(&format!(
                         "\n... (diff truncated: exceeded {MAX_TOTAL_DIFF_BYTES} byte limit)\n"
                     ));
+                    truncated = true;
                     break;
                 }
                 diff_output.push_str(&chunk);
@@ -501,7 +527,7 @@ pub fn compute_directory_diff_with_differ(
             }
         }
     }
-    Ok(diff_output)
+    Ok((diff_output, truncated))
 }
 
 #[cfg(test)]
@@ -541,8 +567,25 @@ mod tests {
         for idx in 0..(MAX_TOTAL_DIFF_FILES + 5) {
             fs::write(b.join(format!("f-{idx:04}.txt")), "x\n").expect("write file");
         }
-        let diff = compute_directory_diff_with_differ(&a, &b, &[], &StubDiffer)
+        let (diff, truncated) = compute_directory_diff_with_differ(&a, &b, &[], &StubDiffer)
             .expect("bounded diff");
+        assert!(truncated);
         assert!(diff.contains("diff truncated"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bounded_skips_symlink_instead_of_treating_as_empty() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("tempdir");
+        let target = temp.path().join("target.txt");
+        let link = temp.path().join("link.txt");
+        fs::write(&target, "secret\n").expect("write target");
+        symlink(&target, &link).expect("create symlink");
+        assert!(matches!(
+            read_bounded(&link).expect("read symlink"),
+            ReadFileOutcome::Skipped
+        ));
     }
 }
