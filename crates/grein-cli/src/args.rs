@@ -28,6 +28,21 @@ pub struct Cli {
         help = "Execution profile name to apply"
     )]
     pub profile: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "HOST",
+        help = "Attach to an existing grein daemon on a remote SSH host"
+    )]
+    pub remote: Option<String>,
+    #[arg(
+        long = "remote-socket",
+        global = true,
+        value_name = "PATH",
+        requires = "remote",
+        help = "Override remote daemon Unix socket path (used with --remote)"
+    )]
+    pub remote_socket: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -507,5 +522,29 @@ mod tests {
                 command: Some(DaemonCommand::Start),
             }))
         );
+    }
+
+    #[test]
+    fn parses_remote_flags_and_requires_remote_for_socket() {
+        let basic = Cli::try_parse_from(["grein", "--remote", "devbox"]).expect("parse --remote");
+        assert_eq!(basic.remote.as_deref(), Some("devbox"));
+        assert!(basic.remote_socket.is_none());
+        assert!(basic.command.is_none());
+
+        let with_socket = Cli::try_parse_from([
+            "grein",
+            "--remote",
+            "user@host",
+            "--remote-socket",
+            "/run/grein.sock",
+        ])
+        .expect("parse --remote with --remote-socket");
+        assert_eq!(with_socket.remote.as_deref(), Some("user@host"));
+        assert_eq!(
+            with_socket.remote_socket,
+            Some(PathBuf::from("/run/grein.sock"))
+        );
+
+        assert!(Cli::try_parse_from(["grein", "--remote-socket", "/run/grein.sock"]).is_err());
     }
 }

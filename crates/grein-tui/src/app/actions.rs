@@ -55,6 +55,7 @@ pub struct TuiServices {
     pub terminal: Arc<dyn TerminalAdapter>,
     pub sandbox_mode: bool,
     pub attached_to_daemon: bool,
+    pub remote_host: Option<String>,
     pub server_version_mismatch: Option<(String, String)>,
     pub preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
     has_custom_preferences: bool,
@@ -76,6 +77,7 @@ impl TuiServices {
             terminal,
             sandbox_mode: false,
             attached_to_daemon: false,
+            remote_host: None,
             server_version_mismatch: None,
             preference_repo: None,
             has_custom_preferences: false,
@@ -117,6 +119,13 @@ impl TuiServices {
         self
     }
 
+    pub fn with_remote_host(mut self, remote_host: Option<String>) -> Self {
+        self.remote_host = remote_host
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty());
+        self
+    }
+
     pub fn with_server_version_mismatch(mut self, mismatch: Option<(String, String)>) -> Self {
         self.server_version_mismatch = mismatch;
         self
@@ -145,6 +154,7 @@ impl std::fmt::Debug for TuiServices {
             .field("terminal", &"<dyn TerminalAdapter>")
             .field("sandbox_mode", &self.sandbox_mode)
             .field("attached_to_daemon", &self.attached_to_daemon)
+            .field("remote_host", &self.remote_host)
             .field("server_version_mismatch", &self.server_version_mismatch)
             .field(
                 "preference_repo",
@@ -495,4 +505,33 @@ pub enum AppAction {
         snapshot_id: grein_core::SnapshotId,
         pinned: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TuiServices;
+
+    #[test]
+    fn with_remote_host_trims_and_filters_empty() {
+        let trimmed = TuiServices::default().with_remote_host(Some(" devbox ".into()));
+        assert_eq!(trimmed.remote_host.as_deref(), Some("devbox"));
+        assert!(format!("{trimmed:?}").contains("remote_host"));
+
+        assert_eq!(
+            TuiServices::default()
+                .with_remote_host(Some(String::new()))
+                .remote_host,
+            None
+        );
+        assert_eq!(
+            TuiServices::default()
+                .with_remote_host(Some("   \t ".into()))
+                .remote_host,
+            None
+        );
+        assert_eq!(
+            TuiServices::default().with_remote_host(None).remote_host,
+            None
+        );
+    }
 }

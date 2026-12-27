@@ -165,9 +165,11 @@ impl App {
     pub fn with_services(services: TuiServices) -> Self {
         let sandbox_mode = services.sandbox_mode;
         let attached_to_daemon = services.attached_to_daemon;
+        let remote_host = services.remote_host.clone();
         let mut app = Self {
             services,
             attached_to_daemon,
+            remote_host,
             ..Self::default()
         };
         app.ui_prefs.sandbox_mode = sandbox_mode;

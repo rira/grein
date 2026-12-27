@@ -12,6 +12,7 @@ use super::{
     build_engine_for_db_with_options, run_standalone_tui_session_with_prefs, BootstrapConfig,
 };
 use crate::engine::{GreinEngine, ThreadUseCasePort, UnixSocketEngineClient};
+use crate::remote::{RemoteTarget, RemoteTransportPort};
 
 pub(crate) async fn check_server_version_mismatch(
     client: &UnixSocketEngineClient,
@@ -81,6 +82,60 @@ pub(crate) async fn run_attached_tui_session(
         ))
         .with_sandbox_mode(config.sandbox)
         .with_attached_to_daemon(true)
+        .with_server_version_mismatch(mismatch)
+        .with_preference_repo(tui_prefs);
+    let reason = grein_tui::run_with_engine_and_services_exit(port, services).await?;
+    Ok(reason)
+}
+
+pub async fn run_remote_session_with_transport(
+    target: &RemoteTarget,
+    transport: &dyn RemoteTransportPort,
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut tunnel = transport.open_tunnel(target).await?;
+    loop {
+        let reason = run_remote_tui_session(
+            tunnel.local_socket_path(),
+            target.host(),
+            config,
+            Arc::clone(&prefs),
+        )
+        .await?;
+        match reason {
+            TuiExitReason::Quit | TuiExitReason::ReloadServer => break,
+            TuiExitReason::Reload => {
+                if !tunnel.is_alive() {
+                    tunnel = transport.open_tunnel(target).await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn run_remote_tui_session(
+    socket_path: &Path,
+    remote_host: &str,
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>> {
+    let transport = Arc::new(UnixSocketEngineClient::connect(socket_path).await?);
+    let mismatch = check_server_version_mismatch(&transport).await;
+    let tui_prefs = Arc::clone(&prefs);
+    let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
+        transport,
+        config.initial_mode,
+        prefs,
+    ));
+    let services = grein_tui::TuiServices::default()
+        .with_terminal(grein_tui::terminal::providers::default_adapter(
+            &grein_tui::terminal::TerminalEnv::from_env(),
+        ))
+        .with_sandbox_mode(false)
+        .with_attached_to_daemon(true)
+        .with_remote_host(Some(remote_host.to_string()))
         .with_server_version_mismatch(mismatch)
         .with_preference_repo(tui_prefs);
     let reason = grein_tui::run_with_engine_and_services_exit(port, services).await?;

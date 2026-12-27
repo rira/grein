@@ -39,6 +39,7 @@ pub struct App {
     pub should_quit: bool,
     pub exit_reason: TuiExitReason,
     pub attached_to_daemon: bool,
+    pub remote_host: Option<String>,
     pub daemon_disconnected: Option<String>,
     pub tick_count: u64,
     pub render_cache: super::render_cache::TranscriptRenderCache,
