@@ -29,9 +29,11 @@ jobs:
         include:
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-            extra_target: aarch64-apple-darwin
-            targets: x86_64-apple-darwin,aarch64-apple-darwin
             deployment_target: "13.0"
+          - target: aarch64-apple-darwin
+            runner: macos-15-intel
+            deployment_target: "13.0"
+            cross: true
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
@@ -113,7 +115,16 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          targets: ${{ matrix.targets || matrix.target }}
+          targets: ${{ matrix.target }}
+
+      # On refs/tags/v* GitHub Actions scopes caches to the tag ref (and main),
+      # so this accelerates same-tag retries; include deployment_target to bust
+      # bundled libsqlite3-sys C objects if MACOSX_DEPLOYMENT_TARGET changes.
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "release-${{ matrix.target }}-${{ matrix.deployment_target || 'default' }}"
+          cache-on-failure: true
 
       - name: Run Linux workspace test suite
         if: matrix.target == 'x86_64-unknown-linux-gnu'
@@ -123,6 +134,8 @@ jobs:
       - name: Run macOS workspace test suite
         if: matrix.target == 'x86_64-apple-darwin'
         timeout-minutes: 30
+        env:
+          RUST_TEST_THREADS: "2"
         run: cargo test --workspace --locked
 
       - name: Build release binary
@@ -136,6 +149,7 @@ jobs:
           cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Smoke-test native binary version
+        if: matrix.cross != true
         env:
           TARGET: ${{ matrix.target }}
           IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -155,55 +169,6 @@ jobs:
       - name: Package release archive and checksum
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          BIN_PATH="target/${TARGET}/release/grein"
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            strip -x "$BIN_PATH"
-            codesign --force --sign - "$BIN_PATH"
-          else
-            strip "$BIN_PATH"
-          fi
-
-          rm -rf stage dist
-          mkdir -p stage dist
-          cp "$BIN_PATH" stage/grein
-          chmod +x stage/grein
-          cp LICENSE README.md stage/
-
-          ARCHIVE="grein-${TAG}-${TARGET}.tar.gz"
-          COPYFILE_DISABLE=1 tar -czf "dist/${ARCHIVE}" -C stage .
-
-          (
-            cd dist
-            if [ "${RUNNER_OS}" = "macOS" ]; then
-              shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
-            else
-              sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
-            fi
-          )
-
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: dist-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
-
-      - name: Build cross-compiled release binary
-        if: matrix.extra_target != ''
-        env:
-          TARGET: ${{ matrix.extra_target }}
-          DEPLOYMENT_TARGET: ${{ matrix.deployment_target || '' }}
-        run: |
-          if [ -n "${DEPLOYMENT_TARGET:-}" ]; then
-            export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
-          fi
-          cargo build --release --locked --package grein-cli --target "$TARGET"
-
-      - name: Package cross-compiled archive and checksum
-        if: matrix.extra_target != ''
-        env:
-          TARGET: ${{ matrix.extra_target }}
           DEPLOYMENT_TARGET: ${{ matrix.deployment_target || '' }}
         run: |
           BIN_PATH="target/${TARGET}/release/grein"
@@ -237,17 +202,17 @@ jobs:
             strip "$BIN_PATH"
           fi
 
-          rm -rf stage-extra dist-extra
-          mkdir -p stage-extra dist-extra
-          cp "$BIN_PATH" stage-extra/grein
-          chmod +x stage-extra/grein
-          cp LICENSE README.md stage-extra/
+          rm -rf stage dist
+          mkdir -p stage dist
+          cp "$BIN_PATH" stage/grein
+          chmod +x stage/grein
+          cp LICENSE README.md stage/
 
           ARCHIVE="grein-${TAG}-${TARGET}.tar.gz"
-          COPYFILE_DISABLE=1 tar -czf "dist-extra/${ARCHIVE}" -C stage-extra .
+          COPYFILE_DISABLE=1 tar -czf "dist/${ARCHIVE}" -C stage .
 
           (
-            cd dist-extra
+            cd dist
             if [ "${RUNNER_OS}" = "macOS" ]; then
               shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
             else
@@ -255,12 +220,11 @@ jobs:
             fi
           )
 
-      - name: Upload cross-compiled release artifacts
-        if: matrix.extra_target != ''
+      - name: Upload release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dist-${{ matrix.extra_target }}
-          path: dist-extra/*
+          name: dist-${{ matrix.target }}
+          path: dist/*
           if-no-files-found: error
 
   demo:
