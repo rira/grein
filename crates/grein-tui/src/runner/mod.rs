@@ -800,8 +800,9 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     drop(dispatch_ports);
     drop(pty_write_tx);
+    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_millis(750);
     let mut pty_writer_handle = pty_writer_handle;
-    if tokio::time::timeout(Duration::from_millis(250), &mut pty_writer_handle)
+    if tokio::time::timeout_at(shutdown_deadline, &mut pty_writer_handle)
         .await
         .is_err()
     {
@@ -810,14 +811,14 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
     if !dispatch_state.clipboard_tasks.is_empty() {
-        let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        let _ = tokio::time::timeout_at(shutdown_deadline, async {
             for handle in dispatch_state.clipboard_tasks {
                 let _ = handle.await;
             }
         })
         .await;
     }
-    if tokio::time::timeout(Duration::from_millis(250), async {
+    if tokio::time::timeout_at(shutdown_deadline, async {
         dispatch_loop::drain_tasks_with_logging(&mut dispatch_state.tasks, "dispatch").await;
         dispatch_loop::drain_tasks_with_logging(&mut runner_tasks, "runner").await;
     })

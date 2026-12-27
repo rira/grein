@@ -544,8 +544,8 @@ async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty()
         .expect("clipboard read started")
         .expect("started_tx open");
 
-    // Wait past 50ms paste_deadline, then switch to Shell t1 (WRITE · SHELL)
-    tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+    // Wait past 500ms paste_deadline, then switch to Shell t1 (WRITE · SHELL)
+    tokio::time::sleep(std::time::Duration::from_millis(550)).await;
     ev_tx
         .send(crossterm::event::Event::Key(key(
             KeyCode::Char('g'),
@@ -564,7 +564,7 @@ async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty()
             KeyModifiers::NONE,
         )))
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
 
     // Now release the delayed clipboard payload; must NOT inject into t1's live PTY
     release_tx.send("rm -rf /\n".to_string()).unwrap();

@@ -890,22 +890,26 @@ fn wait_for_socket(sock: &Path) {
     let pid_file = pid_path_for_socket(sock);
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if sock.exists()
-            && UnixStream::connect(sock).is_ok()
-            && std::fs::read_to_string(&pid_file)
-                .ok()
-                .and_then(|raw| raw.trim().parse::<u32>().ok())
-                .is_some()
-        {
+        if sock.exists() && UnixStream::connect(sock).is_ok() {
+            let raw_pid = std::fs::read_to_string(&pid_file).unwrap_or_else(|err| {
+                panic!(
+                    "pid file {} must exist and be readable immediately once socket {} accepts connections: {err}",
+                    pid_file.display(),
+                    sock.display()
+                )
+            });
+            raw_pid.trim().parse::<u32>().unwrap_or_else(|err| {
+                panic!(
+                    "pid file {} must contain a valid u32 once socket {} accepts connections (got {raw_pid:?}): {err}",
+                    pid_file.display(),
+                    sock.display()
+                )
+            });
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    panic!(
-        "timed out waiting for socket {} and pid file {}",
-        sock.display(),
-        pid_file.display()
-    );
+    panic!("timed out waiting for socket {}", sock.display());
 }
 
 #[test]

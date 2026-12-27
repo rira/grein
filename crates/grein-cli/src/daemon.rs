@@ -129,32 +129,36 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
     #[cfg(unix)]
-    if let Ok(meta) = std::fs::symlink_metadata(pid_path) {
-        use std::os::unix::fs::MetadataExt;
-        if meta.file_type().is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!("refusing symlink pid path {}", pid_path.display()),
-            ));
+    match std::fs::symlink_metadata(pid_path) {
+        Ok(meta) => {
+            use std::os::unix::fs::MetadataExt;
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("refusing symlink pid path {}", pid_path.display()),
+                ));
+            }
+            if !meta.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("pid path {} is not a regular file", pid_path.display()),
+                ));
+            }
+            let expected_uid = current_euid();
+            if meta.uid() != expected_uid {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "pid file {} is owned by uid {}, expected {}",
+                        pid_path.display(),
+                        meta.uid(),
+                        expected_uid
+                    ),
+                ));
+            }
         }
-        if !meta.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!("pid path {} is not a regular file", pid_path.display()),
-            ));
-        }
-        let expected_uid = current_euid();
-        if meta.uid() != expected_uid {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!(
-                    "pid file {} is owned by uid {}, expected {}",
-                    pid_path.display(),
-                    meta.uid(),
-                    expected_uid
-                ),
-            ));
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
     }
     let parent = pid_path
         .parent()
@@ -563,52 +567,51 @@ where
 
     let pid_path = pid_path_for_socket(socket_path);
     let current_pid = std::process::id();
+    let sock_for_bind = socket_path.to_path_buf();
     let pid_for_write = pid_path.clone();
+
+    struct PidGuard {
+        path: PathBuf,
+        pid: u32,
+        armed: bool,
+    }
+    impl Drop for PidGuard {
+        fn drop(&mut self) {
+            if self.armed && crate::daemon_ctl::read_pid_file(&self.path) == Some(self.pid) {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+    let mut pid_guard = PidGuard {
+        path: pid_path.clone(),
+        pid: current_pid,
+        armed: false,
+    };
+
     tokio::task::spawn_blocking(move || write_pid_file(&pid_for_write, current_pid))
         .await
         .map_err(|e| std::io::Error::other(format!("write pid file task failed: {e}")))??;
+    pid_guard.armed = true;
 
-    let bind_res: Result<UnixListener, Box<dyn std::error::Error + Send + Sync>> = async {
-        #[cfg(unix)]
-        let listener = {
-            let sock_for_bind = socket_path.to_path_buf();
-            let std_listener = tokio::task::spawn_blocking(move || {
-                bind_socket_with_private_permissions(&sock_for_bind)
-            })
-            .await
-            .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
-            UnixListener::from_std(std_listener)?
-        };
-        #[cfg(not(unix))]
-        let listener = bind_socket_with_private_permissions(socket_path)?;
-        Ok(listener)
-    }
-    .await;
-    let listener = match bind_res {
-        Ok(listener) => listener,
-        Err(err) => {
-            let _ = tokio::task::spawn_blocking(move || {
-                if crate::daemon_ctl::read_pid_file(&pid_path) == Some(current_pid) {
-                    let _ = std::fs::remove_file(&pid_path);
-                }
-            })
-            .await;
-            return Err(err);
-        }
+    #[cfg(unix)]
+    let listener = {
+        let (std_listener, identity) = tokio::task::spawn_blocking(move || {
+            let listener = bind_socket_with_private_permissions(&sock_for_bind)?;
+            let identity = socket_file_identity(&sock_for_bind);
+            Ok::<_, std::io::Error>((listener, identity))
+        })
+        .await
+        .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
+        *bound_identity = identity;
+        UnixListener::from_std(std_listener)?
     };
-    let sock_for_id = socket_path.to_path_buf();
-    match tokio::task::spawn_blocking(move || socket_file_identity(&sock_for_id)).await {
-        Ok(id) => *bound_identity = id,
-        Err(e) => {
-            let _ = tokio::task::spawn_blocking(move || {
-                if crate::daemon_ctl::read_pid_file(&pid_path) == Some(current_pid) {
-                    let _ = std::fs::remove_file(&pid_path);
-                }
-            })
-            .await;
-            return Err(std::io::Error::other(format!("socket identity task failed: {e}")).into());
-        }
-    }
+    #[cfg(not(unix))]
+    let listener = {
+        let listener = bind_socket_with_private_permissions(socket_path)?;
+        *bound_identity = socket_file_identity(socket_path);
+        listener
+    };
+    pid_guard.armed = false;
     drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
     let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
