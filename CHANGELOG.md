@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-27
+
+### Security
+- **Block `file://` Links by Default (`grein-tui`, #158):** `file://` links are now blocked by default to prevent accidental local-file execution/opening, alongside stricter link opening, OSC52, async I/O, panic hygiene, and hang fixes (WS-7).
+- **Stricter `PolicyGate` & Worktree Containment (`grein-acp`, #153):** Tightened `PolicyGate` auto-allow rules, enforced worktree write containment, and added secret redaction (WS-1).
+- **Block Unsafe Podman Profile Flags (`grein-workspace`, #154):** Rejected unsafe Podman profile flags including `host` network, `--log-driver`, and `--oom-kill-disable`, alongside snapshot containment, async offload, and git hygiene hardening (WS-2).
+
+### Added
+- **Non-Destructive Stalled Turn Detection (`grein-core`, `grein-cli`, `grein-tui`, #165):** Detects turns with 10 minutes of zero ACP activity (excluding `RunningTools`) as `stalled · silent Xm` without cancelling them, and surfaces them under Control Tower `Attention` (WS-10).
+
+### Changed
+- **Workspace Formatting & File-Size Ceiling Splits (`grein-cli`, `grein-workspace`, `grein-tui`, #162, #163):** Split oversized modules ahead of workspace-wide `cargo fmt --all` and re-enabled blocking `rustfmt` verification in CI.
+- **TUI Layer Isolation & Tier 2 Wiring Split (`grein-tui`, #161):** Broke the `app`/`runner` dependency cycle, moved default Tier 2 `TuiServices` wiring into `service_wiring.rs`, split oversized modules, and added `tui_layer_isolation_test` (WS-8B).
+- **CI, Nix & Release Hardening (`.github/workflows/`, `flake.nix`, #160, #164):** Hardened workflows, Nix flake filesets, docs, and test hygiene; removed deprecated in-repo `Formula/grein.rb` (WS-9); switched macOS runners to `macos-15-intel` with Universal SDK cross-compilation, `codesign`/`lipo`/`minos` checks, and widened release test timeouts.
+
+### Fixed
+- **Core SQLite & Port Boundaries (`grein-core`, #152):** Atomic in-place thread root update, SQLite hardening, and cleaner port boundaries (WS-4).
+- **Daemon & Headless Hardening (`grein-cli`, #155):** Hardened daemon lifecycle, read-only headless commands, and bounded `EventBus` handling (WS-3).
+- **PTY FFI & Orphan Cleanup (`grein-workspace`, `grein-tui`, #156):** Hardened PTY FFI, pre-reap orphan cleanup, and terminal teardown (WS-5).
+- **ACP Stdio Transport Hardening (`grein-acp`, #157):** Bounded JSON-RPC framing codec, cancellation guards, and fail-fast hang fixes (WS-6).
+- **Terminal Setup Transactions & Arch Rules (`grein-cli`, #159):** Hardened terminal setup transactions and added `rule_9_workspace_crate_dag` and `rule_10_production_safety_comments` (WS-8A).
+
 ## [0.23.0] - 2026-12-26
 
 ### Added
