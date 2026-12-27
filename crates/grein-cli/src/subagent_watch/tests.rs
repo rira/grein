@@ -402,7 +402,7 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
         brain,
         Arc::new(|_| {}),
         Duration::from_secs(60),
-        Duration::from_millis(30),
+        Duration::from_secs(60),
     );
     for (id, cid) in [("sa-fresh", "c-fresh"), ("sa-stale", "c-stale")] {
         watcher.register_subagent(
@@ -438,8 +438,20 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
         },
     );
 
-    // Wait past 30ms quiet threshold, then touch fresh_log so only stale + unlinked exceed threshold.
-    std::thread::sleep(Duration::from_millis(45));
+    // Backdate entries and stale_log past the 60s quiet threshold while keeping fresh_log recent.
+    let stale_time = std::time::SystemTime::now() - Duration::from_secs(120);
+    {
+        let mut guard = watcher.state.lock().unwrap();
+        for entry in guard.entries.values_mut() {
+            entry.last_activity_at = stale_time;
+        }
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_log)
+        .expect("open stale_log")
+        .set_modified(stale_time)
+        .expect("backdate stale_log");
     append_jsonl(
         &fresh_log,
         &json!({"step_index": 2, "thinking": "still alive"}),

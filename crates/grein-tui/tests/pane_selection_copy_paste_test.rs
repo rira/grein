@@ -971,6 +971,7 @@ impl AppTestExt for App {
 
 struct InjectedTestClipboard {
     copied: Mutex<Vec<String>>,
+    copied_notify: Arc<tokio::sync::Notify>,
     clipboard_result: Mutex<Result<String, String>>,
     primary_result: Mutex<Result<String, String>>,
 }
@@ -979,6 +980,7 @@ impl InjectedTestClipboard {
     fn new(clipboard: Result<&str, &str>, primary: Result<&str, &str>) -> Self {
         Self {
             copied: Mutex::new(Vec::new()),
+            copied_notify: Arc::new(tokio::sync::Notify::new()),
             clipboard_result: Mutex::new(clipboard.map(str::to_string).map_err(str::to_string)),
             primary_result: Mutex::new(primary.map(str::to_string).map_err(str::to_string)),
         }
@@ -986,6 +988,10 @@ impl InjectedTestClipboard {
 
     fn copied(&self) -> Vec<String> {
         self.copied.lock().unwrap().clone()
+    }
+
+    fn copied_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.copied_notify)
     }
 
     fn set_clipboard(&self, clipboard: Result<&str, &str>) {
@@ -1001,6 +1007,7 @@ impl InjectedTestClipboard {
 impl grein_tui::ClipboardPort for InjectedTestClipboard {
     fn copy(&self, text: &str) -> Result<String, String> {
         self.copied.lock().unwrap().push(text.to_string());
+        self.copied_notify.notify_one();
         Ok("injected-test".to_string())
     }
 
@@ -1191,7 +1198,22 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let (key_tx, key_rx) = mpsc::unbounded_channel();
 
-    // Ctrl+V pastes "/copy", then Enter copies thread transcript (empty or notice), then Ctrl+G + Ctrl+C quits.
+    // Ctrl+V pastes "/:copy", Enter copies thread transcript, then Ctrl+G + Ctrl+C quits once copy completes.
+    let copied_notify = clip.copied_notify();
+    let key_tx_quit = key_tx.clone();
+    let quit_task = tokio::spawn(async move {
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_secs(5), copied_notify.notified()).await;
+        let _ = key_tx_quit.send(Event::Key(KeyEvent::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL,
+        )));
+        let _ = key_tx_quit.send(Event::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )));
+        drop(key_tx_quit);
+    });
     key_tx
         .send(Event::Key(KeyEvent::new(
             KeyCode::Char('v'),
@@ -1204,23 +1226,12 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
             KeyModifiers::NONE,
         )))
         .unwrap();
-    key_tx
-        .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('g'),
-            KeyModifiers::CONTROL,
-        )))
-        .unwrap();
-    key_tx
-        .send(Event::Key(KeyEvent::new(
-            KeyCode::Char('c'),
-            KeyModifiers::CONTROL,
-        )))
-        .unwrap();
     drop(key_tx);
 
     run_with_engine_events_and_services(&mut terminal, App::new(), engine, services, key_rx)
         .await
         .unwrap();
+    quit_task.await.unwrap();
 
     assert_eq!(clip.copied(), vec!["from-runner".to_string()]);
 }

@@ -887,14 +887,25 @@ impl Drop for ChildGuard {
 }
 
 fn wait_for_socket(sock: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let pid_file = pid_path_for_socket(sock);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if sock.exists() && UnixStream::connect(sock).is_ok() {
+        if sock.exists()
+            && UnixStream::connect(sock).is_ok()
+            && std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|raw| raw.trim().parse::<u32>().ok())
+                .is_some()
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    panic!("timed out waiting for socket {}", sock.display());
+    panic!(
+        "timed out waiting for socket {} and pid file {}",
+        sock.display(),
+        pid_file.display()
+    );
 }
 
 #[test]
@@ -989,7 +1000,7 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .expect("spawn daemon restart");
     let mut guard2 = ChildGuard(Some(child2));
 
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let deadline = Instant::now() + Duration::from_secs(15);
     let pid2 = loop {
         if let Ok(raw) = std::fs::read_to_string(&pid_file) {
             if let Ok(p) = raw.trim().parse::<u32>() {

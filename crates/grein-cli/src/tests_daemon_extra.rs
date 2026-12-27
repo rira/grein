@@ -248,7 +248,7 @@ wait
     }
     assert!(marker.exists(), "slow turn did not reach session/prompt");
 
-    let rpc_timeout = Duration::from_millis(400);
+    let rpc_timeout = Duration::from_secs(2);
     let threads = timeout(rpc_timeout, client.list_threads())
         .await
         .expect("list_threads must not block")

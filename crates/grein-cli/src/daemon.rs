@@ -128,29 +128,15 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
 }
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = match opts.open(pid_path) {
-        Ok(f) => f,
-        #[cfg(unix)]
-        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+    if let Ok(meta) = std::fs::symlink_metadata(pid_path) {
+        use std::os::unix::fs::MetadataExt;
+        if meta.file_type().is_symlink() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 format!("refusing symlink pid path {}", pid_path.display()),
             ));
         }
-        Err(err) => return Err(err),
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -169,12 +155,24 @@ fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
                 ),
             ));
         }
-        if (meta.permissions().mode() & 0o077) != 0 {
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
     }
-    file.set_len(0)?;
-    writeln!(file, "{pid}")?;
+    let parent = pid_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".pid.")
+        .rand_bytes(6)
+        .tempfile_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    writeln!(tmp.as_file_mut(), "{pid}")?;
+    tmp.as_file_mut().flush()?;
+    tmp.persist(pid_path).map_err(|err| err.error)?;
     Ok(())
 }
 
@@ -563,27 +561,54 @@ where
         .await
         .map_err(|e| std::io::Error::other(format!("prepare socket task failed: {e}")))??;
 
-    #[cfg(unix)]
-    let listener = {
-        let sock_for_bind = socket_path.to_path_buf();
-        let std_listener = tokio::task::spawn_blocking(move || {
-            bind_socket_with_private_permissions(&sock_for_bind)
-        })
-        .await
-        .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
-        UnixListener::from_std(std_listener)?
-    };
-    #[cfg(not(unix))]
-    let listener = bind_socket_with_private_permissions(socket_path)?;
-    let sock_for_id = socket_path.to_path_buf();
-    *bound_identity = tokio::task::spawn_blocking(move || socket_file_identity(&sock_for_id))
-        .await
-        .map_err(|e| std::io::Error::other(format!("socket identity task failed: {e}")))?;
     let pid_path = pid_path_for_socket(socket_path);
     let current_pid = std::process::id();
-    tokio::task::spawn_blocking(move || write_pid_file(&pid_path, current_pid))
+    let pid_for_write = pid_path.clone();
+    tokio::task::spawn_blocking(move || write_pid_file(&pid_for_write, current_pid))
         .await
         .map_err(|e| std::io::Error::other(format!("write pid file task failed: {e}")))??;
+
+    let bind_res: Result<UnixListener, Box<dyn std::error::Error + Send + Sync>> = async {
+        #[cfg(unix)]
+        let listener = {
+            let sock_for_bind = socket_path.to_path_buf();
+            let std_listener = tokio::task::spawn_blocking(move || {
+                bind_socket_with_private_permissions(&sock_for_bind)
+            })
+            .await
+            .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
+            UnixListener::from_std(std_listener)?
+        };
+        #[cfg(not(unix))]
+        let listener = bind_socket_with_private_permissions(socket_path)?;
+        Ok(listener)
+    }
+    .await;
+    let listener = match bind_res {
+        Ok(listener) => listener,
+        Err(err) => {
+            let _ = tokio::task::spawn_blocking(move || {
+                if crate::daemon_ctl::read_pid_file(&pid_path) == Some(current_pid) {
+                    let _ = std::fs::remove_file(&pid_path);
+                }
+            })
+            .await;
+            return Err(err);
+        }
+    };
+    let sock_for_id = socket_path.to_path_buf();
+    match tokio::task::spawn_blocking(move || socket_file_identity(&sock_for_id)).await {
+        Ok(id) => *bound_identity = id,
+        Err(e) => {
+            let _ = tokio::task::spawn_blocking(move || {
+                if crate::daemon_ctl::read_pid_file(&pid_path) == Some(current_pid) {
+                    let _ = std::fs::remove_file(&pid_path);
+                }
+            })
+            .await;
+            return Err(std::io::Error::other(format!("socket identity task failed: {e}")).into());
+        }
+    }
     drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
     let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));

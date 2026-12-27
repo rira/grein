@@ -810,7 +810,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
     if !dispatch_state.clipboard_tasks.is_empty() {
-        let _ = tokio::time::timeout(Duration::from_millis(250), async {
+        let _ = tokio::time::timeout(Duration::from_millis(500), async {
             for handle in dispatch_state.clipboard_tasks {
                 let _ = handle.await;
             }

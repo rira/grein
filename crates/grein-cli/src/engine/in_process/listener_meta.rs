@@ -117,15 +117,15 @@ impl ListenerContext {
                 }
             }
         }
-        if let Some(notify) = notify {
-            notify.notify_waiters();
-        }
         if updated {
             self.runtime
                 .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
                     thread_id: self.thread_id.clone(),
                     commands: merged,
                 });
+        }
+        if let Some(notify) = notify {
+            notify.notify_waiters();
         }
     }
 
