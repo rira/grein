@@ -384,7 +384,13 @@ exit 255
         Err(err) => err,
     };
     match err {
-        RemoteError::SshFailed(msg) => assert!(msg.contains("grein-prod.internal"), "{msg}"),
+        RemoteError::SshFailed(msg) => {
+            assert!(msg.contains("grein-prod.internal"), "{msg}");
+            assert!(
+                !msg.contains("ssh-agent"),
+                "DNS error should not show auth hint: {msg}"
+            );
+        }
         other => panic!("expected SshFailed, got {other:?}"),
     }
 }

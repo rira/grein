@@ -446,18 +446,25 @@ fn abort_task(task: Option<JoinHandle<String>>) {
 }
 
 async fn await_bounded_output(task: Option<JoinHandle<String>>) -> String {
+    struct AbortHandleOnDrop(Option<tokio::task::AbortHandle>);
+    impl Drop for AbortHandleOnDrop {
+        fn drop(&mut self) {
+            if let Some(handle) = self.0.take() {
+                handle.abort();
+            }
+        }
+    }
+
     let Some(handle) = task else {
         return String::new();
     };
-    let abort_handle = handle.abort_handle();
-    match tokio::time::timeout(STDERR_WAIT_TIMEOUT, handle).await {
+    let mut guard = AbortHandleOnDrop(Some(handle.abort_handle()));
+    let text = match tokio::time::timeout(STDERR_WAIT_TIMEOUT, handle).await {
         Ok(Ok(text)) => text,
-        Ok(Err(_)) => String::new(),
-        Err(_) => {
-            abort_handle.abort();
-            String::new()
-        }
-    }
+        Ok(Err(_)) | Err(_) => String::new(),
+    };
+    guard.0 = None;
+    text
 }
 
 #[cfg(unix)]

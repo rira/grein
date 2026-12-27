@@ -300,7 +300,7 @@ async fn connect_retry_succeeds_after_delayed_socket_bind() {
     let daemon_sock = socket_path.clone();
     let daemon_db = db_path.clone();
     let daemon_handle = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(75)).await;
         let _ = run_daemon_with_socket_and_db(daemon_sock, daemon_db).await;
     });
 
@@ -441,12 +441,19 @@ async fn reload_reconnects_tunnel_when_previous_tunnel_died() {
     let daemon_handle = tokio::spawn(async move {
         let _ = run_daemon_with_socket_and_db(daemon_sock, daemon_db).await;
     });
+    let mut ready = false;
     for _ in 0..100 {
         if socket_path.exists() && tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+            ready = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(
+        ready,
+        "test daemon did not become ready at {}",
+        socket_path.display()
+    );
 
     let open_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let shutdown_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -564,4 +571,96 @@ async fn sigterm_cancels_in_flight_open_tunnel_cleanly() {
         .expect("SIGTERM must cancel in-flight open_tunnel promptly")
         .expect("task join");
     assert!(res.is_ok(), "expected clean Ok(()) on SIGTERM: {res:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn connect_retry_succeeds_after_connection_refused_while_alive() {
+    let temp = tempfile::Builder::new()
+        .prefix("gr-")
+        .tempdir_in("/tmp")
+        .expect("create short tempdir");
+    let socket_path = temp.path().join("refused.sock");
+    let db_path = temp.path().join("session.db");
+
+    // Bind and drop a Unix listener so the socket inode exists on disk and returns ConnectionRefused.
+    {
+        let stale = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind stale sock");
+        drop(stale);
+    }
+    assert!(socket_path.exists());
+
+    let daemon_sock = socket_path.clone();
+    let daemon_db = db_path.clone();
+    let daemon_handle = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        let _ = run_daemon_with_socket_and_db(daemon_sock, daemon_db).await;
+    });
+
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let transport = FakeTunnelTransport {
+        socket_path,
+        shutdown_called: Arc::new(AtomicBool::new(false)),
+    };
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let mut called = false;
+    run_remote_session_with_transport_and_runner(
+        &target,
+        &transport,
+        &config,
+        prefs,
+        |_port, _services| {
+            called = true;
+            async { Ok(TuiExitReason::Quit) }
+        },
+    )
+    .await
+    .expect("retry should recover from ConnectionRefused while tunnel is alive");
+
+    assert!(called);
+    daemon_handle.abort();
+    let _ = daemon_handle.await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn connect_retry_aborts_immediately_on_non_retryable_io_error_while_alive() {
+    let temp = tempfile::Builder::new()
+        .prefix("gr-")
+        .tempdir_in("/tmp")
+        .expect("create short tempdir");
+    let regular_file = temp.path().join("not_a_dir");
+    std::fs::write(&regular_file, b"x").expect("write regular file");
+    let impossible_sock = regular_file.join("daemon.sock");
+
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let transport = FakeTunnelTransport {
+        socket_path: impossible_sock,
+        shutdown_called: Arc::new(AtomicBool::new(false)),
+    };
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let start = tokio::time::Instant::now();
+    let err = run_remote_session_with_transport_and_runner(
+        &target,
+        &transport,
+        &config,
+        prefs,
+        |_port, _services| async { Ok(TuiExitReason::Quit) },
+    )
+    .await
+    .expect_err("non-retryable error must fail immediately");
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "non-retryable error must not wait retry budget: {:?}",
+        start.elapsed()
+    );
+    assert!(err.to_string().contains("devbox"), "{err}");
 }
