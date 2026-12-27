@@ -222,12 +222,13 @@ jobs:
               exit 1
             fi
             if [ -n "${DEPLOYMENT_TARGET:-}" ]; then
-              MINOS="$(otool -l "$BIN_PATH" | awk '/cmd LC_BUILD_VERSION/{f=1} f && $1=="minos"{print $2; exit}')"
+              MINOS="$(otool -l "$BIN_PATH" | awk '/^[[:space:]]*cmd LC_BUILD_VERSION$/{f=1; next} /^[[:space:]]*cmd /{f=0} f && $1=="minos"{if (!seen) { print $2; seen=1 }}')"
               if [ -z "$MINOS" ]; then
                 echo "Failed to read Mach-O minos from $BIN_PATH" >&2
                 exit 1
               fi
-              if [ "$(printf '%s\n%s\n' "$MINOS" "$DEPLOYMENT_TARGET" | sort -V | tail -n1)" != "$DEPLOYMENT_TARGET" ]; then
+              NORM_MINOS="$(printf '%s\n' "$MINOS" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')"
+              if [ "$(printf '%s\n%s\n' "$NORM_MINOS" "$DEPLOYMENT_TARGET" | LC_ALL=C sort -V | tail -n1)" != "$DEPLOYMENT_TARGET" ]; then
                 echo "Mach-O minos '$MINOS' exceeds deployment target '$DEPLOYMENT_TARGET'" >&2
                 exit 1
               fi
