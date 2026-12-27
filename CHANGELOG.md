@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-27
+
+> **Note:** `v0.25.0` supersedes the unpublished `v0.24.0` tag and includes all `0.24.0` security, stability, and architectural changes (`#152`–`#165`) below.
+
+### Added
+- **Attach-Only Remote Daemon Sessions (`grein-cli`, `grein-tui`, #167):** Added `grein --remote <host>` (and `--remote-socket <path>`) to attach to an already-running remote `grein` daemon over SSH Unix-socket forwarding with `BatchMode=yes`, private `0o700` staging directory, graceful `SIGTERM`/`SIGHUP` handling, `ConnectionRefused`/`NotFound` retry via `from_verified_stream`, `REMOTE <host>` TUI badge, and guards blocking `--sandbox`/`--menu`/`--profile`/non-TTY/`/:reload --server`/stale-daemon restarts in remote mode.
+
+### Changed
+- **CI & Release Pipeline Hardening (`.github/workflows/`, `crates/grein-cli`, #168):** Added SHA-pinned `Swatinem/rust-cache` across CI and Release workflows, set `RUST_TEST_THREADS=2` on macOS to reduce contention flakes, and split macOS release builds into parallel `x86_64-apple-darwin` (native + tests) and `aarch64-apple-darwin` (cross-compiled) jobs with unified `codesign`/`lipo`/`minos` checks. Updated `formula_test.rs` with step-scoped and order-independent matrix assertions.
+
+### Fixed
+- **macOS Clipboard, Daemon PID & ACP Event Races (`grein-tui`, `grein-cli`, `grein-workspace`, #169):** Raised `paste_deadline` (`50ms` -> `500ms`), drained shutdown tasks concurrently under a single `500ms` deadline, ordered `commands_settled` after `AgentCommandsUpdated` emission, moved atomic `0o600` `write_pid_file` and identity-captured `bind_socket_with_private_permissions` into a unified `spawn_blocking` startup task with `pid_written`-gated `CancelStartupGuard` cleanup (extracting `daemon_tests.rs` to stay under the 1,000-line ceiling), and hardened 8 flaky test suites across `grein-tui`, `grein-cli`, and `grein-workspace`.
+
 ## [0.24.0] - 2026-12-27
 
 ### Security
