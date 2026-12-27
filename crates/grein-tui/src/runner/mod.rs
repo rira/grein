@@ -800,34 +800,41 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     drop(dispatch_ports);
     drop(pty_write_tx);
-    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+    let shutdown_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
     let mut pty_writer_handle = pty_writer_handle;
-    if tokio::time::timeout_at(shutdown_deadline, &mut pty_writer_handle)
+    dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
+    let clipboard_tasks = std::mem::take(&mut dispatch_state.clipboard_tasks);
+    let pty_drain = async {
+        if tokio::time::timeout_at(shutdown_deadline, &mut pty_writer_handle)
+            .await
+            .is_err()
+        {
+            pty_writer_handle.abort();
+        }
+    };
+    let clip_drain = async {
+        if !clipboard_tasks.is_empty() {
+            let _ = tokio::time::timeout_at(shutdown_deadline, async {
+                for handle in clipboard_tasks {
+                    let _ = handle.await;
+                }
+            })
+            .await;
+        }
+    };
+    let bg_drain = async {
+        if tokio::time::timeout_at(shutdown_deadline, async {
+            dispatch_loop::drain_tasks_with_logging(&mut dispatch_state.tasks, "dispatch").await;
+            dispatch_loop::drain_tasks_with_logging(&mut runner_tasks, "runner").await;
+        })
         .await
         .is_err()
-    {
-        pty_writer_handle.abort();
-    }
-
-    dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
-    if !dispatch_state.clipboard_tasks.is_empty() {
-        let _ = tokio::time::timeout_at(shutdown_deadline, async {
-            for handle in dispatch_state.clipboard_tasks {
-                let _ = handle.await;
-            }
-        })
-        .await;
-    }
-    if tokio::time::timeout_at(shutdown_deadline, async {
-        dispatch_loop::drain_tasks_with_logging(&mut dispatch_state.tasks, "dispatch").await;
-        dispatch_loop::drain_tasks_with_logging(&mut runner_tasks, "runner").await;
-    })
-    .await
-    .is_err()
-    {
-        dispatch_state.tasks.abort_all();
-        runner_tasks.abort_all();
-    }
+        {
+            dispatch_state.tasks.abort_all();
+            runner_tasks.abort_all();
+        }
+    };
+    let _ = tokio::join!(pty_drain, clip_drain, bg_drain);
 
     Ok(app.exit_reason)
 }

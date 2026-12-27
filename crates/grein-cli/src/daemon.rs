@@ -175,7 +175,6 @@ fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
             .set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     writeln!(tmp.as_file_mut(), "{pid}")?;
-    tmp.as_file_mut().flush()?;
     tmp.persist(pid_path).map_err(|err| err.error)?;
     Ok(())
 }
@@ -569,41 +568,110 @@ where
     let current_pid = std::process::id();
     let sock_for_bind = socket_path.to_path_buf();
     let pid_for_write = pid_path.clone();
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancelled_write = Arc::clone(&cancelled);
+    let cancelled_bind = Arc::clone(&cancelled);
+    let pid_for_bind_err = pid_path.clone();
 
-    struct PidGuard {
-        path: PathBuf,
+    struct CancelStartupGuard {
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+        pid_path: PathBuf,
         pid: u32,
         armed: bool,
     }
-    impl Drop for PidGuard {
+    impl Drop for CancelStartupGuard {
         fn drop(&mut self) {
-            if self.armed && crate::daemon_ctl::read_pid_file(&self.path) == Some(self.pid) {
-                let _ = std::fs::remove_file(&self.path);
+            if !self.armed {
+                return;
+            }
+            self.cancelled
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let (path, pid) = (self.pid_path.clone(), self.pid);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || remove_pid_if_owned(&path, pid));
             }
         }
     }
-    let mut pid_guard = PidGuard {
-        path: pid_path.clone(),
+    fn remove_pid_if_owned(path: &Path, pid: u32) {
+        if crate::daemon_ctl::read_pid_file(path) == Some(pid) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let mut startup_guard = CancelStartupGuard {
+        cancelled: Arc::clone(&cancelled),
+        pid_path: pid_path.clone(),
         pid: current_pid,
-        armed: false,
+        armed: true,
     };
 
-    tokio::task::spawn_blocking(move || write_pid_file(&pid_for_write, current_pid))
-        .await
-        .map_err(|e| std::io::Error::other(format!("write pid file task failed: {e}")))??;
-    pid_guard.armed = true;
+    tokio::task::spawn_blocking(move || {
+        write_pid_file(&pid_for_write, current_pid)?;
+        if cancelled_write.load(std::sync::atomic::Ordering::SeqCst) {
+            remove_pid_if_owned(&pid_for_write, current_pid);
+        }
+        Ok::<_, std::io::Error>(())
+    })
+    .await
+    .map_err(|e| std::io::Error::other(format!("write pid file task failed: {e}")))??;
 
     #[cfg(unix)]
     let listener = {
-        let (std_listener, identity) = tokio::task::spawn_blocking(move || {
+        let bind_res = tokio::task::spawn_blocking(move || {
             let listener = bind_socket_with_private_permissions(&sock_for_bind)?;
-            let identity = socket_file_identity(&sock_for_bind);
+            let Some(identity) = socket_file_identity(&sock_for_bind) else {
+                let _ = std::fs::remove_file(&sock_for_bind);
+                return Err(std::io::Error::other(format!(
+                    "failed to inspect bound socket identity for {}",
+                    sock_for_bind.display()
+                )));
+            };
+            if cancelled_bind.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&sock_for_bind);
+                remove_pid_if_owned(&pid_for_bind_err, current_pid);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "daemon startup cancelled during socket bind",
+                ));
+            }
             Ok::<_, std::io::Error>((listener, identity))
         })
-        .await
-        .map_err(|e| std::io::Error::other(format!("bind socket task failed: {e}")))??;
-        *bound_identity = identity;
-        UnixListener::from_std(std_listener)?
+        .await;
+        let (std_listener, identity) = match bind_res {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(err)) => {
+                let p = pid_path.clone();
+                let _ =
+                    tokio::task::spawn_blocking(move || remove_pid_if_owned(&p, current_pid)).await;
+                startup_guard.armed = false;
+                return Err(err.into());
+            }
+            Err(err) => {
+                let p = pid_path.clone();
+                let _ =
+                    tokio::task::spawn_blocking(move || remove_pid_if_owned(&p, current_pid)).await;
+                startup_guard.armed = false;
+                return Err(
+                    std::io::Error::other(format!("bind socket task failed: {err}")).into(),
+                );
+            }
+        };
+        *bound_identity = Some(identity);
+        match UnixListener::from_std(std_listener) {
+            Ok(listener) => listener,
+            Err(err) => {
+                let (s, p) = (socket_path.to_path_buf(), pid_path.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    if socket_file_identity(&s) == Some(identity) {
+                        let _ = std::fs::remove_file(&s);
+                    }
+                    remove_pid_if_owned(&p, current_pid);
+                })
+                .await;
+                *bound_identity = None;
+                startup_guard.armed = false;
+                return Err(err.into());
+            }
+        }
     };
     #[cfg(not(unix))]
     let listener = {
@@ -611,7 +679,7 @@ where
         *bound_identity = socket_file_identity(socket_path);
         listener
     };
-    pid_guard.armed = false;
+    startup_guard.armed = false;
     drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
     let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));

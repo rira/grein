@@ -898,13 +898,18 @@ fn wait_for_socket(sock: &Path) {
                     sock.display()
                 )
             });
-            raw_pid.trim().parse::<u32>().unwrap_or_else(|err| {
+            let pid: u32 = raw_pid.trim().parse::<u32>().unwrap_or_else(|err| {
                 panic!(
                     "pid file {} must contain a valid u32 once socket {} accepts connections (got {raw_pid:?}): {err}",
                     pid_file.display(),
                     sock.display()
                 )
             });
+            assert!(
+                pid > 0,
+                "pid file {} must contain a positive PID (got {pid})",
+                pid_file.display()
+            );
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
