@@ -505,7 +505,7 @@ impl ControlTowerFeature {
                     self.base_snapshot.attention_count.saturating_sub(1);
                 self.base_snapshot.idle_count = self.base_snapshot.idle_count.saturating_add(1);
             }
-            row.urgency_rank = 4;
+            row.urgency_rank = 5;
             row.phase_tone = TowerPhaseTone::Idle;
             row.phase_label = if row.is_terminal {
                 "shell".to_string()

@@ -85,6 +85,7 @@ pub struct ThreadStore {
     pub thread_plan_collapsed: HashMap<String, bool>,
     pub thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
     pub thread_turn_started_ms: HashMap<String, u64>,
+    pub thread_last_acp_activity_ms: HashMap<String, u64>,
     pub thread_queued_turns: HashMap<String, Vec<QueuedTurnSummary>>,
     pub thread_queue_paused: HashSet<String>,
     pub next_local_queue_seq: u64,
@@ -128,6 +129,7 @@ impl Default for ThreadStore {
             thread_plan_collapsed: HashMap::new(),
             thread_active_tools: HashMap::new(),
             thread_turn_started_ms: HashMap::new(),
+            thread_last_acp_activity_ms: HashMap::new(),
             thread_queued_turns: HashMap::new(),
             thread_queue_paused: HashSet::new(),
             next_local_queue_seq: 0,
@@ -212,6 +214,7 @@ impl ThreadStore {
         self.thread_plan_collapsed.remove(thread_id);
         self.thread_active_tools.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
+        self.thread_last_acp_activity_ms.remove(thread_id);
         self.thread_queued_turns.remove(thread_id);
         self.thread_queue_paused.remove(thread_id);
         self.pty_screens.remove(thread_id);
@@ -233,9 +236,23 @@ impl ThreadStore {
         self.thread_active_tools.remove(thread_id);
         self.thread_plans.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
+        self.thread_last_acp_activity_ms.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);
+    }
+
+    pub fn touch_acp_activity_at(&mut self, thread_id: &str, now_ms: u64) {
+        if thread_id.is_empty() {
+            return;
+        }
+        let entry = self
+            .thread_last_acp_activity_ms
+            .entry(thread_id.to_string())
+            .or_insert(0);
+        if now_ms >= *entry {
+            *entry = now_ms;
+        }
     }
 }
 

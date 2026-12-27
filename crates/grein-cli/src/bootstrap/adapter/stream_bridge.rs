@@ -124,6 +124,8 @@ impl<E: GreinEngine> EngineClientPort<E> {
                 queued_turns: queue.map(|q| q.queued_turns.clone()).unwrap_or_default(),
                 queue_paused: queue.is_some_and(|q| q.paused),
                 active_user_node_id: queue.and_then(|q| q.active_user_node_id.clone()),
+                turn_started_at_ms: queue.and_then(|q| q.turn_started_at_ms),
+                last_activity_at_ms: queue.and_then(|q| q.last_activity_at_ms),
             });
         }
         Ok(threads)

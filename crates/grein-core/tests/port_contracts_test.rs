@@ -1502,3 +1502,58 @@ fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
     assert!(minimal.entries.is_empty());
     assert!(!minimal.truncated);
 }
+
+#[test]
+fn stalled_phase_and_activity_timestamps_serde_roundtrip_and_legacy_defaults(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use grein_core::port::dto::{LiveThreadPhase, ThreadQueueSnapshot};
+
+    let stalled = LiveThreadPhase::Stalled { silent_s: 600 };
+    let stalled_json = serde_json::to_value(&stalled)?;
+    assert_eq!(stalled_json, json!({"phase": "stalled", "silent_s": 600}));
+    let stalled_rt: LiveThreadPhase = serde_json::from_value(stalled_json)?;
+    assert_eq!(stalled_rt, stalled);
+
+    let stalled_legacy: LiveThreadPhase = serde_json::from_str(r#"{"phase":"stalled"}"#)?;
+    assert_eq!(stalled_legacy, LiveThreadPhase::Stalled { silent_s: 0 });
+
+    let legacy_queue: ThreadQueueSnapshot =
+        serde_json::from_str(r#"{"thread_id":"t-1","queued_turns":[],"paused":false}"#)?;
+    assert_eq!(legacy_queue.turn_started_at_ms, None);
+    assert_eq!(legacy_queue.last_activity_at_ms, None);
+    let legacy_queue_json = serde_json::to_string(&legacy_queue)?;
+    assert!(!legacy_queue_json.contains("turn_started_at_ms"));
+    assert!(!legacy_queue_json.contains("last_activity_at_ms"));
+
+    let full_queue = ThreadQueueSnapshot {
+        turn_started_at_ms: Some(1_700_000_000_000),
+        last_activity_at_ms: Some(1_700_000_045_000),
+        ..legacy_queue
+    };
+    let full_queue_json = serde_json::to_string(&full_queue)?;
+    assert!(full_queue_json.contains("\"turn_started_at_ms\":1700000000000"));
+    assert!(full_queue_json.contains("\"last_activity_at_ms\":1700000045000"));
+    let full_queue_rt: ThreadQueueSnapshot = serde_json::from_str(&full_queue_json)?;
+    assert_eq!(full_queue_rt, full_queue);
+
+    let legacy_thread: HydratedThread =
+        serde_json::from_str(r#"{"id":"t-1","title":"Main","turns":[]}"#)?;
+    assert_eq!(legacy_thread.turn_started_at_ms, None);
+    assert_eq!(legacy_thread.last_activity_at_ms, None);
+    let legacy_thread_json = serde_json::to_string(&legacy_thread)?;
+    assert!(!legacy_thread_json.contains("turn_started_at_ms"));
+    assert!(!legacy_thread_json.contains("last_activity_at_ms"));
+
+    let full_thread = HydratedThread {
+        turn_started_at_ms: Some(1_700_000_000_000),
+        last_activity_at_ms: Some(1_700_000_045_000),
+        ..legacy_thread
+    };
+    let full_thread_json = serde_json::to_string(&full_thread)?;
+    assert!(full_thread_json.contains("\"turn_started_at_ms\":1700000000000"));
+    assert!(full_thread_json.contains("\"last_activity_at_ms\":1700000045000"));
+    let full_thread_rt: HydratedThread = serde_json::from_str(&full_thread_json)?;
+    assert_eq!(full_thread_rt, full_thread);
+
+    Ok(())
+}

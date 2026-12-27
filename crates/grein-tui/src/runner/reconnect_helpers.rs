@@ -123,6 +123,7 @@ pub(super) fn restore_terminal_after_stale_hydration(
             app.thread_store.thread_active_tool.remove(tid);
             app.thread_store.thread_active_tools.remove(tid);
             app.thread_store.thread_turn_started_ms.remove(tid);
+            app.thread_store.thread_last_acp_activity_ms.remove(tid);
             app.thread_store.thread_thoughts.remove(tid);
             app.clear_stale_cancelling_for_status(tid, "idle");
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(tid) {

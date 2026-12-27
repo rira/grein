@@ -670,6 +670,8 @@ impl TurnQueueRegistry {
                 queued_turns: to_summaries(&entry.queue),
                 paused: entry.paused,
                 active_user_node_id: entry.active_user_node_id.clone(),
+                turn_started_at_ms: None,
+                last_activity_at_ms: None,
             })
             .collect()
     }

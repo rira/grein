@@ -121,6 +121,7 @@ pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
 
 pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
     app.thread_store.thread_thoughts.remove(&thread_id);
+    let now_ms = now_epoch_ms();
     if !app
         .thread_store
         .thread_turn_started_ms
@@ -128,8 +129,9 @@ pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, con
     {
         app.thread_store
             .thread_turn_started_ms
-            .insert(thread_id.clone(), now_epoch_ms());
+            .insert(thread_id.clone(), now_ms);
     }
+    app.thread_store.touch_acp_activity_at(&thread_id, now_ms);
     let base_ctx = app
         .thread_store
         .thread_context_usage

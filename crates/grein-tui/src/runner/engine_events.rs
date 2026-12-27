@@ -132,9 +132,13 @@ pub(super) fn apply_user_turn_started(
     app.dopamine
         .turn_metrics
         .record_turn_start_ctx(&thread_id, start_ctx);
+    let started_now = now_epoch_ms();
     app.thread_store
         .thread_turn_started_ms
-        .insert(thread_id.clone(), now_epoch_ms());
+        .insert(thread_id.clone(), started_now);
+    app.thread_store
+        .touch_acp_activity_at(&thread_id, started_now);
+    app.touch_thread_activity(&thread_id);
     app.thread_store
         .thread_statuses
         .insert(thread_id.clone(), "streaming".to_string());
@@ -157,6 +161,7 @@ pub(super) fn apply_user_turn_started(
 
 /// Folds a streamed engine event into the app state.
 pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
+    turn::record_acp_activity_for_event(app, &event);
     match event {
         TuiEngineEvent::UserTurnStarted {
             thread_id,
@@ -519,6 +524,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             sync_thread_blocks_md(app, &thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .remove(&thread_id);
             app.thread_store
                 .streaming_assistant_threads
                 .remove(&thread_id);

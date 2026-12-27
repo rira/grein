@@ -60,6 +60,10 @@ pub enum LiveThreadPhase {
         #[serde(default)]
         elapsed_s: u64,
     },
+    Stalled {
+        #[serde(default)]
+        silent_s: u64,
+    },
     Error,
     Idle,
 }

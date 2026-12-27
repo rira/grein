@@ -325,6 +325,26 @@ fn build_live_phase_strip_line(
             spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
             Some(Line::from(spans))
         }
+        LiveThreadPhase::Stalled { silent_s } => {
+            let label = format!(
+                "stalled · silent {}",
+                super::live_phase::format_silent_duration(*silent_s)
+            );
+            Some(Line::from(vec![
+                Span::styled(
+                    "⚠ ",
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    label,
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]))
+        }
         LiveThreadPhase::Error | LiveThreadPhase::Idle => None,
     }
 }
@@ -539,7 +559,9 @@ pub(super) fn render_plan_strip_with_theme(
     let mut lines = Vec::with_capacity(area.height as usize);
     let high_priority_phase = matches!(
         phase,
-        LiveThreadPhase::Cancelling | LiveThreadPhase::PermissionRequired { .. }
+        LiveThreadPhase::Cancelling
+            | LiveThreadPhase::PermissionRequired { .. }
+            | LiveThreadPhase::Stalled { .. }
     );
     if plan.is_empty() && high_priority_phase {
         if let Some(phase_line) =

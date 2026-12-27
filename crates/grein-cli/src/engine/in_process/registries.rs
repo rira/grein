@@ -10,7 +10,8 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, Thread};
 use grein_core::port::dto::{
-    AgentConfigOption, AgentSlashCommand, ContextUsage, PlanEntry, SubagentSnapshot,
+    AgentConfigOption, AgentSlashCommand, ContextUsage, EngineStreamEvent, PlanEntry,
+    SubagentSnapshot,
 };
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::profiles::{IsolationBackend, ProfileConfig, ProfilePolicyConfig};
@@ -18,7 +19,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
-use super::super::types::EngineError;
+use super::super::types::{now_epoch_ms, EngineError};
 use super::providers::{build_provider_registry, AcpProviderRuntime, DRIVER_SHUTDOWN_TIMEOUT};
 use super::{EngineDependencies, EventBus};
 use crate::subagent_watch::SubagentObserverPort;
@@ -229,6 +230,8 @@ pub(super) struct InFlightTurnHandle {
     pub(super) seq: u64,
     pub(super) force_abort_tx: watch::Sender<bool>,
     pub(super) done_watch: watch::Receiver<bool>,
+    pub(super) started_at_ms: u64,
+    pub(super) last_activity_at_ms: Arc<AtomicU64>,
 }
 
 pub(super) struct InFlightTurnRegistry {
@@ -264,6 +267,7 @@ impl InFlightTurnRegistry {
         done_watch: watch::Receiver<bool>,
     ) -> u64 {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        let now_ms = now_epoch_ms();
         if let Ok(mut guard) = self.turns.lock() {
             guard.insert(
                 thread_id.to_string(),
@@ -271,10 +275,76 @@ impl InFlightTurnRegistry {
                     seq,
                     force_abort_tx,
                     done_watch,
+                    started_at_ms: now_ms,
+                    last_activity_at_ms: Arc::new(AtomicU64::new(now_ms)),
                 },
             );
         }
         seq
+    }
+
+    pub(super) fn touch_activity(&self, thread_id: &str) {
+        self.touch_activity_at(thread_id, now_epoch_ms());
+    }
+
+    pub(super) fn touch_activity_at(&self, thread_id: &str, now_ms: u64) {
+        if let Ok(guard) = self.turns.lock() {
+            if let Some(handle) = guard.get(thread_id) {
+                handle
+                    .last_activity_at_ms
+                    .fetch_max(now_ms, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn touch_activity_for_event(&self, event: &EngineStreamEvent) {
+        let thread_id = match event {
+            EngineStreamEvent::UserTurnStarted { thread_id, .. }
+            | EngineStreamEvent::StreamChunk { thread_id, .. }
+            | EngineStreamEvent::ThoughtChunk { thread_id, .. }
+            | EngineStreamEvent::ToolInvoked { thread_id, .. }
+            | EngineStreamEvent::ToolProgress { thread_id, .. }
+            | EngineStreamEvent::ToolResult { thread_id, .. }
+            | EngineStreamEvent::ToolActivityUpdated { thread_id, .. }
+            | EngineStreamEvent::PlanUpdated { thread_id, .. }
+            | EngineStreamEvent::SubagentUpdated { thread_id, .. }
+            | EngineStreamEvent::SubagentTranscriptUpdated { thread_id, .. }
+            | EngineStreamEvent::ExecutionSpanUpdated { thread_id, .. }
+            | EngineStreamEvent::PermissionRequested {
+                thread_id: Some(thread_id),
+                ..
+            } => thread_id.as_str(),
+            EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+                if matches!(
+                    status.as_str(),
+                    "waiting" | "streaming" | "executing" | "thinking" | "connecting"
+                ) =>
+            {
+                thread_id.as_str()
+            }
+            _ => return,
+        };
+        self.touch_activity(thread_id);
+    }
+
+    pub(super) fn all_activity_timestamps(&self) -> HashMap<String, (u64, u64)> {
+        self.turns
+            .lock()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .map(|(tid, handle)| {
+                        (
+                            tid.clone(),
+                            (
+                                handle.started_at_ms,
+                                handle.last_activity_at_ms.load(Ordering::Relaxed),
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn get(&self, thread_id: &str) -> Option<InFlightTurnHandle> {
@@ -734,6 +804,115 @@ impl DriverRegistry {
                         rt.block_on(shutdown_fut);
                     }
                 });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn register_dummy(reg: &InFlightTurnRegistry, thread_id: &str) -> u64 {
+        let (abort_tx, _abort_rx) = watch::channel(false);
+        let (_done_tx, done_rx) = watch::channel(false);
+        reg.register(thread_id, abort_tx, done_rx)
+    }
+
+    #[test]
+    fn register_initializes_positive_activity_timestamps_and_remove_drops_them() {
+        let reg = InFlightTurnRegistry::default();
+        let seq = register_dummy(&reg, "t-1");
+
+        let all = reg.all_activity_timestamps();
+        assert_eq!(all.len(), 1);
+        let &(started, last) = all.get("t-1").expect("t-1 registered");
+        assert!(started > 0);
+        assert_eq!(last, started);
+
+        reg.remove_if_seq("t-1", seq.wrapping_add(1));
+        assert!(reg.all_activity_timestamps().contains_key("t-1"));
+
+        reg.remove_if_seq("t-1", seq);
+        assert!(reg.all_activity_timestamps().is_empty());
+    }
+
+    #[test]
+    fn touch_activity_is_monotonic_and_filters_events() {
+        let reg = InFlightTurnRegistry::default();
+        let _seq = register_dummy(&reg, "t-1");
+
+        let handle = reg.get("t-1").expect("handle exists");
+        let base = handle.started_at_ms;
+        let rewound = base.saturating_sub(5_000);
+
+        handle.last_activity_at_ms.store(rewound, Ordering::Relaxed);
+        reg.touch_activity_at("t-1", base.saturating_add(2_000));
+        assert_eq!(
+            handle.last_activity_at_ms.load(Ordering::Relaxed),
+            base.saturating_add(2_000)
+        );
+        reg.touch_activity_at("t-1", base.saturating_add(500));
+        assert_eq!(
+            handle.last_activity_at_ms.load(Ordering::Relaxed),
+            base.saturating_add(2_000)
+        );
+
+        handle.last_activity_at_ms.store(rewound, Ordering::Relaxed);
+        let ignored = [
+            EngineStreamEvent::TurnQueueUpdated {
+                thread_id: "t-1".to_string(),
+                queued: Vec::new(),
+                paused: false,
+            },
+            EngineStreamEvent::ThreadTitleUpdated {
+                thread_id: "t-1".to_string(),
+                title: "Renamed".to_string(),
+            },
+            EngineStreamEvent::ThreadStatusChanged {
+                thread_id: "t-1".to_string(),
+                status: "idle".to_string(),
+            },
+            EngineStreamEvent::PermissionRequested {
+                request_id: "r-1".to_string(),
+                description: "no thread".to_string(),
+                thread_id: None,
+                tool_name: None,
+                options: Vec::new(),
+            },
+        ];
+        for ev in &ignored {
+            reg.touch_activity_for_event(ev);
+            assert_eq!(
+                handle.last_activity_at_ms.load(Ordering::Relaxed),
+                rewound,
+                "ignored event must not advance activity: {ev:?}"
+            );
+        }
+
+        let progress_events = [
+            EngineStreamEvent::StreamChunk {
+                thread_id: "t-1".to_string(),
+                content: "hi".to_string(),
+            },
+            EngineStreamEvent::ThreadStatusChanged {
+                thread_id: "t-1".to_string(),
+                status: "waiting".to_string(),
+            },
+            EngineStreamEvent::PermissionRequested {
+                request_id: "r-2".to_string(),
+                description: "allow?".to_string(),
+                thread_id: Some("t-1".to_string()),
+                tool_name: Some("bash".to_string()),
+                options: Vec::new(),
+            },
+        ];
+        for ev in &progress_events {
+            handle.last_activity_at_ms.store(rewound, Ordering::Relaxed);
+            reg.touch_activity_for_event(ev);
+            assert!(
+                handle.last_activity_at_ms.load(Ordering::Relaxed) >= base,
+                "progress event must advance activity: {ev:?}"
+            );
         }
     }
 }
