@@ -255,6 +255,14 @@ async fn test_rpc_and_socket_autocomplete_create_root_cwd_and_dedicated_dispatch
 
     let started_file = temp.path().join("slow_prompt_started");
     let release_file = temp.path().join("slow_prompt_release");
+    struct ReleaseOnDrop(std::path::PathBuf);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, b"ok");
+        }
+    }
+    let _release_guard = ReleaseOnDrop(release_file.clone());
+    let sq = |p: &std::path::Path| p.to_string_lossy().replace('\'', "'\\''");
     let slow_script = format!(
         r#"#!/bin/sh
 while IFS= read -r line; do
@@ -269,7 +277,7 @@ while IFS= read -r line; do
         *'"method":"session/prompt"'*)
             : > '{started}'
             i=0
-            while [ ! -f '{release}' ] && [ "$i" -lt 200 ]; do
+            while [ ! -f '{release}' ] && [ "$i" -lt 600 ]; do
                 sleep 0.05
                 i=$((i + 1))
             done
@@ -279,8 +287,8 @@ while IFS= read -r line; do
     esac
 done
 "#,
-        started = started_file.display(),
-        release = release_file.display(),
+        started = sq(&started_file),
+        release = sq(&release_file),
     );
     let script_path = write_executable_script(temp.path(), "slow_acp.sh", &slow_script);
     let cfg = AcpBackendConfig {
@@ -427,15 +435,18 @@ done
             .send_turn_for_thread(&turn_tid, "hold shared lock")
             .await
     });
-    let mut started = false;
-    for _ in 0..500 {
-        if started_file.exists() {
-            started = true;
-            break;
-        }
+    let start_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !started_file.exists()
+        && !turn_handle.is_finished()
+        && tokio::time::Instant::now() < start_deadline
+    {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(started, "slow prompt did not start within 5s");
+    assert!(
+        started_file.exists(),
+        "slow prompt did not start within 5s (finished={})",
+        turn_handle.is_finished()
+    );
 
     let sock_prompts = timeout(Duration::from_secs(5), client.list_recent_user_prompts(200))
         .await
