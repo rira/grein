@@ -4,6 +4,7 @@ mod providers;
 mod session_ops;
 mod stream_bridge;
 mod tui_to_engine;
+mod tui_to_engine_helpers;
 mod tui_to_engine_race;
 mod tui_to_engine_snapshot;
 mod turn_error_dedup;

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 
 use super::git::EnvLookup;
+#[path = "shadow_helpers.rs"]
+mod shadow_helpers;
 use crate::allocator::{validate_thread_id, WorkspaceError};
 use crate::diff::{
     compute_directory_diff_stats_with_excludes, compute_directory_diff_with_excludes,
@@ -125,30 +127,11 @@ impl ShadowCopyIsolator {
     }
 
     pub(crate) fn resolve_shadow_pair(path: &Path) -> Option<(PathBuf, PathBuf)> {
-        let canon = fs::canonicalize(path).ok()?;
-        let mut cur: Option<&Path> = Some(canon.as_path());
-        while let Some(node) = cur {
-            let parent = node.parent()?;
-            if node.is_dir() {
-                if let Some(primary) = crate::shadow::read_shadow_primary_root(parent) {
-                    let primary_canon = fs::canonicalize(&primary).unwrap_or(primary);
-                    return Some((primary_canon, node.to_path_buf()));
-                }
-            }
-            cur = Some(parent);
-        }
-        None
+        shadow_helpers::resolve_shadow_pair(path)
     }
 
     pub(crate) fn resolve_primary_dir(path: &Path) -> Option<PathBuf> {
-        if let Some((primary, _)) = Self::resolve_shadow_pair(path) {
-            return Some(primary);
-        }
-        if path.is_dir() {
-            fs::canonicalize(path).ok()
-        } else {
-            None
-        }
+        shadow_helpers::resolve_primary_dir(path)
     }
 
     fn count_diff_files(&self, primary: &Path, shadow: &Path) -> usize {
@@ -172,74 +155,16 @@ impl ShadowCopyIsolator {
         handle: &SnapshotHandle,
         allow_missing_expected_parent: bool,
     ) -> Result<Option<PathBuf>, WorkspaceError> {
-        if handle.backend_is_git {
-            return Err(WorkspaceError::GitError(
-                "Snapshot handle belongs to the git backend, not the shadow backend".to_string(),
-            ));
-        }
-        let snapshot_id = crate::snapshot_git::validate_snapshot_id(&handle.snapshot_id)?;
-        let snap_path = handle.shadow_path.as_deref().ok_or_else(|| {
-            WorkspaceError::GitError("Shadow snapshot handle missing shadow_path".to_string())
-        })?;
-        if snap_path.file_name().and_then(|n| n.to_str()) != Some(snapshot_id) {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        let snap_parent = snap_path.parent().ok_or(WorkspaceError::InvalidPath)?;
-        let actual_primary = Self::resolve_primary_dir(primary_root).unwrap_or_else(|| {
-            fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf())
-        });
-        let expected_dir = self.snapshots_dir_for_workspace(&actual_primary);
-        if fs::symlink_metadata(&expected_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        let canon_anc = |path: &Path| -> Option<PathBuf> {
-            let (mut cur, mut tail) = (path, Vec::new());
-            loop { match fs::canonicalize(cur) {
-                Ok(mut c) => { c.extend(tail.into_iter().rev()); return Some(c); }
-                Err(e) if e.kind() == io::ErrorKind::NotFound
-                    && !fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) => {
-                    let (p, n) = (cur.parent()?, cur.file_name()?);
-                    if p == cur { return None; }
-                    tail.push(n); cur = p;
-                }
-                Err(_) => return None,
-            }}
-        };
-        let parent_canon = match fs::canonicalize(snap_parent) {
-            Ok(canon) => canon,
-            Err(err) if allow_missing_expected_parent && err.kind() == io::ErrorKind::NotFound
-                && canon_anc(snap_parent).zip(canon_anc(&expected_dir)).is_some_and(|(a, b)| a == b)
-                && matches!(fs::symlink_metadata(snap_parent), Err(m) if m.kind() == io::ErrorKind::NotFound) => return Ok(None),
-            Err(_) => return Err(WorkspaceError::InvalidPath),
-        };
-        let expected_canon = fs::canonicalize(&expected_dir).unwrap_or(expected_dir);
-        if parent_canon != expected_canon {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        let meta_conflicts = crate::shadow::read_shadow_primary_root(&parent_canon)
-            .map(|p| fs::canonicalize(&p).unwrap_or(p))
-            .is_some_and(|p| p != actual_primary);
-        if meta_conflicts {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        let joined = parent_canon.join(snapshot_id);
-        if joined == actual_primary {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        Ok(Some(joined))
+        shadow_helpers::resolve_contained_snapshot_path_inner(
+            primary_root,
+            handle,
+            allow_missing_expected_parent,
+            |actual_primary| self.snapshots_dir_for_workspace(actual_primary),
+        )
     }
 
     fn require_real_snapshot_dir(snap_path: &Path) -> Result<PathBuf, WorkspaceError> {
-        match fs::symlink_metadata(snap_path) {
-            Ok(meta) if meta.file_type().is_dir() => {
-                Ok(fs::canonicalize(snap_path).unwrap_or_else(|_| snap_path.to_path_buf()))
-            }
-            Ok(meta) if meta.file_type().is_symlink() => Err(WorkspaceError::InvalidPath),
-            Ok(_) | Err(_) => Err(WorkspaceError::GitError(format!(
-                "Snapshot directory not found: {}",
-                snap_path.display()
-            ))),
-        }
+        shadow_helpers::require_real_snapshot_dir(snap_path)
     }
 }
 
@@ -314,60 +239,15 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             });
 
             let shadow_base = self.shadow_dir_for_workspace(&repo_root);
-            if let Ok(read_dir) = fs::read_dir(&shadow_base) {
-                for entry in read_dir.flatten() {
-                    let Ok(ft) = entry.file_type() else {
-                        continue;
-                    };
-                    if !ft.is_dir() {
-                        continue;
-                    }
-                    if entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with(crate::shadow::SHADOW_STAGING_PREFIX)
-                    {
-                        continue;
-                    }
-                    let path = entry.path();
-                    let Ok(canon_path) = fs::canonicalize(&path) else {
-                        continue;
-                    };
-                    let dir_name = path_basename(&canon_path);
-                    let dirty_count = self.count_diff_files(&repo_root, &canon_path);
-                    entries.push(DiscoveredWorktree {
-                        repo_root: repo_root.clone(),
-                        repo_name: repo_name.clone(),
-                        path: canon_path,
-                        branch: Some(format!("shadow-{dir_name}")),
-                        head_short: None,
-                        is_primary: false,
-                        is_detached: false,
-                        is_grein_managed: true,
-                        dirty_count,
-                        added_lines: 0,
-                        deleted_lines: 0,
-                    });
-                }
-            }
+            entries.extend(shadow_helpers::collect_shadow_worktrees(
+                &shadow_base,
+                &repo_root,
+                &repo_name,
+                |root, shadow| self.count_diff_files(root, shadow),
+            ));
         }
 
-        entries.sort_by(|a, b| {
-            (
-                preferred_root.as_deref() != Some(a.repo_root.as_path()),
-                a.repo_name.to_ascii_lowercase(),
-                &a.repo_root,
-                !a.is_primary,
-                &a.path,
-            )
-                .cmp(&(
-                    preferred_root.as_deref() != Some(b.repo_root.as_path()),
-                    b.repo_name.to_ascii_lowercase(),
-                    &b.repo_root,
-                    !b.is_primary,
-                    &b.path,
-                ))
-        });
+        shadow_helpers::sort_discovered_worktrees(&mut entries, preferred_root.as_deref());
 
         entries
     }
@@ -922,72 +802,5 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ShadowCopyIsolator;
-    use crate::port::WorkspaceIsolationPort;
-    use std::fs;
-    use std::sync::Arc;
-    use tempfile::TempDir;
-
-    #[test]
-    fn env_lookup_seam_isolates_shadow_base_without_mutating_process_env() {
-        let temp = TempDir::new().expect("tempdir");
-        let ws = temp.path().join("plain-ws");
-        let cache_dir = temp.path().join("custom-cache");
-        fs::create_dir_all(&ws).expect("mkdir ws");
-        fs::write(ws.join("file.txt"), "one\n").expect("write");
-
-        let cache_str = cache_dir.to_string_lossy().into_owned();
-        let isolator = ShadowCopyIsolator::with_env_lookup(Arc::new(move |key| match key {
-            "GREIN_CACHE_DIR" => Some(cache_str.clone()),
-            _ => None,
-        }));
-
-        let shadow = isolator
-            .open_thread_worktree(&ws, "t-env-seam", None)
-            .expect("open shadow");
-        let canon_cache = fs::canonicalize(&cache_dir).unwrap_or(cache_dir);
-        assert!(shadow.starts_with(canon_cache.join("shadow")));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn resolve_contained_snapshot_path_rejects_symlink_expected_dir_and_allows_missing_parent_on_delete(
-    ) {
-        use crate::port::SnapshotHandle;
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().expect("tempdir");
-        let ws = temp.path().join("ws");
-        let (real_snaps, real_base, snaps_base) = (temp.path().join("real-snaps"), temp.path().join("real-base"), temp.path().join("snaps-base"));
-        fs::create_dir_all(&ws).expect("mkdir ws");
-        fs::create_dir_all(&real_snaps).expect("mkdir real snaps");
-        fs::create_dir_all(&real_base).expect("mkdir real base");
-        symlink(&real_base, &snaps_base).expect("symlink base");
-        let isolator = ShadowCopyIsolator::new().with_snapshots_base_dir(&snaps_base);
-        let actual_ws = fs::canonicalize(&ws).expect("canon ws");
-        let expected_dir = isolator.snapshots_dir_for_workspace(&actual_ws);
-        let canon_dir = fs::canonicalize(&real_base).expect("canon").join(expected_dir.strip_prefix(&snaps_base).expect("strip"));
-        let missing_handle = SnapshotHandle {
-            snapshot_id: "snap-missing".to_string(),
-            backend_is_git: false,
-            git_ref: None,
-            commit_oid: None,
-            tree_oid: None,
-            shadow_path: Some(canon_dir.join("snap-missing")),
-        };
-        assert!(isolator
-            .resolve_contained_snapshot_path_inner(&actual_ws, &missing_handle, true)
-            .expect("missing expected parent allowed for delete")
-            .is_none());
-        assert!(isolator
-            .resolve_contained_snapshot_path(&actual_ws, &missing_handle)
-            .is_err());
-
-        fs::create_dir_all(expected_dir.parent().expect("parent")).expect("mkdir parent");
-        symlink(&real_snaps, &expected_dir).expect("symlink expected_dir");
-        assert!(isolator
-            .resolve_contained_snapshot_path_inner(&actual_ws, &missing_handle, true)
-            .is_err());
-    }
-}
+#[path = "shadow_tests.rs"]
+mod tests;

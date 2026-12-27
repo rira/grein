@@ -289,22 +289,8 @@ where
         prompt: &str,
         attachments: &[grein_core::ImageAttachment],
     ) -> io::Result<EnqueueTurnResult> {
-        match self
-            .client
-            .enqueue_thread_turn(thread_id, prompt, attachments)
+        self.enqueue_thread_turn_impl(thread_id, prompt, attachments)
             .await
-        {
-            Ok(res) => Ok(res),
-            Err(err) if is_unsupported_engine_error(&err) => {
-                EngineClientPort::send_turn_with_attachments(self, thread_id, prompt, attachments)
-                    .await?;
-                Ok(EnqueueTurnResult {
-                    queue_id: String::new(),
-                    started: true,
-                })
-            }
-            Err(err) => Err(to_io(err)),
-        }
     }
 
     async fn edit_queued_turn(
@@ -375,19 +361,11 @@ where
         &self,
         thread_id: Option<&str>,
     ) -> io::Result<Option<ProviderQuotaSnapshot>> {
-        match self.client.provider_quota(thread_id).await {
-            Ok(quota) => Ok(quota),
-            Err(err) if is_unsupported_engine_error(&err) => Ok(None),
-            Err(err) => Err(to_io(err)),
-        }
+        self.provider_quota_impl(thread_id).await
     }
 
     async fn list_subagents(&self) -> io::Result<HashMap<String, Vec<SubagentSnapshot>>> {
-        match self.client.list_subagents().await {
-            Ok(map) => Ok(map),
-            Err(err) if is_unsupported_engine_error(&err) => Ok(HashMap::new()),
-            Err(err) => Err(to_io(err)),
-        }
+        self.list_subagents_impl().await
     }
 
     async fn subagent_transcript(
@@ -395,31 +373,15 @@ where
         thread_id: &str,
         subagent_id: &str,
     ) -> io::Result<Option<SubagentTranscriptSnapshot>> {
-        match self
-            .client
-            .subagent_transcript(thread_id, subagent_id)
-            .await
-        {
-            Ok(snap) => Ok(snap),
-            Err(err) if is_unsupported_engine_error(&err) => Ok(None),
-            Err(err) => Err(to_io(err)),
-        }
+        self.subagent_transcript_impl(thread_id, subagent_id).await
     }
 
     async fn dismiss_subagent(&self, thread_id: &str, subagent_id: &str) -> io::Result<bool> {
-        match self.client.dismiss_subagent(thread_id, subagent_id).await {
-            Ok(dismissed) => Ok(dismissed),
-            Err(err) if is_unsupported_engine_error(&err) => Ok(false),
-            Err(err) => Err(to_io(err)),
-        }
+        self.dismiss_subagent_impl(thread_id, subagent_id).await
     }
 
     async fn dismiss_terminal_subagents(&self, thread_id: &str) -> io::Result<usize> {
-        match self.client.dismiss_terminal_subagents(thread_id).await {
-            Ok(count) => Ok(count),
-            Err(err) if is_unsupported_engine_error(&err) => Ok(0),
-            Err(err) => Err(to_io(err)),
-        }
+        self.dismiss_terminal_subagents_impl(thread_id).await
     }
 
     async fn list_execution_spans(&self, thread_id: &str) -> io::Result<Vec<grein_core::ExecutionSpan>> {
@@ -540,38 +502,8 @@ where
         rows: u16,
         cols: u16,
     ) -> io::Result<HydratedThread> {
-        let effective_cwd = if parent_thread_id.map(str::trim).is_none_or(str::is_empty) {
-            self.resolve_effective_cwd(cwd)
-        } else {
-            cwd.map(str::to_string)
-        };
-        let created = self
-            .client
-            .create_terminal(
-                parent_thread_id,
-                title,
-                effective_cwd.as_deref(),
-                rows,
-                cols,
-            )
+        self.create_terminal_impl(parent_thread_id, title, cwd, rows, cols)
             .await
-            .map_err(to_io)?;
-        let hydrated = HydratedThread {
-            id: created.thread_id,
-            title: created.title,
-            custom_name: created.custom_name,
-            agent_provider: created.agent_provider,
-            status: created.status,
-            turns: Vec::new(),
-            ..HydratedThread::default()
-        };
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-            self.emit(TuiEngineEvent::ThreadCreated {
-                thread: hydrated.clone(),
-            });
-        }
-        Ok(hydrated)
     }
 
     async fn pty_write(&self, thread_id: &str, bytes: Vec<u8>) -> io::Result<()> {
@@ -598,15 +530,7 @@ where
     }
 
     async fn ensure_thread_worktree(&self, thread_id: &str) -> io::Result<String> {
-        let cwd = self
-            .client
-            .ensure_thread_worktree(thread_id)
-            .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        Ok(cwd)
+        self.ensure_thread_worktree_impl(thread_id).await
     }
 
     async fn list_worktrees(&self) -> io::Result<Vec<WorktreeEntry>> {
@@ -618,26 +542,12 @@ where
         thread_id: &str,
         target_path: &str,
     ) -> io::Result<String> {
-        let cwd = self
-            .client
-            .switch_thread_worktree(thread_id, target_path)
+        self.switch_thread_worktree_impl(thread_id, target_path)
             .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        Ok(cwd)
     }
 
     async fn remove_worktree(&self, path: &str, force: bool) -> io::Result<()> {
-        self.client
-            .remove_worktree(path, force)
-            .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        Ok(())
+        self.remove_worktree_impl(path, force).await
     }
 
     async fn worktree_diff_preview(&self, path: &str) -> io::Result<String> {
@@ -656,11 +566,7 @@ where
     }
 
     async fn prune_worktrees(&self) -> io::Result<String> {
-        let summary = self.client.prune_worktrees().await.map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        Ok(summary)
+        self.prune_worktrees_impl().await
     }
 
     async fn load_preferences(&self) -> io::Result<UserPreferencesSnapshot> {
@@ -709,18 +615,7 @@ where
     }
 
     async fn pty_scroll(&self, thread_id: &str, delta: isize) -> io::Result<PtyScreenSnapshot> {
-        let snapshot = self
-            .client
-            .pty_scroll(thread_id, delta)
-            .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            self.emit(TuiEngineEvent::PtyScreenUpdated {
-                thread_id: thread_id.to_string(),
-                snapshot: snapshot.clone(),
-            });
-        }
-        Ok(snapshot)
+        self.pty_scroll_impl(thread_id, delta).await
     }
 
     async fn pty_restart(
@@ -729,23 +624,7 @@ where
         rows: u16,
         cols: u16,
     ) -> io::Result<PtyScreenSnapshot> {
-        let snapshot = self
-            .client
-            .pty_restart(thread_id, rows, cols)
-            .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let _ = self.fetch_and_emit_thread_metadata().await;
-            self.emit(TuiEngineEvent::ThreadStatusChanged {
-                thread_id: thread_id.to_string(),
-                status: "idle".to_string(),
-            });
-            self.emit(TuiEngineEvent::PtyScreenUpdated {
-                thread_id: thread_id.to_string(),
-                snapshot: snapshot.clone(),
-            });
-        }
-        Ok(snapshot)
+        self.pty_restart_impl(thread_id, rows, cols).await
     }
 
     async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
@@ -839,71 +718,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::{
-        AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEvent, EngineEventPort,
-        PermissionDecisionPayload, ProfileUseCasePort, ServerInfoPort, SessionSnapshot,
-        ShellCommandResult, ShellUseCasePort, TerminalPtyUseCasePort, ThreadSummary,
-        ThreadUseCasePort, TranscriptEntry, TurnDispatchResult, WorktreeUseCasePort,
-    };
-
-    struct QuotaErrorEngine(fn() -> EngineError);
-
-    #[async_trait::async_trait]
-    impl ThreadUseCasePort for QuotaErrorEngine {
-        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> { Ok(Vec::new()) }
-        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
-    }
-
-    #[async_trait::async_trait]
-    impl AgentTurnPort for QuotaErrorEngine {
-        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
-        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { Ok(()) }
-        async fn provider_quota(&self, _: Option<&str>) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
-            Err((self.0)())
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl ShellUseCasePort for QuotaErrorEngine {
-        async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
-    }
-    impl ProfileUseCasePort for QuotaErrorEngine {}
-    impl ServerInfoPort for QuotaErrorEngine {}
-    impl AgentSessionPort for QuotaErrorEngine {}
-    impl TerminalPtyUseCasePort for QuotaErrorEngine {}
-    impl WorktreeUseCasePort for QuotaErrorEngine {}
-    impl crate::engine::RaceUseCasePort for QuotaErrorEngine {}
-    impl crate::engine::SnapshotUseCasePort for QuotaErrorEngine {}
-    impl AutocompleteContextPort for QuotaErrorEngine {}
-    #[async_trait::async_trait]
-    impl EngineEventPort for QuotaErrorEngine {
-        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
-    }
-
-    #[tokio::test]
-    async fn provider_quota_maps_unsupported_error_to_none_and_surfaces_transport_error() {
-        let unsupported = EngineClientPort::new(QuotaErrorEngine(|| {
-            EngineError::Protocol("running grein daemon is outdated (-32601 method not found)".into())
-        }));
-        assert_eq!(unsupported.provider_quota(None).await.expect("unsupported maps to None"), None);
-
-        let transport = EngineClientPort::new(QuotaErrorEngine(|| {
-            EngineError::Transport("agy usage --json timed out".into())
-        }));
-        let err = transport.provider_quota(None).await.expect_err("transport error preserved");
-        assert!(err.to_string().contains("timed out"));
-    }
-}
+#[path = "tui_to_engine_tests.rs"]
+mod tests;

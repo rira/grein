@@ -1,10 +1,15 @@
 use std::collections::HashSet;
 
-use crate::app::{normalize_custom_name, App};
-use crate::engine_port::ThreadMeta;
+use crate::app::{normalize_custom_name, App, FocusedPane, SidebarView, ThreadItem};
+use crate::engine_port::{HydratedThread, ThreadMeta};
 
+use super::hydrate;
 use super::snapshots;
 use super::trace;
+use crate::runner::transcript_sync::{
+    build_blocks_from_turns, ensure_paragraph_break, parse_anchors_for_transcript,
+    sync_thread_blocks_md, with_thread_transcript_mut,
+};
 use crate::runner::tree_order::rebuild_tree_nodes;
 
 pub(super) fn cleanup_removed_thread_state(app: &mut App, thread_id: &str) {
@@ -206,6 +211,228 @@ pub(in crate::runner) fn apply_thread_metadata(
         app.refresh_autocomplete_context_for_active(prev_cwd);
     }
     orphan_ids
+}
+
+pub(super) fn apply_thread_created(app: &mut App, thread: HydratedThread) {
+    app.touch_thread_activity(&thread.id);
+    app.interaction.rename_prompt = None;
+    let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
+    if let Some(existing) = app.thread_store.thread_by_id_mut(&thread.id) {
+        if !thread.title.trim().is_empty() {
+            existing.title = thread.title;
+        }
+        if incoming_custom.is_some() {
+            existing.custom_name = incoming_custom;
+        }
+        if thread.agent_provider.is_some() {
+            app.thread_store.thread_meta
+                .entry(thread.id.clone())
+                .and_modify(|m| m.agent_provider = thread.agent_provider.clone())
+                .or_insert_with(|| ThreadMeta {
+                    thread_id: thread.id,
+                    agent_provider: thread.agent_provider.clone(),
+                    ..ThreadMeta::default()
+                });
+        }
+        rebuild_tree_nodes(app);
+        return;
+    }
+    let transcript = hydrate::render_turns_md(&thread.turns);
+    let blocks =
+        build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
+    let anchors = parse_anchors_for_transcript(&transcript);
+    let new_id = thread.id.clone();
+    app.thread_store.thread_blocks_synced_md
+        .insert(new_id.clone(), transcript.clone());
+    app.thread_store.thread_blocks.insert(new_id.clone(), blocks);
+    app.thread_store.thread_transcripts.insert(new_id.clone(), transcript);
+    if !thread.queued_turns.is_empty() {
+        app.thread_store
+            .thread_queued_turns
+            .insert(new_id.clone(), thread.queued_turns);
+    }
+    if thread.queue_paused {
+        app.thread_store.thread_queue_paused.insert(new_id.clone());
+    }
+    if thread.active_user_node_id.is_some() {
+        app.thread_store
+            .thread_statuses
+            .insert(new_id.clone(), "streaming".to_string());
+    } else {
+        app.thread_store.thread_statuses
+            .entry(new_id.clone())
+            .or_insert_with(|| "idle".to_string());
+    }
+    if thread.agent_provider.is_some() {
+        app.thread_store.thread_meta
+            .entry(new_id.clone())
+            .and_modify(|m| m.agent_provider = thread.agent_provider.clone())
+            .or_insert_with(|| ThreadMeta {
+                thread_id: new_id.clone(),
+                agent_provider: thread.agent_provider.clone(),
+                ..ThreadMeta::default()
+            });
+    }
+    app.thread_store.push_thread(ThreadItem {
+        id: new_id.clone(),
+        title: thread.title,
+        custom_name: incoming_custom,
+        anchors,
+    });
+    app.switch_thread(&new_id);
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
+    if app.is_terminal_thread(&new_id) {
+        app.set_focus(FocusedPane::Terminal);
+        app.maybe_request_pty_snapshot(&new_id);
+    } else if app.is_group_thread(&new_id) {
+        app.set_focus(FocusedPane::Tree);
+    } else {
+        app.set_focus(FocusedPane::Composer);
+    }
+}
+
+pub(super) fn apply_thread_merged(
+    app: &mut App,
+    thread_id: String,
+    target_thread_id: String,
+    summary: String,
+    source_title: Option<String>,
+    git_branch: Option<String>,
+    diff_stats: Option<(usize, usize)>,
+) {
+    let has_target = !target_thread_id.is_empty() && target_thread_id != thread_id;
+    app.thread_store.thread_meta
+        .entry(thread_id.clone())
+        .and_modify(|m| m.merged = true)
+        .or_insert_with(|| ThreadMeta {
+            thread_id: thread_id.clone(),
+            parent_thread_id: has_target.then(|| target_thread_id.clone()),
+            inherited_turn_count: 0,
+            merged: true,
+            kind: grein_core::ThreadKind::Agent,
+            cwd: None,
+            git_branch: None,
+            git_remote: None,
+            git_dirty: 0,
+            custom_name: None,
+            agent_provider: None,
+            workspace_root: None,
+            ..ThreadMeta::default()
+        });
+    let display_source = app.display_title_for(
+        &thread_id,
+        source_title.as_deref().unwrap_or(&thread_id),
+    );
+    if has_target {
+        let landmark_source = git_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                source_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| {
+                app.thread_store.thread_meta
+                    .get(&thread_id)
+                    .and_then(|m| m.git_branch.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| display_source.clone())
+            });
+        let resolved_diff_stats = diff_stats.or_else(|| {
+            app.thread_store.thread_meta
+                .get(&thread_id)
+                .filter(|m| m.git_added > 0 || m.git_deleted > 0)
+                .map(|m| (m.git_added, m.git_deleted))
+        });
+        let clean_summary = summary.trim();
+        let join_note = if clean_summary.is_empty() {
+            format!("Joined from {display_source}")
+        } else {
+            format!("Joined from {display_source}: {clean_summary}")
+        };
+        let note = format!("> ↳ {join_note}\n\n");
+        with_thread_transcript_mut(app, &target_thread_id, |buf| {
+            ensure_paragraph_break(buf);
+            buf.push_str(&note);
+        });
+        app.thread_store.thread_blocks
+            .entry(target_thread_id.clone())
+            .or_default()
+            .push_join_landmark(landmark_source, resolved_diff_stats, clean_summary);
+        sync_thread_blocks_md(app, &target_thread_id);
+        app.render_cache.invalidate();
+        app.transcript_viewport_mut(&target_thread_id)
+            .scroll_to_bottom();
+        if target_thread_id == app.thread_store.active_thread_id {
+            app.sync_anchors();
+        }
+        let target_title = app.display_title_for(&target_thread_id, &target_thread_id);
+        app.set_positive_toast(format!("Joined {display_source} → {target_title}"));
+    } else {
+        app.set_positive_toast(format!("Joined {display_source} to Shared Context"));
+    }
+    rebuild_tree_nodes(app);
+}
+
+pub(super) fn apply_thread_deleted(
+    app: &mut App,
+    thread_id: String,
+    next_active_thread_id: String,
+) {
+    let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
+    cleanup_removed_thread_state(app, &thread_id);
+    app.clear_status_notice();
+    if app.thread_store.active_thread_id == thread_id
+        || !app.thread_store.contains_thread(&app.thread_store.active_thread_id)
+    {
+        activate_fallback_thread_after_removal(app, &next_active_thread_id);
+    }
+    let active_for_unfold = app.thread_store.active_thread_id.clone();
+    if !active_for_unfold.is_empty() {
+        app.split.sync_active_selection(active_for_unfold.clone());
+    }
+    app.unfold_ancestors_for(&active_for_unfold);
+    rebuild_tree_nodes(app);
+    app.select_active_thread_in_tree();
+    app.sync_focus_for_active_thread();
+    app.promote_eligible_deferred_permissions();
+    app.composer.composer_completion_dismissed = false;
+    let prev_cwd = app.composer.last_autocomplete_cwd.clone();
+    app.refresh_autocomplete_context_for_active(prev_cwd);
+    app.sync_composer_completion();
+    let active = app.thread_store.active_thread_id.clone();
+    app.maybe_request_pty_snapshot(&active);
+    app.bump_paste_context_generation();
+}
+
+pub(super) fn apply_context_usage_updated(
+    app: &mut App,
+    thread_id: String,
+    usage: grein_core::port::dto::ContextUsage,
+) {
+    if usage.window_tokens > 0 {
+        app.thread_store.thread_context_usage.insert(thread_id, usage);
+    } else if usage.used_tokens > 0 {
+        let window_tokens = app
+            .thread_store.thread_context_usage
+            .get(&thread_id)
+            .map_or(0, |prev| prev.window_tokens);
+        if window_tokens > 0 {
+            app.thread_store.thread_context_usage.insert(
+                thread_id,
+                grein_core::port::dto::ContextUsage::new(usage.used_tokens, window_tokens),
+            );
+        }
+    } else {
+        app.thread_store.thread_context_usage.remove(&thread_id);
+    }
 }
 
 #[cfg(test)]

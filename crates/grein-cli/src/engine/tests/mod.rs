@@ -11,6 +11,7 @@ mod rpc;
 mod thread_merge;
 mod threads;
 mod turn_queue;
+mod turn_queue_part2;
 
 #[cfg(unix)]
 pub(super) fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
