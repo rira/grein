@@ -130,26 +130,22 @@ where
         };
         tunnel = Some(first_tunnel);
 
-        loop {
-            let local_sock = tunnel
-                .as_ref()
-                .expect("tunnel initialized")
-                .local_socket_path()
-                .to_path_buf();
+        while let Some(active) = tunnel.as_mut() {
+            let local_sock = active.local_socket_path().to_path_buf();
             let tui_res = signals
                 .select(run_remote_tui_session_with_runner(
                     &local_sock,
                     target,
                     config,
                     Arc::clone(&prefs),
-                    tunnel.as_mut().expect("tunnel initialized").as_mut(),
+                    active.as_mut(),
                     &mut runner,
                 ))
                 .await?;
             match tui_res {
                 None | Some(TuiExitReason::Quit) | Some(TuiExitReason::ReloadServer) => break,
                 Some(TuiExitReason::Reload) => {
-                    let alive = tunnel.as_mut().map(|t| t.is_alive()).unwrap_or(false);
+                    let alive = tunnel.as_mut().is_some_and(|t| t.is_alive());
                     if !alive {
                         if let Some(mut old) = tunnel.take() {
                             old.shutdown().await;
@@ -223,30 +219,30 @@ async fn connect_remote_socket_with_retry(
     socket_path: &Path,
     tunnel: &mut dyn crate::remote::RemoteTunnelHandle,
 ) -> Result<UnixSocketEngineClient, Box<dyn std::error::Error + Send + Sync>> {
-    let mut last_err = None;
-    for attempt in 0..20 {
-        match UnixSocketEngineClient::connect(socket_path).await {
-            Ok(client) => return Ok(client),
-            Err(err) => {
+    const MAX_ATTEMPTS: usize = 20;
+    let mut attempt = 0;
+    loop {
+        match tokio::net::UnixStream::connect(socket_path).await {
+            Ok(stream) => {
+                return UnixSocketEngineClient::from_verified_stream(
+                    socket_path.to_path_buf(),
+                    stream,
+                )
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Err(io_err) => {
                 let retryable = matches!(
-                    &err,
-                    crate::engine::EngineError::Transport(msg)
-                        if {
-                            let lower = msg.to_ascii_lowercase();
-                            lower.contains("connection refused")
-                                || lower.contains("no such file")
-                                || lower.contains("not found")
-                        }
+                    io_err.kind(),
+                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
                 );
-                if !retryable || !tunnel.is_alive() || attempt == 19 {
-                    return Err(Box::new(err));
+                attempt += 1;
+                if !retryable || !tunnel.is_alive() || attempt >= MAX_ATTEMPTS {
+                    return Err(Box::new(io_err));
                 }
-                last_err = Some(err);
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         }
     }
-    Err(Box::new(last_err.expect("last_err recorded")))
 }
 
 async fn run_remote_tui_session_with_runner<F, Fut>(

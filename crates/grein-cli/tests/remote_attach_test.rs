@@ -287,3 +287,281 @@ async fn run_remote_session_attaches_without_creating_local_workspace_root() {
     daemon_handle.abort();
     let _ = daemon_handle.await;
 }
+
+#[tokio::test]
+async fn connect_retry_succeeds_after_delayed_socket_bind() {
+    let temp = tempfile::Builder::new()
+        .prefix("gr-")
+        .tempdir_in("/tmp")
+        .expect("create short tempdir");
+    let socket_path = temp.path().join("delayed.sock");
+    let db_path = temp.path().join("session.db");
+
+    let daemon_sock = socket_path.clone();
+    let daemon_db = db_path.clone();
+    let daemon_handle = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let _ = run_daemon_with_socket_and_db(daemon_sock, daemon_db).await;
+    });
+
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let transport = FakeTunnelTransport {
+        socket_path: socket_path.clone(),
+        shutdown_called: Arc::new(AtomicBool::new(false)),
+    };
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let mut called = false;
+    run_remote_session_with_transport_and_runner(
+        &target,
+        &transport,
+        &config,
+        prefs,
+        |_port, _services| {
+            called = true;
+            async { Ok(TuiExitReason::Quit) }
+        },
+    )
+    .await
+    .expect("retry should connect once socket binds");
+
+    assert!(called);
+    daemon_handle.abort();
+    let _ = daemon_handle.await;
+}
+
+struct DeadTunnelTransport {
+    socket_path: PathBuf,
+    open_calls: Arc<std::sync::atomic::AtomicUsize>,
+    shutdown_calls: Arc<std::sync::atomic::AtomicUsize>,
+    first_alive: Arc<AtomicBool>,
+}
+
+struct ControlledTunnelHandle {
+    socket_path: PathBuf,
+    host: String,
+    alive: Arc<AtomicBool>,
+    shutdown_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl RemoteTunnelHandle for ControlledTunnelHandle {
+    fn local_socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+
+    fn host(&self) -> &str {
+        &self.host
+    }
+
+    fn is_alive(&mut self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    async fn shutdown(&mut self) {
+        self.shutdown_calls.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl RemoteTransportPort for DeadTunnelTransport {
+    async fn open_tunnel(
+        &self,
+        target: &RemoteTarget,
+    ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+        let idx = self.open_calls.fetch_add(1, Ordering::SeqCst);
+        let alive = if idx == 0 {
+            Arc::clone(&self.first_alive)
+        } else {
+            Arc::new(AtomicBool::new(true))
+        };
+        Ok(Box::new(ControlledTunnelHandle {
+            socket_path: self.socket_path.clone(),
+            host: target.host().to_string(),
+            alive,
+            shutdown_calls: Arc::clone(&self.shutdown_calls),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn connect_retry_aborts_immediately_when_tunnel_is_dead() {
+    let temp = tempfile::Builder::new()
+        .prefix("gr-")
+        .tempdir_in("/tmp")
+        .expect("create short tempdir");
+    let missing_sock = temp.path().join("missing.sock");
+    let transport = DeadTunnelTransport {
+        socket_path: missing_sock,
+        open_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        shutdown_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        first_alive: Arc::new(AtomicBool::new(false)),
+    };
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let start = tokio::time::Instant::now();
+    let err = run_remote_session_with_transport_and_runner(
+        &target,
+        &transport,
+        &config,
+        prefs,
+        |_port, _services| async { Ok(TuiExitReason::Quit) },
+    )
+    .await
+    .expect_err("dead tunnel must fail promptly");
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "dead tunnel must not wait full retry budget: {:?}",
+        start.elapsed()
+    );
+    assert!(
+        err.to_string().contains("devbox"),
+        "error should reference host: {err}"
+    );
+}
+
+#[tokio::test]
+async fn reload_reconnects_tunnel_when_previous_tunnel_died() {
+    let temp = tempfile::Builder::new()
+        .prefix("gr-")
+        .tempdir_in("/tmp")
+        .expect("create short tempdir");
+    let socket_path = temp.path().join("daemon.sock");
+    let db_path = temp.path().join("session.db");
+
+    let daemon_sock = socket_path.clone();
+    let daemon_db = db_path.clone();
+    let daemon_handle = tokio::spawn(async move {
+        let _ = run_daemon_with_socket_and_db(daemon_sock, daemon_db).await;
+    });
+    for _ in 0..100 {
+        if socket_path.exists() && tokio::net::UnixStream::connect(&socket_path).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let open_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let shutdown_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first_alive = Arc::new(AtomicBool::new(true));
+    let transport = DeadTunnelTransport {
+        socket_path,
+        open_calls: Arc::clone(&open_calls),
+        shutdown_calls: Arc::clone(&shutdown_calls),
+        first_alive: Arc::clone(&first_alive),
+    };
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let mut runs = 0usize;
+    let first_alive_ref = Arc::clone(&first_alive);
+    run_remote_session_with_transport_and_runner(
+        &target,
+        &transport,
+        &config,
+        prefs,
+        |_port, _services| {
+            runs += 1;
+            let alive_flag = Arc::clone(&first_alive_ref);
+            async move {
+                if runs == 1 {
+                    alive_flag.store(false, Ordering::SeqCst);
+                    Ok(TuiExitReason::Reload)
+                } else {
+                    Ok(TuiExitReason::Quit)
+                }
+            }
+        },
+    )
+    .await
+    .expect("reconnect on reload after dead tunnel");
+
+    assert_eq!(runs, 2);
+    assert_eq!(open_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(shutdown_calls.load(Ordering::SeqCst), 2);
+
+    daemon_handle.abort();
+    let _ = daemon_handle.await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_cancels_in_flight_open_tunnel_cleanly() {
+    if std::env::var_os("GREIN_REMOTE_SIGTERM_CHILD").is_none() {
+        let exe = std::env::current_exe().expect("current_exe");
+        let output = std::process::Command::new(exe)
+            .env("GREIN_REMOTE_SIGTERM_CHILD", "1")
+            .args(["--exact", "sigterm_cancels_in_flight_open_tunnel_cleanly"])
+            .output()
+            .expect("spawn sigterm child test");
+        assert!(
+            output.status.success(),
+            "child SIGTERM test failed ({}):\nstdout: {}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    struct PendingTunnelTransport {
+        entered: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl RemoteTransportPort for PendingTunnelTransport {
+        async fn open_tunnel(
+            &self,
+            _target: &RemoteTarget,
+        ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+            self.entered.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let transport = PendingTunnelTransport {
+        entered: Arc::clone(&entered),
+    };
+    let target = RemoteTarget::parse("devbox", None).expect("parse target");
+    let config =
+        BootstrapConfig::from_env(grein_cli::bootstrap::adapter::InitialSessionMode::Terminal);
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(SandboxPreferenceRepository::from_path(None).expect("sandbox prefs"));
+
+    let session_task = tokio::spawn(async move {
+        run_remote_session_with_transport_and_runner(
+            &target,
+            &transport,
+            &config,
+            prefs,
+            |_port, _services| async { Ok(TuiExitReason::Quit) },
+        )
+        .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("open_tunnel must start");
+    let status = std::process::Command::new("kill")
+        .args(["-TERM", &std::process::id().to_string()])
+        .status()
+        .expect("send SIGTERM to self");
+    assert!(status.success());
+
+    let res = tokio::time::timeout(Duration::from_secs(2), session_task)
+        .await
+        .expect("SIGTERM must cancel in-flight open_tunnel promptly")
+        .expect("task join");
+    assert!(res.is_ok(), "expected clean Ok(()) on SIGTERM: {res:?}");
+}

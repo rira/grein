@@ -96,26 +96,22 @@ impl SshSocketForwardProvider {
             ))
         })?;
 
-        let stdout_task = child
+        let mut stdout_task = child
             .stdout
             .take()
-            .map(|r| tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES)));
-        let stderr_task = child
+            .map(|r| AbortOnDrop::new(tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES))));
+        let mut stderr_task = child
             .stderr
             .take()
-            .map(|r| tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES)));
+            .map(|r| AbortOnDrop::new(tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES))));
 
         let status = match tokio::time::timeout(self.probe_timeout, child.wait()).await {
             Ok(Ok(status)) => status,
             Ok(Err(err)) => {
-                abort_task(stdout_task);
-                abort_task(stderr_task);
                 return Err(RemoteError::Io(err));
             }
             Err(_) => {
                 terminate_and_reap(&mut child).await;
-                abort_task(stdout_task);
-                abort_task(stderr_task);
                 return Err(RemoteError::TunnelTimeout(format!(
                     "timed out probing remote daemon on {host} after {:.1}s",
                     self.probe_timeout.as_secs_f64()
@@ -124,19 +120,12 @@ impl SshSocketForwardProvider {
         };
 
         let (stdout, stderr) = tokio::join!(
-            await_bounded_output(stdout_task),
-            await_bounded_output(stderr_task)
+            await_bounded_output(stdout_task.take().and_then(AbortOnDrop::take)),
+            await_bounded_output(stderr_task.take().and_then(AbortOnDrop::take))
         );
 
         if status.code() == Some(255) {
-            let detail = if stderr.is_empty() {
-                "ssh exited with status 255".to_string()
-            } else {
-                stderr
-            };
-            return Err(RemoteError::SshFailed(format!(
-                "{detail} (Ensure SSH key auth or ssh-agent is configured for {host}.)"
-            )));
+            return Err(RemoteError::SshFailed(format_ssh_255_error(host, &stderr)));
         }
 
         let lower_stderr = stderr.to_ascii_lowercase();
@@ -245,17 +234,20 @@ impl RemoteTransportPort for SshSocketForwardProvider {
             ))
         })?;
 
-        let stderr_task = child
+        let mut stderr_task = child
             .stderr
             .take()
-            .map(|r| tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES)));
+            .map(|r| AbortOnDrop::new(tokio::spawn(read_bounded(r, MAX_CAPTURE_BYTES))));
 
         let deadline = Instant::now() + self.connect_timeout;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let stderr = await_bounded_output(stderr_task).await;
-                    let detail = if stderr.is_empty() {
+                    let stderr =
+                        await_bounded_output(stderr_task.take().and_then(AbortOnDrop::take)).await;
+                    let detail = if status.code() == Some(255) {
+                        format_ssh_255_error(target.host(), &stderr)
+                    } else if stderr.is_empty() {
                         format!("ssh tunnel exited early with status {status}")
                     } else {
                         stderr
@@ -263,7 +255,6 @@ impl RemoteTransportPort for SshSocketForwardProvider {
                     return Err(RemoteError::SshFailed(detail));
                 }
                 Err(err) => {
-                    abort_task(stderr_task);
                     return Err(RemoteError::Io(err));
                 }
                 Ok(None) => {}
@@ -275,7 +266,7 @@ impl RemoteTransportPort for SshSocketForwardProvider {
                     local_socket,
                     state: Arc::new(Mutex::new(Some(TunnelInner {
                         child,
-                        stderr_task,
+                        stderr_task: stderr_task.take().and_then(AbortOnDrop::take),
                         _temp_dir: temp_dir,
                     }))),
                 };
@@ -284,7 +275,8 @@ impl RemoteTransportPort for SshSocketForwardProvider {
 
             if Instant::now() >= deadline {
                 terminate_and_reap(&mut child).await;
-                let stderr = await_bounded_output(stderr_task).await;
+                let stderr =
+                    await_bounded_output(stderr_task.take().and_then(AbortOnDrop::take)).await;
                 let base = format!(
                     "local socket {} not ready after {:.1}s",
                     local_socket.display(),
@@ -408,6 +400,43 @@ async fn read_bounded<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> Stri
         }
     }
     String::from_utf8_lossy(&buf).trim().to_string()
+}
+
+struct AbortOnDrop(Option<JoinHandle<String>>);
+
+impl AbortOnDrop {
+    fn new(handle: JoinHandle<String>) -> Self {
+        Self(Some(handle))
+    }
+
+    fn take(mut self) -> Option<JoinHandle<String>> {
+        self.0.take()
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
+fn format_ssh_255_error(host: &str, stderr: &str) -> String {
+    let detail = if stderr.is_empty() {
+        "ssh exited with status 255".to_string()
+    } else {
+        stderr.to_string()
+    };
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("permission denied")
+        || lower.contains("publickey")
+        || lower.contains("authentication")
+    {
+        format!("{detail} (Ensure SSH key auth or ssh-agent is configured for {host}.)")
+    } else {
+        detail
+    }
 }
 
 fn abort_task(task: Option<JoinHandle<String>>) {

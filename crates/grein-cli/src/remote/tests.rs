@@ -491,6 +491,7 @@ async fn probe_exit_0_with_command_not_found_stderr_warning_succeeds() {
         "        printf '%s\\n'",
         "        printf '%s\\n' 'zsh:1: command not found: benign_rc_tool' >&2\n        printf '%s\\n'",
     );
+    assert_ne!(patched, base_script, "script patch must apply");
     write_executable_script(&ssh_script, &patched);
 
     let provider = SshSocketForwardProvider::with_config(
