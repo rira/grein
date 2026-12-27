@@ -66,6 +66,7 @@ fn fake_ssh_helper_if_invoked() {
 }
 
 #[test]
+#[ignore = "invoked via fake-ssh wrapper script"]
 fn fake_ssh_helper_entry() {
     fake_ssh_helper_if_invoked();
 }
@@ -98,7 +99,7 @@ case " $* " in
         GREIN_FAKE_SSH_ARGS_FILE={args_file} \
         GREIN_FAKE_SSH_LOG_FILE={log_path} \
         GREIN_FAKE_SSH_PID_FILE={pid_path} \
-        {exe} --exact remote::tests::fake_ssh_helper_entry >/dev/null 2>&1
+        {exe} --exact --ignored remote::tests::fake_ssh_helper_entry >/dev/null 2>&1
         printf '%s\n' {status_json}
         exit 0
         ;;
@@ -107,7 +108,7 @@ GREIN_FAKE_SSH_HELPER=1 \
 GREIN_FAKE_SSH_ARGS_FILE={args_file} \
 GREIN_FAKE_SSH_LOG_FILE={log_path} \
 GREIN_FAKE_SSH_PID_FILE={pid_path} \
-exec {exe} --exact remote::tests::fake_ssh_helper_entry
+exec {exe} --exact --ignored remote::tests::fake_ssh_helper_entry
 "#,
         args_file = sh_quote(&args_file.to_string_lossy()),
         log_path = sh_quote(&log_path.to_string_lossy()),
@@ -149,6 +150,8 @@ fn parse_rejects_control_chars_and_internal_whitespace_in_host() {
         "user@host\nfoo",
         "host\0bar",
         "host\rname",
+        "host\u{0085}name",
+        "host\u{009B}name",
         "user host",
         "host\tname",
     ] {
@@ -179,6 +182,8 @@ fn validate_remote_socket_path_rejects_invalid_inputs() {
         "/tmp/bad\npath.sock",
         "/tmp/bad\0path.sock",
         "/tmp/bad\rpath.sock",
+        "/tmp/bad\u{0085}path.sock",
+        "/tmp/bad\u{009B}path.sock",
     ] {
         assert!(
             matches!(
@@ -298,17 +303,182 @@ async fn open_tunnel_forwards_socket_and_cleans_up_on_drop() {
         .collect();
     assert_eq!(calls.len(), 2, "expected probe then forward call");
 
-    drop(handle);
+    handle.shutdown().await;
 
     assert!(
         !local_sock.exists(),
-        "local socket should be removed on drop"
+        "local socket should be removed on shutdown"
     );
-    assert!(!sock_dir.exists(), "socket dir should be removed on drop");
+    assert!(
+        !sock_dir.exists(),
+        "socket dir should be removed on shutdown"
+    );
     assert!(
         !is_pid_alive(pid),
-        "fake ssh child should be terminated on drop"
+        "fake ssh child should be terminated on shutdown"
     );
+}
+
+#[tokio::test]
+async fn open_tunnel_drop_cleans_up_child_and_socket_dir_async() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    let log_path = temp.path().join("calls.jsonl");
+    let pid_path = temp.path().join("ssh.pid");
+    write_executable_script(
+        &ssh_script,
+        &fake_forwarding_ssh_script(&log_path, &pid_path, "/tmp/remote.sock"),
+    );
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let target = RemoteTarget::parse("dev@example.internal", None).expect("target");
+    let handle = provider.open_tunnel(&target).await.expect("open tunnel");
+    let local_sock = handle.local_socket_path().to_path_buf();
+    let sock_dir = local_sock.parent().expect("socket parent").to_path_buf();
+    let pid: u32 = std::fs::read_to_string(&pid_path)
+        .expect("read pid file")
+        .trim()
+        .parse()
+        .expect("parse pid");
+
+    drop(handle);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while (sock_dir.exists() || is_pid_alive(pid)) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !sock_dir.exists(),
+        "socket dir should be removed after drop"
+    );
+    assert!(
+        !is_pid_alive(pid),
+        "fake ssh child should be reaped after drop"
+    );
+}
+
+#[tokio::test]
+async fn probe_exit_255_with_grein_in_stderr_returns_ssh_failed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    write_executable_script(
+        &ssh_script,
+        r#"#!/bin/sh
+printf '%s\n' 'ssh: Could not resolve hostname grein-prod.internal: Name or service not known' >&2
+exit 255
+"#,
+    );
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let target = RemoteTarget::parse("grein-prod.internal", None).expect("target");
+    let err = match provider.open_tunnel(&target).await {
+        Ok(_) => panic!("expected SshFailed"),
+        Err(err) => err,
+    };
+    match err {
+        RemoteError::SshFailed(msg) => assert!(msg.contains("grein-prod.internal"), "{msg}"),
+        other => panic!("expected SshFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn probe_exit_127_returns_ssh_failed_missing_binary() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    write_executable_script(
+        &ssh_script,
+        r#"#!/bin/sh
+printf '%s\n' 'sh: grein: command not found' >&2
+exit 127
+"#,
+    );
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let target = RemoteTarget::parse("dev@example.internal", None).expect("target");
+    let err = match provider.open_tunnel(&target).await {
+        Ok(_) => panic!("expected SshFailed"),
+        Err(err) => err,
+    };
+    match err {
+        RemoteError::SshFailed(msg) => assert!(msg.contains("not found"), "{msg}"),
+        other => panic!("expected SshFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn probe_timeout_returns_tunnel_timeout() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    write_executable_script(
+        &ssh_script,
+        r#"#!/bin/sh
+sleep 5
+"#,
+    );
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_millis(150),
+        Duration::from_secs(5),
+    );
+    let target = RemoteTarget::parse("dev@example.internal", None).expect("target");
+    let err = match provider.open_tunnel(&target).await {
+        Ok(_) => panic!("expected TunnelTimeout"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, RemoteError::TunnelTimeout(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn tunnel_connect_timeout_returns_timeout_and_cleans_up() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    let pid_path = temp.path().join("ssh.pid");
+    write_executable_script(
+        &ssh_script,
+        &format!(
+            "#!/bin/sh\nprintf '%s' \"$$\" > {}\nsleep 5\n",
+            sh_quote(&pid_path.to_string_lossy())
+        ),
+    );
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_millis(150),
+    );
+    let target = RemoteTarget::parse(
+        "dev@example.internal",
+        Some(PathBuf::from("/custom/remote.sock")),
+    )
+    .expect("target");
+    let err = match provider.open_tunnel(&target).await {
+        Ok(_) => panic!("expected TunnelTimeout"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, RemoteError::TunnelTimeout(_)), "{err:?}");
+
+    if let Ok(raw_pid) = std::fs::read_to_string(&pid_path) {
+        if let Ok(pid) = raw_pid.trim().parse::<u32>() {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while is_pid_alive(pid) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(!is_pid_alive(pid), "timed-out ssh child must be reaped");
+        }
+    }
 }
 
 #[tokio::test]

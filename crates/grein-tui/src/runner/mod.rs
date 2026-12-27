@@ -375,7 +375,6 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 ) -> io::Result<TuiExitReason> {
     app.ui_prefs.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
-    app.remote_host = app.services.remote_host.clone();
     app.ui_prefs.async_clipboard = true;
     let mut engine_events = engine.subscribe_events().await?;
     let session = engine.hydrate_session().await?;

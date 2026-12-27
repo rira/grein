@@ -512,11 +512,14 @@ mod tests {
     use super::TuiServices;
 
     #[test]
-    fn with_remote_host_trims_and_filters_empty() {
+    fn with_remote_host_trims_surrounding_whitespace() {
         let trimmed = TuiServices::default().with_remote_host(Some(" devbox ".into()));
         assert_eq!(trimmed.remote_host.as_deref(), Some("devbox"));
         assert!(format!("{trimmed:?}").contains("remote_host"));
+    }
 
+    #[test]
+    fn with_remote_host_filters_empty_and_blank_values() {
         assert_eq!(
             TuiServices::default()
                 .with_remote_host(Some(String::new()))

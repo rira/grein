@@ -286,7 +286,11 @@ pub(super) fn render_session_picker_modal(
                 Rect::new(inner.x, list_y, inner.width, 1),
             );
             if list_h >= 2 {
-                let hint = if state.attached_to_daemon {
+                let hint_owned;
+                let hint = if let Some(host) = state.remote_host() {
+                    hint_owned = format!(" Run 'grein daemon restart' on {host} and retry.");
+                    hint_owned.as_str()
+                } else if state.attached_to_daemon {
                     " Press R (or Ctrl+R) to restart daemon & reconnect, or run /:reload --server."
                 } else {
                     " Restart the grein daemon and retry."

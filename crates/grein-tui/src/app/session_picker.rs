@@ -289,6 +289,13 @@ impl App {
             && !alt
             && matches!(key.code, KeyCode::Char('r' | 'R'))
         {
+            if let Some(host) = self.remote_host() {
+                let msg = format!(
+                    "Cannot restart remote daemon from client; run 'grein daemon restart' on {host}"
+                );
+                self.set_error_notice(msg);
+                return;
+            }
             self.modals.active = None;
             self.exit_reason = TuiExitReason::ReloadServer;
             self.should_quit = true;
@@ -407,5 +414,25 @@ mod tests {
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert_eq!(app.session_picker().unwrap().query, "");
         assert_eq!(app.session_picker().unwrap().cursor, 0);
+    }
+
+    #[test]
+    fn stale_daemon_r_key_is_blocked_for_remote_host() {
+        let mut app = App::with_services(
+            super::super::actions::TuiServices::default()
+                .with_attached_to_daemon(true)
+                .with_remote_host(Some("devbox".into())),
+        );
+        app.open_session_picker("", false);
+        if let Some(modal) = app.modals.session_picker_mut() {
+            modal.stale_daemon = true;
+        }
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert!(!app.should_quit());
+        assert_eq!(app.exit_reason, TuiExitReason::Quit);
+        assert_eq!(
+            app.interaction.status_notice.as_deref(),
+            Some("Cannot restart remote daemon from client; run 'grein daemon restart' on devbox")
+        );
     }
 }

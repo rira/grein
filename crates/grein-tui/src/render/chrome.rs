@@ -425,11 +425,7 @@ pub(super) fn render_status_bar_with_theme(
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
         left_len += display_width(" SANDBOX ") + 1;
     }
-    if let Some(host) = state
-        .remote_host
-        .as_deref()
-        .or(state.services.remote_host.as_deref())
-    {
+    if let Some(host) = state.remote_host() {
         let short_host = truncate_single_line(host, 24);
         if !short_host.is_empty() {
             let pill = format!(" REMOTE {short_host} ");
@@ -695,20 +691,29 @@ mod tests {
     }
 
     #[test]
-    fn status_bar_remote_badge_renders_truncates_and_hides_when_none() {
+    fn status_bar_hides_remote_badge_when_none() {
         let none_app = App::new();
         assert!(!render_status_line(&none_app, 120).contains("REMOTE"));
+    }
 
+    #[test]
+    fn status_bar_renders_remote_badge_for_host() {
         let devbox_app =
             App::with_services(TuiServices::default().with_remote_host(Some("devbox".into())));
         assert!(render_status_line(&devbox_app, 120).contains(" REMOTE devbox "));
+    }
 
+    #[test]
+    fn status_bar_reads_remote_host_from_services_directly() {
         let services_only = App {
             services: TuiServices::default().with_remote_host(Some("fallback".into())),
             ..App::default()
         };
         assert!(render_status_line(&services_only, 120).contains(" REMOTE fallback "));
+    }
 
+    #[test]
+    fn status_bar_truncates_long_remote_hostname() {
         let long_host = "very-long-remote-build-hostname-that-exceeds-cap.internal";
         let long_app =
             App::with_services(TuiServices::default().with_remote_host(Some(long_host.into())));

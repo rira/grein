@@ -525,12 +525,15 @@ mod tests {
     }
 
     #[test]
-    fn parses_remote_flags_and_requires_remote_for_socket() {
+    fn parses_remote_host_flag() {
         let basic = Cli::try_parse_from(["grein", "--remote", "devbox"]).expect("parse --remote");
         assert_eq!(basic.remote.as_deref(), Some("devbox"));
         assert!(basic.remote_socket.is_none());
         assert!(basic.command.is_none());
+    }
 
+    #[test]
+    fn parses_remote_with_explicit_socket() {
         let with_socket = Cli::try_parse_from([
             "grein",
             "--remote",
@@ -544,7 +547,10 @@ mod tests {
             with_socket.remote_socket,
             Some(PathBuf::from("/run/grein.sock"))
         );
+    }
 
+    #[test]
+    fn remote_socket_requires_remote_flag() {
         assert!(Cli::try_parse_from(["grein", "--remote-socket", "/run/grein.sock"]).is_err());
     }
 }

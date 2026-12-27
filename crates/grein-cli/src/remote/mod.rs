@@ -61,7 +61,7 @@ pub fn validate_remote_socket_path(raw: &str) -> Result<PathBuf, RemoteError> {
             "remote socket path must not be empty".to_string(),
         ));
     }
-    if raw.chars().any(|c| c.is_ascii_control()) {
+    if raw.chars().any(char::is_control) {
         return Err(RemoteError::SocketPathInvalid(
             "remote socket path must not contain control characters".to_string(),
         ));
@@ -98,7 +98,7 @@ impl RemoteTarget {
                 "remote host must not start with '-'".to_string(),
             ));
         }
-        if trimmed.chars().any(|c| c.is_ascii_control()) {
+        if trimmed.chars().any(char::is_control) {
             return Err(RemoteError::InvalidTarget(
                 "remote host must not contain control characters".to_string(),
             ));
@@ -136,10 +136,12 @@ impl RemoteTarget {
     }
 }
 
+#[async_trait]
 pub trait RemoteTunnelHandle: Send + Sync {
     fn local_socket_path(&self) -> &Path;
     fn host(&self) -> &str;
     fn is_alive(&mut self) -> bool;
+    async fn shutdown(&mut self) {}
 }
 
 #[async_trait]
