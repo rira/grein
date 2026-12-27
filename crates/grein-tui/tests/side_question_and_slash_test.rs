@@ -8,8 +8,7 @@ use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane, UnreadBadge};
 use grein_tui::clipboard::ClipboardPort;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSlashCommand, HydratedSession, HydratedThread,
-    SideQuestionContextMode, SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent,
-    TuiEnginePort,
+    SideQuestionContextMode, SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent, TuiEnginePort,
 };
 use grein_tui::runner::{
     apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events,
@@ -224,7 +223,11 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
             .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
         app.submit_composer_prompt(bare);
-        assert_eq!(app.top_modal(), None, "{bare} must not open SideQuestionModal");
+        assert_eq!(
+            app.top_modal(),
+            None,
+            "{bare} must not open SideQuestionModal"
+        );
         assert_eq!(
             app.pending_actions.pop_front(),
             Some(AppAction::SendPrompt {
@@ -359,9 +362,13 @@ async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
 
     for ch in "/:ask hello".chars() {
-        key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
+        key_tx
+            .send(crossterm::event::Event::Key(key(KeyCode::Char(ch))))
+            .unwrap();
     }
-    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Enter))).unwrap();
+    key_tx
+        .send(crossterm::event::Event::Key(key(KeyCode::Enter)))
+        .unwrap();
 
     let engine_clone = Arc::clone(&engine);
     let handle = tokio::spawn(async move {
@@ -370,7 +377,9 @@ async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
     });
 
     tokio::time::sleep(Duration::from_millis(120)).await;
-    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Esc))).unwrap();
+    key_tx
+        .send(crossterm::event::Event::Key(key(KeyCode::Esc)))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(80)).await;
     drop(key_tx);
 
@@ -379,7 +388,10 @@ async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
         .expect("runner exit")
         .expect("join")
         .expect("ok");
-    assert_eq!(*engine.closed.lock().unwrap(), vec!["acp-sq-99".to_string()]);
+    assert_eq!(
+        *engine.closed.lock().unwrap(),
+        vec!["acp-sq-99".to_string()]
+    );
 }
 
 #[test]
@@ -436,7 +448,10 @@ fn slash_popup_enter_does_not_hijack_to_colon_or_wrong_substring_and_renders_arg
         .insert("t-1".to_string(), "idle".to_string());
     app.pending_actions.clear();
     type_str(&mut app, "/them");
-    assert!(app.slash_popup_candidates().iter().any(|c| c.command == "/:theme"));
+    assert!(app
+        .slash_popup_candidates()
+        .iter()
+        .any(|c| c.command == "/:theme"));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -514,12 +529,11 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
         },
     );
     assert!(!app.thread_store.cancelling_threads.contains_key("t-1"));
-    assert!(
-        !app.interaction
-            .status_notice
-            .as_deref()
-            .is_some_and(|n| n.contains("completed with no output"))
-    );
+    assert!(!app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("completed with no output")));
 
     app.submit_composer_prompt("/unknown");
     app.thread_store
@@ -534,12 +548,11 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
         },
     );
     assert!(!app.thread_store.cancelling_threads.contains_key("t-1"));
-    assert!(
-        !app.interaction
-            .status_notice
-            .as_deref()
-            .is_some_and(|n| n.contains("completed with no output"))
-    );
+    assert!(!app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("completed with no output")));
 
     // 3. ThreadError for background thread t-2 does NOT corrupt active thread t-1
     app.interaction.status_notice = None;
@@ -554,14 +567,23 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
         },
     );
     assert_eq!(
-        app.thread_store.thread_statuses.get("t-1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t-1")
+            .map(String::as_str),
         Some("idle")
     );
     assert_eq!(
-        app.thread_store.thread_statuses.get("t-2").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t-2")
+            .map(String::as_str),
         Some("error")
     );
-    assert_eq!(app.effective_unread_badge("t-2"), Some(UnreadBadge::Attention));
+    assert_eq!(
+        app.effective_unread_badge("t-2"),
+        Some(UnreadBadge::Attention)
+    );
     assert!(app.interaction.status_notice.is_none());
     assert!(app
         .thread_store
@@ -701,17 +723,27 @@ async fn runner_recovers_transient_agent_options_error_and_rehydrates_on_provide
 
     // Switch provider via /:agent picker -> Down -> 's' -> clears requested_agent_options and re-hydrates claude-cmd
     for ch in "/:agent".chars() {
-        key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
+        key_tx
+            .send(crossterm::event::Event::Key(key(KeyCode::Char(ch))))
+            .unwrap();
     }
-    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Enter))).unwrap();
+    key_tx
+        .send(crossterm::event::Event::Key(key(KeyCode::Enter)))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
-    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Down))).unwrap();
-    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char('s')))).unwrap();
+    key_tx
+        .send(crossterm::event::Event::Key(key(KeyCode::Down)))
+        .unwrap();
+    key_tx
+        .send(crossterm::event::Event::Key(key(KeyCode::Char('s'))))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(180)).await;
 
     // Type "/cl" to render slash popup + inline ghost text for /claude-cmd
     for ch in "/cl".chars() {
-        key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
+        key_tx
+            .send(crossterm::event::Event::Key(key(KeyCode::Char(ch))))
+            .unwrap();
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(key_tx);
@@ -722,7 +754,10 @@ async fn runner_recovers_transient_agent_options_error_and_rehydrates_on_provide
         .expect("join")
         .expect("ok");
     let screen = render_screen(&terminal);
-    assert!(screen.contains("/claude-cmd"), "expected /claude-cmd in popup/ghost text:\n{screen}");
+    assert!(
+        screen.contains("/claude-cmd"),
+        "expected /claude-cmd in popup/ghost text:\n{screen}"
+    );
     assert!(
         screen.contains("[cmd] Claude discovered"),
         "expected discovered description in popup:\n{screen}"

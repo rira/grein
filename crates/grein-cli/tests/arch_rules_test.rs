@@ -58,7 +58,9 @@ fn all_crate_src_files(root: &Path) -> Vec<PathBuf> {
 
 fn is_dedicated_test_submodule(path: &Path) -> bool {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if file_name == "tests.rs" || file_name.starts_with("tests_") || file_name.ends_with("_tests.rs")
+    if file_name == "tests.rs"
+        || file_name.starts_with("tests_")
+        || file_name.ends_with("_tests.rs")
     {
         return true;
     }
@@ -84,7 +86,13 @@ fn has_cfg_test_mod_decl(tokens: &[Token], expected_mod_name: &str) -> bool {
             }
             if matches!(tokens.get(probe), Some(Token { kind: TokenKind::Ident(id), .. }) if id == "mod")
                 && matches!(tokens.get(probe + 1), Some(Token { kind: TokenKind::Ident(id), .. }) if id == expected_mod_name)
-                && matches!(tokens.get(probe + 2), Some(Token { kind: TokenKind::Punct(';'), .. }))
+                && matches!(
+                    tokens.get(probe + 2),
+                    Some(Token {
+                        kind: TokenKind::Punct(';'),
+                        ..
+                    })
+                )
             {
                 return true;
             }
@@ -274,8 +282,8 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
         if !owner.is_file() {
             return false;
         }
-        let owner_src = fs::read_to_string(owner)
-            .unwrap_or_else(|e| panic!("read {}: {e}", owner.display()));
+        let owner_src =
+            fs::read_to_string(owner).unwrap_or_else(|e| panic!("read {}: {e}", owner.display()));
         let owner_tokens = tokenize_rust_code(&owner_src);
         has_cfg_test_mod_decl(&owner_tokens, &expected_mod_name)
             || has_cfg_test_path_mod_decl(&owner_tokens, file_name)
@@ -680,9 +688,19 @@ fn skip_balanced_bracket_group(tokens: &[Token], mut idx: usize, open: char, clo
 }
 
 fn skip_attribute(tokens: &[Token], idx: usize) -> Option<usize> {
-    if matches!(tokens.get(idx), Some(Token { kind: TokenKind::Punct('#'), .. }))
-        && matches!(tokens.get(idx + 1), Some(Token { kind: TokenKind::Punct('['), .. }))
-    {
+    if matches!(
+        tokens.get(idx),
+        Some(Token {
+            kind: TokenKind::Punct('#'),
+            ..
+        })
+    ) && matches!(
+        tokens.get(idx + 1),
+        Some(Token {
+            kind: TokenKind::Punct('['),
+            ..
+        })
+    ) {
         Some(skip_balanced_bracket_group(tokens, idx + 1, '[', ']'))
     } else {
         None
@@ -768,7 +786,9 @@ fn skip_cfg_test_item(tokens: &[Token], mut idx: usize) -> usize {
                     }
                     continue;
                 }
-                TokenKind::Punct(';') if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                TokenKind::Punct(';')
+                    if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 =>
+                {
                     return idx + 1;
                 }
                 _ => {}
@@ -791,7 +811,9 @@ fn skip_cfg_test_item(tokens: &[Token], mut idx: usize) -> usize {
             TokenKind::Punct('[') => bracket_depth += 1,
             TokenKind::Punct(']') => bracket_depth = bracket_depth.saturating_sub(1),
             TokenKind::Punct('<') if brace_depth == 0 => angle_depth += 1,
-            TokenKind::Punct('>') if brace_depth == 0 => angle_depth = angle_depth.saturating_sub(1),
+            TokenKind::Punct('>') if brace_depth == 0 => {
+                angle_depth = angle_depth.saturating_sub(1)
+            }
             TokenKind::Punct('{') => {
                 brace_depth += 1;
                 saw_brace = true;
@@ -808,7 +830,10 @@ fn skip_cfg_test_item(tokens: &[Token], mut idx: usize) -> usize {
                 continue;
             }
             TokenKind::Punct(';') | TokenKind::Punct(',')
-                if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && angle_depth == 0 =>
+                if brace_depth == 0
+                    && paren_depth == 0
+                    && bracket_depth == 0
+                    && angle_depth == 0 =>
             {
                 return idx + 1;
             }
@@ -900,8 +925,8 @@ fn parse_workspace_members(cargo_toml: &str) -> Vec<String> {
 }
 
 fn parse_package_name(cargo_toml: &str, manifest_desc: &str) -> String {
-    let value: toml::Value = toml::from_str(cargo_toml)
-        .unwrap_or_else(|e| panic!("parse {manifest_desc} as TOML: {e}"));
+    let value: toml::Value =
+        toml::from_str(cargo_toml).unwrap_or_else(|e| panic!("parse {manifest_desc} as TOML: {e}"));
     value
         .get("package")
         .and_then(|p| p.get("name"))
@@ -1172,8 +1197,7 @@ fn has_safety_comment(lines: &[&str], unsafe_line: usize) -> bool {
         if let Some(without_end) = trimmed.strip_suffix("*/") {
             if let Some(start) = without_end.find("/*") {
                 let prefix = without_end[..start].trim();
-                if prefix.is_empty()
-                    && comment_body_has_non_empty_safety(&without_end[start + 2..])
+                if prefix.is_empty() && comment_body_has_non_empty_safety(&without_end[start + 2..])
                 {
                     return true;
                 }
@@ -1225,7 +1249,8 @@ fn rule_1_dip_no_ui_leakage_into_backend_engine() {
             verify_dedicated_test_file_is_cfg_test_gated(&path);
             continue;
         }
-        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &["grein_tui"]) {
             violations.push(format!("{rel}:{line}: forbidden `{ident}` reference"));
@@ -1267,7 +1292,8 @@ fn rule_2_core_domain_purity_no_rusqlite() {
             verify_dedicated_test_file_is_cfg_test_gated(&path);
             continue;
         }
-        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &["rusqlite"]) {
             violations.push(format!("{rel}:{line}: forbidden `{ident}` reference"));
@@ -1292,7 +1318,8 @@ fn rule_3_ttc_004_test_double_segregation() {
             verify_dedicated_test_file_is_cfg_test_gated(&path);
             continue;
         }
-        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, item) in find_test_double_types(&tokens) {
             violations.push(format!(
@@ -1317,7 +1344,8 @@ fn rule_4_modular_file_size_ceiling_under_1000_lines() {
 
     let mut violations = Vec::new();
     for path in files {
-        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let line_count = src.lines().count();
         if line_count >= 1000 {
             violations.push(format!(
@@ -1574,7 +1602,9 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
             fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = production_tokens(&src);
         for (line, ident) in find_forbidden_idents(&tokens, &forbidden) {
-            violations.push(format!("{rel}:{line}: forbidden `{ident}` reference inside engine/"));
+            violations.push(format!(
+                "{rel}:{line}: forbidden `{ident}` reference inside engine/"
+            ));
         }
     }
 
@@ -1747,21 +1777,34 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
     let nested_any_cfg = tokenize_rust_code(
         "#[cfg(all(any(feature = \"x\", test), unix))]\n#[path = \"tests_nested.rs\"]\nmod tests_nested;\n",
     );
-    assert!(!has_cfg_test_path_mod_decl(&nested_any_cfg, "tests_nested.rs"));
+    assert!(!has_cfg_test_path_mod_decl(
+        &nested_any_cfg,
+        "tests_nested.rs"
+    ));
     let block_comment_cfg = tokenize_rust_code(
         "/* #[cfg(test)] */\n#[path = \"tests_comment.rs\"]\nmod tests_comment;\n",
     );
-    assert!(!has_cfg_test_path_mod_decl(&block_comment_cfg, "tests_comment.rs"));
+    assert!(!has_cfg_test_path_mod_decl(
+        &block_comment_cfg,
+        "tests_comment.rs"
+    ));
     let raw_string_path = tokenize_rust_code(
         "#[cfg(test)]\nconst S: &str = r#\"#[path = \"tests_raw.rs\"] mod tests_raw;\"#;\n",
     );
-    assert!(!has_cfg_test_path_mod_decl(&raw_string_path, "tests_raw.rs"));
+    assert!(!has_cfg_test_path_mod_decl(
+        &raw_string_path,
+        "tests_raw.rs"
+    ));
     let valid_path_gated =
         tokenize_rust_code("#[cfg(test)]\n#[path = \"tests_ok.rs\"]\nmod tests_ok;\n");
     assert!(has_cfg_test_path_mod_decl(&valid_path_gated, "tests_ok.rs"));
-    let valid_path_reversed =
-        tokenize_rust_code("#[path = \"tests_rev.rs\"]\n#[cfg(all(test, unix))]\npub(crate) mod tests_rev;\n");
-    assert!(has_cfg_test_path_mod_decl(&valid_path_reversed, "tests_rev.rs"));
+    let valid_path_reversed = tokenize_rust_code(
+        "#[path = \"tests_rev.rs\"]\n#[cfg(all(test, unix))]\npub(crate) mod tests_rev;\n",
+    );
+    assert!(has_cfg_test_path_mod_decl(
+        &valid_path_reversed,
+        "tests_rev.rs"
+    ));
 
     let escaped_quote_tokens =
         production_tokens("fn f() { let _ = '\\''; let _ = grein_tui::Leak; }");
@@ -1770,7 +1813,11 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
         vec![(1, "grein_tui".to_string())]
     );
 
-    let safety_ok = ["// SAFETY: valid proof", "#[allow(clippy::all)]", "unsafe { }"];
+    let safety_ok = [
+        "// SAFETY: valid proof",
+        "#[allow(clippy::all)]",
+        "unsafe { }",
+    ];
     assert!(has_safety_comment(&safety_ok, 3));
     let safety_missing = ["let x = 1;", "unsafe { }"];
     assert!(!has_safety_comment(&safety_missing, 2));
@@ -1782,7 +1829,12 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
     assert!(has_safety_comment(&safety_block, 2));
     let safety_block_empty = ["/* SAFETY: */", "unsafe { }"];
     assert!(!has_safety_comment(&safety_block_empty, 2));
-    let safety_multiline = ["/*", " * SAFETY: upheld across boundary", " */", "unsafe { }"];
+    let safety_multiline = [
+        "/*",
+        " * SAFETY: upheld across boundary",
+        " */",
+        "unsafe { }",
+    ];
     assert!(has_safety_comment(&safety_multiline, 4));
     let safety_inline = ["/* SAFETY: inline */ unsafe { }"];
     assert!(has_safety_comment(&safety_inline, 1));

@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::prefs::DISABLED_STAGE_VIEWS_KEY;
 use grein_core::{
     LiveThreadPhase, NodeId, RaceApplyPreflight, RaceId, RaceSnapshot, RaceStatus, RacerSnapshot,
@@ -304,7 +302,10 @@ fn race_launch_modal_slots_provider_cycling_emits_start_race_and_opens_scorecard
         .unwrap();
     let modal_screen = buffer_text(&term);
     assert!(modal_screen.contains("Fork & Race"), "{modal_screen}");
-    assert!(modal_screen.contains("Compare approaches"), "{modal_screen}");
+    assert!(
+        modal_screen.contains("Compare approaches"),
+        "{modal_screen}"
+    );
     assert!(!modal_screen.contains('\u{2716}'));
 
     app.pending_actions.clear();
@@ -362,7 +363,10 @@ fn race_scorecard_single_and_split_pane_responsive_renders_and_arming() {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         term.draw(|f| render_app_mut(f, &mut app)).unwrap();
         let screen = buffer_text(&term);
-        assert!(!screen.contains('\u{2716}'), "heavy X found at {w}x{h}:\n{screen}");
+        assert!(
+            !screen.contains('\u{2716}'),
+            "heavy X found at {w}x{h}:\n{screen}"
+        );
         if w >= 64 {
             assert!(screen.contains("RACE · SCORECARD"), "{screen}");
             assert!(screen.contains("✓ clean"), "{screen}");
@@ -382,7 +386,10 @@ fn race_scorecard_single_and_split_pane_responsive_renders_and_arming() {
         .draw(|f| render_with_color_support(f, &app, true))
         .unwrap();
     let conflict_screen = buffer_text(&wide_term);
-    assert!(conflict_screen.contains("⚠ 1 conflict"), "{conflict_screen}");
+    assert!(
+        conflict_screen.contains("⚠ 1 conflict"),
+        "{conflict_screen}"
+    );
 
     app.handle_key_event(key(KeyCode::Char('a')));
     wide_term
@@ -398,21 +405,22 @@ fn race_scorecard_single_and_split_pane_responsive_renders_and_arming() {
     // 2. Split-pane mode: pin helper thread and keep RaceScorecard on Stage
     app.split.pin_next_available(&pinned_id).unwrap();
     app.split.sync_active_selection(&parent_id);
-    app.interaction.race_scorecard.as_mut().unwrap().selected_slot = 0;
+    app.interaction
+        .race_scorecard
+        .as_mut()
+        .unwrap()
+        .selected_slot = 0;
     let mut split_term = Terminal::new(TestBackend::new(120, 36)).unwrap();
-    split_term
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    split_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let split_screen = buffer_text(&split_term);
     assert!(split_screen.contains("RACE · SCORECARD"), "{split_screen}");
     assert!(split_screen.contains("Pinned Helper"), "{split_screen}");
     assert!(!split_screen.contains('\u{2716}'));
-    assert!(
-        app.interaction
-            .race_scorecard
-            .as_ref()
-            .is_some_and(|sc| !sc.hit_map.is_empty() && sc.hit_map[0].thread_id == r1_id)
-    );
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .is_some_and(|sc| !sc.hit_map.is_empty() && sc.hit_map[0].thread_id == r1_id));
 }
 
 #[test]
@@ -441,7 +449,10 @@ fn stage_view_prefs_disabled_race_blocks_and_auto_closes_scorecard() {
     ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), prefs.to_value());
     app.sync_stage_views_from_ui_prefs(&ui);
 
-    assert!(!app.interaction.stage_views.is_enabled(StageViewId::RaceScorecard));
+    assert!(!app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::RaceScorecard));
     assert_ne!(app.active_stage_view(), Some(StageViewId::RaceScorecard));
     assert!(app.interaction.race_scorecard.is_none());
 
@@ -471,9 +482,23 @@ fn race_scorecard_keyboard_mouse_flows_and_help_modal_parity() {
 
     // j / k navigation
     assert!(app.handle_key_event(key(KeyCode::Char('j'))));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 1);
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        1
+    );
     assert!(app.handle_key_event(key(KeyCode::Char('k'))));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 0);
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        0
+    );
 
     // Mouse click selects slot 1
     let row2_y = app.interaction.race_scorecard.as_ref().unwrap().hit_map[1].screen_y;
@@ -483,21 +508,59 @@ fn race_scorecard_keyboard_mouse_flows_and_help_modal_parity() {
         row: row2_y,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 1);
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        1
+    );
 
     // Select slot 0, test 'o' + 'n' disarm, 's' + 'n' disarm, 'a' + 'y' resolve
     assert!(app.handle_key_event(key(KeyCode::Char('k'))));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 0);
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        0
+    );
 
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_some());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
 
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_some());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
 
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('a'))));
@@ -513,7 +576,12 @@ fn race_scorecard_keyboard_mouse_flows_and_help_modal_parity() {
     // 'x' cancels race (may arm first -> confirm with 'y' if armed)
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('x'))));
-    if app.interaction.race_scorecard.as_ref().is_some_and(|s| s.armed_action.is_some()) {
+    if app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .is_some_and(|s| s.armed_action.is_some())
+    {
         assert!(app.handle_key_event(key(KeyCode::Char('y'))));
     }
     assert!(

@@ -24,9 +24,9 @@ impl FeatureHost {
         {
             tracing::error!(error = %err, "failed to register ControlTowerFeature");
         }
-        if let Err(err) =
-            host.register_stage(Box::new(super::trace_inspector::TraceInspectorFeature::new()))
-        {
+        if let Err(err) = host.register_stage(Box::new(
+            super::trace_inspector::TraceInspectorFeature::new(),
+        )) {
             tracing::error!(error = %err, "failed to register TraceInspectorFeature");
         }
         host

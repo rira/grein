@@ -42,7 +42,14 @@ impl EnvGuard {
         let xdg_cache = base.join("xdg-cache");
         let xdg_runtime = base.join("xdg-runtime");
         let home = base.join("home");
-        for dir in [&xdg_cfg, &xdg_data, &xdg_state, &xdg_cache, &xdg_runtime, &home] {
+        for dir in [
+            &xdg_cfg,
+            &xdg_data,
+            &xdg_state,
+            &xdg_cache,
+            &xdg_runtime,
+            &home,
+        ] {
             std::fs::create_dir_all(dir).expect("mkdir env dir");
         }
         let vars = [
@@ -254,8 +261,10 @@ async fn part_a_policy_builder_modes_toml_overlay_and_malformed_resilience() {
 
     let overlaid = build_runtime_policy("safe", &cwd);
     let make_req = ToolInvocationRequest::new("run_command", json!({"CommandLine": "make test"}));
-    let curl_req =
-        ToolInvocationRequest::new("run_command", json!({"CommandLine": "curl https://example.com"}));
+    let curl_req = ToolInvocationRequest::new(
+        "run_command",
+        json!({"CommandLine": "curl https://example.com"}),
+    );
     assert_eq!(
         grein_acp::PolicyGate::new(overlaid.clone()).evaluate(&make_req),
         PolicyDecision::Allow
@@ -496,7 +505,12 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     // Helper to wait for PermissionRequested and assert fields.
     async fn next_perm(
         rx: &mut tokio::sync::mpsc::UnboundedReceiver<TuiEngineEvent>,
-    ) -> (String, Option<String>, Option<String>, Vec<PermissionOption>) {
+    ) -> (
+        String,
+        Option<String>,
+        Option<String>,
+        Vec<PermissionOption>,
+    ) {
         timeout(Duration::from_secs(5), async {
             while let Some(ev) = rx.recv().await {
                 if let TuiEngineEvent::PermissionRequested {
@@ -519,7 +533,8 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     // 1. AllowOnce MUST NOT double-grant: calling destructive command a second time MUST still prompt!
     let eng1 = Arc::clone(&engine);
     let tid1 = main.thread_id.clone();
-    let t1 = tokio::spawn(async move { eng1.send_turn_for_thread(&tid1, "tool:destructive").await });
+    let t1 =
+        tokio::spawn(async move { eng1.send_turn_for_thread(&tid1, "tool:destructive").await });
     let (req1, p_tid1, p_tool1, p_opts1) = next_perm(&mut events_rx).await;
     assert_eq!(p_tid1.as_deref(), Some(main.thread_id.as_str()));
     assert_eq!(p_tool1.as_deref(), Some("Bash"));
@@ -537,7 +552,8 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     // Second invocation of the SAME destructive command MUST prompt again (no double-grant!).
     let eng2 = Arc::clone(&engine);
     let tid2 = main.thread_id.clone();
-    let t2 = tokio::spawn(async move { eng2.send_turn_for_thread(&tid2, "tool:destructive").await });
+    let t2 =
+        tokio::spawn(async move { eng2.send_turn_for_thread(&tid2, "tool:destructive").await });
     let (req2, _, _, _) = next_perm(&mut events_rx).await;
     // Also test explicit `option_id` ("custom_opt") and JSON-RPC roundtrip with option_id + scope!
     let rpc_resp = dispatch_json_rpc(
@@ -564,7 +580,8 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     // and auto-allows subsequent calls in the same thread without prompting!
     let eng3 = Arc::clone(&engine);
     let tid3 = main.thread_id.clone();
-    let t3 = tokio::spawn(async move { eng3.send_turn_for_thread(&tid3, "tool:destructive").await });
+    let t3 =
+        tokio::spawn(async move { eng3.send_turn_for_thread(&tid3, "tool:destructive").await });
     let (req3, _, _, _) = next_perm(&mut events_rx).await;
     // Test legacy `decision`-only RPC param backward compatibility paired with scope: "thread"
     let rpc_legacy = dispatch_json_rpc(
@@ -595,7 +612,8 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     // 3. Scoped Deny (`PermissionDecisionScope::Deny`) selects `reject_always` and auto-denies subsequent calls!
     let eng5 = Arc::clone(&engine);
     let tid5 = main.thread_id.clone();
-    let t5 = tokio::spawn(async move { eng5.send_turn_for_thread(&tid5, "tool:claude_mapped").await });
+    let t5 =
+        tokio::spawn(async move { eng5.send_turn_for_thread(&tid5, "tool:claude_mapped").await });
     let (req5, _, p_tool5, _) = next_perm(&mut events_rx).await;
     assert_eq!(p_tool5.as_deref(), Some("Bash"));
     port.resolve_permission_payload(PermissionDecisionPayload::with_option(
@@ -633,12 +651,12 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
     assert_eq!(
         perm_replies,
         vec![
-            "allow_once",   // t1: AllowOnce
-            "custom_opt",   // t2: explicit option_id
-            "allow_always", // t3: scope=thread -> allow_always
-            "allow_once",   // t4: auto-allowed by AlwaysThread
-            "reject_always",// t5: scope=deny -> reject_always
-            "reject_once",  // t6: auto-denied by PolicyGate::Deny
+            "allow_once",    // t1: AllowOnce
+            "custom_opt",    // t2: explicit option_id
+            "allow_always",  // t3: scope=thread -> allow_always
+            "allow_once",    // t4: auto-allowed by AlwaysThread
+            "reject_always", // t5: scope=deny -> reject_always
+            "reject_once",   // t6: auto-denied by PolicyGate::Deny
         ]
     );
 
@@ -661,9 +679,8 @@ async fn part_a_bmp_and_tiff_attachments_fallback_to_disk_even_when_image_prompt
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let engine =
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open engine");
+    let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("open engine");
     engine.set_state_dir(state_dir.clone());
     let main = engine.ensure_main_thread().await.expect("main");
 
@@ -958,10 +975,8 @@ async fn part_b_multi_root_daemon_client_initial_cwd_and_workspace_root_routing(
     let grp_tid: grein_core::model::ThreadId =
         serde_json::from_value(Value::String(grp.thread_id.clone())).unwrap();
     // Create a thread directly with cwd=None and workspace_root=Some(repo_b) to exercise acp.rs & thread_ops.rs fallback.
-    let root_node = grein_core::model::ConversationNode::new_root(
-        grein_core::model::AuthorRole::System,
-        "",
-    );
+    let root_node =
+        grein_core::model::ConversationNode::new_root(grein_core::model::AuthorRole::System, "");
     storage.insert_node(&root_node).expect("insert node");
     let ws_only_thread = grein_core::model::Thread::new(
         grein_core::model::ThreadId::new_v7(),
@@ -983,7 +998,9 @@ async fn part_b_multi_root_daemon_client_initial_cwd_and_workspace_root_routing(
             },
         )
         .expect("insert anchor");
-    storage.insert_thread(&ws_only_thread).expect("insert thread");
+    storage
+        .insert_thread(&ws_only_thread)
+        .expect("insert thread");
     let ws_tid_str = ws_only_thread.id.0.to_string();
 
     // acp.rs fallback: session/new must use workspace_root (repo_b), NOT engine cwd (repo_a)!

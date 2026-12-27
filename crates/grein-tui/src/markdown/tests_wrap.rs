@@ -84,14 +84,16 @@ fn test_wrap_styled_lines_with_meta_edge_cases_preserve_length_invariant() {
 
 #[test]
 fn test_wrap_unordered_and_ordered_bullet_hanging_indent_and_meta() {
-    let (lines, meta) =
-        wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta gamma")], 12);
+    let (lines, meta) = wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta gamma")], 12);
     assert_eq!(plain(&lines), vec!["• alpha beta", "  gamma"]);
     assert_eq!(meta, vec![lm(false, false, 0), lm(true, true, 2)]);
 
     let (accent_nested, accent_meta) =
         wrap_styled_lines_with_meta(vec![Line::raw("✦   • alpha beta gamma")], 16);
-    assert_eq!(plain(&accent_nested), vec!["✦   • alpha beta", "      gamma"]);
+    assert_eq!(
+        plain(&accent_nested),
+        vec!["✦   • alpha beta", "      gamma"]
+    );
     assert_eq!(accent_meta, vec![lm(false, false, 0), lm(true, true, 6)]);
 
     let (ordered, ordered_meta) =
@@ -102,8 +104,7 @@ fn test_wrap_unordered_and_ordered_bullet_hanging_indent_and_meta() {
 
 #[test]
 fn test_wrap_bullet_narrow_width_clamp_and_non_bullet_exclusions() {
-    let (narrow, narrow_meta) =
-        wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta")], 10);
+    let (narrow, narrow_meta) = wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta")], 10);
     assert!(narrow.iter().all(|l| l.width() <= 10));
     assert!(narrow_meta.iter().all(|m| m.hanging_indent_cols == 0));
 
@@ -116,8 +117,7 @@ fn test_wrap_bullet_narrow_width_clamp_and_non_bullet_exclusions() {
         "┃ • blockquote bullet line wraps",
         "1234567890. ten digits wraps here",
     ] {
-        let (lines, meta) =
-            wrap_styled_lines_with_meta(vec![Line::raw(non_bullet)], 18);
+        let (lines, meta) = wrap_styled_lines_with_meta(vec![Line::raw(non_bullet)], 18);
         assert!(lines.len() > 1);
         assert!(
             meta.iter().all(|m| m.hanging_indent_cols == 0),
@@ -230,19 +230,12 @@ fn test_wrap_bullet_adaptive_spacing_option_1a() {
 
 #[test]
 fn test_wrap_bullet_char_wrapped_long_url() {
-    let (lines, meta) = wrap_styled_lines_with_meta(
-        vec![Line::raw("• https://example.com/very/long/path")],
-        14,
-    );
+    let (lines, meta) =
+        wrap_styled_lines_with_meta(vec![Line::raw("• https://example.com/very/long/path")], 14);
     assert!(lines.iter().all(|l| l.width() <= 14));
     assert_eq!(
         plain(&lines),
-        vec![
-            "•",
-            "  https://exam",
-            "  ple.com/very",
-            "  /long/path",
-        ]
+        vec!["•", "  https://exam", "  ple.com/very", "  /long/path",]
     );
     assert_eq!(
         meta,
@@ -264,15 +257,21 @@ fn narrow_table_preserves_borders_and_table_row_meta() {
     let rendered = plain(&lines);
 
     assert!(
-        rendered.iter().any(|l| l.starts_with('┌') && l.ends_with('┐')),
+        rendered
+            .iter()
+            .any(|l| l.starts_with('┌') && l.ends_with('┐')),
         "top border corrupted/wrapped in narrow viewport: {rendered:?}"
     );
     assert!(
-        rendered.iter().any(|l| l.starts_with('╞') && l.ends_with('╡')),
+        rendered
+            .iter()
+            .any(|l| l.starts_with('╞') && l.ends_with('╡')),
         "header separator corrupted/wrapped in narrow viewport: {rendered:?}"
     );
     assert!(
-        rendered.iter().any(|l| l.starts_with('└') && l.ends_with('┘')),
+        rendered
+            .iter()
+            .any(|l| l.starts_with('└') && l.ends_with('┘')),
         "bottom border corrupted/wrapped in narrow viewport: {rendered:?}"
     );
     let row_meta_count = meta.iter().filter(|m| m.table_row.is_some()).count();
@@ -304,8 +303,16 @@ fn wrap_preserves_link_ranges_after_zwj_emoji_and_vs16() {
     let theme = crate::theme::ThemePalette::default();
 
     for (input, width, expected_url) in [
-        ("👨‍👩‍👧 a b [docs](https://example.com)", 8, "https://example.com"),
-        ("👨‍👩‍👧 a b [docs](https://example.com)", 20, "https://example.com"),
+        (
+            "👨‍👩‍👧 a b [docs](https://example.com)",
+            8,
+            "https://example.com",
+        ),
+        (
+            "👨‍👩‍👧 a b [docs](https://example.com)",
+            20,
+            "https://example.com",
+        ),
         ("❤️ [docs](https://example.com)", 6, "https://example.com"),
         ("❤️ [docs](https://example.com)", 20, "https://example.com"),
     ] {
@@ -315,7 +322,9 @@ fn wrap_preserves_link_ranges_after_zwj_emoji_and_vs16() {
         let docs_row = texts
             .iter()
             .position(|l| l.contains("docs"))
-            .unwrap_or_else(|| panic!("missing docs row for {input:?} at width {width}: {texts:?}"));
+            .unwrap_or_else(|| {
+                panic!("missing docs row for {input:?} at width {width}: {texts:?}")
+            });
         let docs_byte = texts[docs_row].find("docs").unwrap();
         let docs_col = super::str_display_width(&texts[docs_row][..docs_byte]);
         assert_eq!(meta[docs_row].link_at(docs_col), Some(expected_url));

@@ -83,7 +83,9 @@ async fn test_run_shell_command_surfaces_timeout_indicator_in_stderr() {
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
-    async fn recv_shell_output(rx: &mut tokio::sync::mpsc::Receiver<TuiEngineEvent>) -> TuiEngineEvent {
+    async fn recv_shell_output(
+        rx: &mut tokio::sync::mpsc::Receiver<TuiEngineEvent>,
+    ) -> TuiEngineEvent {
         loop {
             let ev = timeout(Duration::from_secs(1), rx.recv())
                 .await
@@ -271,9 +273,8 @@ async fn test_delete_thread_serializes_with_ensure_pty_session_no_pty_leak() {
 
     // Case A: ensure_pty_session wins turn lock and blocks in spawn_with_env while delete_thread arrives.
     let term_id = {
-        let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("open");
+        let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
             .create_terminal(None, Some("Race Term A"), None, 24, 80)
@@ -410,14 +411,12 @@ async fn test_delete_thread_serializes_with_ensure_pty_session_no_pty_leak() {
         1,
         "ensure_pty_session must not spawn an orphaned PTY after thread deletion"
     );
-    assert!(
-        !engine_b
-            .runtime
-            .active_pty_sessions
-            .lock()
-            .unwrap()
-            .contains_key(&term_b.thread_id)
-    );
+    assert!(!engine_b
+        .runtime
+        .active_pty_sessions
+        .lock()
+        .unwrap()
+        .contains_key(&term_b.thread_id));
 }
 
 #[tokio::test]

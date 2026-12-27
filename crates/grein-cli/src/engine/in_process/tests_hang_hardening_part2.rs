@@ -1,7 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use grein_acp::{AcpPermissionOption, AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent, StdioAgentDriverFactory};
+use grein_acp::{
+    AcpPermissionOption, AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent,
+    StdioAgentDriverFactory,
+};
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::TuiEngineEvent;
 use grein_core::storage::sqlite::SqliteStorage;
@@ -93,12 +96,18 @@ async fn unsolicited_suppresses_premature_quiet_and_usage_while_tools_or_subagen
     std::fs::create_dir_all(child_log.parent().unwrap()).unwrap();
     std::fs::write(
         &child_log,
-        format!("{}\n", json!({"step_index": 1, "thinking": "still working"})),
+        format!(
+            "{}\n",
+            json!({"step_index": 1, "thinking": "still working"})
+        ),
     )
     .unwrap();
 
-    let watcher =
-        SubagentWatcher::with_timings_unattached(brain, Duration::from_secs(60), Duration::from_millis(20));
+    let watcher = SubagentWatcher::with_timings_unattached(
+        brain,
+        Duration::from_secs(60),
+        Duration::from_millis(20),
+    );
     let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
     deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
     let engine = InProcessEngine::with_dependencies(deps).expect("engine");
@@ -128,7 +137,8 @@ async fn unsolicited_suppresses_premature_quiet_and_usage_while_tools_or_subagen
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-active-unsol".into(),
-            text: "Running tool...".into(), parent_tool_use_id: None,
+            text: "Running tool...".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -186,7 +196,8 @@ async fn unsolicited_suppresses_premature_quiet_and_usage_while_tools_or_subagen
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-active-unsol".into(),
-            text: "Delegating...".into(), parent_tool_use_id: None,
+            text: "Delegating...".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -268,11 +279,16 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
                 session_id: "s-arm-quiet".into(),
                 driver_gen: 1,
                 supports_image_prompts: false,
-                model: None, mode: None, effort: None,
-                config_options: Vec::new(), available_commands: Vec::new(),
+                model: None,
+                mode: None,
+                effort: None,
+                config_options: Vec::new(),
+                available_commands: Vec::new(),
                 commands_settled: true,
-                has_legacy_model: false, has_legacy_mode: false,
-                pending_landmarks: Vec::new(), plan_entries: Vec::new(),
+                has_legacy_model: false,
+                has_legacy_mode: false,
+                pending_landmarks: Vec::new(),
+                plan_entries: Vec::new(),
                 context_usage: None,
                 cmd_tx: cmd_tx.clone(),
                 commands_notify: Arc::new(Notify::new()),
@@ -285,7 +301,8 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
     ev_tx
         .send(DriverEvent::ThoughtChunk {
             session_id: "s-arm-quiet".into(),
-            text: "silent thought".into(), parent_tool_use_id: None,
+            text: "silent thought".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     wait_for_turn_completed(
@@ -323,7 +340,13 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
 
     // 3. Unsolicited ToolCall + PermissionRequested clears quiet_deadline; resolve_permission re-arms it!
     ev_tx
-        .send(tool_call_ev("s-arm-quiet", "tc-perm-unsol", "run_cmd", "Run", json!({})))
+        .send(tool_call_ev(
+            "s-arm-quiet",
+            "tc-perm-unsol",
+            "run_cmd",
+            "Run",
+            json!({}),
+        ))
         .unwrap();
     ev_tx
         .send(DriverEvent::PermissionRequested {
@@ -345,8 +368,7 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
 
     let req_id = timeout(Duration::from_secs(1), async {
         loop {
-            if let Some(TuiEngineEvent::PermissionRequested { request_id, .. }) = rx.recv().await
-            {
+            if let Some(TuiEngineEvent::PermissionRequested { request_id, .. }) = rx.recv().await {
                 return request_id;
             }
         }
@@ -357,7 +379,13 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
     // Wait > quiet_timeout while awaiting permission -> must NOT finalize yet.
     tokio::time::sleep(Duration::from_millis(90)).await;
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::PermissionRequired
     );
 
@@ -382,7 +410,13 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
     )
     .await;
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
 

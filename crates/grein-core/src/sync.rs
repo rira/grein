@@ -55,10 +55,7 @@ impl ContextPayload {
             .filter(|s| !s.is_empty())
             .collect();
         if !landmarks.is_empty() {
-            preserved_sections.push(format!(
-                "# Decision Landmarks\n{}",
-                landmarks.join("\n\n")
-            ));
+            preserved_sections.push(format!("# Decision Landmarks\n{}", landmarks.join("\n\n")));
         }
         if let Some(header) = self.anchor_header.as_deref() {
             if !header.trim().is_empty() {

@@ -275,10 +275,7 @@ async fn for_storage_with_base_dirs_routes_patch_and_snapshot_without_touching_x
         .capture_snapshot(&canon_plain, "snap-1")
         .await
         .expect("capture_snapshot");
-    let snap_path = captured
-        .handle
-        .shadow_path
-        .expect("shadow snapshot path");
+    let snap_path = captured.handle.shadow_path.expect("shadow snapshot path");
     let snap_canon = std::fs::canonicalize(&snap_path).unwrap_or(snap_path);
     assert!(
         snap_canon.starts_with(&snapshots_base),

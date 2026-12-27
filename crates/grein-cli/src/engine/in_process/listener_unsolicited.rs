@@ -201,11 +201,10 @@ impl ListenerContext {
         self.unsolicited_tracker.reset();
         if !accumulated_text.trim().is_empty() {
             let parent_leaf = self.reload_active_leaf_or_current();
-            if let Ok(new_leaf) = self.runtime.persist_assistant_node(
-                self.tid,
-                parent_leaf,
-                accumulated_text,
-            ) {
+            if let Ok(new_leaf) =
+                self.runtime
+                    .persist_assistant_node(self.tid, parent_leaf, accumulated_text)
+            {
                 self.current_leaf_id = new_leaf;
             }
         }
@@ -217,10 +216,11 @@ impl ListenerContext {
             thread_id: self.thread_id.clone(),
             billed_tokens: None,
         });
-        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-            thread_id: self.thread_id.clone(),
-            status: "idle".to_string(),
-        });
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: self.thread_id.clone(),
+                status: "idle".to_string(),
+            });
         self.tool_tracker.finalize_eligible_subagents(
             &self.runtime,
             self.subagent_observer.as_ref(),
@@ -295,10 +295,11 @@ impl ListenerContext {
                     stop_reason: Some("cancelled".to_string()),
                     billed_tokens: None,
                 });
-                self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                    thread_id: self.thread_id.clone(),
-                    status: "idle".to_string(),
-                });
+                self.runtime
+                    .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "idle".to_string(),
+                    });
             }
         }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);

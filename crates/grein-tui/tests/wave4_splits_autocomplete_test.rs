@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::app::{App, AppAction, FocusedPane};
 use grein_tui::engine_port::{
@@ -224,10 +222,8 @@ fn shell_only_prompt_history_in_app_composer() {
 fn at_fuzzy_file_picker_refreshes_clears_stale_and_inserts_repo_relative_path() {
     let (mut app, _) = build_multi_app();
     app.composer.last_autocomplete_cwd = Some("/repo-a/sub".to_string());
-    app.composer.autocomplete_workspace_files = vec![
-        "src/server.rs".to_string(),
-        "Cargo.toml".to_string(),
-    ];
+    app.composer.autocomplete_workspace_files =
+        vec!["src/server.rs".to_string(), "Cargo.toml".to_string()];
 
     // Bare @ shows top repo files and fuzzy @srv.rs inserts @src/server.rs
     type_str(&mut app, "@");
@@ -303,12 +299,45 @@ fn split_badges_bottom_scroll_anchor_and_split_subagent_strip() {
     let a1_hit = app.split.hit_for_slot(a1_slot).unwrap().clone();
     let a2_hit = app.split.hit_for_slot(a2_slot).unwrap().clone();
     let s1_hit = app.split.hit_for_slot(s1_slot).unwrap().clone();
-    let a1_hdr = render_rect(&term, Rect::new(a1_hit.outer_rect.x, a1_hit.outer_rect.y, a1_hit.outer_rect.width, 1));
-    let a2_hdr = render_rect(&term, Rect::new(a2_hit.outer_rect.x, a2_hit.outer_rect.y, a2_hit.outer_rect.width, 1));
-    let s1_hdr = render_rect(&term, Rect::new(s1_hit.outer_rect.x, s1_hit.outer_rect.y, s1_hit.outer_rect.width, 1));
-    assert!(a1_hdr.contains("Stage"), "Stage header missing badge: {a1_hdr}");
-    assert!(a2_hdr.contains("📌") && a2_hdr.contains("#1"), "Pin #1 header missing badge: {a2_hdr}");
-    assert!(s1_hdr.contains("📌") && s1_hdr.contains("#2"), "Pin #2 header missing badge: {s1_hdr}");
+    let a1_hdr = render_rect(
+        &term,
+        Rect::new(
+            a1_hit.outer_rect.x,
+            a1_hit.outer_rect.y,
+            a1_hit.outer_rect.width,
+            1,
+        ),
+    );
+    let a2_hdr = render_rect(
+        &term,
+        Rect::new(
+            a2_hit.outer_rect.x,
+            a2_hit.outer_rect.y,
+            a2_hit.outer_rect.width,
+            1,
+        ),
+    );
+    let s1_hdr = render_rect(
+        &term,
+        Rect::new(
+            s1_hit.outer_rect.x,
+            s1_hit.outer_rect.y,
+            s1_hit.outer_rect.width,
+            1,
+        ),
+    );
+    assert!(
+        a1_hdr.contains("Stage"),
+        "Stage header missing badge: {a1_hdr}"
+    );
+    assert!(
+        a2_hdr.contains("📌") && a2_hdr.contains("#1"),
+        "Pin #1 header missing badge: {a2_hdr}"
+    );
+    assert!(
+        s1_hdr.contains("📌") && s1_hdr.contains("#2"),
+        "Pin #2 header missing badge: {s1_hdr}"
+    );
 
     // Bottom scroll anchor preserved on a1 when Composer focus swaps to a2 and back, and on resize
     assert!(app.transcript_viewport("a1").auto_scroll());
@@ -440,11 +469,26 @@ fn completion_keys_free_ctrl_e_ctrl_y_shift_tab() {
     let km = Keymap::default();
     assert_eq!(km.match_composer_completion_key(ctrl('e')), None);
     assert_eq!(km.match_composer_completion_key(ctrl('y')), None);
-    assert_eq!(km.match_composer_completion_key(shift(KeyCode::BackTab)), None);
-    assert_eq!(km.match_composer_completion_key(key(KeyCode::Tab)), Some(BindableAction::AcceptCompletion));
-    assert_eq!(km.match_composer_completion_key(ctrl('n')), Some(BindableAction::NextCompletion));
-    assert_eq!(km.match_composer_completion_key(ctrl('p')), Some(BindableAction::PrevCompletion));
-    assert_eq!(km.match_composer_completion_key(key(KeyCode::Esc)), Some(BindableAction::DismissCompletion));
+    assert_eq!(
+        km.match_composer_completion_key(shift(KeyCode::BackTab)),
+        None
+    );
+    assert_eq!(
+        km.match_composer_completion_key(key(KeyCode::Tab)),
+        Some(BindableAction::AcceptCompletion)
+    );
+    assert_eq!(
+        km.match_composer_completion_key(ctrl('n')),
+        Some(BindableAction::NextCompletion)
+    );
+    assert_eq!(
+        km.match_composer_completion_key(ctrl('p')),
+        Some(BindableAction::PrevCompletion)
+    );
+    assert_eq!(
+        km.match_composer_completion_key(key(KeyCode::Esc)),
+        Some(BindableAction::DismissCompletion)
+    );
 
     let (mut app, _) = build_multi_app();
     app.composer.kill_ring = "!".to_string();
@@ -466,11 +510,16 @@ fn completion_keys_free_ctrl_e_ctrl_y_shift_tab() {
     app.composer.cursor_position = 5;
     app.sync_composer_completion();
     assert!(app.composer.composer_completion.is_some());
-    app.thread_store.thread_statuses.insert("a1".to_string(), "streaming".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("a1".to_string(), "streaming".to_string());
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert!(app.composer.composer_completion.is_none());
-    assert!(app.pending_actions.is_empty(), "Esc must dismiss completion before CancelTurn");
+    assert!(
+        app.pending_actions.is_empty(),
+        "Esc must dismiss completion before CancelTurn"
+    );
 
     // Right at end of input accepts active completion
     app.composer.composer_completion_dismissed = false;
@@ -498,16 +547,25 @@ fn composer_hints_slash_colon_guidance_bang_mode_and_empty_placeholders() {
     let mut term = Terminal::new(TestBackend::new(120, 26)).unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
     let empty_screen = render_full(&term);
-    assert!(empty_screen.contains("Alt+G"), "onboarding hint must read Keymap dynamically:\n{empty_screen}");
+    assert!(
+        empty_screen.contains("Alt+G"),
+        "onboarding hint must read Keymap dynamically:\n{empty_screen}"
+    );
     assert!(empty_screen.contains("@ for repo files"), "{empty_screen}");
-    assert!(empty_screen.contains("Message agent... (/:)"), "{empty_screen}");
+    assert!(
+        empty_screen.contains("Message agent... (/:)"),
+        "{empty_screen}"
+    );
     assert!(!empty_screen.contains("Ctrl+G nav"), "{empty_screen}");
 
     // !cmd mode indicator on Composer frame
     type_str(&mut app, "!git status");
     draw_frame_mut(&mut term, &mut app).unwrap();
     let bang_screen = render_full(&term);
-    assert!(bang_screen.contains("! shell"), "expected ! shell mode indicator:\n{bang_screen}");
+    assert!(
+        bang_screen.contains("! shell"),
+        "expected ! shell mode indicator:\n{bang_screen}"
+    );
 
     // Single /<known_command> shows /:cmd guidance in slash popup and status notice on submit
     app.composer.input_buffer.clear();
@@ -515,7 +573,9 @@ fn composer_hints_slash_colon_guidance_bang_mode_and_empty_placeholders() {
     type_str(&mut app, "/wt");
     let cands = app.slash_popup_candidates();
     assert!(
-        cands.iter().any(|c| c.command == "/:worktree" || c.command == "/:wt"),
+        cands
+            .iter()
+            .any(|c| c.command == "/:worktree" || c.command == "/:wt"),
         "expected /:worktree guidance for /wt: {cands:?}"
     );
     draw_frame_mut(&mut term, &mut app).unwrap();
@@ -576,7 +636,10 @@ fn live_shell_ctrl_c_always_sigint_and_exited_shell_scroll_and_footer() {
 
     // Live shell Ctrl+C ALWAYS sends SIGINT (0x03), never copies selection
     assert!(app.handle_key_event(ctrl('c')));
-    assert!(clip.copies().is_empty(), "Ctrl+C in live shell must not copy selection");
+    assert!(
+        clip.copies().is_empty(),
+        "Ctrl+C in live shell must not copy selection"
+    );
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite {
@@ -586,7 +649,9 @@ fn live_shell_ctrl_c_always_sigint_and_exited_shell_scroll_and_footer() {
     );
 
     // Exited shell enables scrolling (j/k/Up/Down/PgUp/PgDn/g/G) and renders footer guidance
-    app.thread_store.pty_exit_codes.insert("s1".to_string(), Some(0));
+    app.thread_store
+        .pty_exit_codes
+        .insert("s1".to_string(), Some(0));
     if let Some(s) = app.thread_store.pty_screens.get_mut("s1") {
         s.exited = true;
         s.exit_code = Some(0);
@@ -608,9 +673,15 @@ fn live_shell_ctrl_c_always_sigint_and_exited_shell_scroll_and_footer() {
             Some(AppAction::PtyScroll { thread_id, delta }) => {
                 assert_eq!(thread_id, "s1");
                 if expect_positive {
-                    assert!(delta > 0, "expected positive PtyScroll for {ev:?}, got {delta}");
+                    assert!(
+                        delta > 0,
+                        "expected positive PtyScroll for {ev:?}, got {delta}"
+                    );
                 } else {
-                    assert!(delta < 0, "expected negative PtyScroll for {ev:?}, got {delta}");
+                    assert!(
+                        delta < 0,
+                        "expected negative PtyScroll for {ev:?}, got {delta}"
+                    );
                 }
             }
             other => panic!("expected PtyScroll for {ev:?}, got {other:?}"),
@@ -750,7 +821,10 @@ fn unvisited_group_preview_and_split_start_at_top_and_support_mouse_wheel() {
             ..ThreadMeta::default()
         });
     }
-    apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta: fe_meta });
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated { meta: fe_meta },
+    );
 
     app.request_activate_thread("a1", false);
     app.execute_sidebar_command(":pin a2 1");

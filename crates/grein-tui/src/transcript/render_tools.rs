@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 
 use super::render::{
     clean_summary, display_width, format_line_count_label, normalize_single_line,
-    shell_output_line_count, trim_trailing_newlines, trimmed_line_count,
-    truncate_spans_to_width, truncate_to_display_width, ToolCallView,
+    shell_output_line_count, trim_trailing_newlines, trimmed_line_count, truncate_spans_to_width,
+    truncate_to_display_width, ToolCallView,
 };
 use super::TranscriptBlock;
 
@@ -80,7 +80,11 @@ pub(super) fn render_tool_call_group(
     ];
 
     if !details.is_empty() {
-        let fixed_w = 2 + display_width(status_glyph) + 1 + display_width(&count_label) + display_width(&suffix);
+        let fixed_w = 2
+            + display_width(status_glyph)
+            + 1
+            + display_width(&count_label)
+            + display_width(&suffix);
         if width == 0 {
             spans.push(Span::styled(
                 format!(" ({details})"),
@@ -130,7 +134,10 @@ pub(super) fn render_tool_call(
             suffix.push_str(&format!(" · {elapsed}"));
         }
         let head = format!("⚙ {tool_name}");
-        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.accent))];
+        let mut spans = vec![Span::styled(
+            head.clone(),
+            Style::default().fg(theme.accent),
+        )];
         if let Some(sum) = summary {
             if width == 0 {
                 spans.push(Span::styled(
@@ -336,7 +343,11 @@ pub(super) fn render_shell_execution(
         return;
     };
 
-    let exit_color = if code == 0 { theme.success } else { theme.error };
+    let exit_color = if code == 0 {
+        theme.success
+    } else {
+        theme.error
+    };
     out.push(Line::from(vec![
         Span::styled(
             format!("$ {command} "),
@@ -375,5 +386,7 @@ pub(super) fn render_shell_execution(
         combined.push_str(clean_stderr);
     }
 
-    out.extend(crate::markdown::render_ansi_text_with_theme(&combined, theme));
+    out.extend(crate::markdown::render_ansi_text_with_theme(
+        &combined, theme,
+    ));
 }

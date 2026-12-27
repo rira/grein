@@ -192,7 +192,9 @@ pub enum AppEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppAction {
-    Scrolled { delta: i32 },
+    Scrolled {
+        delta: i32,
+    },
     None,
     SendPrompt {
         thread_id: String,

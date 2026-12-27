@@ -561,8 +561,8 @@ mod tests {
         for idx in 0..(MAX_TOTAL_DIFF_FILES + 5) {
             fs::write(b.join(format!("f-{idx:04}.txt")), "x\n").expect("write file");
         }
-        let (diff, truncated) = compute_directory_diff_with_differ(&a, &b, &[], &StubDiffer)
-            .expect("bounded diff");
+        let (diff, truncated) =
+            compute_directory_diff_with_differ(&a, &b, &[], &StubDiffer).expect("bounded diff");
         assert!(truncated);
         assert!(diff.contains("diff truncated"));
     }

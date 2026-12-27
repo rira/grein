@@ -22,9 +22,9 @@ use super::protocol::{
 };
 use super::provider_ext::{default_provider_extension, merge_session_meta};
 use super::pump::{pump, track_task_if_open};
-use super::rpc_client::{JsonRpcTransport, RpcClient};
 #[cfg(test)]
 pub(super) use super::rpc_client::{format_stderr_snippet, format_terminated_detail};
+use super::rpc_client::{JsonRpcTransport, RpcClient};
 use super::session_router::SessionRouter;
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -417,7 +417,8 @@ impl AcpStdioDriver {
         session_id: &str,
         prompt: &str,
     ) -> Result<(), StdioRunnerError> {
-        self.submit_prompt_with_images(session_id, prompt, &[]).await
+        self.submit_prompt_with_images(session_id, prompt, &[])
+            .await
     }
 
     pub async fn submit_prompt_with_images(
@@ -690,8 +691,14 @@ impl AgentDriver for AcpStdioDriver {
         options: &AcpSessionOptions,
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         Ok(
-            AcpStdioDriver::resume_session_with_options(self, session_id, cwd, mcp_servers, options)
-                .await?,
+            AcpStdioDriver::resume_session_with_options(
+                self,
+                session_id,
+                cwd,
+                mcp_servers,
+                options,
+            )
+            .await?,
         )
     }
 
@@ -813,7 +820,10 @@ impl StdioAgentDriverFactory {
 
 #[async_trait]
 impl AgentDriverFactory for StdioAgentDriverFactory {
-    async fn spawn(&self, config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
+    async fn spawn(
+        &self,
+        config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
         let mut proc_cfg = StdioProcessConfig::new(&config.command, config.args.clone());
         if let Some(cwd) = &config.cwd {
             proc_cfg = proc_cfg.with_current_dir(cwd);

@@ -1,7 +1,9 @@
 use grein_core::ThreadKind;
 
 use crate::app::{ActiveToolActivity, App, PendingPermission, ThreadItem};
-use crate::engine_port::{PlanEntry, PlanEntryStatus, SubagentSnapshot, SubagentStatus, ThreadMeta};
+use crate::engine_port::{
+    PlanEntry, PlanEntryStatus, SubagentSnapshot, SubagentStatus, ThreadMeta,
+};
 use crate::theme::ThemePalette;
 
 use super::{
@@ -28,7 +30,13 @@ fn seed_agent_app(thread_id: &str) -> App {
     app
 }
 
-fn push_tool(app: &mut App, thread_id: &str, name: &str, summary: Option<&str>, started_at_ms: u64) {
+fn push_tool(
+    app: &mut App,
+    thread_id: &str,
+    name: &str,
+    summary: Option<&str>,
+    started_at_ms: u64,
+) {
     app.thread_store
         .thread_active_tools
         .entry(thread_id.to_string())
@@ -68,18 +76,25 @@ fn push_running_subagent(
 #[test]
 fn resolves_idle_and_error_when_no_busy_signals() {
     let mut app = seed_agent_app("t-1");
-    assert_eq!(resolve_live_thread_phase(&app, "t-1"), LiveThreadPhase::Idle);
+    assert_eq!(
+        resolve_live_thread_phase(&app, "t-1"),
+        LiveThreadPhase::Idle
+    );
     assert!(!LiveThreadPhase::Idle.is_busy());
 
     app.thread_store
         .thread_statuses
         .insert("t-1".to_string(), "error".to_string());
-    assert_eq!(resolve_live_thread_phase(&app, "t-1"), LiveThreadPhase::Error);
+    assert_eq!(
+        resolve_live_thread_phase(&app, "t-1"),
+        LiveThreadPhase::Error
+    );
     assert!(!LiveThreadPhase::Error.is_busy());
 }
 
 #[test]
-fn strict_priority_order_cancelling_beats_permission_beats_tools_beats_thought_beats_subagents_beats_responding_beats_connecting_beats_waiting() {
+fn strict_priority_order_cancelling_beats_permission_beats_tools_beats_thought_beats_subagents_beats_responding_beats_connecting_beats_waiting(
+) {
     let mut app = seed_agent_app("t-1");
     let now_ms = 20_000;
     app.thread_store
@@ -269,7 +284,13 @@ fn extracts_live_status_from_matching_tool_call_block() {
         .thread_blocks
         .get_mut("t-1")
         .unwrap()
-        .update_tool_call(Some("call-bash"), "Bash", Some("running step 2"), None, None);
+        .update_tool_call(
+            Some("call-bash"),
+            "Bash",
+            Some("running step 2"),
+            None,
+            None,
+        );
     app.thread_store
         .thread_active_tools
         .entry("t-1".to_string())
@@ -324,15 +345,24 @@ fn formatting_helpers_produce_expected_labels_compact_fallbacks_and_glyphs() {
         live_status: None,
         elapsed_s: 7,
     };
-    assert_eq!(tools.telemetry_label(), "tool: read_file (src/main.rs) (+2) · 7s");
+    assert_eq!(
+        tools.telemetry_label(),
+        "tool: read_file (src/main.rs) (+2) · 7s"
+    );
     assert_eq!(tools.compact_label(), "tool (+2)");
-    assert_eq!(tools.glyph_and_color(&theme, false), Some(("⚙", theme.accent)));
+    assert_eq!(
+        tools.glyph_and_color(&theme, false),
+        Some(("⚙", theme.accent))
+    );
 
     let thinking = LiveThreadPhase::Thinking {
         snippet: Some("evaluating types".to_string()),
         elapsed_s: 4,
     };
-    assert_eq!(thinking.telemetry_label(), "thinking: evaluating types · 4s");
+    assert_eq!(
+        thinking.telemetry_label(),
+        "thinking: evaluating types · 4s"
+    );
     assert_eq!(thinking.compact_label(), "thinking");
 
     let sub = LiveThreadPhase::RunningSubagents {
@@ -427,8 +457,20 @@ fn buffer_text(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> S
 fn telemetry_footer_renders_tool_summary_extra_plan_progress_and_permission_priority() {
     let mut app = seed_agent_app("t-1");
     let now_ms = crate::status::now_epoch_ms();
-    push_tool(&mut app, "t-1", "read_file", Some("src/lib.rs"), now_ms.saturating_sub(2_000));
-    push_tool(&mut app, "t-1", "Bash", Some("cargo test"), now_ms.saturating_sub(1_000));
+    push_tool(
+        &mut app,
+        "t-1",
+        "read_file",
+        Some("src/lib.rs"),
+        now_ms.saturating_sub(2_000),
+    );
+    push_tool(
+        &mut app,
+        "t-1",
+        "Bash",
+        Some("cargo test"),
+        now_ms.saturating_sub(1_000),
+    );
     app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![
@@ -449,7 +491,10 @@ fn telemetry_footer_renders_tool_summary_extra_plan_progress_and_permission_prio
     let wide = super::super::pane_telemetry::format_agent_footer_line(&app, "t-1", 120, &theme)
         .expect("wide footer");
     let wide_txt: String = wide.spans.iter().map(|s| s.content.as_ref()).collect();
-    assert!(wide_txt.contains("tool: Bash (cargo test) (+1)"), "{wide_txt}");
+    assert!(
+        wide_txt.contains("tool: Bash (cargo test) (+1)"),
+        "{wide_txt}"
+    );
     assert!(wide_txt.contains("plan 1/2: Run checks"), "{wide_txt}");
 
     let narrow = super::super::pane_telemetry::format_agent_footer_line(&app, "t-1", 22, &theme)
@@ -636,7 +681,10 @@ fn sidebar_group_pane_header_and_quick_switcher_use_distinct_phase_glyphs_and_la
         .unwrap();
     let sb = buffer_text(&sb_term);
     assert!(sb.contains("⚙ Tools · read_file"), "{sb}");
-    assert!(sb.contains("⚠ Approval") && sb.contains("· approve"), "{sb}");
+    assert!(
+        sb.contains("⚠ Approval") && sb.contains("· approve"),
+        "{sb}"
+    );
     assert!(sb.contains("⊘ Cancel · cancel"), "{sb}");
     assert!(sb.contains("✗ Broken"), "{sb}");
 
@@ -663,8 +711,14 @@ fn sidebar_group_pane_header_and_quick_switcher_use_distinct_phase_glyphs_and_la
         .unwrap();
     let gp = buffer_text(&gp_term);
     assert!(gp.contains("⚠ 2 attention"), "{gp}");
-    assert!(gp.contains("Tools") && gp.contains("tool: read_file"), "{gp}");
-    assert!(gp.contains("Approval") && gp.contains("⚠ approve: Bash"), "{gp}");
+    assert!(
+        gp.contains("Tools") && gp.contains("tool: read_file"),
+        "{gp}"
+    );
+    assert!(
+        gp.contains("Approval") && gp.contains("⚠ approve: Bash"),
+        "{gp}"
+    );
     assert!(gp.contains("Cancel") && gp.contains("cancelling"), "{gp}");
     assert!(gp.contains("Broken") && gp.contains("✗ error"), "{gp}");
 
@@ -672,7 +726,11 @@ fn sidebar_group_pane_header_and_quick_switcher_use_distinct_phase_glyphs_and_la
     let header_line = super::super::group_pane::format_agent_pane_title_with_badge(
         &app, &theme, "a-tool", false, false, None, None, None,
     );
-    let header_txt: String = header_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let header_txt: String = header_line
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
     assert!(header_txt.contains("⚙ read_file"), "{header_txt}");
 
     // 4. Quick Switcher distinct phase badges

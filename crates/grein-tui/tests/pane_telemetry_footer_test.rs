@@ -143,7 +143,8 @@ fn seed_rich_app() -> App {
             usage: ContextUsage::new(150_000, 200_000),
         },
     );
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("a2".to_string(), "executing".to_string());
     app.thread_store.pty_screens.insert(
         "s1".to_string(),
@@ -183,14 +184,17 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
     let mut terminal = Terminal::new(TestBackend::new(150, 28)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
 
-    let composer_inner = app.interaction.pane_rects.composer_inner.expect("composer inner");
-    let transcript_inner = app.interaction.pane_rects.right_inner.expect("transcript inner");
-    let composer_bottom_row = row_text(
-        &terminal,
-        composer_inner.y + composer_inner.height,
-        0,
-        150,
-    );
+    let composer_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer inner");
+    let transcript_inner = app
+        .interaction
+        .pane_rects
+        .right_inner
+        .expect("transcript inner");
+    let composer_bottom_row = row_text(&terminal, composer_inner.y + composer_inner.height, 0, 150);
     let transcript_bottom_row = row_text(
         &terminal,
         transcript_inner.y + transcript_inner.height,
@@ -403,14 +407,20 @@ fn narrow_panes_drop_lower_priority_segments_without_mid_token_clipping() {
     let med = format_agent_footer_line(&app, "a1", 64, theme).expect("64-col footer");
     let med_txt = line_plain(&med);
     assert!(med_txt.width() <= 62, "overflowed 62 budget: {med_txt}");
-    assert!(!med_txt.contains("high"), "effort should drop first: {med_txt}");
+    assert!(
+        !med_txt.contains("high"),
+        "effort should drop first: {med_txt}"
+    );
     assert!(med_txt.contains("✓ idle"), "{med_txt}");
     assert!(med_txt.contains("ctx 42k/200k (21%)"), "{med_txt}");
 
     // Narrow split width (34 cols): keeps critical status + ctx cleanly without clipping mid-token
     let narrow = format_agent_footer_line(&app, "a1", 34, theme).expect("34-col footer");
     let narrow_txt = line_plain(&narrow);
-    assert!(narrow_txt.width() <= 32, "overflowed 32 budget: {narrow_txt}");
+    assert!(
+        narrow_txt.width() <= 32,
+        "overflowed 32 budget: {narrow_txt}"
+    );
     assert!(narrow_txt.contains("✓ idle"), "{narrow_txt}");
     assert!(narrow_txt.contains("ctx 42k/200k (21%)"), "{narrow_txt}");
     assert!(!narrow_txt.contains("Gemini"), "{narrow_txt}");
@@ -452,7 +462,10 @@ fn chrome_visibility_toggles_gate_pane_footer_segments_and_global_subagents() {
     let agent_line = line_plain(&format_agent_footer_line(&app, "a1", 120, theme).unwrap());
     assert!(agent_line.contains("✓ idle"), "{agent_line}");
     for hidden in ["feat/alpha", "agy", "Plan", "Gemini 4 Neon", "high", "ctx "] {
-        assert!(!agent_line.contains(hidden), "expected {hidden} hidden: {agent_line}");
+        assert!(
+            !agent_line.contains(hidden),
+            "expected {hidden} hidden: {agent_line}"
+        );
     }
 
     let shell_line = line_plain(&format_shell_footer_line(&app, "s1", 120, theme).unwrap());
@@ -473,7 +486,11 @@ fn help_modal_documents_split_directional_nav_and_explicit_copy_within_110x30() 
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "help modal must fit 110x30");
+    assert_eq!(
+        app.modals.help().map_or(0, |h| h.max_scroll),
+        0,
+        "help modal must fit 110x30"
+    );
     let screen = full_screen(&terminal);
     for expected in [
         "Ctrl+Shift+Arrows",

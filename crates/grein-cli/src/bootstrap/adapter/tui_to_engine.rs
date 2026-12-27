@@ -317,7 +317,10 @@ where
     }
 
     async fn resume_turn_queue(&self, thread_id: &str) -> io::Result<()> {
-        self.client.resume_turn_queue(thread_id).await.map_err(to_io)
+        self.client
+            .resume_turn_queue(thread_id)
+            .await
+            .map_err(to_io)
     }
 
     async fn steer_thread_turn(
@@ -384,7 +387,10 @@ where
         self.dismiss_terminal_subagents_impl(thread_id).await
     }
 
-    async fn list_execution_spans(&self, thread_id: &str) -> io::Result<Vec<grein_core::ExecutionSpan>> {
+    async fn list_execution_spans(
+        &self,
+        thread_id: &str,
+    ) -> io::Result<Vec<grein_core::ExecutionSpan>> {
         self.fetch_execution_spans(thread_id).await
     }
 
@@ -678,11 +684,17 @@ where
         self.cancel_race_impl(race_id).await
     }
 
-    async fn list_snapshots(&self, thread_id: Option<&str>) -> Result<Vec<WorkspaceSnapshot>, String> {
+    async fn list_snapshots(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Vec<WorkspaceSnapshot>, String> {
         self.list_snapshots_impl(thread_id).await
     }
 
-    async fn create_snapshot(&self, req: CreateSnapshotRequest) -> Result<WorkspaceSnapshot, String> {
+    async fn create_snapshot(
+        &self,
+        req: CreateSnapshotRequest,
+    ) -> Result<WorkspaceSnapshot, String> {
         self.create_snapshot_impl(req).await
     }
 

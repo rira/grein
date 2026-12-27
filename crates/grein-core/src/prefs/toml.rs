@@ -460,8 +460,8 @@ where
 
         if let Some(eq_pos) = scan_code_until(line, 0, Some(b'='), &mut multiline) {
             let mut rhs_multiline = None;
-            let val_end = scan_code_until(line, eq_pos + 1, None, &mut rhs_multiline)
-                .unwrap_or(line.len());
+            let val_end =
+                scan_code_until(line, eq_pos + 1, None, &mut rhs_multiline).unwrap_or(line.len());
             if rhs_multiline.is_some() {
                 multiline = rhs_multiline;
                 out.push_str(chunk);
@@ -558,13 +558,8 @@ fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
                 sections.insert(key, entries);
             }
             other => {
-                let scalar = value_to_option_string(
-                    "<root>",
-                    &key,
-                    other,
-                    &null_sentinel,
-                    &num_sentinel,
-                )?;
+                let scalar =
+                    value_to_option_string("<root>", &key, other, &null_sentinel, &num_sentinel)?;
                 root_entries.insert(key, scalar);
             }
         }
@@ -612,13 +607,8 @@ fn flatten_section_table(
                 )?;
             }
             other => {
-                let scalar = value_to_option_string(
-                    section,
-                    &full_key,
-                    other,
-                    null_sentinel,
-                    num_sentinel,
-                )?;
+                let scalar =
+                    value_to_option_string(section, &full_key, other, null_sentinel, num_sentinel)?;
                 out.insert(full_key, scalar);
             }
         }

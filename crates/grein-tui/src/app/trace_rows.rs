@@ -50,7 +50,10 @@ struct TraceTurnGroup<'a> {
 }
 
 fn infer_group_phase(spans: &[&ExecutionSpan]) -> SpanPhase {
-    if spans.iter().any(|s| s.phase == SpanPhase::WaitingPermission) {
+    if spans
+        .iter()
+        .any(|s| s.phase == SpanPhase::WaitingPermission)
+    {
         return SpanPhase::WaitingPermission;
     }
     if let Some(active) = spans
@@ -72,7 +75,10 @@ fn infer_group_phase(spans: &[&ExecutionSpan]) -> SpanPhase {
 fn group_trace_turns(spans: &[ExecutionSpan]) -> Vec<TraceTurnGroup<'_>> {
     let mut by_trace: HashMap<&str, Vec<&ExecutionSpan>> = HashMap::new();
     for span in spans {
-        by_trace.entry(span.trace_id.as_str()).or_default().push(span);
+        by_trace
+            .entry(span.trace_id.as_str())
+            .or_default()
+            .push(span);
     }
 
     let mut groups: Vec<TraceTurnGroup<'_>> = by_trace
@@ -126,9 +132,17 @@ fn group_trace_turns(spans: &[ExecutionSpan]) -> Vec<TraceTurnGroup<'_>> {
                     .filter_map(|s| s.output_tokens)
                     .sum()
             });
-            let subagent_count = group.iter().filter(|s| s.kind == SpanKind::Subagent).count();
-            let wait_count = group.iter().filter(|s| s.kind == SpanKind::WaitPermission).count();
-            let phase = turn_span.map(|s| s.phase).unwrap_or_else(|| infer_group_phase(&group));
+            let subagent_count = group
+                .iter()
+                .filter(|s| s.kind == SpanKind::Subagent)
+                .count();
+            let wait_count = group
+                .iter()
+                .filter(|s| s.kind == SpanKind::WaitPermission)
+                .count();
+            let phase = turn_span
+                .map(|s| s.phase)
+                .unwrap_or_else(|| infer_group_phase(&group));
             let summary = turn_span.and_then(|s| s.summary.clone());
 
             TraceTurnGroup {
@@ -165,8 +179,11 @@ pub fn build_trace_display_rows(
     expanded_subagents: &HashSet<String>,
 ) -> Vec<TraceDisplayRow> {
     let groups = group_trace_turns(spans);
-    let mut numbered: Vec<(usize, TraceTurnGroup<'_>)> =
-        groups.into_iter().enumerate().map(|(idx, g)| (idx + 1, g)).collect();
+    let mut numbered: Vec<(usize, TraceTurnGroup<'_>)> = groups
+        .into_iter()
+        .enumerate()
+        .map(|(idx, g)| (idx + 1, g))
+        .collect();
     numbered.sort_by_key(|(num, g)| (Reverse(g.started_at_ms), Reverse(*num)));
 
     let mut rows = Vec::new();

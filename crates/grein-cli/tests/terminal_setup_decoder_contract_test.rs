@@ -3,16 +3,12 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use grein_cli::terminal::port::{
-    ConfigFsPort, InstallStatus, OsFamily, TerminalSetupError,
-};
+use grein_cli::terminal::port::{ConfigFsPort, InstallStatus, OsFamily, TerminalSetupError};
 use grein_cli::terminal::providers::default_providers;
 use grein_cli::terminal::TerminalSetupHost;
 use grein_core::ThreadKind;
 use grein_tui::app::{App, AppAction, FocusedPane};
-use grein_tui::engine_port::{
-    HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent,
-};
+use grein_tui::engine_port::{HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent};
 use grein_tui::keymap::{BindableAction, KeyChord, Keymap};
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, handle_event};
 use grein_tui::terminal::TerminalEnv;
@@ -93,12 +89,14 @@ impl ConfigFsPort for ContractConfigFs {
         let maybe_bytes = self.state.lock().expect("lock").files.get(path).cloned();
         match maybe_bytes {
             None => Ok(None),
-            Some(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|err| TerminalSetupError::Io {
-                    path: path.to_path_buf(),
-                    message: err.to_string(),
-                }),
+            Some(bytes) => {
+                String::from_utf8(bytes)
+                    .map(Some)
+                    .map_err(|err| TerminalSetupError::Io {
+                        path: path.to_path_buf(),
+                        message: err.to_string(),
+                    })
+            }
         }
     }
 
@@ -333,8 +331,10 @@ fn assert_split_focus_wire(
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.thread_store.thread_meta
-        .insert("t-term".to_string(), make_meta("t-term", None, ThreadKind::Terminal));
+    app.thread_store.thread_meta.insert(
+        "t-term".to_string(),
+        make_meta("t-term", None, ThreadKind::Terminal),
+    );
     app.switch_thread("t-term");
     app.set_focus(FocusedPane::Terminal);
     app.pending_actions.clear();
@@ -399,7 +399,9 @@ fn layer4_apple_terminal_setup_sequences_decode_to_exact_tui_actions() {
     let fs_dyn: Arc<dyn ConfigFsPort> = Arc::clone(&fs) as Arc<dyn ConfigFsPort>;
     let host = TerminalSetupHost::new(default_providers(), fs_dyn);
     let env = TerminalEnv::default().with_term_program("Apple_Terminal");
-    let receipt = host.apply("apple-terminal", &env).expect("apply apple-terminal");
+    let receipt = host
+        .apply("apple-terminal", &env)
+        .expect("apply apple-terminal");
     assert_eq!(receipt.status_after, InstallStatus::Configured);
 
     let patched_bytes = fs
@@ -440,9 +442,24 @@ fn layer4_apple_terminal_setup_sequences_decode_to_exact_tui_actions() {
 
     let split_cases = [
         ("^$F700", "Up", BindableAction::FocusPaneUp, "ctrl+shift+up"),
-        ("^$F701", "Down", BindableAction::FocusPaneDown, "ctrl+shift+down"),
-        ("^$F702", "Left", BindableAction::FocusPaneLeft, "ctrl+shift+left"),
-        ("^$F703", "Right", BindableAction::FocusPaneRight, "ctrl+shift+right"),
+        (
+            "^$F701",
+            "Down",
+            BindableAction::FocusPaneDown,
+            "ctrl+shift+down",
+        ),
+        (
+            "^$F702",
+            "Left",
+            BindableAction::FocusPaneLeft,
+            "ctrl+shift+left",
+        ),
+        (
+            "^$F703",
+            "Right",
+            BindableAction::FocusPaneRight,
+            "ctrl+shift+right",
+        ),
     ];
     for (plist_key, code_name, action, chord_spec) in split_cases {
         let seq = bound_keys
@@ -514,7 +531,10 @@ fn layer4_iterm2_setup_keyboard_map_decodes_to_exact_tui_actions() {
     let wire_enter = format!("\x1b{}", shift_enter_entry["Text"].as_str().unwrap());
     let decoded_enter = decode_single_wire(wire_enter.as_bytes());
     let dbg_enter = format!("{:?}", decoded_enter.event);
-    assert!(dbg_enter.contains("Enter") && dbg_enter.contains("SHIFT"), "{dbg_enter}");
+    assert!(
+        dbg_enter.contains("Enter") && dbg_enter.contains("SHIFT"),
+        "{dbg_enter}"
+    );
     let mut app = build_contract_app();
     handle_event(&mut app, decoded_enter.event).unwrap();
     assert_eq!(app.composer.input_buffer, "\n");
@@ -561,7 +581,10 @@ fn layer4_tmux_setup_extended_keys_contract_decodes_to_exact_tui_actions() {
     ] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert!(app.quick_switcher().is_some(), "tmux wire {seq:?} must open QuickSwitcher");
+        assert!(
+            app.quick_switcher().is_some(),
+            "tmux wire {seq:?} must open QuickSwitcher"
+        );
     }
 
     // CommandPalette wire forms
@@ -572,14 +595,20 @@ fn layer4_tmux_setup_extended_keys_contract_decodes_to_exact_tui_actions() {
     ] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert!(app.is_palette_active(), "tmux wire {seq:?} must open CommandPalette");
+        assert!(
+            app.is_palette_active(),
+            "tmux wire {seq:?} must open CommandPalette"
+        );
     }
 
     // Shift+Enter wire forms (CSI-u & modifyOtherKeys)
     for seq in [b"\x1b[13;2u".as_slice(), b"\x1b[27;2;13~".as_slice()] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert_eq!(app.composer.input_buffer, "\n", "tmux wire {seq:?} must insert newline");
+        assert_eq!(
+            app.composer.input_buffer, "\n",
+            "tmux wire {seq:?} must insert newline"
+        );
     }
 
     // xterm-keys Shift+Arrows & Ctrl+Shift+Arrows

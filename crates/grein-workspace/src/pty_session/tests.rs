@@ -429,18 +429,38 @@ fn test_pty_state_resize_clamping_eviction_and_cols_one_wrap() {
     let mut min_clamped = PtyState::new(1, 1);
     assert_eq!(min_clamped.vt.screen().size(), (2, 2));
     let mut responses = Vec::new();
-    process_pty_bytes(b"abcd\xf0\x9f\x93\xa6\r\n", &mut scanner, &mut min_clamped, &mut responses);
+    process_pty_bytes(
+        b"abcd\xf0\x9f\x93\xa6\r\n",
+        &mut scanner,
+        &mut min_clamped,
+        &mut responses,
+    );
 
     let mut narrow = PtyState::new(3, 2);
-    process_pty_bytes(b"\x1b[3;1Habcdefgh", &mut scanner, &mut narrow, &mut responses);
+    process_pty_bytes(
+        b"\x1b[3;1Habcdefgh",
+        &mut scanner,
+        &mut narrow,
+        &mut responses,
+    );
     assert_eq!(narrow.scrollback.len(), 3);
 
     let mut four_col = PtyState::new(3, 4);
-    process_pty_bytes(b"\x1b[3;1H123\xf0\x9f\x93\xa6", &mut scanner, &mut four_col, &mut responses);
+    process_pty_bytes(
+        b"\x1b[3;1H123\xf0\x9f\x93\xa6",
+        &mut scanner,
+        &mut four_col,
+        &mut responses,
+    );
     assert_eq!(four_col.scrollback.len(), 1);
 
     let mut three_col = PtyState::new(3, 3);
-    process_pty_bytes(b"\x1b[3;1H12\xf0\x9f\x93\xa6", &mut scanner, &mut three_col, &mut responses);
+    process_pty_bytes(
+        b"\x1b[3;1H12\xf0\x9f\x93\xa6",
+        &mut scanner,
+        &mut three_col,
+        &mut responses,
+    );
     assert!(three_col.scrollback.is_empty());
     process_pty_bytes(b"XY", &mut scanner, &mut three_col, &mut responses);
     assert_eq!(three_col.scrollback.len(), 1);
@@ -641,11 +661,19 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
     assert_eq!(state.vt.screen().cell(2, 3).unwrap().contents(), "W");
 
     // Resize smaller after saving cursor, then CSI u / ESC 8 must clamp safely without panicking.
-    process_pty_bytes(b"\x1b[6;18H\x1b[s", &mut scanner, &mut state, &mut responses);
+    process_pty_bytes(
+        b"\x1b[6;18H\x1b[s",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
     state.resize(3, 8);
     process_pty_bytes(b"\x1b[uA\x1b8B", &mut scanner, &mut state, &mut responses);
     let (r, c) = state.vt.screen().cursor_position();
-    assert!(r < 3 && c <= 8, "cursor out of bounds after restore: ({r}, {c})");
+    assert!(
+        r < 3 && c <= 8,
+        "cursor out of bounds after restore: ({r}, {c})"
+    );
 
     // Reset back to 6x20 for remaining checks
     state.resize(6, 20);
@@ -667,7 +695,12 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
 
     // CSI E at bottom row must not push spurious scrollback
     let sb_before_cnl = state.scrollback.len();
-    process_pty_bytes(b"\x1b[6;5H\x1b[2EG", &mut scanner, &mut state, &mut responses);
+    process_pty_bytes(
+        b"\x1b[6;5H\x1b[2EG",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
     assert_eq!(state.scrollback.len(), sb_before_cnl);
     assert_eq!(state.vt.screen().cell(5, 0).unwrap().contents(), "G");
 
@@ -796,14 +829,8 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
             updates.fetch_add(1, Ordering::SeqCst);
         })
     };
-    let session = InteractivePtySession::spawn(
-        temp.path(),
-        24,
-        80,
-        Some("/bin/sh"),
-        updates_cb,
-    )
-    .expect("spawn sh");
+    let session = InteractivePtySession::spawn(temp.path(), 24, 80, Some("/bin/sh"), updates_cb)
+        .expect("spawn sh");
 
     assert_eq!(session.try_write_bytes(b"").expect("empty"), 0);
     let cmd = b"stty -echo; printf '\\nINLINE_OK\\n'; exec sleep 30\n";

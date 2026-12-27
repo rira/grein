@@ -430,17 +430,14 @@ impl Drop for TerminalSessionHost {
         let protocol_entered = self.protocol_entered;
         self.protocol_entered = false;
         self.active = false;
-        let still_registered = PANIC_RESTORE_STATE
-            .lock()
-            .ok()
-            .is_some_and(|mut guard| {
-                if guard.as_ref().is_some_and(|st| st.host_id == self.host_id) {
-                    *guard = None;
-                    true
-                } else {
-                    false
-                }
-            });
+        let still_registered = PANIC_RESTORE_STATE.lock().ok().is_some_and(|mut guard| {
+            if guard.as_ref().is_some_and(|st| st.host_id == self.host_id) {
+                *guard = None;
+                true
+            } else {
+                false
+            }
+        });
         if still_registered || !std::thread::panicking() {
             let mut stdout = io::stdout().lock();
             let _ = restore_with_writer_gated(
@@ -504,8 +501,7 @@ mod tests {
         fn capabilities(&self, _env: &TerminalEnv) -> TerminalCapabilities {
             TerminalCapabilities {
                 color: crate::terminal::port::ColorCapability::TrueColor,
-                keyboard_protocol:
-                    crate::terminal::port::KeyboardProtocolPolicy::KittyDisambiguate,
+                keyboard_protocol: crate::terminal::port::KeyboardProtocolPolicy::KittyDisambiguate,
                 osc52_clipboard: true,
                 osc8_hyperlinks: true,
                 focus_events: true,

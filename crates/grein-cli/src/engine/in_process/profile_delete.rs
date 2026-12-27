@@ -182,26 +182,27 @@ impl ThreadService {
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
         let canonical_id = tid.0.to_string();
 
-        let classify = |list: &[Thread]| -> Result<(Thread, bool, bool, HashSet<ThreadId>), EngineError> {
-            let target = list
-                .iter()
-                .find(|t| t.id == tid)
-                .cloned()
-                .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-            let known_ids: HashSet<ThreadId> = list.iter().map(|t| t.id).collect();
-            let is_group_cascade = target.kind == ThreadKind::Group;
-            let is_profile_root = target.kind == ThreadKind::Group
-                && target
-                    .parent_thread_id
-                    .filter(|pid| *pid != target.id && known_ids.contains(pid))
-                    .is_none();
-            let descendants = if is_group_cascade {
-                self.runtime.collect_descendant_ids(list, tid)
-            } else {
-                HashSet::new()
+        let classify =
+            |list: &[Thread]| -> Result<(Thread, bool, bool, HashSet<ThreadId>), EngineError> {
+                let target = list
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .cloned()
+                    .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+                let known_ids: HashSet<ThreadId> = list.iter().map(|t| t.id).collect();
+                let is_group_cascade = target.kind == ThreadKind::Group;
+                let is_profile_root = target.kind == ThreadKind::Group
+                    && target
+                        .parent_thread_id
+                        .filter(|pid| *pid != target.id && known_ids.contains(pid))
+                        .is_none();
+                let descendants = if is_group_cascade {
+                    self.runtime.collect_descendant_ids(list, tid)
+                } else {
+                    HashSet::new()
+                };
+                Ok((target, is_group_cascade, is_profile_root, descendants))
             };
-            Ok((target, is_group_cascade, is_profile_root, descendants))
-        };
 
         let (
             _turn_guards,
@@ -218,11 +219,15 @@ impl ThreadService {
             let initial_remaining = initial_threads
                 .iter()
                 .filter(|t| {
-                    t.kind != ThreadKind::Group && t.id != tid && !initial_descendants.contains(&t.id)
+                    t.kind != ThreadKind::Group
+                        && t.id != tid
+                        && !initial_descendants.contains(&t.id)
                 })
                 .count();
             if initial_remaining == 0 && initial_target.kind != ThreadKind::Group {
-                return Err(EngineError::InvalidParams("cannot delete the only thread".to_string()));
+                return Err(EngineError::InvalidParams(
+                    "cannot delete the only thread".to_string(),
+                ));
             }
             let mut lock_ids: Vec<String> = initial_descendants
                 .iter()
@@ -262,9 +267,7 @@ impl ThreadService {
 
         let remaining_non_group = threads
             .iter()
-            .filter(|t| {
-                t.kind != ThreadKind::Group && t.id != tid && !descendants.contains(&t.id)
-            })
+            .filter(|t| t.kind != ThreadKind::Group && t.id != tid && !descendants.contains(&t.id))
             .count();
         let need_reseed = remaining_non_group == 0;
         if need_reseed && deleted_thread.kind != ThreadKind::Group {
@@ -346,10 +349,9 @@ impl ThreadService {
             }
         }
         tokio::join!(
-            async {
-                while close_set.join_next().await.is_some() {}
-            },
-            self.runtime.cleanup_threads_snapshots_on_delete(&delete_order),
+            async { while close_set.join_next().await.is_some() {} },
+            self.runtime
+                .cleanup_threads_snapshots_on_delete(&delete_order),
         );
 
         for victim in &delete_order {
@@ -394,7 +396,8 @@ impl ThreadService {
                             next_active_thread_id: String::new(),
                         });
                     }
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta: vec![] });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta: vec![] });
                     return Err(err);
                 }
             };

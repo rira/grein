@@ -140,9 +140,15 @@ fn stage_view_id_snapshots_descriptor_and_prefs_opt_out() {
     app.thread_store.active_thread_id = t_str.clone();
 
     let mut ui = BTreeMap::new();
-    ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "snapshots".to_string());
+    ui.insert(
+        DISABLED_STAGE_VIEWS_KEY.to_string(),
+        "snapshots".to_string(),
+    );
     app.sync_stage_views_from_ui_prefs(&ui);
-    assert!(!app.interaction.stage_views.is_enabled(StageViewId::Snapshots));
+    assert!(!app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::Snapshots));
 
     app.open_snapshots_timeline(Some(&t_str), None);
     assert!(!app.is_snapshots_visible());
@@ -221,28 +227,48 @@ fn snapshots_timeline_nav_diff_arm_confirm_and_dismiss() {
     assert_eq!(list[1].id, s_mid.id);
     assert_eq!(list[2].id, s_old.id);
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s_new.id)
     );
 
     assert!(app.handle_key_event(key(KeyCode::Char('j'))));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s_mid.id)
     );
     assert!(app.handle_key_event(key(KeyCode::End)));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s_old.id)
     );
     assert!(app.handle_key_event(key(KeyCode::Home)));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s_new.id)
     );
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s_mid.id)
     );
 
@@ -281,9 +307,23 @@ fn snapshots_timeline_nav_diff_arm_confirm_and_dismiss() {
 
     // Scroll diff while show_diff is open
     assert!(app.handle_key_event(ctrl_key(KeyCode::Char('d'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y > 0);
+    assert!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y
+            > 0
+    );
     assert!(app.handle_key_event(ctrl_key(KeyCode::Char('u'))));
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y, 0);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y,
+        0
+    );
 
     // Arm fork with 'f', disarm with 'n', then close diff with 'n'
     assert!(app.handle_key_event(key(KeyCode::Char('f'))));
@@ -306,10 +346,22 @@ fn snapshots_timeline_nav_diff_arm_confirm_and_dismiss() {
         .unwrap()
         .armed_action
         .is_none());
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
+    assert!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .show_diff
+    );
 
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(!app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
+    assert!(
+        !app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .show_diff
+    );
     assert!(app.is_snapshots_visible());
 
     // Arm and confirm 'r' (files only), 'R' (with conversation), Enter (fork), and 's' (checkpoint)
@@ -411,12 +463,28 @@ fn hidden_layout_preserves_snapshots_scroll_and_hit_map_and_mouse_click() {
     // Single click selects s1; double click toggles diff
     assert!(app.handle_snapshots_timeline_press(Position::new(10, 6)));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s1.id)
     );
-    assert!(!app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
+    assert!(
+        !app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .show_diff
+    );
     assert!(app.handle_snapshots_timeline_press(Position::new(10, 6)));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
+    assert!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .show_diff
+    );
 
     // Wheel scroll over tree resets snapshots timeline
     app.interaction.focused_pane = FocusedPane::Tree;
@@ -490,7 +558,14 @@ fn trace_inspector_f_and_s_and_snapshot_matching() {
         &t_str,
         vec![
             make_span("turn1", "tr-1", None, SpanKind::Turn, "Turn 1", 100),
-            make_span("tool:call-1", "tr-1", Some("turn1"), SpanKind::Tool, "write_file", 120),
+            make_span(
+                "tool:call-1",
+                "tr-1",
+                Some("turn1"),
+                SpanKind::Tool,
+                "write_file",
+                120,
+            ),
             make_span("turn2", "tr-2", None, SpanKind::Turn, "Turn 2", 200),
         ],
     );
@@ -521,7 +596,11 @@ fn trace_inspector_f_and_s_and_snapshot_matching() {
     assert!(!app.is_trace_inspector_visible());
     assert!(app.is_snapshots_visible());
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(snap_tool.id)
     );
 }

@@ -56,7 +56,8 @@ fn seed_agent_app(md: &str) -> App {
         },
     );
     app.thread_store.active_transcript_md = md.to_string();
-    app.thread_store.thread_transcripts
+    app.thread_store
+        .thread_transcripts
         .insert("t-1".to_string(), md.to_string());
     app.set_focus(FocusedPane::Composer);
     app
@@ -82,8 +83,14 @@ fn transcript_render_cache_hits_while_typing_and_invalidates_on_mutations() {
     assert_eq!(app.render_cache.hits(), "typing in composer".len() as u64);
 
     // Direct mutation of active_transcript_md with SAME length still invalidates immediately.
-    let same_len_md = app.thread_store.active_transcript_md.replacen("alpha", "omega", 1);
-    assert_eq!(same_len_md.len(), app.thread_store.active_transcript_md.len());
+    let same_len_md = app
+        .thread_store
+        .active_transcript_md
+        .replacen("alpha", "omega", 1);
+    assert_eq!(
+        same_len_md.len(),
+        app.thread_store.active_transcript_md.len()
+    );
     app.thread_store.active_transcript_md = same_len_md;
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_eq!(app.render_cache.misses(), 2);
@@ -229,10 +236,8 @@ fn short_line_wrap_fast_path_matches_general_behavior() {
         }
     }
 
-    let (fast, fast_meta) = wrap_styled_lines_with_meta(
-        vec![Line::raw("• one"), Line::raw("• two")],
-        20,
-    );
+    let (fast, fast_meta) =
+        wrap_styled_lines_with_meta(vec![Line::raw("• one"), Line::raw("• two")], 20);
     assert_eq!(fast.len(), 2);
     assert_eq!(fast_meta, vec![LineMeta::default(), LineMeta::default()]);
 }
@@ -287,18 +292,27 @@ fn dynamic_sidebar_width_uses_active_view_content_only() {
 fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
     let mut app = App::new();
     app.set_positive_toast("✓ Done in 1.5s");
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("✓ Done in 1.5s"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("✓ Done in 1.5s")
+    );
     assert!(app.toast.expires_at.is_some());
 
     // Not expired before deadline.
     assert!(!app.expire_toast_if_needed(Instant::now()));
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("✓ Done in 1.5s"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("✓ Done in 1.5s")
+    );
 
     // Overwritten notice is NOT cleared when the older toast expires.
     app.set_persistent_notice("Error: failed");
     app.toast.expires_at = Some(Instant::now() - Duration::from_secs(1));
     assert!(!app.expire_toast_if_needed(Instant::now()));
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Error: failed"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Error: failed")
+    );
 
     // Active toast expires cleanly after TTL.
     app.set_toast_notice("Copied reply", DEFAULT_TOAST_TTL);
@@ -308,7 +322,8 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
     // TurnCompleted sets completion pulse when >= 0.5s, and leaves None when < 0.5s.
     let mut app_turn = seed_agent_app("");
     app_turn
-        .thread_store.thread_turn_started_ms
+        .thread_store
+        .thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(1_250));
     apply_engine_event(
         &mut app_turn,
@@ -318,14 +333,16 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
         },
     );
     assert!(app_turn
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.starts_with("✓ Done in ")));
     assert!(app_turn.toast.expires_at.is_some());
 
     let mut fast_turn = seed_agent_app("");
     fast_turn
-        .thread_store.thread_turn_started_ms
+        .thread_store
+        .thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms());
     apply_engine_event(
         &mut fast_turn,
@@ -343,10 +360,13 @@ fn has_active_animation_gates_idle_vs_busy_states() {
     let mut app = seed_agent_app("");
     assert!(!app.has_active_animation());
 
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
     assert!(app.has_active_animation());
-    app.thread_store.thread_statuses.insert("t-1".to_string(), "idle".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "idle".to_string());
     assert!(!app.has_active_animation());
 
     app.thread_store.thread_subagents.insert(
@@ -414,7 +434,11 @@ impl TuiEnginePort for IdleLoopTestEngine {
         Ok("t-2".to_string())
     }
 
-    async fn merge_thread(&self, _source_thread_id: &str, _target_thread_id: &str) -> io::Result<()> {
+    async fn merge_thread(
+        &self,
+        _source_thread_id: &str,
+        _target_thread_id: &str,
+    ) -> io::Result<()> {
         Ok(())
     }
 

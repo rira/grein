@@ -8,7 +8,9 @@ use grein_tui::TuiExitReason;
 
 use super::adapter::{EngineClientPort, InitialSessionMode};
 use super::registry::FrozenPluginRegistry;
-use super::{build_engine_for_db_with_options, run_standalone_tui_session_with_prefs, BootstrapConfig};
+use super::{
+    build_engine_for_db_with_options, run_standalone_tui_session_with_prefs, BootstrapConfig,
+};
 use crate::engine::{GreinEngine, ThreadUseCasePort, UnixSocketEngineClient};
 
 pub(crate) async fn check_server_version_mismatch(

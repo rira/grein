@@ -423,7 +423,8 @@ impl UnixSocketEngineClient {
         if let Some(pid) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
             params.insert("profile_id".to_string(), json!(pid));
         }
-        self.focus_workspace_with_params(Value::Object(params)).await
+        self.focus_workspace_with_params(Value::Object(params))
+            .await
     }
 
     async fn focus_workspace_with_params(&self, params: Value) -> Result<ThreadId, EngineError> {
@@ -460,7 +461,9 @@ mod tests {
             let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
                 .expect_err("missing v0.10.x RPC must error");
             assert!(
-                err.to_string().contains("running grein daemon is outdated — run /:reload --server to restart"),
+                err.to_string().contains(
+                    "running grein daemon is outdated — run /:reload --server to restart"
+                ),
                 "expected outdated daemon hint for `{method}`, got: {err}"
             );
         }
@@ -468,7 +471,10 @@ mod tests {
 
     #[test]
     fn parse_rpc_response_flags_missing_session_resume_methods_as_outdated_daemon() {
-        for method in ["session.list_agent_sessions", "session.resume_agent_session"] {
+        for method in [
+            "session.list_agent_sessions",
+            "session.resume_agent_session",
+        ] {
             let line = format!(
                 r#"{{"jsonrpc":"2.0","id":1,"error":{{"code":-32601,"message":"method not found: {method}"}}}}"#
             );
@@ -527,7 +533,10 @@ mod tests {
                             count_on_conn += 1;
                         }
                         let resp = json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}});
-                        if write.write_all(format!("{resp}\n").as_bytes()).await.is_err()
+                        if write
+                            .write_all(format!("{resp}\n").as_bytes())
+                            .await
+                            .is_err()
                             || write.flush().await.is_err()
                         {
                             break;
@@ -558,8 +567,14 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
         // 4th and 5th writes must auto-reconnect once on EOF/broken pipe and reuse the new socket.
-        client.pty_write("t-1", b"d".to_vec()).await.expect("reconnect pty_write 4");
-        client.pty_write("t-1", b"e".to_vec()).await.expect("reused pty_write 5");
+        client
+            .pty_write("t-1", b"d".to_vec())
+            .await
+            .expect("reconnect pty_write 4");
+        client
+            .pty_write("t-1", b"e".to_vec())
+            .await
+            .expect("reused pty_write 5");
         assert_eq!(accept_count.load(Ordering::SeqCst), 3);
         assert_eq!(
             *pty_writes_seen.lock().unwrap(),
@@ -577,19 +592,24 @@ mod tests {
 
     #[test]
     fn parse_rpc_response_maps_error_codes_to_typed_engine_errors() {
-        let invalid_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad param"}}"#;
+        let invalid_line =
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad param"}}"#;
         let err_invalid = UnixSocketEngineClient::parse_rpc_response("session.ping", invalid_line)
             .expect_err("must error");
         assert!(matches!(err_invalid, EngineError::InvalidParams(ref m) if m == "bad param"));
 
-        let not_found_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"missing thread"}}"#;
-        let err_not_found = UnixSocketEngineClient::parse_rpc_response("session.ping", not_found_line)
-            .expect_err("must error");
+        let not_found_line =
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"missing thread"}}"#;
+        let err_not_found =
+            UnixSocketEngineClient::parse_rpc_response("session.ping", not_found_line)
+                .expect_err("must error");
         assert!(matches!(err_not_found, EngineError::NotFound(ref m) if m == "missing thread"));
 
-        let transport_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"backend failed"}}"#;
-        let err_transport = UnixSocketEngineClient::parse_rpc_response("session.ping", transport_line)
-            .expect_err("must error");
+        let transport_line =
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"backend failed"}}"#;
+        let err_transport =
+            UnixSocketEngineClient::parse_rpc_response("session.ping", transport_line)
+                .expect_err("must error");
         assert!(matches!(err_transport, EngineError::Transport(ref m) if m == "backend failed"));
     }
 

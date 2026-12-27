@@ -271,13 +271,24 @@ fn scoped_cancel_initiation_sets_timed_notice_pauses_queue_and_truncates_prompt(
         .get("a1")
         .expect("cancelling_threads must record prompt preview");
     assert!(preview.chars().count() <= 32);
-    assert!(preview.ends_with('…'), "long preview should truncate with ellipsis: {preview}");
+    assert!(
+        preview.ends_with('…'),
+        "long preview should truncate with ellipsis: {preview}"
+    );
 
-    let notice = app.status_notice().expect("scoped cancelling notice expected");
+    let notice = app
+        .status_notice()
+        .expect("scoped cancelling notice expected");
     assert_eq!(notice.kind, StatusNoticeKind::Warning);
-    assert!(notice.text.starts_with("Cancelling [Agent One]: "), "{notice:?}");
+    assert!(
+        notice.text.starts_with("Cancelling [Agent One]: "),
+        "{notice:?}"
+    );
     assert!(notice.text.contains(preview), "{notice:?}");
-    assert!(notice.expires_at.is_some(), "cancelling notice must have TTL");
+    assert!(
+        notice.expires_at.is_some(),
+        "cancelling notice must have TTL"
+    );
 
     // Expiring toast clears the notice so it never stays stuck forever
     let expired = app.expire_toast_if_needed(Instant::now() + Duration::from_secs(11));
@@ -308,16 +319,20 @@ fn busy_composer_border_and_footer_render_ctrl_c_cancel_prompt_cue_and_turn_canc
             attachment_count: 0,
         },
     );
-    app.thread_store
-        .thread_turn_started_ms
-        .insert("a1".to_string(), grein_tui::runner::now_epoch_ms().saturating_sub(1200));
+    app.thread_store.thread_turn_started_ms.insert(
+        "a1".to_string(),
+        grein_tui::runner::now_epoch_ms().saturating_sub(1200),
+    );
 
     let mut term = Terminal::new(TestBackend::new(120, 28)).unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
     let busy_screen = render_screen(&term);
     let busy_status_row = busy_screen.lines().last().unwrap_or("");
     assert!(busy_status_row.contains("Esc cancel"), "{busy_status_row}");
-    assert!(busy_status_row.contains("Ctrl+C cancel"), "{busy_status_row}");
+    assert!(
+        busy_status_row.contains("Ctrl+C cancel"),
+        "{busy_status_row}"
+    );
     assert!(
         busy_status_row.contains("Refactor parser module"),
         "expected prompt cue in busy footer:\n{busy_status_row}"
@@ -336,8 +351,14 @@ fn busy_composer_border_and_footer_render_ctrl_c_cancel_prompt_cue_and_turn_canc
     draw_frame_mut(&mut term, &mut app).unwrap();
     let detailed_screen = render_screen(&term);
     let detailed_status_row = detailed_screen.lines().last().unwrap_or("");
-    assert!(detailed_status_row.contains("Esc cancel"), "{detailed_status_row}");
-    assert!(detailed_status_row.contains("Ctrl+C cancel"), "{detailed_status_row}");
+    assert!(
+        detailed_status_row.contains("Esc cancel"),
+        "{detailed_status_row}"
+    );
+    assert!(
+        detailed_status_row.contains("Ctrl+C cancel"),
+        "{detailed_status_row}"
+    );
     assert!(
         detailed_status_row.contains("Refactor parser module"),
         "expected prompt cue in detailed busy footer:\n{detailed_status_row}"

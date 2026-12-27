@@ -76,11 +76,7 @@ fn score_session_match(session: &AgentSessionSummary, query: &str) -> Option<(u8
 
     let title = session.title.as_deref().unwrap_or("");
     let title_low = title.to_ascii_lowercase();
-    let cwd_low = session
-        .cwd
-        .as_deref()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let cwd_low = session.cwd.as_deref().unwrap_or("").to_ascii_lowercase();
     let sid_low = session.session_id.to_ascii_lowercase();
     let updated_low = session
         .updated_at
@@ -114,9 +110,7 @@ fn score_session_match(session: &AgentSessionSummary, query: &str) -> Option<(u8
 impl SessionPickerModal {
     pub fn has_cwd_matches(&self) -> bool {
         let active = self.active_cwd.as_deref();
-        self.sessions
-            .iter()
-            .any(|s| session_matches_cwd(s, active))
+        self.sessions.iter().any(|s| session_matches_cwd(s, active))
     }
 
     pub fn filtered_sessions(&self) -> Vec<&AgentSessionSummary> {
@@ -190,17 +184,14 @@ impl App {
             selected_idx: 0,
             scroll_offset: 0,
         }));
-        self.pending_actions.push_back(AppAction::ListAgentSessions {
-            thread_id,
-            cwd: active_cwd,
-        });
+        self.pending_actions
+            .push_back(AppAction::ListAgentSessions {
+                thread_id,
+                cwd: active_cwd,
+            });
     }
 
-    pub fn apply_agent_sessions_listed(
-        &mut self,
-        thread_id: &str,
-        result: AgentSessionListResult,
-    ) {
+    pub fn apply_agent_sessions_listed(&mut self, thread_id: &str, result: AgentSessionListResult) {
         let Some(modal) = self.modals.session_picker_mut() else {
             return;
         };
@@ -265,12 +256,13 @@ impl App {
         if let Some(session) = selected {
             self.modals.active = None;
             self.interaction.status_notice = Some("Resuming session...".to_string());
-            self.pending_actions.push_back(AppAction::ResumeAgentSession {
-                thread_id,
-                session_id: session.session_id,
-                cwd: session.cwd,
-                title: session.title,
-            });
+            self.pending_actions
+                .push_back(AppAction::ResumeAgentSession {
+                    thread_id,
+                    session_id: session.session_id,
+                    cwd: session.cwd,
+                    title: session.title,
+                });
         }
     }
 
@@ -344,8 +336,7 @@ impl App {
                 self.confirm_session_picker_selection();
             }
             _ => {
-                let outcome =
-                    apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, true);
+                let outcome = apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, true);
                 if outcome.text_changed() {
                     modal.selected_idx = 0;
                     modal.scroll_offset = 0;

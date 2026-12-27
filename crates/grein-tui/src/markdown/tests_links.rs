@@ -75,7 +75,10 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "\nhttps://example.com",
         "https://example.com\n",
     ] {
-        assert!(!is_allowed_link_url(rejected), "expected rejected: {rejected:?}");
+        assert!(
+            !is_allowed_link_url(rejected),
+            "expected rejected: {rejected:?}"
+        );
         assert_eq!(sanitize_link_url(rejected), None);
     }
 }
@@ -97,7 +100,11 @@ fn test_markdown_links_and_inline_code_inside_links() {
     // "Run " is cols 0..=3, "cargo test now" is cols 4..=17
     assert_eq!(m.link_at(3), None);
     for col in 4..=17 {
-        assert_eq!(m.link_at(col), Some("https://example.com/docs"), "col {col}");
+        assert_eq!(
+            m.link_at(col),
+            Some("https://example.com/docs"),
+            "col {col}"
+        );
     }
     assert_eq!(m.link_at(18), None);
 
@@ -157,11 +164,15 @@ fn test_adjacent_identical_links_do_not_coalesce_and_rejected_schemes_are_plain(
     assert!(
         bad_spans
             .iter()
-            .all(|s| !s.style.add_modifier.contains(Modifier::UNDERLINED) && s.style.fg != Some(Color::Cyan)),
+            .all(|s| !s.style.add_modifier.contains(Modifier::UNDERLINED)
+                && s.style.fg != Some(Color::Cyan)),
         "rejected schemes must render plain without underline/link color: {bad_spans:?}"
     );
     let joined: String = bad_spans.iter().map(|s| s.content.as_ref()).collect();
-    assert_eq!(joined, "xss data vb rel https://spoof.test space remote emptyhost c1");
+    assert_eq!(
+        joined,
+        "xss data vb rel https://spoof.test space remote emptyhost c1"
+    );
     assert!(!bad_ranges.links.is_empty()); // sanity: the valid https link in the earlier string matched
 
     let (_, c1_bare) = parse_inline_spans_with_ranges(
@@ -219,7 +230,11 @@ fn test_bare_url_autolinker_balanced_parens_punctuation_and_exclusions() {
     let cjk = "詳細はhttps://example.com/docs。 （https://example.com/docs） 「https://example.com/a」、【https://example.com/b】；https://example.com/c！ (https://example.com/a(b)";
     let cjk_tagged = render_markdown_tagged_with_width_and_theme(cjk, 400, &palette);
     let (_, cjk_meta) = wrap_tagged_lines_with_meta(cjk_tagged, 400);
-    let cjk_urls: Vec<&str> = cjk_meta[0].link_ranges.iter().map(|r| r.url.as_ref()).collect();
+    let cjk_urls: Vec<&str> = cjk_meta[0]
+        .link_ranges
+        .iter()
+        .map(|r| r.url.as_ref())
+        .collect();
     assert_eq!(
         cjk_urls,
         vec![
@@ -236,7 +251,8 @@ fn test_bare_url_autolinker_balanced_parens_punctuation_and_exclusions() {
 #[test]
 fn test_fenced_code_blocks_never_autolink_bare_urls() {
     let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    let md = "```rust\n// https://example.com/in-rust\n```\n\n```\nhttps://example.com/in-plain\n```";
+    let md =
+        "```rust\n// https://example.com/in-rust\n```\n\n```\nhttps://example.com/in-plain\n```";
     let tagged = render_markdown_tagged_with_width_and_theme(md, 80, &palette);
     let (_, meta) = wrap_tagged_lines_with_meta(tagged, 80);
     assert!(

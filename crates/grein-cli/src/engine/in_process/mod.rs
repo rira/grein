@@ -19,8 +19,8 @@ use grein_workspace::driver::{
     GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner,
 };
 use grein_workspace::port::{
-    GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
-    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
+    GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle, WorkspaceIsolationPort,
+    WorkspaceSnapshotPort, WorktreePatchPort,
 };
 #[cfg(test)]
 use grein_workspace::RoutingWorkspaceIsolator;
@@ -36,9 +36,7 @@ use super::types::{
 };
 use crate::skills_discovery::AgentCommandDiscoveryPort;
 use crate::subagent_watch::{
-    retention::{
-        Layer1SubagentStore, DEFAULT_DONE_RETENTION_TTL, DEFAULT_STALE_RETENTION_TTL,
-    },
+    retention::{Layer1SubagentStore, DEFAULT_DONE_RETENTION_TTL, DEFAULT_STALE_RETENTION_TTL},
     SubagentObserverPort, SubagentWatcher, DEFAULT_STALE_QUIET_THRESHOLD,
 };
 
@@ -85,17 +83,15 @@ mod tests_hang_hardening_part2;
 #[cfg(test)]
 mod tests_hang_remediation;
 #[cfg(test)]
-mod tests_permission_and_listener_fixes;
-#[cfg(test)]
-mod tests_startup_cancel_fixes;
-#[cfg(test)]
 mod tests_listener;
+#[cfg(test)]
+mod tests_listener_ctx_policy;
 #[cfg(test)]
 mod tests_listener_part2;
 #[cfg(test)]
-mod tests_phase_cancel;
+mod tests_permission_and_listener_fixes;
 #[cfg(test)]
-mod tests_listener_ctx_policy;
+mod tests_phase_cancel;
 #[cfg(test)]
 mod tests_pty;
 #[cfg(test)]
@@ -104,6 +100,8 @@ mod tests_quota;
 mod tests_side_question;
 #[cfg(test)]
 mod tests_span_collector;
+#[cfg(test)]
+mod tests_startup_cancel_fixes;
 #[cfg(test)]
 mod tests_subagent_guards;
 #[cfg(test)]
@@ -587,27 +585,29 @@ impl InProcessEngine {
         event_bus.add_tap(Arc::new(move |ev| {
             tap_diff_stat.on_stream_event(ev);
         }));
-        let (worktree_patch, worktree_snapshot) =
-            match (deps.worktree_patch.take(), deps.worktree_snapshot.take()) {
-                (Some(patch), Some(snapshot)) => (patch, snapshot),
-                (patch_opt, snapshot_opt) => {
-                    let factory = deps.workspace_routing_factory.as_ref().ok_or_else(|| {
+        let (worktree_patch, worktree_snapshot) = match (
+            deps.worktree_patch.take(),
+            deps.worktree_snapshot.take(),
+        ) {
+            (Some(patch), Some(snapshot)) => (patch, snapshot),
+            (patch_opt, snapshot_opt) => {
+                let factory = deps.workspace_routing_factory.as_ref().ok_or_else(|| {
                         EngineError::Storage(
                             "missing worktree_patch/worktree_snapshot ports and workspace_routing_factory"
                                 .to_string(),
                         )
                     })?;
-                    let (default_patch, default_snapshot) = factory(
-                        deps.worktrees_base_dir.clone(),
-                        deps.shadow_base_dir.clone(),
-                        deps.snapshots_base_dir.clone(),
-                    );
-                    (
-                        patch_opt.unwrap_or(default_patch),
-                        snapshot_opt.unwrap_or(default_snapshot),
-                    )
-                }
-            };
+                let (default_patch, default_snapshot) = factory(
+                    deps.worktrees_base_dir.clone(),
+                    deps.shadow_base_dir.clone(),
+                    deps.snapshots_base_dir.clone(),
+                );
+                (
+                    patch_opt.unwrap_or(default_patch),
+                    snapshot_opt.unwrap_or(default_snapshot),
+                )
+            }
+        };
         let race_coordinator = Arc::new(RaceCoordinatorHost::new(
             Arc::clone(&deps.storage),
             Arc::clone(&worktree_patch),

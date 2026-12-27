@@ -7,11 +7,11 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
-use super::{
-    run_with_engine_events_exit, run_with_reader_handle, spawn_key_reader_with,
-};
+use super::{run_with_engine_events_exit, run_with_reader_handle, spawn_key_reader_with};
 use crate::app::{App, AppAction, TuiExitReason};
-use crate::engine_port::{HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent, TuiEnginePort};
+use crate::engine_port::{
+    HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+};
 use crate::terminal_decoder::ReadNextOutcome;
 
 struct DummyRunnerEngine {
@@ -81,7 +81,10 @@ async fn runner_propagates_key_reader_errors_and_exits_cleanly_on_eof() {
         err_reader,
     )
     .await;
-    assert!(res.is_err(), "expected reader error to propagate, got {res:?}");
+    assert!(
+        res.is_err(),
+        "expected reader error to propagate, got {res:?}"
+    );
     assert_eq!(res.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
 
     let stop2 = Arc::new(AtomicBool::new(false));

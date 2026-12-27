@@ -90,21 +90,47 @@ fn cross_thread_search_highlight_cache_keys_on_thread_and_matches_fp() {
         ..key_a.clone()
     };
     let matches_a = vec![
-        SearchMatch { line_index: 0, byte_start: 0, byte_end: 6 },
-        SearchMatch { line_index: 2, byte_start: 0, byte_end: 6 },
+        SearchMatch {
+            line_index: 0,
+            byte_start: 0,
+            byte_end: 6,
+        },
+        SearchMatch {
+            line_index: 2,
+            byte_start: 0,
+            byte_end: 6,
+        },
     ];
     let matches_b = vec![
-        SearchMatch { line_index: 4, byte_start: 0, byte_end: 6 },
-        SearchMatch { line_index: 7, byte_start: 0, byte_end: 6 },
+        SearchMatch {
+            line_index: 4,
+            byte_start: 0,
+            byte_end: 6,
+        },
+        SearchMatch {
+            line_index: 7,
+            byte_start: 0,
+            byte_end: 6,
+        },
     ];
     let fp_a = crate::app::search_matches_fingerprint(&matches_a);
     let fp_b = crate::app::search_matches_fingerprint(&matches_b);
     assert_ne!(fp_a, fp_b);
 
-    cache.record_search_computed(key_a.clone(), "needle".to_string(), SearchDirection::Forward, fp_a);
+    cache.record_search_computed(
+        key_a.clone(),
+        "needle".to_string(),
+        SearchDirection::Forward,
+        fp_a,
+    );
     assert!(cache.has_fresh_search(&key_a, "needle", SearchDirection::Forward, fp_a));
 
-    cache.record_search_computed(key_b.clone(), "needle".to_string(), SearchDirection::Forward, fp_b);
+    cache.record_search_computed(
+        key_b.clone(),
+        "needle".to_string(),
+        SearchDirection::Forward,
+        fp_b,
+    );
     assert!(
         !cache.has_fresh_search(&key_a, "needle", SearchDirection::Forward, fp_b),
         "must not treat a1 cache as fresh when shared transcript_search holds a2's matches"

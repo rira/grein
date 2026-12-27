@@ -16,7 +16,10 @@ async fn direct_active_blocks_immediate_enqueue_and_steer_and_worker_gen_rejects
     reg.increment_direct_active("t1");
     assert!(matches!(
         reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
-        EnqueuePlan::Queued { spawn_drain: Some(1), .. }
+        EnqueuePlan::Queued {
+            spawn_drain: Some(1),
+            ..
+        }
     ));
     assert!(matches!(
         reg.steer("t1", dummy_turn("q2", true)).unwrap(),
@@ -30,9 +33,21 @@ async fn direct_active_blocks_immediate_enqueue_and_steer_and_worker_gen_rejects
     let stale_handle = tokio::spawn(async {}).abort_handle();
     let fresh_handle = tokio::spawn(async {}).abort_handle();
     reg.register_worker_abort("t1", 999, stale_handle);
-    assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_abort.is_none());
+    assert!(reg
+        .lock_queues()
+        .unwrap()
+        .get("t1")
+        .unwrap()
+        .worker_abort
+        .is_none());
     reg.register_worker_abort("t1", 1, fresh_handle);
-    assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_abort.is_some());
+    assert!(reg
+        .lock_queues()
+        .unwrap()
+        .get("t1")
+        .unwrap()
+        .worker_abort
+        .is_some());
 
     reg.clear_worker_running("t1", 999);
     assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_running);

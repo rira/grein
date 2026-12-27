@@ -103,7 +103,10 @@ pub(super) fn render_subagent_row(
             Span::raw(" "),
             Span::styled(params.prefix.to_string(), muted),
             Span::styled("◈ ", Style::default().fg(diamond_color)),
-            Span::styled(format!("{status_glyph} "), Style::default().fg(status_color)),
+            Span::styled(
+                format!("{status_glyph} "),
+                Style::default().fg(status_color),
+            ),
         ];
         (head, role_style, muted)
     };

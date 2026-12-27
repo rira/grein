@@ -154,7 +154,9 @@ pub(super) struct SteerCancelGuard {
 impl SteerCancelGuard {
     pub(super) fn commit(mut self) {
         self.committed = true;
-        self.runtime.turn_queues.finish_steer_cancel(&self.thread_id);
+        self.runtime
+            .turn_queues
+            .finish_steer_cancel(&self.thread_id);
     }
 }
 
@@ -279,7 +281,12 @@ impl TurnQueueRegistry {
         }
     }
 
-    pub(super) fn register_worker_abort(&self, thread_id: &str, worker_gen: u64, handle: AbortHandle) {
+    pub(super) fn register_worker_abort(
+        &self,
+        thread_id: &str,
+        worker_gen: u64,
+        handle: AbortHandle,
+    ) {
         if let Ok(mut map) = self.queues.lock() {
             if let Some(entry) = map.get_mut(thread_id) {
                 if entry.worker_running && entry.worker_gen == worker_gen {
@@ -341,7 +348,11 @@ impl TurnQueueRegistry {
         }
     }
 
-    pub(super) fn enqueue(&self, thread_id: &str, item: QueuedTurn) -> Result<EnqueuePlan, EngineError> {
+    pub(super) fn enqueue(
+        &self,
+        thread_id: &str,
+        item: QueuedTurn,
+    ) -> Result<EnqueuePlan, EngineError> {
         let mut map = self.lock_queues()?;
         let entry = map.entry(thread_id.to_string()).or_default();
         if entry.delete_pause_count == 0
@@ -362,7 +373,8 @@ impl TurnQueueRegistry {
             return Ok(EnqueuePlan::StartImmediately { item, worker_gen });
         }
         entry.queue.push_back(item);
-        let spawn_drain = (!entry.worker_running && !entry.paused).then(|| start_worker_locked(entry));
+        let spawn_drain =
+            (!entry.worker_running && !entry.paused).then(|| start_worker_locked(entry));
         let event = EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
             queued: to_summaries(&entry.queue),
@@ -371,7 +383,11 @@ impl TurnQueueRegistry {
         Ok(EnqueuePlan::Queued { event, spawn_drain })
     }
 
-    pub(super) fn steer(&self, thread_id: &str, item: QueuedTurn) -> Result<SteerPlan, EngineError> {
+    pub(super) fn steer(
+        &self,
+        thread_id: &str,
+        item: QueuedTurn,
+    ) -> Result<SteerPlan, EngineError> {
         let mut map = self.lock_queues()?;
         let entry = map.entry(thread_id.to_string()).or_default();
         let busy = entry.worker_running
@@ -407,7 +423,12 @@ impl TurnQueueRegistry {
         })
     }
 
-    pub(super) fn edit(&self, thread_id: &str, queue_id: &str, prompt: &str) -> Result<EngineStreamEvent, EngineError> {
+    pub(super) fn edit(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+        prompt: &str,
+    ) -> Result<EngineStreamEvent, EngineError> {
         let mut map = self.lock_queues()?;
         let Some(entry) = map.get_mut(thread_id) else {
             return Err(EngineError::NotFound(format!("queued turn {queue_id}")));
@@ -465,7 +486,10 @@ impl TurnQueueRegistry {
         Ok((removed, event))
     }
 
-    pub(super) fn resume(&self, thread_id: &str) -> Result<(EngineStreamEvent, Option<u64>), EngineError> {
+    pub(super) fn resume(
+        &self,
+        thread_id: &str,
+    ) -> Result<(EngineStreamEvent, Option<u64>), EngineError> {
         let mut map = self.lock_queues()?;
         let entry = map.entry(thread_id.to_string()).or_default();
         if entry.delete_pause_count == 0 {
@@ -567,7 +591,10 @@ impl TurnQueueRegistry {
         PopOutcome::Stop { event }
     }
 
-    pub(super) fn pause_for_delete(runtime: &Arc<EngineRuntime>, ids: &[String]) -> DeletePauseGuard {
+    pub(super) fn pause_for_delete(
+        runtime: &Arc<EngineRuntime>,
+        ids: &[String],
+    ) -> DeletePauseGuard {
         if let Ok(mut map) = runtime.turn_queues.queues.lock() {
             for id in ids {
                 let entry = map.entry(id.clone()).or_default();
@@ -578,7 +605,10 @@ impl TurnQueueRegistry {
                 entry.paused = true;
             }
         }
-        DeletePauseGuard { runtime: Arc::clone(runtime), ids: ids.to_vec() }
+        DeletePauseGuard {
+            runtime: Arc::clone(runtime),
+            ids: ids.to_vec(),
+        }
     }
     pub(super) fn end_delete_pause(&self, thread_id: &str) {
         if let Ok(mut map) = self.queues.lock() {

@@ -464,7 +464,10 @@ mod tests {
 
         frozen.start_all().await.expect("start_all");
         frozen.shutdown_all().await.expect("shutdown_all");
-        frozen.shutdown_all().await.expect("second shutdown drains safely");
+        frozen
+            .shutdown_all()
+            .await
+            .expect("second shutdown drains safely");
 
         assert_eq!(
             *log.lock().unwrap(),

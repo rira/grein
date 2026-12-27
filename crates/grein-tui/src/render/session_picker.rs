@@ -176,10 +176,7 @@ pub(super) fn render_session_picker_modal(
                     .bg(input_bg)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                placeholder,
-                Style::default().fg(theme.muted).bg(input_bg),
-            ),
+            Span::styled(placeholder, Style::default().fg(theme.muted).bg(input_bg)),
         ])
     } else {
         Line::from(vec![
@@ -267,9 +264,15 @@ pub(super) fn render_session_picker_modal(
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("Loading agent sessions...", Style::default().fg(theme.muted)),
+                Span::styled(
+                    "Loading agent sessions...",
+                    Style::default().fg(theme.muted),
+                ),
             ]);
-            f.render_widget(Paragraph::new(msg), Rect::new(inner.x, list_y, inner.width, 1));
+            f.render_widget(
+                Paragraph::new(msg),
+                Rect::new(inner.x, list_y, inner.width, 1),
+            );
         } else if modal.stale_daemon {
             let row0 = truncate_single_line(
                 " Running grein daemon is outdated and does not support /:resume.",
@@ -353,7 +356,8 @@ pub(super) fn render_session_picker_modal(
             {
                 let is_sel = abs_i == sel_idx;
                 let row_rect = Rect::new(inner.x, list_y + row_i as u16, inner.width, 1);
-                let line = format_session_row(session, is_sel, inner.width as usize, theme, home_dir);
+                let line =
+                    format_session_row(session, is_sel, inner.width as usize, theme, home_dir);
                 let mut p = Paragraph::new(line);
                 if is_sel {
                     p = p.style(Style::default().bg(theme.selection_bg));

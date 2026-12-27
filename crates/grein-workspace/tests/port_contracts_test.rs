@@ -72,7 +72,9 @@ fn git_worktree_driver_and_inspector_ports_operate_via_trait_objects() {
     let listed = isolation.list_worktrees(std::slice::from_ref(&repo_canon), Some(&repo_canon));
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().any(|w| w.is_primary && w.path == repo_canon));
-    assert!(listed.iter().any(|w| !w.is_primary && w.is_grein_managed && w.path == wt_path));
+    assert!(listed
+        .iter()
+        .any(|w| !w.is_primary && w.is_grein_managed && w.path == wt_path));
 
     fs::write(wt_path.join("README.md"), "# Modified\n").expect("modify worktree");
     let preview = isolation.diff_preview(&wt_path, 50);
@@ -135,15 +137,15 @@ fn shadow_copy_isolator_implements_workspace_isolation_port_for_non_git_dirs() {
 
     let listed = isolator.list_worktrees(&[root.clone(), shadow_dir.clone()], Some(&root));
     assert_eq!(listed.len(), 2);
-    let shadow_entry = listed
-        .iter()
-        .find(|w| !w.is_primary)
-        .expect("shadow entry");
+    let shadow_entry = listed.iter().find(|w| !w.is_primary).expect("shadow entry");
     assert!(shadow_entry.is_grein_managed);
     assert_eq!(shadow_entry.dirty_count, 1);
 
     let diff = isolator.diff_preview(&shadow_dir, 50);
-    assert!(diff.contains("-v1") && diff.contains("+v2"), "diff:\n{diff}");
+    assert!(
+        diff.contains("-v1") && diff.contains("+v2"),
+        "diff:\n{diff}"
+    );
 
     assert!(isolator
         .remove_worktree(&root, &shadow_dir, false, false)
@@ -177,7 +179,8 @@ fn shadow_copy_isolator_excludes_nested_cache_and_shadow_dirs_from_diff() {
         .open_thread_worktree(&primary_canon, "thread-home-1", None)
         .expect("open nested shadow");
 
-    let listed = isolator.list_worktrees(std::slice::from_ref(&primary_canon), Some(&primary_canon));
+    let listed =
+        isolator.list_worktrees(std::slice::from_ref(&primary_canon), Some(&primary_canon));
     let shadow_entry = listed
         .iter()
         .find(|w| !w.is_primary && w.path == shadow_dir)
@@ -266,7 +269,8 @@ fn unix_pty_spawner_and_terminal_pty_handle_ports_cover_full_lifecycle() {
         .write_bytes(b"printf '\\033]2;PortTitle\\007'; i=1; while [ \"$i\" -le 20 ]; do printf 'LINE_%02d\\n' \"$i\"; i=$((i+1)); done; printf 'ENV=%s\\n' \"$GREIN_PORT_ENV\"\n")
         .expect("write script");
 
-    let wait_until = |target: &Arc<dyn TerminalPtyHandle>, pred: &dyn Fn(&PtyScreenSnapshot) -> bool| {
+    let wait_until = |target: &Arc<dyn TerminalPtyHandle>,
+                      pred: &dyn Fn(&PtyScreenSnapshot) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut g = signal.0.lock().expect("lock");
         loop {
@@ -295,9 +299,7 @@ fn unix_pty_spawner_and_terminal_pty_handle_ports_cover_full_lifecycle() {
     assert_eq!(handle.snapshot().rows, 16);
     assert_eq!(handle.snapshot().cols, 100);
 
-    let restarted = handle
-        .restart_in_cwd(&canon_dir2)
-        .expect("restart_in_cwd");
+    let restarted = handle.restart_in_cwd(&canon_dir2).expect("restart_in_cwd");
     assert_ne!(restarted.child_pid(), handle.child_pid());
     assert_eq!(restarted.snapshot().rows, 16);
     assert_eq!(restarted.snapshot().cols, 100);
@@ -453,7 +455,11 @@ fn git_inspector_port_remote_org_repo_default_and_cli_impl() {
             None
         }
 
-        fn list_workspace_files(&self, _root: &std::path::Path, _max_entries: usize) -> Vec<String> {
+        fn list_workspace_files(
+            &self,
+            _root: &std::path::Path,
+            _max_entries: usize,
+        ) -> Vec<String> {
             Vec::new()
         }
     }
@@ -466,7 +472,12 @@ fn git_inspector_port_remote_org_repo_default_and_cli_impl() {
     assert_eq!(cli_inspector.remote_org_repo(repo.path()), None);
 
     let status = Command::new("git")
-        .args(["remote", "add", "origin", "https://github.com/grein-org/grein.git"])
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/grein-org/grein.git",
+        ])
         .current_dir(repo.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -514,8 +525,11 @@ fn shell_executor_port_default_and_pty_with_options() {
     assert_eq!(delegated.stdout, "delegated\n");
 
     let rc_file = dir.path().join("shellrc");
-    fs::write(&rc_file, "port_fn() { printf 'PORT:%s:%s\\n' \"$1\" \"$GREIN_BANG\"; }\n")
-        .expect("write rc");
+    fs::write(
+        &rc_file,
+        "port_fn() { printf 'PORT:%s:%s\\n' \"$1\" \"$GREIN_BANG\"; }\n",
+    )
+    .expect("write rc");
     let pty_exec: Arc<dyn ShellExecutorPort> = Arc::new(PtyShellExecutor::new());
     let pty_res = pty_exec
         .run_shell_command_with_options(

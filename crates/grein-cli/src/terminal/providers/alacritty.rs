@@ -175,10 +175,7 @@ impl TomlImportEditor for TomlEditImportEditor {
                     changed = true;
                 } else if let Some(arr) = import_item.as_array_mut() {
                     let orig_len = arr.len();
-                    arr.retain(|val| {
-                        !val.as_str()
-                            .is_some_and(|s| targets.iter().any(|t| t == s))
-                    });
+                    arr.retain(|val| !val.as_str().is_some_and(|s| targets.iter().any(|t| t == s)));
                     if arr.len() != orig_len {
                         changed = true;
                         if let Some(first) = arr.get_mut(0) {
@@ -387,15 +384,17 @@ mod tests {
         let main_path = Path::new("/home/alice/.config/alacritty/alacritty.toml");
         let snippet_path = Path::new("/home/alice/.config/alacritty/grein.toml");
 
-        let added = add_import_to_alacritty_toml(Some(initial), main_path, Some(home), snippet_path)
-            .expect("add import");
+        let added =
+            add_import_to_alacritty_toml(Some(initial), main_path, Some(home), snippet_path)
+                .expect("add import");
         assert!(added.contains("# User Alacritty config"));
         assert!(added.contains("# keep theme first"));
         assert!(added.contains("# keep opacity"));
         assert!(has_import_entry(&added, Some(home), snippet_path));
 
-        let reverted = remove_import_from_alacritty_toml(&added, main_path, Some(home), snippet_path)
-            .expect("remove import");
+        let reverted =
+            remove_import_from_alacritty_toml(&added, main_path, Some(home), snippet_path)
+                .expect("remove import");
         assert_eq!(reverted, initial);
     }
 }

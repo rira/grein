@@ -36,9 +36,7 @@ impl App {
                 patched.cwd = Some(cwd.to_string());
                 thread_display_parts_with_home(item, Some(&patched), home_dir, elide_sidebar)
             }
-            (Some(m), _) => {
-                thread_display_parts_with_home(item, Some(m), home_dir, elide_sidebar)
-            }
+            (Some(m), _) => thread_display_parts_with_home(item, Some(m), home_dir, elide_sidebar),
             (None, Some(cwd))
                 if item.title.trim() == "Terminal" || item.title.trim().is_empty() =>
             {

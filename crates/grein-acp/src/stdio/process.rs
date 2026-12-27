@@ -342,7 +342,8 @@ impl StdioProcessRunner {
             {
                 let line = match ev {
                     ReadLineEvent::OversizedFrame { head, tail } => {
-                        if let Some(err_msg) = oversized_frame_to_error(&head, &tail, MAX_FRAME_BYTES)
+                        if let Some(err_msg) =
+                            oversized_frame_to_error(&head, &tail, MAX_FRAME_BYTES)
                         {
                             if raw_tx.send(err_msg).await.is_err() {
                                 tracing::debug!("raw message receiver closed");
@@ -737,8 +738,7 @@ mod tests {
     fn is_pid_dead(pid: u32) -> bool {
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             Err(err)
-                if err.kind() == std::io::ErrorKind::NotFound
-                    || err.raw_os_error() == Some(3) =>
+                if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(3) =>
             {
                 true
             }

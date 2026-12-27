@@ -130,7 +130,8 @@ impl AgentDriver for ControlledAcpDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: "resumed assistant reply".to_string(), parent_tool_use_id: None,
+                text: "resumed assistant reply".to_string(),
+                parent_tool_use_id: None,
             },
         );
         Ok(AcpSessionInfo {
@@ -183,7 +184,9 @@ impl AgentDriver for ControlledAcpDriver {
     async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {
         let (hold, started_notify) = {
             let mut guard = self.state.lock().unwrap();
-            guard.prompts.push((session_id.to_string(), prompt.to_string()));
+            guard
+                .prompts
+                .push((session_id.to_string(), prompt.to_string()));
             let hold = if prompt.contains("HOLD") {
                 guard.hold_next_turn.clone()
             } else {
@@ -198,7 +201,8 @@ impl AgentDriver for ControlledAcpDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("part1:{prompt}"), parent_tool_use_id: None,
+                text: format!("part1:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         if let Some(gate) = hold {
@@ -206,11 +210,7 @@ impl AgentDriver for ControlledAcpDriver {
         }
         let was_cancelled = {
             let guard = self.state.lock().unwrap();
-            guard
-                .cancelled_sessions
-                .iter()
-                .any(|s| s == session_id)
-                && prompt.contains("HOLD")
+            guard.cancelled_sessions.iter().any(|s| s == session_id) && prompt.contains("HOLD")
         };
         let stop_reason = if was_cancelled {
             "cancelled"
@@ -219,7 +219,8 @@ impl AgentDriver for ControlledAcpDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: " done".to_string(), parent_tool_use_id: None,
+                    text: " done".to_string(),
+                    parent_tool_use_id: None,
                 },
             );
             "end_turn"
@@ -247,7 +248,10 @@ struct SharedControlledFactory {
 
 #[async_trait]
 impl AgentDriverFactory for SharedControlledFactory {
-    async fn spawn(&self, _config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
+    async fn spawn(
+        &self,
+        _config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
         Ok(Arc::clone(&self.driver) as Arc<dyn AgentDriver>)
     }
 }
@@ -362,13 +366,19 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
     let mut rx_b = client_b.subscribe_events().await.expect("sub b");
 
     let mut app_b = App::new();
-    apply_hydrated_session(&mut app_b, &client_b.hydrate_session().await.expect("hydrate b"));
+    apply_hydrated_session(
+        &mut app_b,
+        &client_b.hydrate_session().await.expect("hydrate b"),
+    );
 
     let res: EnqueueTurnResult = client_a
         .enqueue_thread_turn(&main.thread_id, "HOLD prompt from window A", &[])
         .await
         .expect("enqueue idle turn");
-    assert!(res.started, "idle turn must dispatch immediately, got: {res:?}");
+    assert!(
+        res.started,
+        "idle turn must dispatch immediately, got: {res:?}"
+    );
 
     timeout(Duration::from_secs(2), started.notified())
         .await
@@ -395,7 +405,10 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
         }
     }
     assert!(saw_a_started, "window A must receive UserTurnStarted");
-    assert!(saw_b_started, "window B must receive live UserTurnStarted broadcast");
+    assert!(
+        saw_b_started,
+        "window B must receive live UserTurnStarted broadcast"
+    );
 
     let statuses_active = active_user_turn_statuses(&app_b, &main.thread_id);
     assert!(
@@ -411,7 +424,8 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
     let deadline_done = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline_done && !saw_b_completed {
         if let Ok(Some(ev)) = timeout(Duration::from_millis(80), rx_b.recv()).await {
-            if matches!(&ev, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == &main.thread_id) {
+            if matches!(&ev, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == &main.thread_id)
+            {
                 saw_b_completed = true;
             }
             apply_engine_event(&mut app_b, ev);
@@ -481,14 +495,20 @@ async fn busy_enqueue_drains_sequentially_without_interleaving_and_broadcasts_qu
         })) = timeout(Duration::from_millis(80), rx_b.recv()).await
         {
             if thread_id == &main.thread_id && queued.len() == 2 && !paused {
-                let prompts: Vec<&str> = queued.iter().map(|i: &QueuedTurnSummary| i.content.as_str()).collect();
+                let prompts: Vec<&str> = queued
+                    .iter()
+                    .map(|i: &QueuedTurnSummary| i.content.as_str())
+                    .collect();
                 assert_eq!(prompts, vec!["queued-alpha", "queued-beta"]);
                 saw_two_queued = true;
                 break;
             }
         }
     }
-    assert!(saw_two_queued, "expected TurnQueueUpdated with 2 queued prompts");
+    assert!(
+        saw_two_queued,
+        "expected TurnQueueUpdated with 2 queued prompts"
+    );
 
     // Active turn must still be the ONLY prompt dispatched to ACP so far (no interleaving).
     assert_eq!(state.lock().unwrap().prompts.len(), 1);
@@ -741,8 +761,12 @@ async fn resume_agent_session_broadcasts_thread_transcript_updated_to_peers() {
         })) = timeout(Duration::from_millis(80), rx_b.recv()).await
         {
             if thread_id == &resumed.id && turns.len() >= 2 {
-                assert!(turns.iter().any(|t| t.content.contains("resumed user prompt")));
-                assert!(turns.iter().any(|t| t.content.contains("resumed assistant reply")));
+                assert!(turns
+                    .iter()
+                    .any(|t| t.content.contains("resumed user prompt")));
+                assert!(turns
+                    .iter()
+                    .any(|t| t.content.contains("resumed assistant reply")));
                 saw_transcript_broadcast = true;
                 break;
             }

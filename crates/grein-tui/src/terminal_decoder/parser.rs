@@ -34,7 +34,9 @@ pub struct KittyProbeScanner {
 }
 
 impl KittyProbeScanner {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn feed(&mut self, bytes: &[u8]) {
         self.buf.extend_from_slice(bytes);
@@ -43,7 +45,9 @@ impl KittyProbeScanner {
 
     pub fn finish(&mut self) -> Vec<u8> {
         self.drain_complete();
-        if !self.buf.is_empty() { self.buffered_bytes.append(&mut self.buf); }
+        if !self.buf.is_empty() {
+            self.buffered_bytes.append(&mut self.buf);
+        }
         std::mem::take(&mut self.buffered_bytes)
     }
 
@@ -55,15 +59,31 @@ impl KittyProbeScanner {
                 cursor = self.buf.len();
                 break;
             };
-            self.buffered_bytes.extend_from_slice(&self.buf[cursor..cursor + rel_esc]);
+            self.buffered_bytes
+                .extend_from_slice(&self.buf[cursor..cursor + rel_esc]);
             cursor += rel_esc;
             let rem = &self.buf[cursor..];
-            if rem.len() < 2 { break; }
-            if rem[1] != b'[' { self.buffered_bytes.push(rem[0]); cursor += 1; continue; }
-            if rem.len() < 3 { break; }
-            if rem[2] != b'?' { self.buffered_bytes.extend_from_slice(&rem[..2]); cursor += 2; continue; }
+            if rem.len() < 2 {
+                break;
+            }
+            if rem[1] != b'[' {
+                self.buffered_bytes.push(rem[0]);
+                cursor += 1;
+                continue;
+            }
+            if rem.len() < 3 {
+                break;
+            }
+            if rem[2] != b'?' {
+                self.buffered_bytes.extend_from_slice(&rem[..2]);
+                cursor += 2;
+                continue;
+            }
             let Some(final_off) = rem[3..].iter().position(|&b| (0x40..=0x7e).contains(&b)) else {
-                if rem.len() > MAX_CSI_LEN { self.buffered_bytes.extend_from_slice(rem); cursor = self.buf.len(); }
+                if rem.len() > MAX_CSI_LEN {
+                    self.buffered_bytes.extend_from_slice(rem);
+                    cursor = self.buf.len();
+                }
                 break;
             };
             let seq_end = 3 + final_off + 1;
@@ -74,7 +94,9 @@ impl KittyProbeScanner {
             }
             cursor += seq_end;
         }
-        if cursor > 0 { self.buf.drain(..cursor); }
+        if cursor > 0 {
+            self.buf.drain(..cursor);
+        }
     }
 }
 
@@ -88,8 +110,12 @@ pub fn extract_kitty_probe_replies(bytes: &[u8]) -> (Option<u8>, bool, Vec<u8>) 
 fn parse_probe_csi(params: &[u8], final_byte: u8) -> Option<KittyProbeReply> {
     let text = std::str::from_utf8(params).ok()?;
     match final_byte {
-        b'u' => Some(KittyProbeReply::KittyFlags(text.parse::<u16>().ok()?.min(u16::from(u8::MAX)) as u8)),
-        b'c' if text.bytes().all(|b| b.is_ascii_digit() || b == b';') => Some(KittyProbeReply::PrimaryDeviceAttributes),
+        b'u' => Some(KittyProbeReply::KittyFlags(
+            text.parse::<u16>().ok()?.min(u16::from(u8::MAX)) as u8,
+        )),
+        b'c' if text.bytes().all(|b| b.is_ascii_digit() || b == b';') => {
+            Some(KittyProbeReply::PrimaryDeviceAttributes)
+        }
         _ => None,
     }
 }
@@ -118,7 +144,9 @@ pub struct TerminalInputDecoder {
 }
 
 impl Default for TerminalInputDecoder {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TerminalInputDecoder {
@@ -134,25 +162,33 @@ impl TerminalInputDecoder {
         }
     }
 
-    pub fn has_pending_esc(&self) -> bool { matches!(self.state, State::EscPending) }
+    pub fn has_pending_esc(&self) -> bool {
+        matches!(self.state, State::EscPending)
+    }
 
     pub fn has_pending_idle_flush(&self) -> bool {
         match self.state {
             State::EscPending => true,
             State::Csi => self.raw == b"\x1b[",
             State::Ss3 => self.raw.len() == 2 && self.raw[1] == b'O',
-            State::Delimited { allow_bel: false, saw_esc: false } => {
-                self.raw.len() == 2 && matches!(self.raw[1], b'P' | b'X' | b'^' | b'_')
-            }
+            State::Delimited {
+                allow_bel: false,
+                saw_esc: false,
+            } => self.raw.len() == 2 && matches!(self.raw[1], b'P' | b'X' | b'^' | b'_'),
             _ => false,
         }
     }
 
     pub fn flush_pending_esc(&mut self) -> Option<DecodedInput> {
-        if !matches!(self.state, State::EscPending) { return None; }
+        if !matches!(self.state, State::EscPending) {
+            return None;
+        }
         let raw_bytes = std::mem::take(&mut self.raw);
         self.state = State::Ground;
-        Some(DecodedInput { event: Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), raw_bytes })
+        Some(DecodedInput {
+            event: Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            raw_bytes,
+        })
     }
 
     pub fn flush_idle(&mut self) -> Option<DecodedInput> {
@@ -166,12 +202,17 @@ impl TerminalInputDecoder {
         let key = decode_single_ascii(b, KeyModifiers::ALT)?;
         let raw_bytes = std::mem::take(&mut self.raw);
         self.state = State::Ground;
-        Some(DecodedInput { event: Event::Key(key), raw_bytes })
+        Some(DecodedInput {
+            event: Event::Key(key),
+            raw_bytes,
+        })
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<DecodedInput> {
         let mut out = Vec::new();
-        for &b in bytes { self.step(b, &mut out); }
+        for &b in bytes {
+            self.step(b, &mut out);
+        }
         out
     }
 
@@ -191,7 +232,10 @@ impl TerminalInputDecoder {
     }
 
     fn emit_event(&mut self, event: Event, out: &mut Vec<DecodedInput>) {
-        out.push(DecodedInput { event, raw_bytes: std::mem::take(&mut self.raw) });
+        out.push(DecodedInput {
+            event,
+            raw_bytes: std::mem::take(&mut self.raw),
+        });
         self.state = State::Ground;
     }
 
@@ -214,8 +258,11 @@ impl TerminalInputDecoder {
         if b == 0x1b {
             self.state = State::EscPending;
         } else if b < 0x80 {
-            if let Some(key) = decode_single_ascii(b, KeyModifiers::NONE) { self.emit_event(Event::Key(key), out); }
-            else { self.reset(); }
+            if let Some(key) = decode_single_ascii(b, KeyModifiers::NONE) {
+                self.emit_event(Event::Key(key), out);
+            } else {
+                self.reset();
+            }
         } else {
             self.begin_utf8(b, false);
         }
@@ -223,7 +270,10 @@ impl TerminalInputDecoder {
 
     fn step_esc_pending(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
         if b == 0x1b {
-            out.push(DecodedInput { event: Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), raw_bytes: std::mem::take(&mut self.raw) });
+            out.push(DecodedInput {
+                event: Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+                raw_bytes: std::mem::take(&mut self.raw),
+            });
             self.reenter_esc();
             return;
         }
@@ -231,11 +281,24 @@ impl TerminalInputDecoder {
         match b {
             b'[' => self.state = State::Csi,
             b'O' => self.state = State::Ss3,
-            b']' => self.state = State::Delimited { allow_bel: true, saw_esc: false },
-            b'P' | b'^' | b'_' | b'X' => self.state = State::Delimited { allow_bel: false, saw_esc: false },
+            b']' => {
+                self.state = State::Delimited {
+                    allow_bel: true,
+                    saw_esc: false,
+                }
+            }
+            b'P' | b'^' | b'_' | b'X' => {
+                self.state = State::Delimited {
+                    allow_bel: false,
+                    saw_esc: false,
+                }
+            }
             0x00..=0x7f => {
-                if let Some(key) = decode_single_ascii(b, KeyModifiers::ALT) { self.emit_event(Event::Key(key), out); }
-                else { self.reset(); }
+                if let Some(key) = decode_single_ascii(b, KeyModifiers::ALT) {
+                    self.emit_event(Event::Key(key), out);
+                } else {
+                    self.reset();
+                }
             }
             _ => self.begin_utf8(b, true),
         }
@@ -252,12 +315,25 @@ impl TerminalInputDecoder {
     }
 
     fn step_utf8(&mut self, b: u8, expected_len: usize, alt: bool, out: &mut Vec<DecodedInput>) {
-        if (b & 0b1100_0000) != 0b1000_0000 { self.reset(); self.step_ground(b, out); return; }
+        if (b & 0b1100_0000) != 0b1000_0000 {
+            self.reset();
+            self.step_ground(b, out);
+            return;
+        }
         self.raw.push(b);
         self.utf8_buf.push(b);
-        if self.utf8_buf.len() < expected_len { return; }
-        let mods = if alt { KeyModifiers::ALT } else { KeyModifiers::NONE };
-        if let Some(ch) = std::str::from_utf8(&self.utf8_buf).ok().and_then(|s| s.chars().next()) {
+        if self.utf8_buf.len() < expected_len {
+            return;
+        }
+        let mods = if alt {
+            KeyModifiers::ALT
+        } else {
+            KeyModifiers::NONE
+        };
+        if let Some(ch) = std::str::from_utf8(&self.utf8_buf)
+            .ok()
+            .and_then(|s| s.chars().next())
+        {
             self.utf8_buf.clear();
             self.emit_event(Event::Key(KeyEvent::new(KeyCode::Char(ch), mods)), out);
         } else {
@@ -284,9 +360,14 @@ impl TerminalInputDecoder {
         }
         self.raw.push(b);
         // X10 mouse uses 3 raw bytes after \x1b[M that may fall outside 0x40..=0x7e.
-        if self.raw.len() == 3 && b == b'M' { self.state = State::X10Mouse; return; }
+        if self.raw.len() == 3 && b == b'M' {
+            self.state = State::X10Mouse;
+            return;
+        }
         if (0x20..=0x3f).contains(&b) {
-            if self.raw.len() >= MAX_CSI_LEN { self.reset(); }
+            if self.raw.len() >= MAX_CSI_LEN {
+                self.reset();
+            }
         } else if (0x40..=0x7e).contains(&b) {
             let body = &self.raw[2..self.raw.len() - 1];
             if body == b"200" && b == b'~' {
@@ -305,33 +386,60 @@ impl TerminalInputDecoder {
     }
 
     fn step_ss3(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
-        if b == 0x1b { self.reenter_esc(); return; }
+        if b == 0x1b {
+            self.reenter_esc();
+            return;
+        }
         self.raw.push(b);
         if b.is_ascii_digit() || b == b';' || b == b':' {
-            if self.raw.len() >= MAX_SS3_LEN { self.reset(); }
+            if self.raw.len() >= MAX_SS3_LEN {
+                self.reset();
+            }
         } else if (0x40..=0x7e).contains(&b) {
             let params = &self.raw[2..self.raw.len() - 1];
-            if let Some(key) = decode_ss3_sequence(params, b) { self.emit_event(Event::Key(key), out); }
-            else { self.reset(); }
+            if let Some(key) = decode_ss3_sequence(params, b) {
+                self.emit_event(Event::Key(key), out);
+            } else {
+                self.reset();
+            }
         } else {
             self.reset();
         }
     }
 
     fn step_delimited(&mut self, b: u8, allow_bel: bool, saw_esc: bool) {
-        if (allow_bel && b == 0x07) || (saw_esc && b == b'\\') { self.reset(); return; }
+        if (allow_bel && b == 0x07) || (saw_esc && b == b'\\') {
+            self.reset();
+            return;
+        }
         self.raw.push(b);
-        if self.raw.len() >= MAX_STRING_SEQ_LEN { self.reset(); }
-        else { self.state = State::Delimited { allow_bel, saw_esc: b == 0x1b }; }
+        if self.raw.len() >= MAX_STRING_SEQ_LEN {
+            self.reset();
+        } else {
+            self.state = State::Delimited {
+                allow_bel,
+                saw_esc: b == 0x1b,
+            };
+        }
     }
 
     fn step_x10_mouse(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
         self.raw.push(b);
-        if self.raw.len() < 6 { return; }
+        if self.raw.len() < 6 {
+            return;
+        }
         let cb = self.raw[3].saturating_sub(32);
         let column = u16::from(self.raw[4].saturating_sub(33));
         let row = u16::from(self.raw[5].saturating_sub(33));
-        self.emit_event(Event::Mouse(MouseEvent { kind: decode_mouse_kind(cb, false), column, row, modifiers: decode_mouse_modifiers(cb) }), out);
+        self.emit_event(
+            Event::Mouse(MouseEvent {
+                kind: decode_mouse_kind(cb, false),
+                column,
+                row,
+                modifiers: decode_mouse_modifiers(cb),
+            }),
+            out,
+        );
     }
 
     fn step_bracketed_paste(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
@@ -385,7 +493,12 @@ fn truncate_to_valid_utf8_end(bytes: &[u8]) -> &[u8] {
 }
 
 fn utf8_expected_len(lead: u8) -> Option<usize> {
-    match lead { 0xc2..=0xdf => Some(2), 0xe0..=0xef => Some(3), 0xf0..=0xf4 => Some(4), _ => None }
+    match lead {
+        0xc2..=0xdf => Some(2),
+        0xe0..=0xef => Some(3),
+        0xf0..=0xf4 => Some(4),
+        _ => None,
+    }
 }
 
 fn decode_single_ascii(b: u8, base_mods: KeyModifiers) -> Option<KeyEvent> {

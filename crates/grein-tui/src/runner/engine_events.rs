@@ -11,7 +11,9 @@ mod trace;
 #[path = "engine_events_turn.rs"]
 mod turn;
 
-pub use hydrate::{apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str};
+pub use hydrate::{
+    apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str,
+};
 pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapshot};
 pub(in crate::runner) use lifecycle::apply_thread_metadata;
 use lifecycle::{
@@ -25,15 +27,15 @@ use crate::app::{find_config_option, normalize_custom_name, ActiveToolActivity, 
 use crate::engine_port::{SubagentStatus, TuiEngineEvent};
 use crate::transcript::UserTurnStatus;
 
-pub(crate) use crate::app::{
-    apply_stream_chunk_immediate, flush_all_stream_reveal, flush_thread_stream_reveal,
-};
 use super::transcript_sync::{
     build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
     format_user_display_prompt, now_epoch_ms, parse_anchors_for_transcript, render_node,
     strip_trailing_shell_stub, sync_thread_blocks_md, with_thread_transcript_mut,
 };
 use super::tree_order::rebuild_tree_nodes;
+pub(crate) use crate::app::{
+    apply_stream_chunk_immediate, flush_all_stream_reveal, flush_thread_stream_reveal,
+};
 
 pub(super) fn apply_user_turn_started(
     app: &mut App,
@@ -73,7 +75,9 @@ pub(super) fn apply_user_turn_started(
             });
         if bound {
             let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
-            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store
+                .streaming_assistant_threads
+                .remove(&thread_id);
             app.thread_store
                 .thread_statuses
                 .entry(thread_id)
@@ -89,7 +93,9 @@ pub(super) fn apply_user_turn_started(
         .is_some_and(|blocks| blocks.has_user_turn_node_id(&user_node_id))
     {
         let _ = app.ui_prefs.stream_reveal.flush_thread(&thread_id);
-        app.thread_store.streaming_assistant_threads.remove(&thread_id);
+        app.thread_store
+            .streaming_assistant_threads
+            .remove(&thread_id);
         if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
             blocks.activate_user_turn_by_node_id(&user_node_id);
         }
@@ -111,7 +117,9 @@ pub(super) fn apply_user_turn_started(
         app.transcript_viewport_mut(&thread_id).scroll_to_bottom();
     }
 
-    app.thread_store.streaming_assistant_threads.remove(&thread_id);
+    app.thread_store
+        .streaming_assistant_threads
+        .remove(&thread_id);
     app.thread_store.thread_thoughts.remove(&thread_id);
     app.thread_store.thread_active_tool.remove(&thread_id);
     app.thread_store.thread_active_tools.remove(&thread_id);
@@ -246,19 +254,23 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::ThoughtChunk { thread_id, content } => {
             app.touch_thread_activity(&thread_id);
-            app.thread_store.thread_turn_started_ms
+            app.thread_store
+                .thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
             let is_executing = app
-                .thread_store.thread_statuses
+                .thread_store
+                .thread_statuses
                 .get(&thread_id)
                 .map(String::as_str)
                 == Some("executing");
             if !is_executing {
-                app.thread_store.thread_statuses
+                app.thread_store
+                    .thread_statuses
                     .insert(thread_id.clone(), "thinking".to_string());
             }
-            app.thread_store.thread_thoughts
+            app.thread_store
+                .thread_thoughts
                 .entry(thread_id)
                 .or_default()
                 .push_str(&content);
@@ -273,11 +285,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.touch_thread_activity(&thread_id);
             flush_thread_stream_reveal(app, &thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
-            app.thread_store.thread_turn_started_ms
+            app.thread_store
+                .thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
             let base_ctx = app
-                .thread_store.thread_context_usage
+                .thread_store
+                .thread_context_usage
                 .get(&thread_id)
                 .map_or(0, |u| u.used_tokens);
             app.dopamine
@@ -291,7 +305,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 started_at_ms: effective_started_at,
             };
             let tools = app
-                .thread_store.thread_active_tools
+                .thread_store
+                .thread_active_tools
                 .entry(thread_id.clone())
                 .or_default();
             if let Some(ref call_id) = tool_call_id {
@@ -312,11 +327,14 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     .record_unnamed_tool_started(&thread_id);
                 tools.push(activity);
             }
-            app.thread_store.thread_active_tool
+            app.thread_store
+                .thread_active_tool
                 .insert(thread_id.clone(), Some(tool_name.clone()));
-            app.thread_store.thread_statuses
+            app.thread_store
+                .thread_statuses
                 .insert(thread_id.clone(), "executing".to_string());
-            app.thread_store.thread_blocks
+            app.thread_store
+                .thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
                 .start_tool_call(tool_call_id, tool_name, summary, started_at_ms);
@@ -340,17 +358,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 }
                 .or_else(|| tools.iter().rposition(|t| t.tool_name == tool_name));
                 if let Some(activity) = idx.and_then(|pos| tools.get_mut(pos)) {
-                    if let Some(clean_sum) = summary
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
+                    if let Some(clean_sum) =
+                        summary.as_deref().map(str::trim).filter(|s| !s.is_empty())
                     {
                         activity.summary = Some(clean_sum.to_string());
                     } else if activity.summary.is_none() {
-                        if let Some(clean_st) = status
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
+                        if let Some(clean_st) =
+                            status.as_deref().map(str::trim).filter(|s| !s.is_empty())
                         {
                             activity.summary = Some(clean_st.to_string());
                         }
@@ -397,24 +411,31 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     app.thread_store.thread_active_tools.remove(&thread_id);
                     app.thread_store.thread_active_tool.remove(&thread_id);
                 } else if let Some(last) = tools.last() {
-                    app.thread_store.thread_active_tool
+                    app.thread_store
+                        .thread_active_tool
                         .insert(thread_id.clone(), Some(last.tool_name.clone()));
                 }
             } else {
                 app.thread_store.thread_active_tool.remove(&thread_id);
             }
             if app
-                .thread_store.thread_statuses
+                .thread_store
+                .thread_statuses
                 .get(&thread_id)
                 .map(String::as_str)
                 == Some("executing")
-                && !app.thread_store.thread_active_tools.contains_key(&thread_id)
+                && !app
+                    .thread_store
+                    .thread_active_tools
+                    .contains_key(&thread_id)
             {
-                app.thread_store.thread_statuses
+                app.thread_store
+                    .thread_statuses
                     .insert(thread_id.clone(), "streaming".to_string());
             }
             let _ = format_tool_result(&tool_name, "");
-            app.thread_store.thread_blocks
+            app.thread_store
+                .thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
                 .complete_tool_call(
@@ -432,21 +453,27 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             app.thread_store.thread_thoughts.remove(&thread_id);
             if let Some(name) = tool_name {
-                app.thread_store.thread_turn_started_ms
+                app.thread_store
+                    .thread_turn_started_ms
                     .entry(thread_id.clone())
                     .or_insert_with(now_epoch_ms);
-                app.thread_store.thread_active_tool.insert(thread_id.clone(), Some(name));
-                app.thread_store.thread_statuses
+                app.thread_store
+                    .thread_active_tool
+                    .insert(thread_id.clone(), Some(name));
+                app.thread_store
+                    .thread_statuses
                     .insert(thread_id, "executing".to_string());
             } else {
                 app.thread_store.thread_active_tool.remove(&thread_id);
                 if app
-                    .thread_store.thread_statuses
+                    .thread_store
+                    .thread_statuses
                     .get(&thread_id)
                     .map(String::as_str)
                     == Some("executing")
                 {
-                    app.thread_store.thread_statuses
+                    app.thread_store
+                        .thread_statuses
                         .insert(thread_id, "streaming".to_string());
                 }
             }
@@ -484,16 +511,21 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 ensure_paragraph_break(buf);
                 buf.push_str(&block);
             });
-            app.thread_store.thread_blocks
+            app.thread_store
+                .thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
                 .complete_shell(&command, stdout, stderr, exit_code);
             sync_thread_blocks_md(app, &thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
-            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store
+                .streaming_assistant_threads
+                .remove(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
-            app.thread_store.thread_statuses.insert(thread_id.clone(), "idle".to_string());
+            app.thread_store
+                .thread_statuses
+                .insert(thread_id.clone(), "idle".to_string());
             if thread_id == app.thread_store.active_thread_id {
                 app.sync_anchors();
             }
@@ -556,7 +588,11 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             if model.is_none() && mode.is_none() && effort.is_none() {
                 app.thread_store.thread_agent_meta.remove(&thread_id);
             } else {
-                let entry = app.thread_store.thread_agent_meta.entry(thread_id).or_default();
+                let entry = app
+                    .thread_store
+                    .thread_agent_meta
+                    .entry(thread_id)
+                    .or_default();
                 if model.is_some() {
                     entry.0 = model;
                 }
@@ -596,7 +632,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     }
                 }
             }
-            app.thread_store.thread_config_options.insert(thread_id, config_options);
+            app.thread_store
+                .thread_config_options
+                .insert(thread_id, config_options);
         }
         TuiEngineEvent::AgentCommandsUpdated {
             thread_id,
@@ -640,7 +678,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
             rebuild_tree_nodes(app);
         }
-        TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } => {
+        TuiEngineEvent::SubagentRemoved {
+            thread_id,
+            subagent_id,
+        } => {
             app.remove_subagent_inspector_metadata(&thread_id, &subagent_id);
             let mut has_terminal = false;
             if let Some(list) = app.thread_store.thread_subagents.get_mut(&thread_id) {
@@ -653,7 +694,12 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             if !has_terminal {
                 app.interaction.expanded_subagent_groups.remove(&thread_id);
             }
-            if app.interaction.inspected_subagent.as_ref().is_some_and(|(p, s)| p == &thread_id && s == &subagent_id) {
+            if app
+                .interaction
+                .inspected_subagent
+                .as_ref()
+                .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
+            {
                 app.exit_subagent_inspector();
             } else {
                 rebuild_tree_nodes(app);
@@ -683,8 +729,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::RaceUpdated { race } => {
             app.upsert_race_snapshot(*race);
         }
-        TuiEngineEvent::SnapshotCreated { snapshot } => snapshots::on_snapshot_created(app, *snapshot),
-        TuiEngineEvent::SnapshotPruned { thread_id, snapshot_ids } => {
+        TuiEngineEvent::SnapshotCreated { snapshot } => {
+            snapshots::on_snapshot_created(app, *snapshot)
+        }
+        TuiEngineEvent::SnapshotPruned {
+            thread_id,
+            snapshot_ids,
+        } => {
             snapshots::on_snapshot_pruned(app, &thread_id, &snapshot_ids);
         }
         TuiEngineEvent::SideQuestionChunk {

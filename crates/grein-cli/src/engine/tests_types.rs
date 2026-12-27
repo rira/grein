@@ -186,18 +186,12 @@ fn format_driver_failure_appends_and_caps_stderr_without_duplication() {
 fn base64_decoder_and_effort_extraction_edge_cases() {
     use grein_core::port::dto::{AgentConfigChoice, AgentConfigOption};
 
-    assert_eq!(
-        super::types::decode_base64("SGVsbG8h").unwrap(),
-        b"Hello!"
-    );
+    assert_eq!(super::types::decode_base64("SGVsbG8h").unwrap(), b"Hello!");
     assert_eq!(
         super::types::decode_base64("data:image/webp;base64, U0dWc\n2JH\tOA ").unwrap(),
         b"SGVsbG8"
     );
-    assert_eq!(
-        super::types::decode_base64("AQID").unwrap(),
-        vec![1, 2, 3]
-    );
+    assert_eq!(super::types::decode_base64("AQID").unwrap(), vec![1, 2, 3]);
     assert!(super::types::decode_base64("").is_err());
     assert!(super::types::decode_base64("a").is_err());
     assert!(super::types::decode_base64("ab==c").is_err());

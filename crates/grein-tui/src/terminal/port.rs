@@ -195,7 +195,11 @@ pub trait TerminalAdapter: Send + Sync {
     fn display_name(&self) -> &'static str;
     fn matches(&self, env: &TerminalEnv) -> Option<u8>;
     fn capabilities(&self, env: &TerminalEnv) -> TerminalCapabilities;
-    fn protocol_plan(&self, env: &TerminalEnv, opts: &TerminalSessionOptions) -> TerminalProtocolPlan;
+    fn protocol_plan(
+        &self,
+        env: &TerminalEnv,
+        opts: &TerminalSessionOptions,
+    ) -> TerminalProtocolPlan;
     fn encode_osc52(&self, payload_b64: &str) -> String;
     fn encode_notification(&self, _title: &str, _body: &str) -> Option<String> {
         None

@@ -59,13 +59,10 @@ impl SideQuestionModal {
     }
 
     pub fn latest_answer_text(&self) -> Option<&str> {
-        self.exchanges
-            .iter()
-            .rev()
-            .find_map(|ex| {
-                let trimmed = ex.answer.trim();
-                (!trimmed.is_empty()).then_some(trimmed)
-            })
+        self.exchanges.iter().rev().find_map(|ex| {
+            let trimmed = ex.answer.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
     }
 
     pub fn apply_chunk(&mut self, question_id: &str, text: &str, thought: bool) -> bool {
@@ -256,9 +253,9 @@ impl App {
             .is_some_and(|s| s.pane == SelectionPane::SideQuestion);
         let has_sq_copyable_sel = self.has_copyable_side_question_selection();
         let needs_new_qid = key.code == KeyCode::Enter
-            && !key.modifiers.intersects(
-                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
-            )
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT)
             && self.modals.side_question().is_some_and(|sq| {
                 !sq.streaming && !sq.exchanges.is_empty() && !sq.input.buffer.trim().is_empty()
             });

@@ -24,11 +24,11 @@ use uuid::Uuid;
 use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
+pub use crate::model::NodeHeader;
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
     ThreadStatus,
 };
-pub use crate::model::NodeHeader;
 use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 use crate::port::outbound::SessionRepository;
 
@@ -88,8 +88,8 @@ impl SqliteStorage {
     }
 
     pub fn open_read_only<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let flags =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags)?;
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
@@ -654,7 +654,10 @@ impl SessionRepository for SqliteStorage {
         SqliteStorage::list_snapshots_for_workspace(self, workspace_root)
     }
 
-    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>> {
+    fn latest_snapshot_for_thread(
+        &self,
+        thread_id: &ThreadId,
+    ) -> Result<Option<WorkspaceSnapshot>> {
         SqliteStorage::latest_snapshot_for_thread(self, thread_id)
     }
 

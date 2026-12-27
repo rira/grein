@@ -23,7 +23,10 @@ mod global_path_tests {
         let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
 
         assert_eq!(default_state_dir(), grein_core::paths::global_state_dir());
-        assert_eq!(default_db_path(), grein_core::paths::global_session_db_path());
+        assert_eq!(
+            default_db_path(),
+            grein_core::paths::global_session_db_path()
+        );
         assert_eq!(
             default_socket_path(),
             grein_core::paths::global_daemon_socket_path()
@@ -41,7 +44,9 @@ mod global_path_tests {
             Some("daemon.sock")
         );
         assert_eq!(
-            default_daemon_log_path().file_name().and_then(|n| n.to_str()),
+            default_daemon_log_path()
+                .file_name()
+                .and_then(|n| n.to_str()),
             Some("daemon.log")
         );
     }
@@ -568,7 +573,10 @@ async fn test_daemon_socket_pty_scroll_and_restart_round_trip() {
         .expect("UnixSocketEngineClient::pty_restart");
     assert!(!restart_via_client.exited);
     assert_eq!(restart_via_client.exit_code, None);
-    assert_eq!((restart_via_client.rows, restart_via_client.cols), (30, 240));
+    assert_eq!(
+        (restart_via_client.rows, restart_via_client.cols),
+        (30, 240)
+    );
 
     client
         .pty_write(
@@ -590,7 +598,10 @@ async fn test_daemon_socket_pty_scroll_and_restart_round_trip() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert!(saw_pwd, "restarted daemon PTY must execute commands in persisted cwd");
+    assert!(
+        saw_pwd,
+        "restarted daemon PTY must execute commands in persisted cwd"
+    );
 
     server.abort();
     let _ = server.await;
@@ -750,7 +761,9 @@ async fn test_daemon_socket_worktree_rpc_round_trip() {
         .iter()
         .find(|w| w.path == canonical_repo_str)
         .expect("primary after");
-    assert!(primary_after.attached_thread_ids.contains(&branch.thread_id));
+    assert!(primary_after
+        .attached_thread_ids
+        .contains(&branch.thread_id));
 
     let prune_rpc = raw_client
         .session_prune_worktrees()

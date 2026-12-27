@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::app::{App, FocusedPane, ThreadItem};
 use grein_tui::engine_port::{
@@ -148,17 +146,20 @@ fn build_app() -> (App, Arc<RecordingClipboard>) {
     app.thread_store
         .thread_meta
         .insert("a1".to_string(), make_meta("a1", None, ThreadKind::Agent));
-    app.thread_store
-        .thread_meta
-        .insert("a2".to_string(), make_meta("a2", Some("a1"), ThreadKind::Agent));
-    app.thread_store
-        .thread_meta
-        .insert("s1".to_string(), make_meta("s1", Some("a1"), ThreadKind::Terminal));
+    app.thread_store.thread_meta.insert(
+        "a2".to_string(),
+        make_meta("a2", Some("a1"), ThreadKind::Agent),
+    );
+    app.thread_store.thread_meta.insert(
+        "s1".to_string(),
+        make_meta("s1", Some("a1"), ThreadKind::Terminal),
+    );
     app.thread_store.active_transcript_md =
         "## Assistant\nalpha_token beta_token gamma\nsecond_line_here\n".to_string();
-    app.thread_store
-        .thread_transcripts
-        .insert("a1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_transcripts.insert(
+        "a1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.thread_store.thread_transcripts.insert(
         "a2".to_string(),
         "## Assistant\nbeta_pane_alpha beta_pane_word\nsecond_beta_line\n".to_string(),
@@ -205,7 +206,11 @@ fn single_pane_mid_drag_cmd_c_and_ctrl_shift_c_copy_and_suppress_trailing_mouse(
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
     assert!(app.has_copyable_selection());
 
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::SUPER)));
@@ -262,14 +267,21 @@ fn single_pane_mid_drag_cmd_c_and_ctrl_shift_c_copy_and_suppress_trailing_mouse(
         term_inner.y,
         KeyModifiers::NONE,
     )));
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
     assert!(app.has_copyable_selection());
 
     assert!(app.handle_key_event(key(
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
-    assert_eq!(clip.copies().last().map(String::as_str), Some("pty_mid_drag"));
+    assert_eq!(
+        clip.copies().last().map(String::as_str),
+        Some("pty_mid_drag")
+    );
     assert!(app.interaction.pane_selection.is_none());
     assert!(app.interaction.suppress_drag_until_up);
     assert!(app.pending_actions.is_empty());
@@ -323,7 +335,11 @@ fn single_pane_mid_drag_cmd_c_and_ctrl_shift_c_copy_and_suppress_trailing_mouse(
         KeyModifiers::NONE,
     )));
     assert!(!app.interaction.suppress_drag_until_up);
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
 }
 
 #[test]
@@ -341,7 +357,11 @@ fn bare_click_without_drag_motion_is_not_copyable_with_cmd_c() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging && !s.drag_moved));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging && !s.drag_moved));
     assert!(!app.has_copyable_selection());
     assert!(!app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::SUPER)));
     assert!(clip.copies().is_empty());
@@ -359,7 +379,12 @@ fn split_pane_mid_drag_cmd_c_copies_slot_text_and_swallows_trailing_mouse_withou
 
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.active_thread_id(), "a1");
-    let a2_inner = app.split.hit_for_slot(SlotId::Slot2).unwrap().content_inner.unwrap();
+    let a2_inner = app
+        .split
+        .hit_for_slot(SlotId::Slot2)
+        .unwrap()
+        .content_inner
+        .unwrap();
     let (word_x, word_y) = find_text_in_rect(&term, a2_inner, "beta_pane_word");
 
     // Start drag in unfocused Slot2
@@ -375,7 +400,11 @@ fn split_pane_mid_drag_cmd_c_copies_slot_text_and_swallows_trailing_mouse_withou
         word_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
     assert!(app.has_copyable_selection());
     assert_eq!(app.split.selection_slot, Some(SlotId::Slot2));
 

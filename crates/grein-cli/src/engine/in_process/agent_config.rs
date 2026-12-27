@@ -1,5 +1,7 @@
 use grein_core::model::{ThreadId, ThreadKind};
-use grein_core::port::dto::{AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent};
+use grein_core::port::dto::{
+    AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent,
+};
 
 use super::super::types::{
     is_effort_key, is_effort_option, is_mode_option, is_model_option, parse_typed_id, storage_err,
@@ -85,9 +87,9 @@ impl AgentTurnService {
                 })
             };
             if has_live_session {
-                let deadline =
-                    tokio::time::Instant::now() + std::time::Duration::from_millis(200);
-                self.wait_for_available_commands(thread_id, deadline).await?;
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+                self.wait_for_available_commands(thread_id, deadline)
+                    .await?;
                 return self.runtime.agent_options_snapshot(thread_id);
             }
         }
@@ -107,7 +109,8 @@ impl AgentTurnService {
                 };
                 if has_session {
                     found_session = true;
-                    self.wait_for_available_commands(thread_id, deadline).await?;
+                    self.wait_for_available_commands(thread_id, deadline)
+                        .await?;
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
@@ -165,7 +168,8 @@ impl AgentTurnService {
             .await?;
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
-        self.wait_for_available_commands(thread_id, deadline).await?;
+        self.wait_for_available_commands(thread_id, deadline)
+            .await?;
 
         self.runtime.agent_options_snapshot(thread_id)
     }
@@ -310,9 +314,7 @@ impl AgentTurnService {
                     .driver_registry
                     .resolve_runtime_for_thread(&thread, self.runtime.prefs.as_ref())?
                     .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
-                    .ok_or_else(|| {
-                        EngineError::Transport("no ACP agent configured".to_string())
-                    })?;
+                    .ok_or_else(|| EngineError::Transport("no ACP agent configured".to_string()))?;
                 let (fresh_scope_key, prepared) = self
                     .runtime
                     .prepare_profile_spawn_for_thread(&thread, &fresh_cfg)
@@ -397,10 +399,11 @@ impl AgentTurnService {
             }
         }
 
-        self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-            thread_id: thread_id.to_string(),
-            config_options: snapshot.config_options.clone(),
-        });
+        self.runtime
+            .emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                thread_id: thread_id.to_string(),
+                config_options: snapshot.config_options.clone(),
+            });
         self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
             thread_id: thread_id.to_string(),
             model,
@@ -492,10 +495,11 @@ impl AgentTurnService {
                 mode: None,
                 effort: None,
             });
-            self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                thread_id: thread_id.to_string(),
-                config_options: Vec::new(),
-            });
+            self.runtime
+                .emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                    thread_id: thread_id.to_string(),
+                    config_options: Vec::new(),
+                });
             self.runtime
                 .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
                     thread_id: thread_id.to_string(),

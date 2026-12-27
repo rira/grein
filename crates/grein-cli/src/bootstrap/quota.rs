@@ -100,10 +100,7 @@ fn parse_agy_usage_json(
     })?;
 
     if parsed.status != "SUCCESS" {
-        let detail = parsed
-            .error
-            .map(|v| format!(": {v}"))
-            .unwrap_or_default();
+        let detail = parsed.error.map(|v| format!(": {v}")).unwrap_or_default();
         return Err(EngineError::Transport(format!(
             "`agy usage --json` returned status `{}`{detail}",
             parsed.status
@@ -306,9 +303,14 @@ JSON"#,
             .await
             .expect("fetch_quota");
 
-        assert_eq!(fs::read_to_string(&args_log).unwrap().trim(), "usage --json");
         assert_eq!(
-            Path::new(fs::read_to_string(&pwd_log).unwrap().trim()).canonicalize().unwrap(),
+            fs::read_to_string(&args_log).unwrap().trim(),
+            "usage --json"
+        );
+        assert_eq!(
+            Path::new(fs::read_to_string(&pwd_log).unwrap().trim())
+                .canonicalize()
+                .unwrap(),
             work_dir.canonicalize().unwrap()
         );
         assert_eq!(snap.provider_id, "agy");
@@ -340,7 +342,12 @@ JSON"#,
         // 1. Spawn error
         let missing = temp.path().join("does-not-exist");
         let err = provider
-            .fetch_quota("agy", "Antigravity", &missing.to_string_lossy(), temp.path())
+            .fetch_quota(
+                "agy",
+                "Antigravity",
+                &missing.to_string_lossy(),
+                temp.path(),
+            )
             .await
             .expect_err("missing executable");
         assert!(matches!(err, EngineError::Transport(ref m) if m.contains("failed to spawn")));

@@ -13,7 +13,12 @@ use crate::engine::{
     ThreadUseCasePort,
 };
 
-fn build_test_racer(slot: u8, thread_id: ThreadId, status: RacerStatus, live_phase: Option<LiveThreadPhase>) -> RacerSnapshot {
+fn build_test_racer(
+    slot: u8,
+    thread_id: ThreadId,
+    status: RacerStatus,
+    live_phase: Option<LiveThreadPhase>,
+) -> RacerSnapshot {
     RacerSnapshot {
         slot,
         thread_id,
@@ -105,7 +110,12 @@ async fn in_process_engine_shutdown_aborts_pty_notifier_and_clears_active_pty_se
         .expect("create_terminal");
 
     assert!(
-        !engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
+        !engine
+            .runtime
+            .active_pty_sessions
+            .lock()
+            .unwrap()
+            .is_empty(),
         "expected active PTY session before shutdown"
     );
     assert!(
@@ -116,7 +126,12 @@ async fn in_process_engine_shutdown_aborts_pty_notifier_and_clears_active_pty_se
     engine.shutdown().await;
 
     assert!(
-        engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
+        engine
+            .runtime
+            .active_pty_sessions
+            .lock()
+            .unwrap()
+            .is_empty(),
         "shutdown must close active PTY sessions"
     );
     assert!(
@@ -255,9 +270,7 @@ async fn cancel_turn_on_orphaned_streaming_thread_resets_status_and_emits_events
             {
                 saw_idle_status = true;
             }
-            EngineStreamEvent::TurnCancelled { thread_id, .. }
-                if thread_id == main.thread_id =>
-            {
+            EngineStreamEvent::TurnCancelled { thread_id, .. } if thread_id == main.thread_id => {
                 saw_turn_cancelled = true;
             }
             _ => {}

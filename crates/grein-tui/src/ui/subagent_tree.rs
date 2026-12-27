@@ -154,13 +154,7 @@ impl<'a> SubagentTreeCtx<'a> {
         count
     }
 
-    fn visit(
-        &mut self,
-        idx: usize,
-        depth: usize,
-        prefix: String,
-        ancestor_continuations: &[bool],
-    ) {
+    fn visit(&mut self, idx: usize, depth: usize, prefix: String, ancestor_continuations: &[bool]) {
         if self.visited[idx] {
             return;
         }

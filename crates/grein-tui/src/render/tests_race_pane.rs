@@ -30,7 +30,10 @@ fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
     out
 }
 
-fn sample_race_snapshot(race_id: RaceId, parent_tid: ThreadId) -> (RaceSnapshot, ThreadId, ThreadId, ThreadId) {
+fn sample_race_snapshot(
+    race_id: RaceId,
+    parent_tid: ThreadId,
+) -> (RaceSnapshot, ThreadId, ThreadId, ThreadId) {
     let t1 = ThreadId::new_v7();
     let t2 = ThreadId::new_v7();
     let t3 = ThreadId::new_v7();
@@ -201,7 +204,8 @@ fn renders_race_scorecard_via_app_across_breakpoints_with_zero_heavy_x() {
             requires_dirty_override: false,
         });
     }
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
     let armed_screen = buffer_text(&term);
     assert!(
         armed_screen.contains("Confirm Apply (3-way) on #1? [y] Yes / [n] Cancel"),
@@ -218,7 +222,8 @@ fn renders_race_scorecard_via_app_across_breakpoints_with_zero_heavy_x() {
             requires_dirty_override: true,
         });
     }
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
     let dirty_armed_screen = buffer_text(&term);
     assert!(
         dirty_armed_screen.contains("Dirty target! Confirm Apply (3-way) on #2 (allow dirty)?"),
@@ -262,9 +267,14 @@ fn clamps_race_scroll_when_viewport_is_short() {
     .unwrap();
     let out = out.unwrap();
     assert!(out.race_max_scroll.is_some_and(|m| m > 0));
-    assert!(out.race_scroll_y > 0, "expected scroll_y to keep slot #3 visible");
     assert!(
-        out.race_hit_map.iter().any(|h| h.thread_id == t3.to_string()),
+        out.race_scroll_y > 0,
+        "expected scroll_y to keep slot #3 visible"
+    );
+    assert!(
+        out.race_hit_map
+            .iter()
+            .any(|h| h.thread_id == t3.to_string()),
         "selected racer #3 must be visible in hit_map: {:?}",
         out.race_hit_map
     );
@@ -318,7 +328,8 @@ fn renders_race_launch_modal_with_utf8_prompt_and_cursor() {
     }));
 
     let mut term = Terminal::new(TestBackend::new(100, 26)).unwrap();
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
     let screen = buffer_text(&term);
     assert!(screen.contains("Fork & Race"), "{screen}");
     assert!(screen.contains("Main Workspace"), "{screen}");

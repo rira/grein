@@ -4,8 +4,8 @@ use crate::app::PasteTarget;
 use crate::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
     ExecutionSpan, HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot,
-    PtyScreenSnapshot, RemovedQueuedTurn, SubagentSnapshot, SubagentTranscriptSnapshot,
-    ThreadMeta, TuiEngineEvent, WorktreeEntry,
+    PtyScreenSnapshot, RemovedQueuedTurn, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
+    TuiEngineEvent, WorktreeEntry,
 };
 
 pub(crate) enum RunnerLocalEvent {

@@ -120,9 +120,9 @@ impl TuiEnginePort for SqliteBackedEngine {
                 id: tid_entry.value.clone(),
                 title: "persisted".to_string(),
                 turns,
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         })
     }
@@ -167,9 +167,9 @@ fn sample_session() -> HydratedSession {
                     content: "world".to_string(),
                 },
             ],
-                          custom_name: None,
-                          agent_provider: None,
-                          ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         }],
     }
 }
@@ -298,7 +298,10 @@ async fn test_engine_port_hydrates_from_real_sqlite_storage() {
     loaded.load_state_from_sqlite(&db_path);
     assert_eq!(loaded.thread_store.threads.len(), 1);
     assert_ne!(loaded.thread_store.threads[0].id, "thread-1");
-    assert!(loaded.thread_store.active_transcript_md.contains("first_output"));
+    assert!(loaded
+        .thread_store
+        .active_transcript_md
+        .contains("first_output"));
 
     let _ = std::fs::remove_file(&db_path);
 }
@@ -403,7 +406,10 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
 
     // Even while send_turn is blocked on Notify, UI keeps accepting commands and receives errors.
@@ -416,7 +422,10 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
     for ch in "/:fork side-check".chars() {
         key_tx
@@ -427,7 +436,10 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
 
     tokio::time::sleep(std::time::Duration::from_millis(80)).await;
@@ -458,7 +470,10 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
 
     let terminal = tokio::time::timeout(std::time::Duration::from_secs(2), runner_handle)
@@ -501,9 +516,9 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
                 id: "t-2".to_string(),
                 title: "Forked".to_string(),
                 turns: Vec::new(),
-                        custom_name: None,
-                        agent_provider: None,
-                        ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             },
         },
     );
@@ -557,13 +572,25 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
     );
     assert!(!app.thread_store.streaming_assistant_threads.contains("t-1"));
     assert_eq!(
-        app.thread_store.thread_statuses.get("t-1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t-1")
+            .map(String::as_str),
         Some("idle")
     );
 
     app.switch_thread("t-1");
-    assert!(app.thread_store.active_transcript_md.contains("\n\n## Assistant\nHello!"));
-    assert_eq!(app.thread_store.active_transcript_md.matches("## Assistant").count(), 1);
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("\n\n## Assistant\nHello!"));
+    assert_eq!(
+        app.thread_store
+            .active_transcript_md
+            .matches("## Assistant")
+            .count(),
+        1
+    );
     assert!(!app.thread_store.active_transcript_md.contains("42 lines"));
     let blocks_plain = app.thread_store.thread_blocks["t-1"].full_plain_text();
     assert!(blocks_plain.contains("read"));
@@ -580,7 +607,8 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
         },
     );
     assert!(app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("$ echo hi (exit 0)\n```ansi\nhi\n```"));
 
     apply_engine_event(

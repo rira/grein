@@ -5,9 +5,7 @@ use crate::search::SearchDirection;
 
 use super::editing::is_paste_key;
 use super::transcript_ops::TranscriptScroll;
-use super::types::{
-    ActiveModal, App, AppAction, FocusedPane, SidebarView,
-};
+use super::types::{ActiveModal, App, AppAction, FocusedPane, SidebarView};
 
 impl App {
     pub(super) fn is_subagent_inspector_allowed_action(action: BindableAction) -> bool {
@@ -105,7 +103,10 @@ impl App {
         let is_super_c = matches!(key.code, KeyCode::Char('c' | 'C'))
             && key.modifiers.contains(KeyModifiers::SUPER)
             && !key.modifiers.intersects(
-                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::HYPER | KeyModifiers::META,
+                KeyModifiers::CONTROL
+                    | KeyModifiers::ALT
+                    | KeyModifiers::HYPER
+                    | KeyModifiers::META,
             );
         if is_super_c {
             if self.top_modal() == Some(ActiveModal::SideQuestion) {
@@ -302,14 +303,18 @@ impl App {
                     self.sync_focus_out();
                     return true;
                 }
-                if key.code == KeyCode::Esc && no_ctrl_alt && !shift && self.interaction.pane_selection.is_some()
+                if key.code == KeyCode::Esc
+                    && no_ctrl_alt
+                    && !shift
+                    && self.interaction.pane_selection.is_some()
                 {
                     self.clear_pane_selection();
                     self.sync_focus_out();
                     return true;
                 }
                 let app_cursor = self
-                    .thread_store.pty_screens
+                    .thread_store
+                    .pty_screens
                     .get(&self.thread_store.active_thread_id)
                     .is_some_and(|s| s.application_cursor);
                 if let Some(bytes) = crate::vt_input::encode_key_event(key, app_cursor) {
@@ -327,14 +332,18 @@ impl App {
             }
 
             // FocusedPane::Composer
-            if self.worktree_panel.worktree_autocomplete_open && self.handle_key_worktree_autocomplete(key) {
+            if self.worktree_panel.worktree_autocomplete_open
+                && self.handle_key_worktree_autocomplete(key)
+            {
                 self.sync_focus_out();
                 return true;
             }
             if ctrl && !alt && !shift && matches!(key.code, KeyCode::Char('c' | 'C')) {
                 if self.active_thread_is_busy() {
                     self.initiate_active_turn_cancel();
-                } else if !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty() {
+                } else if !self.composer.input_buffer.is_empty()
+                    || !self.composer.pending_attachments.is_empty()
+                {
                     let had_text = !self.composer.input_buffer.is_empty();
                     let cleared_edit = self.composer.editing_queued.take();
                     self.composer.input_buffer.clear();
@@ -410,7 +419,8 @@ impl App {
             }
             if !self.has_active_modal()
                 && self
-                    .composer.composer_completion
+                    .composer
+                    .composer_completion
                     .as_ref()
                     .and_then(|c| c.active())
                     .is_some()
@@ -478,7 +488,9 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
-            if self.worktree_panel.sidebar_view == SidebarView::Worktrees && self.worktree_panel.worktree_filter_active {
+            if self.worktree_panel.sidebar_view == SidebarView::Worktrees
+                && self.worktree_panel.worktree_filter_active
+            {
                 self.ui_prefs.sidebar_unhidden_by_manage = false;
                 self.handle_key_worktree_filter(key);
                 self.sync_focus_out();
@@ -597,7 +609,9 @@ impl App {
                         | BindableAction::TreeParent
                         | BindableAction::TreeChild
                 );
-                if !(self.worktree_panel.sidebar_view == SidebarView::Worktrees && is_grein_tree_step) {
+                if !(self.worktree_panel.sidebar_view == SidebarView::Worktrees
+                    && is_grein_tree_step)
+                {
                     self.ui_prefs.sidebar_unhidden_by_manage = false;
                     self.execute_bindable_action(action);
                     self.sync_focus_out();
@@ -834,12 +848,16 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
-            (KeyCode::Char('n'), false, false) if !self.interaction.transcript_search.query.is_empty() => {
+            (KeyCode::Char('n'), false, false)
+                if !self.interaction.transcript_search.query.is_empty() =>
+            {
                 self.step_transcript_search(true);
                 self.sync_focus_out();
                 return true;
             }
-            (KeyCode::Char('N'), false, false) if !self.interaction.transcript_search.query.is_empty() => {
+            (KeyCode::Char('N'), false, false)
+                if !self.interaction.transcript_search.query.is_empty() =>
+            {
                 self.step_transcript_search(false);
                 self.sync_focus_out();
                 return true;

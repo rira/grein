@@ -472,11 +472,9 @@ fn test_tool_invocation_request_builders_and_title_command_fallback() {
         Some("sed -n '1,80p' src/lib.rs")
     );
 
-    let with_args = ToolInvocationRequest::new(
-        "shell",
-        serde_json::json!({ "cmd": "git status -s" }),
-    )
-    .with_title("Check git status");
+    let with_args =
+        ToolInvocationRequest::new("shell", serde_json::json!({ "cmd": "git status -s" }))
+            .with_title("Check git status");
     assert_eq!(with_args.command_line(), Some("git status -s"));
 }
 
@@ -492,8 +490,7 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
         ToolInvocationRequest::new("find_by_name", serde_json::json!({})),
         ToolInvocationRequest::new("unknown_tool", serde_json::json!({})).with_kind("read"),
         ToolInvocationRequest::new("unknown_tool", serde_json::json!({})).with_kind("search"),
-        ToolInvocationRequest::new("acp_tool", serde_json::json!({}))
-            .with_claude_tool_name("Glob"),
+        ToolInvocationRequest::new("acp_tool", serde_json::json!({})).with_claude_tool_name("Glob"),
     ] {
         assert_eq!(
             gate.evaluate(&req),
@@ -539,11 +536,8 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
     }
 
     for safe_cmd in [
-        ToolInvocationRequest::new(
-            "Bash",
-            serde_json::json!({ "command": "head -n 20 foo" }),
-        )
-        .with_kind("execute"),
+        ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "head -n 20 foo" }))
+            .with_kind("execute"),
         ToolInvocationRequest::new(
             "run_command",
             serde_json::json!({ "CommandLine": "cat foo | head -n 20" }),
@@ -556,12 +550,9 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
             "shell",
             serde_json::json!({ "command": "find . -name '*.rs' | wc -l" }),
         ),
-        ToolInvocationRequest::new(
-            "Bash",
-            serde_json::json!({ "command": "git status -s" }),
-        )
-        .with_kind("execute")
-        .with_title("git status -s"),
+        ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "git status -s" }))
+            .with_kind("execute")
+            .with_title("git status -s"),
         ToolInvocationRequest::new(
             "run_command",
             serde_json::json!({ "CommandLine": "nix flake check" }),
@@ -662,7 +653,10 @@ fn test_scoped_always_thread_and_session_key_granularity() {
     .with_kind("execute");
 
     gate.record_decision(&s1, &t1, &sed_1, PermissionDecision::AlwaysThread);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &sed_2), PolicyDecision::Allow);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &sed_2),
+        PolicyDecision::Allow
+    );
     assert_eq!(
         gate.evaluate_scoped(&s1, &t2, &sed_2),
         PolicyDecision::PromptUser
@@ -741,6 +735,7 @@ fn test_live_policy_reload_updates_gate_immediately() {
     assert!(toml_auto.allow_all);
     gate.set_policy(toml_auto);
     assert_eq!(port.evaluate(&custom_cmd), PolicyDecision::Allow);
-    let denied_cmd = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "rm -rf /" }));
+    let denied_cmd =
+        ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "rm -rf /" }));
     assert_eq!(port.evaluate(&denied_cmd), PolicyDecision::Deny);
 }

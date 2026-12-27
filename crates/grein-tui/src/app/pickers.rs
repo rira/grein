@@ -7,8 +7,7 @@ use crate::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 use super::editing::is_paste_key;
 use super::threads::normalize_custom_name;
 use super::types::{
-    App, AppAction, ConfigPickerModal, FocusedPane, OverlayModal, RenamePromptState,
-    SidebarView,
+    App, AppAction, ConfigPickerModal, FocusedPane, OverlayModal, RenamePromptState, SidebarView,
 };
 
 pub(crate) fn is_config_option_kind(opt: &AgentConfigOption, kind: &str) -> bool {
@@ -17,13 +16,15 @@ pub(crate) fn is_config_option_kind(opt: &AgentConfigOption, kind: &str) -> bool
     match kind {
         "model" => id == "model" || cat == "model",
         "mode" => id == "mode" || cat == "mode",
-        "thought_level" | "thinking" | "effort" => matches!(
-            id.as_str(),
-            "thought_level" | "thinking" | "effort" | "reasoning" | "reasoning_effort"
-        ) || matches!(
-            cat.as_str(),
-            "thought_level" | "thinking" | "effort" | "reasoning" | "reasoning_effort"
-        ),
+        "thought_level" | "thinking" | "effort" => {
+            matches!(
+                id.as_str(),
+                "thought_level" | "thinking" | "effort" | "reasoning" | "reasoning_effort"
+            ) || matches!(
+                cat.as_str(),
+                "thought_level" | "thinking" | "effort" | "reasoning" | "reasoning_effort"
+            )
+        }
         _ => id.eq_ignore_ascii_case(kind) || cat.eq_ignore_ascii_case(kind),
     }
 }
@@ -114,11 +115,16 @@ impl App {
     pub(super) fn cycle_active_thread_mode(&mut self) {
         let active_id = self.thread_store.active_thread_id.clone();
         let Some(opts) = self.thread_store.thread_config_options.get_mut(&active_id) else {
-            self.interaction.status_notice = Some("Active agent does not expose a 'mode' option".to_string());
+            self.interaction.status_notice =
+                Some("Active agent does not expose a 'mode' option".to_string());
             return;
         };
-        let Some(opt_idx) = opts.iter().position(|opt| is_config_option_kind(opt, "mode")) else {
-            self.interaction.status_notice = Some("Active agent does not expose a 'mode' option".to_string());
+        let Some(opt_idx) = opts
+            .iter()
+            .position(|opt| is_config_option_kind(opt, "mode"))
+        else {
+            self.interaction.status_notice =
+                Some("Active agent does not expose a 'mode' option".to_string());
             return;
         };
         if opts[opt_idx].options.is_empty() {
@@ -189,7 +195,8 @@ impl App {
             return false;
         };
         let Some(opt) = find_config_option(opts, config_id) else {
-            self.interaction.status_notice = Some(format!("Option '{config_id}' not exposed by agent"));
+            self.interaction.status_notice =
+                Some(format!("Option '{config_id}' not exposed by agent"));
             return false;
         };
         if opt.options.is_empty() {
@@ -317,8 +324,8 @@ impl App {
         if self.guard_virtual_subagent_mutation() {
             return;
         }
-        let from_grein_tree =
-            self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein;
+        let from_grein_tree = self.interaction.focused_pane == FocusedPane::Tree
+            && self.worktree_panel.sidebar_view == SidebarView::Grein;
         let target_id = if from_grein_tree {
             self.selected_tree_thread_info().0
         } else {
@@ -334,7 +341,8 @@ impl App {
             .find(|t| t.id == target_id)
             .and_then(|t| normalize_custom_name(t.custom_name.as_deref()))
             .or_else(|| {
-                self.thread_store.thread_meta
+                self.thread_store
+                    .thread_meta
                     .get(&target_id)
                     .and_then(|m| normalize_custom_name(m.custom_name.as_deref()))
             })
@@ -379,7 +387,8 @@ impl App {
                 None
             };
         }
-        let default_preset = resolve_provider(self.ui_prefs.keymap_profile.as_deref()).preset_kind();
+        let default_preset =
+            resolve_provider(self.ui_prefs.keymap_profile.as_deref()).preset_kind();
         self.ui_prefs.keymap = Keymap::from_prefs_with_default(&prefs.keybindings, default_preset);
         if let Some(val) = prefs.ui.get("bang_interactive_shell") {
             match val.trim().to_ascii_lowercase().as_str() {
@@ -537,14 +546,9 @@ impl App {
                 self.paste_from_clipboard();
             }
             _ => {
-                let _ = crate::ui::apply_edit_key_to(
-                    &mut prompt.buffer,
-                    &mut prompt.cursor,
-                    key,
-                    true,
-                );
+                let _ =
+                    crate::ui::apply_edit_key_to(&mut prompt.buffer, &mut prompt.cursor, key, true);
             }
         }
     }
-
 }

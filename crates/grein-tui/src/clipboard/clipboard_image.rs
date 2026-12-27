@@ -271,7 +271,6 @@ pub fn encode_image_attachment(bytes: &[u8]) -> Result<Option<ImageAttachment>, 
     }))
 }
 
-
 pub use super::image_backends::{
     MacOsOsascriptBackend, MacOsPngpasteBackend, WaylandImageReaderBackend,
     WslPowershellImageReaderBackend, X11ImageReaderBackend,
@@ -457,9 +456,10 @@ pub(super) fn handle_non_zero_exit(
     {
         return Ok(None);
     }
-    let status = output
-        .exit_code
-        .map_or_else(|| "signal".to_string(), |code| format!("exit status: {code}"));
+    let status = output.exit_code.map_or_else(
+        || "signal".to_string(),
+        |code| format!("exit status: {code}"),
+    );
     if stderr_trimmed.is_empty() {
         Err(format!("{program} exited with {status}"))
     } else {
@@ -486,4 +486,3 @@ fn select_preferred_image_mime(advertised_types: &str) -> Option<&'static str> {
         .copied()
         .find(|candidate| available.iter().any(|item| item == candidate))
 }
-

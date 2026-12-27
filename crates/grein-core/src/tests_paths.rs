@@ -126,12 +126,7 @@ fn resolves_runtime_base_precedence_and_short_temp_tags() {
         PathBuf::from("/custom/run")
     );
     assert_eq!(
-        resolve_runtime_base_from_env(
-            None,
-            Some("/run/user/1000"),
-            Some("1000"),
-            Some("/home/u"),
-        ),
+        resolve_runtime_base_from_env(None, Some("/run/user/1000"), Some("1000"), Some("/home/u"),),
         PathBuf::from("/run/user/1000/grein")
     );
     assert_eq!(
@@ -331,10 +326,7 @@ fn builds_global_state_db_log_socket_and_legacy_workspaces_paths() {
         global_daemon_log_path(),
         global_state_dir().join("daemon.log")
     );
-    assert_eq!(
-        legacy_workspaces_dir(),
-        state_base_dir().join("workspaces")
-    );
+    assert_eq!(legacy_workspaces_dir(), state_base_dir().join("workspaces"));
     assert_eq!(global_daemon_socket_path(), {
         let _guard = runtime_env_lock().lock().expect("env lock");
         runtime_base_dir().join("daemon.sock")
@@ -351,11 +343,16 @@ fn runtime_env_lock() -> &'static std::sync::Mutex<()> {
 #[test]
 fn runtime_base_dir_uses_effective_uid_when_env_unset() {
     let _guard = runtime_env_lock().lock().expect("env lock");
-    let saved: Vec<(&str, Option<std::ffi::OsString>)> =
-        ["GREIN_RUNTIME_DIR", "XDG_RUNTIME_DIR", "UID", "USER", "HOME"]
-            .into_iter()
-            .map(|k| (k, std::env::var_os(k)))
-            .collect();
+    let saved: Vec<(&str, Option<std::ffi::OsString>)> = [
+        "GREIN_RUNTIME_DIR",
+        "XDG_RUNTIME_DIR",
+        "UID",
+        "USER",
+        "HOME",
+    ]
+    .into_iter()
+    .map(|k| (k, std::env::var_os(k)))
+    .collect();
     for (k, _) in &saved {
         std::env::remove_var(k);
     }
@@ -420,8 +417,7 @@ fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
     let dangling_sym = root.join("dangling-sym");
     std::os::unix::fs::symlink(root.join("missing-target"), &dangling_sym)
         .expect("dangling symlink");
-    let dangling_err =
-        ensure_private_dir(&dangling_sym).expect_err("must reject dangling symlink");
+    let dangling_err = ensure_private_dir(&dangling_sym).expect_err("must reject dangling symlink");
     assert_eq!(dangling_err.kind(), io::ErrorKind::PermissionDenied);
 
     let file_path = root.join("not-a-dir");
@@ -430,8 +426,8 @@ fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
     assert!(ensure_private_dir(Path::new("")).is_err());
 
     for invalid in [".", "..", "sub/.", "sub/.//", "sub/..", "/"] {
-        let err = ensure_private_dir(Path::new(invalid))
-            .expect_err(&format!("must reject {invalid:?}"));
+        let err =
+            ensure_private_dir(Path::new(invalid)).expect_err(&format!("must reject {invalid:?}"));
         assert_eq!(
             err.kind(),
             io::ErrorKind::InvalidInput,

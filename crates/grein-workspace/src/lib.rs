@@ -30,9 +30,9 @@ pub use grein_core::port::dto::{
     PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
 };
 pub use port::{
-    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
-    CapturedSnapshot, GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort,
-    SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats, TerminalPtyHandle,
-    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus, CapturedSnapshot,
+    GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort, SnapshotDiffOutput,
+    SnapshotHandle, SnapshotRestoreStats, TerminalPtyHandle, WorkspaceIsolationPort,
+    WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 pub use routing::RoutingWorkspaceIsolator;

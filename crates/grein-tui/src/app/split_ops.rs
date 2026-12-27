@@ -95,7 +95,11 @@ impl App {
         if !self.split.is_split()
             && self.split.active_stage.is_none()
             && !self.thread_store.active_thread_id.is_empty()
-            && self.thread_store.threads.iter().any(|t| t.id == self.thread_store.active_thread_id)
+            && self
+                .thread_store
+                .threads
+                .iter()
+                .any(|t| t.id == self.thread_store.active_thread_id)
         {
             self.split.active_stage = Some(self.thread_store.active_thread_id.clone());
         }
@@ -110,17 +114,15 @@ impl App {
             return Some(t.id.clone());
         }
         let lower = trimmed.to_ascii_lowercase();
-        self.thread_store.threads
+        self.thread_store
+            .threads
             .iter()
             .find(|t| {
                 t.title.eq_ignore_ascii_case(trimmed)
                     || t.custom_name
                         .as_deref()
                         .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
-                    || self
-                        .display_title_for(&t.id, &t.title)
-                        .to_ascii_lowercase()
-                        == lower
+                    || self.display_title_for(&t.id, &t.title).to_ascii_lowercase() == lower
             })
             .map(|t| t.id.clone())
     }
@@ -175,9 +177,7 @@ impl App {
             return;
         }
         if self.split.pinned.len() >= MAX_PINNED_PANES {
-            self.set_persistent_notice(
-                "Cannot pin more than 3 panes (unpin one with p or :unpin)",
-            );
+            self.set_persistent_notice("Cannot pin more than 3 panes (unpin one with p or :unpin)");
             return;
         }
         self.sync_stage_before_pin();
@@ -391,7 +391,8 @@ impl App {
         {
             if let Some(chord) = self.ui_prefs.keymap.chords_for(action).first().copied() {
                 let app_cursor = self
-                    .thread_store.pty_screens
+                    .thread_store
+                    .pty_screens
                     .get(&self.thread_store.active_thread_id)
                     .is_some_and(|s| s.application_cursor);
                 let key = KeyEvent::new(chord.code, chord.modifiers);
@@ -427,7 +428,9 @@ impl App {
                 self.interaction
                     .last_frame_area
                     .filter(|area| area.width > 0 && area.height > 0)
-                    .map(|area| crate::render::compute_app_layout(self, area, 0, true).transcript_area)
+                    .map(|area| {
+                        crate::render::compute_app_layout(self, area, 0, true).transcript_area
+                    })
             })
     }
 
@@ -438,14 +441,20 @@ impl App {
             SplitLayout::Single => false,
             SplitLayout::TwoEqual => focused == SlotId::Slot2,
             SplitLayout::ThreeLeftOneRightTwo => {
-                if self.split.is_four_grid_stage_demounted(stage_preview_active) {
+                if self
+                    .split
+                    .is_four_grid_stage_demounted(stage_preview_active)
+                {
                     matches!(focused, SlotId::Slot2 | SlotId::Slot4)
                 } else {
                     matches!(focused, SlotId::Slot2 | SlotId::Slot3)
                 }
             }
             SplitLayout::ThreeLeftTwoRightOne => {
-                if self.split.is_four_grid_stage_demounted(stage_preview_active) {
+                if self
+                    .split
+                    .is_four_grid_stage_demounted(stage_preview_active)
+                {
                     matches!(focused, SlotId::Slot2 | SlotId::Slot4)
                 } else {
                     focused == SlotId::Slot3
@@ -499,7 +508,8 @@ impl App {
                 }
             }
             SplitDirection::Up | SplitDirection::Down => {
-                let Some(is_left) = self.focused_column_is_left_for_row_resize(stage_preview_active)
+                let Some(is_left) =
+                    self.focused_column_is_left_for_row_resize(stage_preview_active)
                 else {
                     return;
                 };
@@ -515,7 +525,9 @@ impl App {
                 };
                 let clamped = clamp_split_ratio(raw, total_h, MIN_SPLIT_PANE_HEIGHT);
                 let next = if eff == SplitLayout::FourGrid && cur != neighbor {
-                    let crossed_neighbor = (dir == SplitDirection::Up && cur > neighbor && clamped <= neighbor)
+                    let crossed_neighbor = (dir == SplitDirection::Up
+                        && cur > neighbor
+                        && clamped <= neighbor)
                         || (dir == SplitDirection::Down && cur < neighbor && clamped >= neighbor);
                     let moving_toward_neighbor = (dir == SplitDirection::Up && neighbor < cur)
                         || (dir == SplitDirection::Down && neighbor > cur);
@@ -671,7 +683,9 @@ impl App {
             if let Some(opt) = modal.option_for_digit(digit) {
                 self.apply_pin_slot_option(&target_id, &display_title, opt);
             } else {
-                self.set_persistent_notice(format!("Slot {digit} is not available for current layout"));
+                self.set_persistent_notice(format!(
+                    "Slot {digit} is not available for current layout"
+                ));
             }
         } else {
             self.open_pin_slot_picker_for_thread(&target_id, &fallback_title);
@@ -710,7 +724,8 @@ impl App {
     }
 
     pub(super) fn execute_unpin_all_command(&mut self) {
-        let fallback = (!self.thread_store.active_thread_id.is_empty()).then_some(self.thread_store.active_thread_id.as_str());
+        let fallback = (!self.thread_store.active_thread_id.is_empty())
+            .then_some(self.thread_store.active_thread_id.as_str());
         let removed = self.split.unpin_all(fallback);
         if removed == 0 {
             self.interaction.status_notice = Some("No panes are pinned".to_string());
@@ -780,10 +795,7 @@ impl App {
                 let clamped = clamp_split_ratio(permille, total_w, MIN_SPLIT_PANE_WIDTH);
                 self.split.ratios.col_x = clamped;
                 self.maybe_queue_terminal_resize();
-                self.set_positive_toast(format!(
-                    "Split col: {}%",
-                    Self::format_ratio_pct(clamped)
-                ));
+                self.set_positive_toast(format!("Split col: {}%", Self::format_ratio_pct(clamped)));
             }
             [axis, val] => {
                 let Some(permille) = Self::parse_resize_permille(val) else {

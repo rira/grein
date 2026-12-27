@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use clap::Parser;
 use crate::args::{Cli, Command};
 use crate::engine::InProcessEngine;
+use clap::Parser;
 use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
 
 use super::{EngineClientPort, InitialSessionMode};
@@ -32,12 +32,9 @@ async fn test_engine_client_port_uses_injected_in_memory_preference_repository()
     let session_db = temp.path().join("session.db");
     let engine = InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
         .expect("open engine");
-    let prefs = std::sync::Arc::new(grein_core::UserPrefsStore::in_memory().expect("in-memory prefs"));
-    let port = EngineClientPort::new_with_mode_and_prefs(
-        engine,
-        InitialSessionMode::Agent,
-        prefs,
-    );
+    let prefs =
+        std::sync::Arc::new(grein_core::UserPrefsStore::in_memory().expect("in-memory prefs"));
+    let port = EngineClientPort::new_with_mode_and_prefs(engine, InitialSessionMode::Agent, prefs);
 
     let initial_prefs = port.load_preferences().await.expect("initial load");
     assert_eq!(initial_prefs.theme, None);
@@ -119,8 +116,8 @@ async fn test_engine_client_port_agent_mode_empty_db_hydrates_main_agent() {
     let temp = tempfile::tempdir().expect("tempdir");
     let db_path = temp.path().join("agent_first.db");
 
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-        .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
     let port = EngineClientPort::new_with_mode(engine, InitialSessionMode::Agent);
 
     let session = port.hydrate_session().await.expect("hydrate agent mode");
@@ -140,9 +137,8 @@ async fn test_engine_client_port_reopen_terminal_only_db_preserves_threads_witho
     let db_path = temp.path().join("reopen_term_only.db");
 
     let term_id = {
-        let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("open 1");
+        let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open 1");
         let port = EngineClientPort::new_with_mode(engine, InitialSessionMode::Terminal);
         let session = port.hydrate_session().await.expect("hydrate 1");
         assert_eq!(session.threads.len(), 2);
@@ -150,9 +146,8 @@ async fn test_engine_client_port_reopen_terminal_only_db_preserves_threads_witho
     };
 
     for mode in [InitialSessionMode::Terminal, InitialSessionMode::Agent] {
-        let reopened =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("reopen");
+        let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("reopen");
         let port = EngineClientPort::new_with_mode(reopened, mode);
         let session = port.hydrate_session().await.expect("rehydrate");
         assert_eq!(
@@ -188,9 +183,7 @@ async fn test_engine_client_port_terminal_mode_with_live_stream_hydrates_cleanly
     assert_eq!(session.active_thread_id, session.threads[1].id);
 
     let mut events = Vec::new();
-    while let Ok(Some(ev)) =
-        tokio::time::timeout(Duration::from_millis(100), rx.recv()).await
-    {
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
         events.push(ev);
     }
     assert!(
@@ -214,10 +207,7 @@ struct EnvVarGuard {
 
 impl EnvVarGuard {
     fn capture(keys: &[&'static str]) -> Self {
-        let saved = keys
-            .iter()
-            .map(|&k| (k, std::env::var_os(k)))
-            .collect();
+        let saved = keys.iter().map(|&k| (k, std::env::var_os(k))).collect();
         Self { saved }
     }
 }
@@ -242,12 +232,7 @@ fn test_cli_parses_doctor_settings_and_theme_subcommands() {
     );
 
     let set_exp = Cli::try_parse_from([
-        "grein",
-        "settings",
-        "export",
-        "out.json",
-        "--only",
-        "theme,ui",
+        "grein", "settings", "export", "out.json", "--only", "theme,ui",
     ])
     .expect("parse settings export");
     match set_exp.command {
@@ -324,12 +309,14 @@ async fn test_engine_client_port_global_preferences_round_trip() {
     std::env::remove_var("XDG_CONFIG_HOME");
 
     let session_db = temp.path().join("session.db");
-    let engine =
-        InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
-            .expect("open engine");
+    let engine = InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
+        .expect("open engine");
     let port = EngineClientPort::new(engine);
 
-    let initial = port.load_preferences().await.expect("initial load_preferences");
+    let initial = port
+        .load_preferences()
+        .await
+        .expect("initial load_preferences");
     assert_eq!(initial.theme, None);
     assert_eq!(initial.default_profile.as_deref(), Some("default"));
     assert_eq!(initial.profiles.len(), 1);
@@ -409,9 +396,8 @@ async fn test_engine_client_port_preferences_handle_unset_and_unwritable_home_sa
 
     let temp = tempfile::tempdir().expect("tempdir");
     let session_db = temp.path().join("session.db");
-    let engine =
-        InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
-            .expect("open engine");
+    let engine = InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
+        .expect("open engine");
     let port = EngineClientPort::new(engine);
 
     std::env::remove_var("GREIN_CONFIG_DB");
@@ -471,8 +457,9 @@ async fn test_tool_approval_policy_round_trip_persists_across_restart_and_sandbo
         );
 
         let session_db = temp.path().join(format!("session-{expected}.db"));
-        let engine = InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
-            .expect("open engine");
+        let engine =
+            InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
+                .expect("open engine");
         let port = EngineClientPort::new_with_mode_and_prefs(
             engine,
             InitialSessionMode::Agent,

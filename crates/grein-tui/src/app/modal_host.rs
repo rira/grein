@@ -248,7 +248,10 @@ impl ModalHost {
         let Some(UrgentModal::Permission(front)) = self.urgent_queue.front() else {
             return;
         };
-        let meta = self.permission_meta.entry(front.request_id.clone()).or_default();
+        let meta = self
+            .permission_meta
+            .entry(front.request_id.clone())
+            .or_default();
         meta.deferred = false;
         meta.shown_at.get_or_insert_with(std::time::Instant::now);
     }
@@ -319,9 +322,11 @@ impl ModalHost {
     }
 
     pub fn take_permission_by_request_id(&mut self, request_id: &str) -> Option<PendingPermission> {
-        if let Some(pos) = self.urgent_queue.iter().position(|u| {
-            matches!(u, UrgentModal::Permission(p) if p.request_id == request_id)
-        }) {
+        if let Some(pos) = self
+            .urgent_queue
+            .iter()
+            .position(|u| matches!(u, UrgentModal::Permission(p) if p.request_id == request_id))
+        {
             if pos == 0 {
                 return self.take_active_permission();
             }

@@ -375,7 +375,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&update_meta_camel) {
-        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCall {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id.as_deref(), Some("parent-update-meta"));
         }
         other => panic!("expected ToolCall, got {other:?}"),
@@ -395,7 +400,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&update_meta_snake) {
-        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCallUpdate {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id.as_deref(), Some("parent-snake-1"));
         }
         other => panic!("expected ToolCallUpdate, got {other:?}"),
@@ -419,7 +429,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&params_meta) {
-        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCallUpdate {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id.as_deref(), Some("parent-params-meta"));
         }
         other => panic!("expected ToolCallUpdate, got {other:?}"),
@@ -439,7 +454,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&update_direct) {
-        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCall {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id.as_deref(), Some("parent-update-direct"));
         }
         other => panic!("expected ToolCall, got {other:?}"),
@@ -457,7 +477,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&params_direct) {
-        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCallUpdate {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id.as_deref(), Some("parent-params-direct"));
         }
         other => panic!("expected ToolCallUpdate, got {other:?}"),
@@ -479,7 +504,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         }
     }));
     match translate_session_update(&blank_tool_call) {
-        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCall {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id, None);
         }
         other => panic!("expected ToolCall, got {other:?}"),
@@ -493,7 +523,12 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
         "parentToolUseId": "   "
     }));
     match translate_session_update(&blank_tool_call_update) {
-        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+        Some((
+            _,
+            DriverEvent::ToolCallUpdate {
+                parent_tool_use_id, ..
+            },
+        )) => {
             assert_eq!(parent_tool_use_id, None);
         }
         other => panic!("expected ToolCallUpdate, got {other:?}"),

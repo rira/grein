@@ -325,7 +325,10 @@ fn test_shadow_create_via_xdg_cache_inside_primary_skips_cache_base_dir() {
 
     let primary_canon = fs::canonicalize(&primary_dir).expect("canon primary");
     let expected_shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_canon);
-    assert_eq!(shadow.shadow_path(), expected_shadow_base.join("thread-xdg-home").as_path());
+    assert_eq!(
+        shadow.shadow_path(),
+        expected_shadow_base.join("thread-xdg-home").as_path()
+    );
     assert!(
         !shadow.shadow_path().join(".cache/grein").exists(),
         "cache_base_dir must be excluded from shadow copy"
@@ -352,8 +355,8 @@ fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs(
     fs::write(xdg_cache.join("logs/app.log"), "log\n").expect("write log");
     let _env_guard = EnvVarGuard::set("GREIN_CACHE_DIR", &xdg_cache);
 
-    let shadow = ShadowSnapshot::create(&primary_dir, "thread-diff-excludes")
-        .expect("create nested shadow");
+    let shadow =
+        ShadowSnapshot::create(&primary_dir, "thread-diff-excludes").expect("create nested shadow");
     let shadow_base = shadow.shadow_path().parent().expect("shadow base");
     let excludes = vec![
         shadow.shadow_path().to_path_buf(),
@@ -370,8 +373,7 @@ fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs(
         "expected empty diff when only nested shadow/cache dirs exist, got:\n{clean_diff}"
     );
 
-    fs::write(shadow.shadow_path().join("notes/todo.txt"), "done\n")
-        .expect("edit shadow file");
+    fs::write(shadow.shadow_path().join("notes/todo.txt"), "done\n").expect("edit shadow file");
     let (dirty_diff, dirty_truncated) =
         compute_directory_diff_with_excludes(&primary_dir, shadow.shadow_path(), &excludes)
             .expect("compute dirty diff with excludes");
@@ -533,7 +535,9 @@ fn test_diff_and_count_dirty_files_skip_symlinks_and_bound_oversized_files() {
     fs::write(primary.join("huge.txt"), &oversized_old).expect("write huge primary");
     fs::write(shadow.join("huge.txt"), &oversized_new).expect("write huge shadow");
     let huge_diff = compute_directory_diff(&primary, &shadow).expect("huge diff bounded");
-    assert!(huge_diff.contains("--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +0,0 @@\n... (diff omitted:"));
+    assert!(
+        huge_diff.contains("--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +0,0 @@\n... (diff omitted:")
+    );
     assert_eq!(
         count_dirty_files(&primary, &shadow, &[]).expect("count huge dirty"),
         3
@@ -638,7 +642,10 @@ fn test_merge_back_does_not_delete_primary_file_on_eacces_in_shadow() {
         keep.exists(),
         "primary file must NOT be deleted when shadow stat fails with EACCES"
     );
-    assert_eq!(fs::read_to_string(&keep).expect("read keep"), "must survive\n");
+    assert_eq!(
+        fs::read_to_string(&keep).expect("read keep"),
+        "must survive\n"
+    );
 }
 
 #[test]
@@ -693,8 +700,8 @@ fn test_shadow_copy_preserves_executable_mode() {
     fs::write(&script, "#!/bin/sh\necho hi\n").expect("write script");
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod 755");
 
-    let shadow = ShadowSnapshot::create_in_base(&primary, &shadow_base, "mode-tid")
-        .expect("create shadow");
+    let shadow =
+        ShadowSnapshot::create_in_base(&primary, &shadow_base, "mode-tid").expect("create shadow");
     let mode = fs::metadata(shadow.shadow_path().join("run.sh"))
         .expect("meta")
         .permissions()

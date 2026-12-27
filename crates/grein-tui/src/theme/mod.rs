@@ -248,38 +248,193 @@ macro_rules! define_theme_tokens {
 }
 
 define_theme_tokens!(
-    (user_text, "user_text", "User text", ColorCategory::SyntaxMarkdown),
-    (inline_code, "inline_code", "Inline code (`code`)", ColorCategory::SyntaxMarkdown),
-    (code_comment, "code_comment", "Code comments", ColorCategory::SyntaxMarkdown),
-    (inline_code_bg, "inline_code_bg", "Inline code (`code`) bg", ColorCategory::SyntaxMarkdown),
-    (heading, "heading", "Markdown headings", ColorCategory::SyntaxMarkdown),
-    (table_header, "table_header", "Table header text", ColorCategory::SyntaxMarkdown),
-    (table_border, "table_border", "Table borders / rules", ColorCategory::SyntaxMarkdown),
+    (
+        user_text,
+        "user_text",
+        "User text",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        inline_code,
+        "inline_code",
+        "Inline code (`code`)",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        code_comment,
+        "code_comment",
+        "Code comments",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        inline_code_bg,
+        "inline_code_bg",
+        "Inline code (`code`) bg",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        heading,
+        "heading",
+        "Markdown headings",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        table_header,
+        "table_header",
+        "Table header text",
+        ColorCategory::SyntaxMarkdown
+    ),
+    (
+        table_border,
+        "table_border",
+        "Table borders / rules",
+        ColorCategory::SyntaxMarkdown
+    ),
     (bg, "bg", "Main background", ColorCategory::SurfaceText),
-    (panel_bg, "panel_bg", "Panel background", ColorCategory::SurfaceText),
-    (status_bar_bg, "status_bar_bg", "Status bar background", ColorCategory::SurfaceText),
-    (text, "text", "Primary body text", ColorCategory::SurfaceText),
-    (muted, "muted", "Muted / secondary text", ColorCategory::SurfaceText),
-    (ghost_text, "ghost_text", "Inline ghost completion", ColorCategory::SurfaceText),
-    (border_focused, "border_focused", "Focused pane border", ColorCategory::BordersSelection),
-    (border_unfocused, "border_unfocused", "Unfocused pane border", ColorCategory::BordersSelection),
-    (selection_bg, "selection_bg", "Selection highlight bg", ColorCategory::BordersSelection),
-    (selection_fg, "selection_fg", "Selection highlight text", ColorCategory::BordersSelection),
-    (selection_bar, "selection_bar", "Selection indicator bar", ColorCategory::BordersSelection),
-    (accent, "accent", "Primary accent", ColorCategory::AccentSemantic),
-    (accent_secondary, "accent_secondary", "Secondary accent", ColorCategory::AccentSemantic),
-    (user_accent, "user_accent", "User prompt accent", ColorCategory::AccentSemantic),
-    (success, "success", "Success / ready indicator", ColorCategory::AccentSemantic),
-    (warning, "warning", "Warning / caution indicator", ColorCategory::AccentSemantic),
-    (error, "error", "Error / failure indicator", ColorCategory::AccentSemantic),
-    (dirty, "dirty", "Dirty git status", ColorCategory::AccentSemantic),
-    (diff_add, "diff_add", "Diff added line", ColorCategory::AccentSemantic),
-    (diff_del, "diff_del", "Diff deleted line", ColorCategory::AccentSemantic),
-    (diff_hunk, "diff_hunk", "Diff hunk header", ColorCategory::AccentSemantic),
-    (pill_write_bg, "pill_write_bg", "WRITE badge background", ColorCategory::PillsStatus),
-    (pill_write_fg, "pill_write_fg", "WRITE badge text", ColorCategory::PillsStatus),
-    (pill_manage_bg, "pill_manage_bg", "MANAGE badge background", ColorCategory::PillsStatus),
-    (pill_manage_fg, "pill_manage_fg", "MANAGE badge text", ColorCategory::PillsStatus),
+    (
+        panel_bg,
+        "panel_bg",
+        "Panel background",
+        ColorCategory::SurfaceText
+    ),
+    (
+        status_bar_bg,
+        "status_bar_bg",
+        "Status bar background",
+        ColorCategory::SurfaceText
+    ),
+    (
+        text,
+        "text",
+        "Primary body text",
+        ColorCategory::SurfaceText
+    ),
+    (
+        muted,
+        "muted",
+        "Muted / secondary text",
+        ColorCategory::SurfaceText
+    ),
+    (
+        ghost_text,
+        "ghost_text",
+        "Inline ghost completion",
+        ColorCategory::SurfaceText
+    ),
+    (
+        border_focused,
+        "border_focused",
+        "Focused pane border",
+        ColorCategory::BordersSelection
+    ),
+    (
+        border_unfocused,
+        "border_unfocused",
+        "Unfocused pane border",
+        ColorCategory::BordersSelection
+    ),
+    (
+        selection_bg,
+        "selection_bg",
+        "Selection highlight bg",
+        ColorCategory::BordersSelection
+    ),
+    (
+        selection_fg,
+        "selection_fg",
+        "Selection highlight text",
+        ColorCategory::BordersSelection
+    ),
+    (
+        selection_bar,
+        "selection_bar",
+        "Selection indicator bar",
+        ColorCategory::BordersSelection
+    ),
+    (
+        accent,
+        "accent",
+        "Primary accent",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        accent_secondary,
+        "accent_secondary",
+        "Secondary accent",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        user_accent,
+        "user_accent",
+        "User prompt accent",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        success,
+        "success",
+        "Success / ready indicator",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        warning,
+        "warning",
+        "Warning / caution indicator",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        error,
+        "error",
+        "Error / failure indicator",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        dirty,
+        "dirty",
+        "Dirty git status",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        diff_add,
+        "diff_add",
+        "Diff added line",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        diff_del,
+        "diff_del",
+        "Diff deleted line",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        diff_hunk,
+        "diff_hunk",
+        "Diff hunk header",
+        ColorCategory::AccentSemantic
+    ),
+    (
+        pill_write_bg,
+        "pill_write_bg",
+        "WRITE badge background",
+        ColorCategory::PillsStatus
+    ),
+    (
+        pill_write_fg,
+        "pill_write_fg",
+        "WRITE badge text",
+        ColorCategory::PillsStatus
+    ),
+    (
+        pill_manage_bg,
+        "pill_manage_bg",
+        "MANAGE badge background",
+        ColorCategory::PillsStatus
+    ),
+    (
+        pill_manage_fg,
+        "pill_manage_fg",
+        "MANAGE badge text",
+        ColorCategory::PillsStatus
+    ),
 );
 
 impl Default for ThemePalette {
@@ -328,7 +483,11 @@ impl ThemePalette {
             *slot = Color::Indexed(color_caps::rgb_to_xterm256_excluding(r, g, b, &excluded));
         }
 
-        nudge_if_collides(self.status_bar_bg, &mut adapted.status_bar_bg, &[adapted.panel_bg]);
+        nudge_if_collides(
+            self.status_bar_bg,
+            &mut adapted.status_bar_bg,
+            &[adapted.panel_bg],
+        );
         nudge_if_collides(
             self.selection_bg,
             &mut adapted.selection_bg,
@@ -338,7 +497,11 @@ impl ThemePalette {
             nudge_if_collides(
                 self.inline_code_bg,
                 &mut adapted.inline_code_bg,
-                &[adapted.panel_bg, adapted.status_bar_bg, adapted.selection_bg],
+                &[
+                    adapted.panel_bg,
+                    adapted.status_bar_bg,
+                    adapted.selection_bg,
+                ],
             );
         }
         nudge_if_collides(
@@ -375,8 +538,16 @@ impl ThemePalette {
             );
         }
         nudge_if_collides(self.user_text, &mut adapted.user_text, &[adapted.panel_bg]);
-        nudge_if_collides(self.code_comment, &mut adapted.code_comment, &[adapted.panel_bg]);
-        nudge_if_collides(self.table_header, &mut adapted.table_header, &[adapted.panel_bg]);
+        nudge_if_collides(
+            self.code_comment,
+            &mut adapted.code_comment,
+            &[adapted.panel_bg],
+        );
+        nudge_if_collides(
+            self.table_header,
+            &mut adapted.table_header,
+            &[adapted.panel_bg],
+        );
         nudge_if_collides(
             self.table_border,
             &mut adapted.table_border,
@@ -433,10 +604,7 @@ impl ThemePalette {
                 continue;
             };
             let normalized = key.trim().to_ascii_lowercase();
-            if let Some(spec) = THEME_TOKEN_SPECS
-                .iter()
-                .find(|spec| spec.key == normalized)
-            {
+            if let Some(spec) = THEME_TOKEN_SPECS.iter().find(|spec| spec.key == normalized) {
                 *(spec.get_mut)(&mut palette) = color;
             }
         }

@@ -4,9 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{
-    is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows, AppState,
-};
+use crate::app::{is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows, AppState};
 use crate::theme::{
     color_category_for_index, color_token_visual_row, ordered_color_fields, rgb_to_xterm256,
     ColorCategory, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
@@ -42,12 +40,7 @@ fn build_tab_bar(
     active_tab: SettingsModalTab,
     bar_area: Rect,
     theme: &ThemePalette,
-) -> (
-    Line<'static>,
-    Rect,
-    [(SettingsModalTab, Rect); 3],
-    Rect,
-) {
+) -> (Line<'static>, Rect, [(SettingsModalTab, Rect); 3], Rect) {
     let compact = bar_area.width < 40;
     let mut spans = Vec::new();
     let mut cursor_x = bar_area.x;
@@ -143,10 +136,8 @@ fn build_theme_lines(
         let tone_label = preset.tone().label();
         let name = preset.display_name();
 
-        let used_w = 2
-            + 10
-            + super::chrome::display_width(name)
-            + super::chrome::display_width(suffix);
+        let used_w =
+            2 + 10 + super::chrome::display_width(name) + super::chrome::display_width(suffix);
         let right_w = super::chrome::display_width(tone_label) + 1;
         let gap = width.saturating_sub(used_w + right_w).max(1);
 
@@ -158,7 +149,11 @@ fn build_theme_lines(
                 Style::default().fg(theme.selection_bar).bg(bg),
             ));
             for (dot_i, color) in swatch.into_iter().enumerate() {
-                let sym = if dot_i + 1 < swatch.len() { "● " } else { "●" };
+                let sym = if dot_i + 1 < swatch.len() {
+                    "● "
+                } else {
+                    "●"
+                };
                 spans.push(Span::styled(sym, Style::default().fg(color).bg(bg)));
             }
             spans.push(Span::styled(" ", Style::default().bg(bg)));
@@ -177,7 +172,11 @@ fn build_theme_lines(
         } else {
             spans.push(Span::raw("  "));
             for (dot_i, color) in swatch.into_iter().enumerate() {
-                let sym = if dot_i + 1 < swatch.len() { "● " } else { "●" };
+                let sym = if dot_i + 1 < swatch.len() {
+                    "● "
+                } else {
+                    "●"
+                };
                 spans.push(Span::styled(sym, Style::default().fg(color)));
             }
             spans.push(Span::raw(" "));
@@ -242,7 +241,11 @@ fn build_color_lines(
             super::chrome::display_width(&val_label) + super::chrome::display_width(custom_tag) + 1;
         let gap = width.saturating_sub(left_w + right_w).max(1);
 
-        let swatch_sym = if color == Color::Reset { "░░" } else { "██" };
+        let swatch_sym = if color == Color::Reset {
+            "░░"
+        } else {
+            "██"
+        };
         let swatch_fg = if color == Color::Reset {
             theme.muted
         } else {
@@ -335,7 +338,8 @@ fn build_settings_lines(
         {
             let box_str = if checked { "[x] " } else { "[ ] " };
             let box_color = if checked { theme.success } else { theme.muted };
-            let left_w = 2 + super::chrome::display_width(box_str) + super::chrome::display_width(label);
+            let left_w =
+                2 + super::chrome::display_width(box_str) + super::chrome::display_width(label);
             let right_w = if tag.is_empty() {
                 0
             } else {
@@ -374,9 +378,7 @@ fn build_settings_lines(
                     Span::raw("  "),
                     Span::styled(
                         box_str,
-                        Style::default()
-                            .fg(box_color)
-                            .add_modifier(Modifier::BOLD),
+                        Style::default().fg(box_color).add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(label.to_string(), theme_text_style(theme)),
                     Span::raw(" ".repeat(gap)),
@@ -555,11 +557,14 @@ pub(super) fn render_settings_modal_with_color_support(
                 Span::styled(input_buf.clone(), theme_text_style(theme)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
-            let cursor_idx =
-                crate::search::clamp_char_boundary(input_buf, state.interaction.settings_color_cursor);
+            let cursor_idx = crate::search::clamp_char_boundary(
+                input_buf,
+                state.interaction.settings_color_cursor,
+            );
             let before_cursor = &input_buf[..cursor_idx];
             let cursor_offset = (super::chrome::display_width(&prefix)
-                + super::chrome::display_width(before_cursor)) as u16;
+                + super::chrome::display_width(before_cursor))
+                as u16;
             let cursor_x = input_area.x + cursor_offset.min(input_area.width.saturating_sub(1));
             f.set_cursor_position(Position::new(cursor_x, input_area.y));
         }
@@ -581,9 +586,7 @@ pub(super) fn render_settings_modal_with_color_support(
             ))
         } else {
             let hint = match picker.active_tab {
-                SettingsModalTab::Themes => {
-                    " Tab Switch · ↑/↓ Preview · Enter Save · Esc/q Revert"
-                }
+                SettingsModalTab::Themes => " Tab Switch · ↑/↓ Preview · Enter Save · Esc/q Revert",
                 SettingsModalTab::Colors => {
                     if inner.width >= 64 {
                         " Tab Switch · ←/→/Space Cycle · e Edit · r Reset · Enter Save · Esc Revert"

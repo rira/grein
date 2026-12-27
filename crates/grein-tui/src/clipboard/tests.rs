@@ -257,8 +257,10 @@ fn test_osc52_backend_respects_osc52_clipboard_false_capability() {
     use crate::terminal::providers::{AppleTerminalProvider, GhosttyProvider};
 
     let apple_sink = Arc::new(Mutex::new(Vec::new()));
-    let apple_osc =
-        Osc52Backend::with_adapter_and_sink(Arc::new(AppleTerminalProvider), Arc::clone(&apple_sink));
+    let apple_osc = Osc52Backend::with_adapter_and_sink(
+        Arc::new(AppleTerminalProvider),
+        Arc::clone(&apple_sink),
+    );
     let err = apple_osc
         .write("secret")
         .expect_err("AppleTerminalProvider must disable OSC 52");

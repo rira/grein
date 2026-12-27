@@ -54,10 +54,7 @@ fn merge_json_object(
     }
 }
 
-pub(super) fn merge_session_meta(
-    params: &mut Value,
-    extra_meta: &serde_json::Map<String, Value>,
-) {
+pub(super) fn merge_session_meta(params: &mut Value, extra_meta: &serde_json::Map<String, Value>) {
     if extra_meta.is_empty() {
         return;
     }

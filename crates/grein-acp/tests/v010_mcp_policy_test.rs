@@ -52,7 +52,10 @@ fn acp_mcp_server_json_serialization_and_roundtrip() {
     let stdio = AcpMcpServer::Stdio {
         name: "fs".into(),
         command: "npx".into(),
-        args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
+        args: vec![
+            "-y".into(),
+            "@modelcontextprotocol/server-filesystem".into(),
+        ],
         env: vec![AcpEnvVar {
             name: "MCP_ROOT".into(),
             value: "/workspace".into(),
@@ -221,8 +224,7 @@ done
     );
     let script_path = temp.write_sh("fake_acp.sh", &script);
 
-    let config =
-        StdioProcessConfig::new("/bin/sh", [script_path.to_string_lossy().into_owned()]);
+    let config = StdioProcessConfig::new("/bin/sh", [script_path.to_string_lossy().into_owned()]);
     let runner = StdioProcessRunner::spawn(config).await.expect("spawn sh");
     let driver = AcpStdioDriver::new(runner);
 
@@ -345,14 +347,19 @@ fn deny_tools_globs_override_allow_all_read_allow_tools_and_cached_grants() {
     let tid = ThreadId::new("thread-1");
 
     // Pre-seed AlwaysThread and AlwaysSession grants on denied tools to prove deny_tools wins
-    let denied_rw = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_rw__query");
+    let denied_rw =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_rw__query");
     let denied_delete = ToolInvocationRequest::new("tool", json!({}))
         .with_claude_tool_name("mcp__staging__delete_table");
     let denied_read = ToolInvocationRequest::new("read_file", json!({}));
 
     gate.record_decision(&sid, &tid, &denied_rw, PermissionDecision::AlwaysThread);
-    gate.record_decision(&sid, &tid, &denied_delete, PermissionDecision::AlwaysSession);
+    gate.record_decision(
+        &sid,
+        &tid,
+        &denied_delete,
+        PermissionDecision::AlwaysSession,
+    );
     gate.record_decision(&sid, &tid, &denied_read, PermissionDecision::AlwaysSession);
 
     assert_eq!(gate.evaluate(&denied_rw), PolicyDecision::Deny);
@@ -373,8 +380,8 @@ fn deny_tools_globs_override_allow_all_read_allow_tools_and_cached_grants() {
     );
 
     // Non-denied tool allowed by allow_all
-    let allowed_ro = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_ro__select");
+    let allowed_ro =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_ro__select");
     assert_eq!(
         gate.evaluate_scoped(&sid, &tid, &allowed_ro),
         PolicyDecision::Allow
@@ -392,8 +399,8 @@ fn allow_tools_matches_both_tool_name_and_claude_tool_name_case_insensitively() 
         .build();
     let gate = PolicyGate::new(policy);
 
-    let via_claude_name = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("MCP__PROD_RO__Query");
+    let via_claude_name =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("MCP__PROD_RO__Query");
     assert_eq!(gate.evaluate(&via_claude_name), PolicyDecision::Allow);
 
     let via_middle_glob = ToolInvocationRequest::new("mcp__analytics__describe", json!({}));
@@ -402,8 +409,8 @@ fn allow_tools_matches_both_tool_name_and_claude_tool_name_case_insensitively() 
     let via_exact_ci = ToolInvocationRequest::new("customtool", json!({}));
     assert_eq!(gate.evaluate(&via_exact_ci), PolicyDecision::Allow);
 
-    let unlisted = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_rw__insert");
+    let unlisted =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_rw__insert");
     assert_eq!(gate.evaluate(&unlisted), PolicyDecision::PromptUser);
 }
 
@@ -464,10 +471,10 @@ fn normalized_tool_name_prefers_claude_tool_name_for_scoped_grants() {
     let sid = SessionId::new("sess-mcp");
     let tid = ThreadId::new("thread-mcp");
 
-    let ro_req = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_ro__query");
-    let rw_req = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_rw__mutate");
+    let ro_req =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_ro__query");
+    let rw_req =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_rw__mutate");
 
     // Grant AlwaysSession for the read-only MCP tool only
     gate.record_decision(&sid, &tid, &ro_req, PermissionDecision::AlwaysSession);
@@ -506,10 +513,10 @@ fn toml_parser_parses_allow_tools_and_deny_tools_arrays() {
     );
 
     let gate = PolicyGate::new(policy);
-    let ro = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_ro__list");
-    let rw = ToolInvocationRequest::new("tool", json!({}))
-        .with_claude_tool_name("mcp__prod_rw__drop");
+    let ro =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_ro__list");
+    let rw =
+        ToolInvocationRequest::new("tool", json!({})).with_claude_tool_name("mcp__prod_rw__drop");
     assert_eq!(gate.evaluate(&ro), PolicyDecision::Allow);
     assert_eq!(gate.evaluate(&rw), PolicyDecision::Deny);
 }

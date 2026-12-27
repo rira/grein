@@ -79,16 +79,10 @@ fn thread_workspace_root_persists_and_migrates_idempotently(
     assert_eq!(legacy_loaded.workspace_root, None);
 
     let new_tid = ThreadId::new_v7();
-    let new_thread = Thread::new(
-        new_tid,
-        root.id,
-        anchor_id,
-        root.id,
-        ThreadStatus::Idle,
-    )
-    .with_title("App")
-    .with_cwd("/work/app/sub")
-    .with_workspace_root("/work/app");
+    let new_thread = Thread::new(new_tid, root.id, anchor_id, root.id, ThreadStatus::Idle)
+        .with_title("App")
+        .with_cwd("/work/app/sub")
+        .with_workspace_root("/work/app");
     storage.insert_thread(&new_thread)?;
 
     let fetched = storage.get_thread(new_tid)?.expect("inserted thread");
@@ -194,11 +188,8 @@ fn legacy_workspace_migration_merges_backfills_and_is_idempotent(
     assert!(global.list_threads()?.is_empty());
 
     // Now supply anchor_cwd -> should migrate, backfill cwd/workspace_root, and rename "Main"
-    let migrated_count = global.migrate_legacy_workspace_db(
-        &legacy_db,
-        Some("/work/my-repo"),
-        "my-repo-1234",
-    )?;
+    let migrated_count =
+        global.migrate_legacy_workspace_db(&legacy_db, Some("/work/my-repo"), "my-repo-1234")?;
     assert!(migrated_count >= 7);
 
     let imported_main = global.get_thread(root_main_tid)?.expect("main imported");
@@ -225,11 +216,8 @@ fn legacy_workspace_migration_merges_backfills_and_is_idempotent(
     );
 
     // Second run must be a no-op because legacy_key is recorded in migrated_workspaces
-    let second_count = global.migrate_legacy_workspace_db(
-        &legacy_db,
-        Some("/work/my-repo"),
-        "my-repo-1234",
-    )?;
+    let second_count =
+        global.migrate_legacy_workspace_db(&legacy_db, Some("/work/my-repo"), "my-repo-1234")?;
     assert_eq!(second_count, 0);
 
     let _ = fs::remove_dir_all(&dir);
@@ -308,11 +296,8 @@ fn legacy_migration_handles_out_of_order_nodes_ancient_schema_and_blackboard_key
         0
     );
 
-    let imported = global.migrate_legacy_workspace_db(
-        &ancient_db,
-        Some("/work/ancient-repo"),
-        "ancient-1",
-    )?;
+    let imported =
+        global.migrate_legacy_workspace_db(&ancient_db, Some("/work/ancient-repo"), "ancient-1")?;
     assert_eq!(imported, 3); // 2 nodes + 1 thread (blackboard key conflict ignored)
 
     let thread = global.get_thread(tid)?.expect("ancient thread imported");
@@ -478,9 +463,15 @@ fn discoverable_migration_isolates_broken_fk_db_and_migrates_remaining_valid_dbs
         let s = SqliteStorage::open(&valid_db)?;
         let n = ConversationNode::new_root(AuthorRole::User, "valid");
         s.insert_node(&n)?;
-        let t = Thread::new(valid_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
-            .with_title("Valid")
-            .with_cwd("/projects/valid");
+        let t = Thread::new(
+            valid_tid,
+            n.id,
+            AnchorId::new_v7(),
+            n.id,
+            ThreadStatus::Idle,
+        )
+        .with_title("Valid")
+        .with_cwd("/projects/valid");
         s.insert_thread(&t)?;
     }
 
@@ -587,8 +578,14 @@ fn session_repository_migrate_legacy_workspace_for_cwd_imports_both_and_is_idemp
         let s = SqliteStorage::open(&legacy_db)?;
         let n = ConversationNode::new_root(AuthorRole::User, "state-msg");
         s.insert_node(&n)?;
-        let t = Thread::new(state_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
-            .with_title("Main");
+        let t = Thread::new(
+            state_tid,
+            n.id,
+            AnchorId::new_v7(),
+            n.id,
+            ThreadStatus::Idle,
+        )
+        .with_title("Main");
         s.insert_thread(&t)?;
     }
 
@@ -761,8 +758,18 @@ fn migrate_legacy_workspace_db_handles_deep_reverse_chain_and_cycles(
             // Also insert a 2-node orphan cycle that must be skipped cleanly.
             let cyc_a = NodeId::new_v7();
             let cyc_b = NodeId::new_v7();
-            stmt.execute(params![cyc_a.to_string(), cyc_b.to_string(), "cyc-a", 999999i64])?;
-            stmt.execute(params![cyc_b.to_string(), cyc_a.to_string(), "cyc-b", 999998i64])?;
+            stmt.execute(params![
+                cyc_a.to_string(),
+                cyc_b.to_string(),
+                "cyc-a",
+                999999i64
+            ])?;
+            stmt.execute(params![
+                cyc_b.to_string(),
+                cyc_a.to_string(),
+                "cyc-b",
+                999998i64
+            ])?;
         }
         tx.execute(
             "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, cwd)

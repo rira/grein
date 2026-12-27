@@ -39,10 +39,7 @@ fn test_extract_lines_selection_single_continuation_row_with_hanging_indent() {
         extract_lines_selection(&wrapped, &meta, (1, 4), (1, 6)),
         "mma"
     );
-    assert_eq!(
-        extract_lines_selection(&wrapped, &meta, (1, 0), (1, 1)),
-        ""
-    );
+    assert_eq!(extract_lines_selection(&wrapped, &meta, (1, 0), (1, 1)), "");
     assert_eq!(
         extract_lines_selection(&wrapped, &meta, (0, 0), (1, 1)),
         "• alpha beta"

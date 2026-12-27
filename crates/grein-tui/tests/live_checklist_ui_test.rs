@@ -155,7 +155,9 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
         },
     );
     let start_ms = now_epoch_ms().saturating_sub(5_000);
-    app.thread_store.thread_turn_started_ms.insert("t-a".to_string(), start_ms);
+    app.thread_store
+        .thread_turn_started_ms
+        .insert("t-a".to_string(), start_ms);
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ToolInvoked {
@@ -188,7 +190,9 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     assert_eq!(tool_blocks.len(), 1);
     assert_eq!(app.thread_store.thread_active_tools["t-a"].len(), 1);
     assert_eq!(
-        app.thread_store.thread_active_tools["t-a"][0].summary.as_deref(),
+        app.thread_store.thread_active_tools["t-a"][0]
+            .summary
+            .as_deref(),
         Some("scanning layout.rs")
     );
 
@@ -441,12 +445,11 @@ fn multiline_composer_auto_grow_shifts_plan_strip_and_keeps_transcript_min_heigh
 
     let area = Rect::new(0, 0, 100, 20);
     let base_layout = compute_app_layout(&app, area, 0, false);
-    let base_plan = base_layout.plan_strip_area.expect("plan_strip_area present");
+    let base_plan = base_layout
+        .plan_strip_area
+        .expect("plan_strip_area present");
     assert_eq!(base_plan.height, 5);
-    assert_eq!(
-        base_plan.y + base_plan.height,
-        base_layout.composer_area.y
-    );
+    assert_eq!(base_plan.y + base_plan.height, base_layout.composer_area.y);
 
     // Type 6 lines into Composer so Composer grows upward.
     app.composer.input_buffer = "l1\nl2\nl3\nl4\nl5\nl6".to_string();

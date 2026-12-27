@@ -81,8 +81,8 @@ impl SideQuestionService {
 
     async fn cancel_and_close_driver_session(driver: &dyn AgentDriver, session_id: &str) {
         if driver.is_running() {
-            let _ =
-                tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.cancel_session(session_id)).await;
+            let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.cancel_session(session_id))
+                .await;
             let _ =
                 tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.close_session(session_id)).await;
         }
@@ -221,9 +221,7 @@ impl SideQuestionService {
                 || !guard.sessions.contains_key(&session_id);
             if cancelled {
                 guard.sessions.remove(&session_id);
-                guard
-                    .sessions_by_qid
-                    .retain(|_, sid| sid != &session_id);
+                guard.sessions_by_qid.retain(|_, sid| sid != &session_id);
             }
             cancelled
         };
@@ -274,9 +272,7 @@ impl SideQuestionService {
                 .unwrap_or_else(|| sid.to_string());
             let removed = guard.sessions.remove(&resolved_sid);
             if removed.is_some() {
-                guard
-                    .sessions_by_qid
-                    .retain(|_, v| v != &resolved_sid);
+                guard.sessions_by_qid.retain(|_, v| v != &resolved_sid);
             } else {
                 guard.cancelled_qids.insert(sid.to_string());
             }
@@ -700,4 +696,3 @@ impl SideQuestionService {
         });
     }
 }
-

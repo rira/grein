@@ -83,14 +83,22 @@ fn four_grid_demounts_stage_for_left_and_right_stage_columns_preserving_slots() 
         assert_eq!(partner.rect.height, 40);
         assert_eq!(
             partner.rect.x,
-            if stage_idx == 0 || stage_idx == 2 { 0 } else { 60 }
+            if stage_idx == 0 || stage_idx == 2 {
+                0
+            } else {
+                60
+            }
         );
         for other in demounted.iter().filter(|s| s.slot_index != partner_idx) {
             assert_eq!(other.rect.width, 60);
             assert_eq!(other.rect.height, 20);
             assert_eq!(
                 other.rect.x,
-                if stage_idx == 0 || stage_idx == 2 { 60 } else { 0 }
+                if stage_idx == 0 || stage_idx == 2 {
+                    60
+                } else {
+                    0
+                }
             );
         }
 
@@ -151,11 +159,20 @@ fn four_grid_demounted_cycle_and_directional_nav_skip_hidden_stage() {
     // Directional arrows match 1+2 geometry (Full-L = Slot3, TR = Slot2, BR = Slot4)
     assert_eq!(left_stg.neighbor_slot(SplitDirection::Up), None);
     assert_eq!(left_stg.neighbor_slot(SplitDirection::Right), None);
-    assert_eq!(left_stg.focus_direction(SplitDirection::Down), Some(SlotId::Slot4));
-    assert_eq!(left_stg.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
+    assert_eq!(
+        left_stg.focus_direction(SplitDirection::Down),
+        Some(SlotId::Slot4)
+    );
+    assert_eq!(
+        left_stg.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(left_stg.neighbor_slot(SplitDirection::Up), None);
     assert_eq!(left_stg.neighbor_slot(SplitDirection::Down), None);
-    assert_eq!(left_stg.focus_direction(SplitDirection::Right), Some(SlotId::Slot4));
+    assert_eq!(
+        left_stg.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot4)
+    );
 
     // Stage at Slot2 (TR, index 1): partner is Slot4 (BR -> Full-R), opposite TL=Slot1, BL=Slot3
     let mut right_stg = SplitState::with_active_stage("stage");
@@ -167,10 +184,16 @@ fn four_grid_demounted_cycle_and_directional_nav_skip_hidden_stage() {
 
     assert_eq!(right_stg.focus_next_pane().as_deref(), Some("p2")); // Slot1 -> Slot3 (skips Slot2!)
     assert_eq!(right_stg.focused_pane, SlotId::Slot3);
-    assert_eq!(right_stg.focus_direction(SplitDirection::Right), Some(SlotId::Slot4));
+    assert_eq!(
+        right_stg.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot4)
+    );
     assert_eq!(right_stg.neighbor_slot(SplitDirection::Up), None);
     assert_eq!(right_stg.neighbor_slot(SplitDirection::Down), None);
-    assert_eq!(right_stg.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
+    assert_eq!(
+        right_stg.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot3)
+    );
 }
 
 #[test]

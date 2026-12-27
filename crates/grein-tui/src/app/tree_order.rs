@@ -19,7 +19,9 @@ pub fn rebuild_tree_nodes(app: &mut App) {
     app.thread_store.tree.set_depths(layout.thread_depths);
     app.thread_store.tree.set_prefixes(layout.thread_prefixes);
     app.thread_store.tree.set_node_depths(layout.node_depths);
-    app.thread_store.tree.set_node_prefixes(layout.node_prefixes);
+    app.thread_store
+        .tree
+        .set_node_prefixes(layout.node_prefixes);
     app.thread_store.tree.set_scroll_offset(prev_scroll);
 
     if let Some(idx) = crate::ui::restore_tree_selection_index(

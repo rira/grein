@@ -179,9 +179,12 @@ impl SpanCollectorHost {
             }
             tracker.close_subagent_children(&subagent_span_id, true, SpanPhase::Completed, ts, fx);
             let (kind, name, mut phase, error) = match entry.kind {
-                SubagentTranscriptEntryKind::ToolCall => {
-                    (SpanKind::Tool, entry.title.clone(), SpanPhase::Running, None)
-                }
+                SubagentTranscriptEntryKind::ToolCall => (
+                    SpanKind::Tool,
+                    entry.title.clone(),
+                    SpanPhase::Running,
+                    None,
+                ),
                 SubagentTranscriptEntryKind::Error => (
                     SpanKind::Phase,
                     entry.title.clone(),
@@ -194,15 +197,21 @@ impl SpanCollectorHost {
                             .unwrap_or_else(|| entry.title.clone()),
                     ),
                 ),
-                SubagentTranscriptEntryKind::Thought => {
-                    (SpanKind::Phase, "Thinking".into(), SpanPhase::Thinking, None)
-                }
+                SubagentTranscriptEntryKind::Thought => (
+                    SpanKind::Phase,
+                    "Thinking".into(),
+                    SpanPhase::Thinking,
+                    None,
+                ),
                 SubagentTranscriptEntryKind::Message if entry.title == "Result" => {
                     (SpanKind::Phase, "Result".into(), SpanPhase::Completed, None)
                 }
-                SubagentTranscriptEntryKind::Message => {
-                    (SpanKind::Phase, "Streaming".into(), SpanPhase::Streaming, None)
-                }
+                SubagentTranscriptEntryKind::Message => (
+                    SpanKind::Phase,
+                    "Streaming".into(),
+                    SpanPhase::Streaming,
+                    None,
+                ),
                 SubagentTranscriptEntryKind::Status => {
                     let p = if entry.title == "Completed" {
                         SpanPhase::Completed
@@ -341,7 +350,11 @@ mod tests {
 
     #[test]
     fn handle_subagent_updated_does_not_resurrect_terminal_subagent() {
-        for terminal_phase in [SpanPhase::Cancelled, SpanPhase::Failed, SpanPhase::Completed] {
+        for terminal_phase in [
+            SpanPhase::Cancelled,
+            SpanPhase::Failed,
+            SpanPhase::Completed,
+        ] {
             let mut tracker = ThreadSpanTracker::default();
             let mut fx = PendingEffects::default();
             tracker.open_turn("t-1", "u-1".into(), None, 10, &mut fx);

@@ -99,7 +99,12 @@ done
 
     // Empty agent thread with generic title "Agent 1" should be reused on first resume.
     let empty_agent = engine
-        .create_agent_thread(None, Some(temp.path().to_str().unwrap()), Some(&group.thread_id), None)
+        .create_agent_thread(
+            None,
+            Some(temp.path().to_str().unwrap()),
+            Some(&group.thread_id),
+            None,
+        )
         .await
         .expect("empty agent");
     assert_eq!(empty_agent.title, "Agent 1");
@@ -135,7 +140,10 @@ done
             }
         }
     }
-    assert!(!saw_streaming, "history replay must not emit streaming spinner");
+    assert!(
+        !saw_streaming,
+        "history replay must not emit streaming spinner"
+    );
 
     // Resuming the SAME session_id again deduplicates and does not duplicate thread or turns.
     let dedup = engine
@@ -338,8 +346,9 @@ done
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
-        .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
+            .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
 
     let daemon = tokio::spawn({
@@ -390,7 +399,9 @@ done
     .expect("send turn after reopen");
 
     let log_contents = std::fs::read_to_string(&capture).expect("read capture");
-    let resume_calls = log_contents.matches("\"method\":\"session/resume\"").count();
+    let resume_calls = log_contents
+        .matches("\"method\":\"session/resume\"")
+        .count();
     assert!(
         resume_calls >= 2,
         "expected both socket resume and reopened ensure_acp_session_for_thread to call session/resume, got {resume_calls}"

@@ -1,8 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    ActiveModal, App, AppAction, FocusedPane, QuickSwitcherKind, UnreadBadge,
-};
+use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane, QuickSwitcherKind, UnreadBadge};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
 };
@@ -147,7 +145,8 @@ fn build_switcher_test_app() -> App {
             ],
         },
     );
-    app.thread_store.pty_screens
+    app.thread_store
+        .pty_screens
         .insert("t1".to_string(), PtyScreenSnapshot::default());
     app.pending_actions.clear();
     app
@@ -218,10 +217,7 @@ fn ctrl_shift_o_and_switch_command_open_across_modes_while_ctrl_o_keeps_toggling
 
     assert!(app.execute_slash_command("/go feat auth", false));
     assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
-    assert_eq!(
-        app.quick_switcher().unwrap().query,
-        "feat auth"
-    );
+    assert_eq!(app.quick_switcher().unwrap().query, "feat auth");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     assert!(app.execute_slash_command("/jump", false));
@@ -344,10 +340,7 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     app.open_quick_switcher_with_query("cache");
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
-    assert_eq!(
-        app.pin_slot_picker().unwrap().target_thread_id,
-        "a2"
-    );
+    assert_eq!(app.pin_slot_picker().unwrap().target_thread_id, "a2");
     // Confirm pin
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(app.top_modal(), None);
@@ -364,7 +357,8 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), None);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .unwrap_or("")
         .contains("Cannot pin group folders"));
@@ -375,7 +369,8 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), None);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .unwrap_or("")
         .contains("Cannot pin more than 3 panes"));
@@ -386,7 +381,8 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
     let mut app = build_switcher_test_app();
 
     // Set badges, running status, and pin so all glyphs render
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("a1".to_string(), "streaming".to_string());
     app.mark_unread_badge("a2", UnreadBadge::Completed);
     app.mark_unread_badge("t1", UnreadBadge::Attention);
@@ -441,7 +437,10 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
     type_str(&mut app, "cache");
     let (term_filtered, screen_filtered) = render_screen(&mut app, 110, 30);
     assert!(screen_filtered.contains("1/5"), "{screen_filtered}");
-    assert!(screen_filtered.contains("Cache Polish"), "{screen_filtered}");
+    assert!(
+        screen_filtered.contains("Cache Polish"),
+        "{screen_filtered}"
+    );
     let buf = term_filtered.backend().buffer();
     let mut found_underlined_c = false;
     for y in 0..buf.area.height {
@@ -488,10 +487,7 @@ fn cursor_editing_paging_and_workspace_matching_work_cleanly() {
 
     // Cursor editing: type "acme/wb", move left, insert 'e' -> "acme/web"
     type_str(&mut app, "acme/wb");
-    assert_eq!(
-        app.quick_switcher().unwrap().filtered_matches().len(),
-        1
-    );
+    assert_eq!(app.quick_switcher().unwrap().filtered_matches().len(), 1);
     assert!(app.handle_key_event(key(KeyCode::Left)));
     type_str(&mut app, "e");
     assert_eq!(app.quick_switcher().unwrap().query, "acme/web");
@@ -596,7 +592,13 @@ fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_i
     assert!(app.interaction.rename_prompt.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), None);
-    assert!(app.interaction.rename_prompt.as_ref().unwrap().buffer.ends_with('o'));
+    assert!(app
+        .interaction
+        .rename_prompt
+        .as_ref()
+        .unwrap()
+        .buffer
+        .ends_with('o'));
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 }
 
@@ -616,10 +618,7 @@ fn tab_pins_unpins_and_ctrl_d_ctrl_u_page_without_breaking_ctrl_u_clear() {
     app.open_quick_switcher_with_query("cache");
     assert!(app.handle_key_event(key(KeyCode::Tab)));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
-    assert_eq!(
-        app.pin_slot_picker().unwrap().target_thread_id,
-        "a2"
-    );
+    assert_eq!(app.pin_slot_picker().unwrap().target_thread_id, "a2");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.split.is_pinned("a2"));
 

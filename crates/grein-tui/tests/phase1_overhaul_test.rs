@@ -113,7 +113,9 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
         "alpha bravo charlie delta echo foxtrot golf hotel india juliet".to_string();
     wrapped_app.composer.cursor_position = wrapped_app.composer.input_buffer.len();
     let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
-    terminal.draw(|f| render_app_mut(f, &mut wrapped_app)).unwrap();
+    terminal
+        .draw(|f| render_app_mut(f, &mut wrapped_app))
+        .unwrap();
     assert!(wrapped_app.composer.last_composer_inner_width > 0);
     let before_pos = wrapped_app.composer.cursor_position;
     assert!(wrapped_app.handle_key_event(key(KeyCode::Up)));
@@ -138,7 +140,8 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
     }];
     assert!(ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
     assert!(ac_app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("mode")));
     for ch in "/:worktree ".chars() {
@@ -180,7 +183,10 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let area = Rect::new(0, 0, 110, 24);
     let layout = compute_app_layout(&app, area, 0, false);
-    assert_eq!(layout.tree_area.y + layout.tree_area.height, layout.status_bar_area.y);
+    assert_eq!(
+        layout.tree_area.y + layout.tree_area.height,
+        layout.status_bar_area.y
+    );
 
     // Bottom-left corner of sidebar must align cleanly above status bar without shrinking for Composer auto-grow
     let buf = terminal.backend().buffer();
@@ -192,7 +198,11 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
     assert!(screen.contains("⎇ worktree: 01a20285"), "{screen}");
 
     // Worktree branch suffix -wt formatting and Terminal/Worktrees full height
-    app.thread_store.thread_meta.get_mut("r1").unwrap().git_branch = Some("feat-auth-wt".to_string());
+    app.thread_store
+        .thread_meta
+        .get_mut("r1")
+        .unwrap()
+        .git_branch = Some("feat-auth-wt".to_string());
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadCreated {
@@ -241,7 +251,10 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
         !short_sidebar.contains("1234567890ab"),
         "Must never leak 36-char UUID: {short_sidebar}"
     );
-    assert!(short_sidebar.starts_with("worktree: 01a20285"), "{short_sidebar}");
+    assert!(
+        short_sidebar.starts_with("worktree: 01a20285"),
+        "{short_sidebar}"
+    );
 
     let short_border = shorten_terminal_cwd_with_home(uuid_cwd, Some("/home/alice"));
     assert!(
@@ -262,7 +275,10 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
         anchors: Vec::new(),
     };
     let agent_meta = make_meta("a1", None, ThreadKind::Agent, None);
-    assert_eq!(display_thread_title(&agent_placeholder, Some(&agent_meta)), "[Auth]");
+    assert_eq!(
+        display_thread_title(&agent_placeholder, Some(&agent_meta)),
+        "[Auth]"
+    );
 
     let agent_real = ThreadItem {
         id: "a2".to_string(),
@@ -282,8 +298,14 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
         custom_name: Some("Tests".to_string()),
         anchors: Vec::new(),
     };
-    let term_meta = make_meta("t1", None, ThreadKind::Terminal, Some("/home/alice/projects"));
-    let parts = thread_display_parts_with_home(&term_named, Some(&term_meta), Some("/home/alice"), true);
+    let term_meta = make_meta(
+        "t1",
+        None,
+        ThreadKind::Terminal,
+        Some("/home/alice/projects"),
+    );
+    let parts =
+        thread_display_parts_with_home(&term_named, Some(&term_meta), Some("/home/alice"), true);
     assert_eq!(parts.custom_name.as_deref(), Some("Tests"));
     assert_eq!(parts.auto_label, "~/projects");
     assert_eq!(parts.combined(true), "[Tests] ~/projects");
@@ -343,7 +365,10 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
     app.switch_thread("t1");
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('r')));
-    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "Auth");
+    assert_eq!(
+        app.interaction.rename_prompt.as_ref().unwrap().buffer,
+        "Auth"
+    );
     app.handle_key_event(ctrl('u'));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
@@ -379,10 +404,22 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
         .is_none());
 
     let mut app = App::new();
-    app.ui_prefs.keymap.bind(BindableAction::ScrollUp, "alt+k").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::ScrollDown, "alt+j").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::PrevSibling, "alt+h").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::NextSibling, "alt+l").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ScrollUp, "alt+k")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ScrollDown, "alt+j")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::PrevSibling, "alt+h")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::NextSibling, "alt+l")
+        .unwrap();
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
@@ -477,7 +514,11 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     for ch in ['h', 'j', 'k', 'l'] {
         assert!(app.handle_key_event(alt(ch)));
     }
-    assert_eq!(app.active_thread_id(), "t1", "Alt+H/L must pass through on alt-screen");
+    assert_eq!(
+        app.active_thread_id(),
+        "t1",
+        "Alt+H/L must pass through on alt-screen"
+    );
     let pty_writes: Vec<Vec<u8>> = app
         .pending_actions
         .drain(..)
@@ -488,11 +529,20 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
         .collect();
     assert_eq!(
         pty_writes,
-        vec![b"\x1bh".to_vec(), b"\x1bj".to_vec(), b"\x1bk".to_vec(), b"\x1bl".to_vec()]
+        vec![
+            b"\x1bh".to_vec(),
+            b"\x1bj".to_vec(),
+            b"\x1bk".to_vec(),
+            b"\x1bl".to_vec()
+        ]
     );
 
     // Normal screen (alternate_screen == false): Alt+H returns to c2
-    app.thread_store.pty_screens.get_mut("t1").unwrap().alternate_screen = false;
+    app.thread_store
+        .pty_screens
+        .get_mut("t1")
+        .unwrap()
+        .alternate_screen = false;
     assert!(app.handle_key_event(alt('h')));
     assert_eq!(app.active_thread_id(), "c2");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -506,7 +556,10 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('k')));
     assert_eq!(app.transcript_viewport("c1").scroll_offset(), 40);
-    assert!(app.pending_actions.is_empty(), "Must not scroll hidden t1 PTY");
+    assert!(
+        app.pending_actions.is_empty(),
+        "Must not scroll hidden t1 PTY"
+    );
 
     // Reverse: active is Agent c1, highlighted is Terminal t1 -> Alt+K emits PtyScroll for t1
     app.switch_thread("c1");
@@ -523,7 +576,12 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
 
     // H collapse-all moves child selection safely to visible root, L expand-all restores
     app.handle_key_event(key(KeyCode::Char('H')));
-    let sel_id = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
+    let sel_id = match app
+        .thread_store
+        .tree
+        .nodes
+        .get(app.thread_store.tree.selected_index().unwrap())
+    {
         Some(grein_tui::ui::tree::TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
@@ -572,7 +630,12 @@ async fn test_e2e_terminal_error_sets_visible_status_notice() {
             Ok(rx)
         }
         async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
-            Ok(vec![make_meta("t-term", None, ThreadKind::Terminal, Some("/tmp"))])
+            Ok(vec![make_meta(
+                "t-term",
+                None,
+                ThreadKind::Terminal,
+                Some("/tmp"),
+            )])
         }
         async fn rename_thread(&self, _thread_id: &str, _title: &str) -> io::Result<()> {
             Err(io::Error::other("rename backend offline"))

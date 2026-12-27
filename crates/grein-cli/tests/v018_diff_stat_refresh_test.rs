@@ -196,16 +196,10 @@ impl AgentDriver for ScriptedDiffDriver {
         }
 
         if prompt == "burst_write" {
-            std::fs::write(
-                self.repo_dir.join("README.md"),
-                "line1\nline2\nline3\n",
-            )
-            .expect("modify tracked README");
-            std::fs::write(
-                self.repo_dir.join("new_file.txt"),
-                "alpha\nbeta\ngamma\n",
-            )
-            .expect("write untracked file");
+            std::fs::write(self.repo_dir.join("README.md"), "line1\nline2\nline3\n")
+                .expect("modify tracked README");
+            std::fs::write(self.repo_dir.join("new_file.txt"), "alpha\nbeta\ngamma\n")
+                .expect("write untracked file");
 
             for idx in 1..=3 {
                 let tc_id = format!("tc-write-{idx}");
@@ -253,11 +247,8 @@ impl AgentDriver for ScriptedDiffDriver {
         }
 
         if prompt == "cancelled_write" {
-            std::fs::write(
-                self.repo_dir.join("README.md"),
-                "line1\nline2\ncancelled\n",
-            )
-            .expect("modify README during cancelled turn");
+            std::fs::write(self.repo_dir.join("README.md"), "line1\nline2\ncancelled\n")
+                .expect("modify README during cancelled turn");
             self.emit(
                 session_id,
                 DriverEvent::PromptCompleted {
@@ -445,7 +436,10 @@ async fn mutating_tool_burst_and_turn_completed_coalesce_and_include_untracked_i
         .expect("stat for main thread");
     assert!(entry.dirty, "expected dirty=true, got {entry:?}");
     assert_eq!(entry.files_changed, 2, "1 tracked + 1 untracked: {entry:?}");
-    assert_eq!(entry.insertions, 5, "2 tracked + 3 untracked lines: {entry:?}");
+    assert_eq!(
+        entry.insertions, 5,
+        "2 tracked + 3 untracked lines: {entry:?}"
+    );
     assert_eq!(entry.deletions, 0, "expected 0 deletions: {entry:?}");
 
     // Ensure the burst coalesced into a single WorktreeDiffStatsUpdated event.
@@ -666,7 +660,9 @@ async fn thread_deleted_evicts_last_emitted_and_subsequent_turn_does_not_leak_de
     })
     .await
     .expect("initial WorktreeDiffStatsUpdated");
-    assert!(initial_stats.iter().any(|s| s.thread_id == sibling.thread_id));
+    assert!(initial_stats
+        .iter()
+        .any(|s| s.thread_id == sibling.thread_id));
 
     engine
         .delete_thread(&sibling.thread_id)

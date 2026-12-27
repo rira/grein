@@ -425,7 +425,10 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
     engine.set_test_cancel_grace_timeout(Duration::from_millis(60));
 
     let _main = engine.ensure_main_thread().await.expect("main");
-    let doomed_group = engine.create_group(Some("Doomed"), None).await.expect("group");
+    let doomed_group = engine
+        .create_group(Some("Doomed"), None)
+        .await
+        .expect("group");
     let doomed_child = engine
         .create_agent_thread(Some("BusyChild"), None, Some(&doomed_group.thread_id), None)
         .await
@@ -435,12 +438,17 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
     let eng_turn = Arc::clone(&engine);
     let child_id = doomed_child.thread_id.clone();
     let turn_task = tokio::spawn(async move {
-        eng_turn.send_turn_for_thread(&child_id, "block on perm").await
+        eng_turn
+            .send_turn_for_thread(&child_id, "block on perm")
+            .await
     });
 
     timeout(Duration::from_secs(2), async {
         loop {
-            if matches!(rx.recv().await, Some(EngineStreamEvent::PermissionRequested { .. })) {
+            if matches!(
+                rx.recv().await,
+                Some(EngineStreamEvent::PermissionRequested { .. })
+            ) {
                 break;
             }
         }
@@ -453,10 +461,13 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
         .await
         .expect("enqueue followup");
 
-    timeout(Duration::from_secs(3), engine.delete_thread(&doomed_group.thread_id))
-        .await
-        .expect("delete_thread must not hang on busy/permission/queued child")
-        .expect("delete_thread ok");
+    timeout(
+        Duration::from_secs(3),
+        engine.delete_thread(&doomed_group.thread_id),
+    )
+    .await
+    .expect("delete_thread must not hang on busy/permission/queued child")
+    .expect("delete_thread ok");
 
     let _ = timeout(Duration::from_secs(2), turn_task).await;
     assert_eq!(
@@ -464,7 +475,12 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
         vec![None],
         "pre-cancel must respond None to pending permission before acquiring delete locks"
     );
-    assert!(engine.runtime.lock().unwrap().pending_permissions.is_empty());
+    assert!(engine
+        .runtime
+        .lock()
+        .unwrap()
+        .pending_permissions
+        .is_empty());
 
     let ids: Vec<String> = engine
         .list_threads()
@@ -493,13 +509,25 @@ async fn agent_options_runs_skill_discovery_once_on_cold_start_and_zero_on_warm_
     );
     let main = engine.ensure_main_thread().await.expect("main");
 
-    let cold = engine.agent_options(&main.thread_id).await.expect("cold agent_options");
+    let cold = engine
+        .agent_options(&main.thread_id)
+        .await
+        .expect("cold agent_options");
     assert_eq!(discovery.calls.load(Ordering::SeqCst), 1);
-    assert!(cold.available_commands.iter().any(|c| c.name == "local-skill"));
+    assert!(cold
+        .available_commands
+        .iter()
+        .any(|c| c.name == "local-skill"));
 
-    let warm = engine.agent_options(&main.thread_id).await.expect("warm agent_options");
+    let warm = engine
+        .agent_options(&main.thread_id)
+        .await
+        .expect("warm agent_options");
     assert_eq!(discovery.calls.load(Ordering::SeqCst), 1);
-    assert!(warm.available_commands.iter().any(|c| c.name == "local-skill"));
+    assert!(warm
+        .available_commands
+        .iter()
+        .any(|c| c.name == "local-skill"));
 
     engine.shutdown().await;
 }
@@ -514,14 +542,32 @@ async fn delete_sole_non_group_thread_preserves_queue_and_permission() {
     let (eng_turn, tid) = (Arc::clone(&engine), main.thread_id.clone());
     let turn = tokio::spawn(async move { eng_turn.send_turn_for_thread(&tid, "wait").await });
     timeout(Duration::from_secs(2), async {
-        while !matches!(rx.recv().await, Some(EngineStreamEvent::PermissionRequested { .. })) {}
-    }).await.expect("PermissionRequested");
-    engine.enqueue_thread_turn(&main.thread_id, "keep me", &[]).await.expect("enqueue");
-    let err = engine.delete_thread(&main.thread_id).await.expect_err("sole delete rejected");
-    assert!(matches!(err, EngineError::InvalidParams(ref m) if m == "cannot delete the only thread"));
+        while !matches!(
+            rx.recv().await,
+            Some(EngineStreamEvent::PermissionRequested { .. })
+        ) {}
+    })
+    .await
+    .expect("PermissionRequested");
+    engine
+        .enqueue_thread_turn(&main.thread_id, "keep me", &[])
+        .await
+        .expect("enqueue");
+    let err = engine
+        .delete_thread(&main.thread_id)
+        .await
+        .expect_err("sole delete rejected");
+    assert!(
+        matches!(err, EngineError::InvalidParams(ref m) if m == "cannot delete the only thread")
+    );
     assert!(driver.perm_responses.lock().unwrap().is_empty());
     assert_eq!(engine.runtime.lock().unwrap().pending_permissions.len(), 1);
-    assert!(engine.runtime.turn_queues.snapshot_all().iter().any(|q| q.thread_id == main.thread_id && q.queued_turns.len() == 1));
+    assert!(engine
+        .runtime
+        .turn_queues
+        .snapshot_all()
+        .iter()
+        .any(|q| q.thread_id == main.thread_id && q.queued_turns.len() == 1));
     turn.abort();
     engine.shutdown().await;
 }

@@ -527,7 +527,11 @@ async fn daemon_unix_socket_tui_port_roundtrip_for_queue_methods() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let client = Arc::new(UnixSocketEngineClient::connect(&sock_path).await.expect("connect"));
+    let client = Arc::new(
+        UnixSocketEngineClient::connect(&sock_path)
+            .await
+            .expect("connect"),
+    );
     let port = EngineClientPort::new_with_mode(Arc::clone(&client), InitialSessionMode::Agent);
     let mut rx = port.subscribe_events().await.expect("subscribe");
 

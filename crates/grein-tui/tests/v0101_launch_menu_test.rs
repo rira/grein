@@ -119,24 +119,48 @@ fn key_navigation_toggles_modes_and_selects_profile() {
     assert_eq!(state.handle_key(release), LaunchMenuAction::Continue);
 
     // Row 0 (Launch Mode): Right -> Sandbox, Left -> Server, Space -> toggle.
-    assert_eq!(state.handle_key(key(KeyCode::Right)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Right)),
+        LaunchMenuAction::Continue
+    );
     assert!(state.sandbox);
-    assert_eq!(state.handle_key(key(KeyCode::Left)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Left)),
+        LaunchMenuAction::Continue
+    );
     assert!(!state.sandbox);
-    assert_eq!(state.handle_key(key(KeyCode::Char(' '))), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char(' '))),
+        LaunchMenuAction::Continue
+    );
     assert!(state.sandbox);
 
     // Move down to Row 1 (Start Pane) via j and toggle to Agent.
-    assert_eq!(state.handle_key(key(KeyCode::Char('j'))), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char('j'))),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.focus_row, 1);
-    assert_eq!(state.handle_key(key(KeyCode::Right)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Right)),
+        LaunchMenuAction::Continue
+    );
     assert!(state.start_in_agent);
 
     // Move down twice to prod-ro (Row 3) and confirm with Enter.
-    assert_eq!(state.handle_key(key(KeyCode::Down)), LaunchMenuAction::Continue);
-    assert_eq!(state.handle_key(key(KeyCode::Down)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Down)),
+        LaunchMenuAction::Continue
+    );
+    assert_eq!(
+        state.handle_key(key(KeyCode::Down)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.focus_row, 3);
-    assert_eq!(state.handle_key(key(KeyCode::Enter)), LaunchMenuAction::Confirm);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Enter)),
+        LaunchMenuAction::Confirm
+    );
     assert_eq!(
         state.selection(),
         LaunchMenuSelection {
@@ -147,26 +171,50 @@ fn key_navigation_toggles_modes_and_selects_profile() {
     );
 
     // Space on profile row marks selection without confirming; Left/Right cycles profiles.
-    assert_eq!(state.handle_key(key(KeyCode::Down)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Down)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.focus_row, 4);
-    assert_eq!(state.handle_key(key(KeyCode::Char(' '))), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char(' '))),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.selection().profile.as_deref(), Some("container-dev"));
-    assert_eq!(state.handle_key(key(KeyCode::Left)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Left)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.selection().profile.as_deref(), Some("prod-ro"));
     assert_eq!(state.focus_row, 3);
 
     // Up/k moves back up to Start Pane and Launch Mode.
-    assert_eq!(state.handle_key(key(KeyCode::Char('k'))), LaunchMenuAction::Continue);
-    assert_eq!(state.handle_key(key(KeyCode::Up)), LaunchMenuAction::Continue);
-    assert_eq!(state.handle_key(key(KeyCode::Up)), LaunchMenuAction::Continue);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char('k'))),
+        LaunchMenuAction::Continue
+    );
+    assert_eq!(
+        state.handle_key(key(KeyCode::Up)),
+        LaunchMenuAction::Continue
+    );
+    assert_eq!(
+        state.handle_key(key(KeyCode::Up)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(state.focus_row, 0);
 }
 
 #[test]
 fn esc_q_and_ctrl_c_cancel() {
     let mut state = LaunchMenuState::new(LaunchMenuOptions::default());
-    assert_eq!(state.handle_key(key(KeyCode::Esc)), LaunchMenuAction::Cancel);
-    assert_eq!(state.handle_key(key(KeyCode::Char('q'))), LaunchMenuAction::Cancel);
+    assert_eq!(
+        state.handle_key(key(KeyCode::Esc)),
+        LaunchMenuAction::Cancel
+    );
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char('q'))),
+        LaunchMenuAction::Cancel
+    );
     assert_eq!(state.handle_key(ctrl('c')), LaunchMenuAction::Cancel);
 }
 
@@ -279,7 +327,10 @@ fn launch_menu_rejects_super_handles_shift_tab_hl_profile_cycle_and_small_termin
         .draw(|f| render_launch_menu(f, f.area(), &state, &theme))
         .unwrap();
     let small_screen = render_screen(&small);
-    assert!(small_screen.contains("Sandbox"), "Sandbox clipped:\n{small_screen}");
+    assert!(
+        small_screen.contains("Sandbox"),
+        "Sandbox clipped:\n{small_screen}"
+    );
     assert!(
         small_screen.contains("default") || small_screen.contains("container-dev"),
         "No profile rendered at height 6:\n{small_screen}"

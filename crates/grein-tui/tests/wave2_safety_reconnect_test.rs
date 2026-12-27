@@ -135,7 +135,10 @@ fn permission_non_stealing_on_background_and_draft_plus_context_header_and_human
         },
     );
     assert!(app.active_permission().is_none());
-    assert_eq!(app.effective_unread_badge("t-bg"), Some(UnreadBadge::Attention));
+    assert_eq!(
+        app.effective_unread_badge("t-bg"),
+        Some(UnreadBadge::Attention)
+    );
     assert_eq!(
         app.status_notice().map(|n| n.kind),
         Some(StatusNoticeKind::Warning)
@@ -276,7 +279,10 @@ fn destructive_confirmations_cover_delete_close_clear_prune_dirty_worktree_and_d
     app.submit_composer_prompt("/:close g-root");
     assert_eq!(app.top_modal(), Some(ActiveModal::ThreadDelete));
     let root_modal = render_screen(&mut app, 90, 24);
-    assert!(root_modal.contains("1 descendant context(s)"), "{root_modal}");
+    assert!(
+        root_modal.contains("1 descendant context(s)"),
+        "{root_modal}"
+    );
     assert!(root_modal.contains("deleted"), "{root_modal}");
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
@@ -324,10 +330,16 @@ fn destructive_confirmations_cover_delete_close_clear_prune_dirty_worktree_and_d
     assert_eq!(app.top_modal(), Some(ActiveModal::ActionConfirm));
     assert!(app.pending_actions.is_empty());
     let prune_screen = render_screen(&mut app, 90, 24);
-    assert!(prune_screen.contains("2 tracked worktree(s)"), "{prune_screen}");
+    assert!(
+        prune_screen.contains("2 tracked worktree(s)"),
+        "{prune_screen}"
+    );
     assert!(prune_screen.contains("2 dirty"), "{prune_screen}");
     app.handle_key_event(key(KeyCode::Char('y')));
-    assert_eq!(app.pending_actions.pop_front(), Some(AppAction::PruneWorktrees));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PruneWorktrees)
+    );
 
     // 4. Dirty worktree confirmation displays dirty count & attached thread count.
     app.modals.set_worktree_delete(PendingWorktreeDelete {
@@ -445,7 +457,10 @@ fn reconnect_preserves_split_prunes_deleted_threads_and_blocks_disconnected_subm
     // 2. Reconnect + hydration preserves split layout/pins/focus and prunes deleted threads.
     handle_daemon_reconnected(&mut app);
     assert!(!app.has_active_animation());
-    assert_eq!(app.pending_actions.pop_front(), Some(AppAction::HydrateSession));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::HydrateSession)
+    );
 
     let session = HydratedSession {
         active_thread_id: "t-main".to_string(),
@@ -513,7 +528,10 @@ fn permissions_command_in_registry_palette_slash_popup_and_help_discovery() {
     assert!(app.execute_slash_command("/help", false));
     type_str(&mut app, "/permissions");
     let help_screen = render_screen(&mut app, 110, 30);
-    assert!(help_screen.contains("1/"), "Help filter should match permissions:\n{help_screen}");
+    assert!(
+        help_screen.contains("1/"),
+        "Help filter should match permissions:\n{help_screen}"
+    );
     let _ = fuzzy_match_positions;
 }
 
@@ -619,14 +637,20 @@ fn disconnect_sanitizes_reason_and_timeout_stops_spinner_and_reconnecting_badge(
     handle_daemon_disconnected(&mut app, "  \n\x00\t ".to_string());
     assert_eq!(app.daemon_disconnected.as_deref(), Some("connection lost"));
 
-    handle_daemon_disconnected(&mut app, "reconnect timed out — /:reload to retry".to_string());
+    handle_daemon_disconnected(
+        &mut app,
+        "reconnect timed out — /:reload to retry".to_string(),
+    );
     assert!(!app.has_active_animation());
     assert_eq!(
         app.interaction.status_notice.as_deref(),
         Some("Background server disconnected (reconnect timed out — /:reload to retry)")
     );
     let timeout_screen = render_screen(&mut app, 110, 20);
-    assert!(timeout_screen.contains(" disconnected "), "{timeout_screen}");
+    assert!(
+        timeout_screen.contains(" disconnected "),
+        "{timeout_screen}"
+    );
     assert!(!timeout_screen.contains("reconnecting"), "{timeout_screen}");
 }
 

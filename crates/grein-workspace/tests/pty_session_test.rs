@@ -3,9 +3,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::UpdateSignal;
-use grein_workspace::pty_session::{
-    InteractivePtySession, PtyCell, PtyColor, PtyScreenSnapshot,
-};
+use grein_workspace::pty_session::{InteractivePtySession, PtyCell, PtyColor, PtyScreenSnapshot};
 
 #[test]
 fn test_spawn_in_temp_dir_renders_pwd() {
@@ -19,7 +17,9 @@ fn test_spawn_in_temp_dir_renders_pwd() {
             .expect("spawn pty session");
 
     assert!(session.child_pid() > 0);
-    session.write_bytes(b"printf '\\n'; pwd\n").expect("write pwd");
+    session
+        .write_bytes(b"printf '\\n'; pwd\n")
+        .expect("write pwd");
 
     let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
         s.plain_text()
@@ -51,7 +51,9 @@ fn test_stateful_shell_persists_env_and_cwd() {
             .any(|line| line.trim() == "ENV_VAL=ok123")
     });
 
-    session.write_bytes(b"cd / && printf '\\n' && pwd\n").expect("cd root");
+    session
+        .write_bytes(b"cd / && printf '\\n' && pwd\n")
+        .expect("cd root");
     signal.wait_for(&session, Duration::from_secs(5), |s| {
         s.plain_text().lines().any(|line| line.trim() == "/")
     });
@@ -288,7 +290,10 @@ fn test_scrollback_navigation_and_write_snaps_back() {
     });
     assert_eq!(live.scrollback_offset, 0);
     assert!(
-        !live.plain_text().lines().any(|line| line.trim() == "SEQ_01"),
+        !live
+            .plain_text()
+            .lines()
+            .any(|line| line.trim() == "SEQ_01"),
         "SEQ_01 should have scrolled off the 10-row live viewport"
     );
 
@@ -307,7 +312,10 @@ fn test_scrollback_navigation_and_write_snaps_back() {
     );
 
     let max_offset = session.scroll_by(10_000);
-    assert!(max_offset >= 40, "expected >= 40 scrollback rows, got {max_offset}");
+    assert!(
+        max_offset >= 40,
+        "expected >= 40 scrollback rows, got {max_offset}"
+    );
     let top = session.snapshot();
     assert_eq!(top.scrollback_offset, max_offset);
     assert!(
@@ -323,17 +331,17 @@ fn test_scrollback_navigation_and_write_snaps_back() {
     assert_eq!(reset_offset, 0);
     let back_live = session.snapshot();
     assert_eq!(back_live.scrollback_offset, 0);
-    assert!(
-        back_live
-            .plain_text()
-            .lines()
-            .any(|line| line.trim() == "SEQ_50")
-    );
+    assert!(back_live
+        .plain_text()
+        .lines()
+        .any(|line| line.trim() == "SEQ_50"));
 
     assert_eq!(session.scroll_by(15), 15);
     assert_eq!(session.snapshot().scrollback_offset, 15);
 
-    session.write_bytes(b"\n").expect("write newline while scrolled");
+    session
+        .write_bytes(b"\n")
+        .expect("write newline while scrolled");
     let snapped = session.snapshot();
     assert_eq!(snapped.scrollback_offset, 0);
 }
@@ -497,7 +505,9 @@ fn test_write_bytes_and_try_write_bytes_preserve_scrollback_on_error() {
         )
         .expect("flood lines");
     signal.wait_for(&session, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|line| line.trim() == "DONE_FLOOD")
+        s.plain_text()
+            .lines()
+            .any(|line| line.trim() == "DONE_FLOOD")
     });
 
     session.write_bytes(b"exit 0\n").expect("exit shell");

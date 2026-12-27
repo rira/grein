@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::app::render_cache::compute_transcript_cache_keys_with_theme;
 use crate::app::{
-    search_matches_fingerprint, worktree_display_label, AppState, FocusedPane,
-    TranscriptCacheKey, TranscriptRenderCache,
+    search_matches_fingerprint, worktree_display_label, AppState, FocusedPane, TranscriptCacheKey,
+    TranscriptRenderCache,
 };
 use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
@@ -144,7 +144,8 @@ pub(super) fn render_worktree_diff_pane_opts(
                             .iter()
                             .map(|tid| {
                                 let raw_title = state
-                                    .thread_store.threads
+                                    .thread_store
+                                    .threads
                                     .iter()
                                     .find(|t| t.id == *tid)
                                     .map(|t| t.title.as_str())
@@ -268,14 +269,7 @@ pub(super) fn render_worktree_diff_pane_opts(
             if sel.pane == SelectionPane::WorktreeDiff {
                 let (sel_bg, sel_fg) =
                     right_pane_selection_colors(state, theme, FocusedPane::Transcript);
-                apply_selection_highlight(
-                    f.buffer_mut(),
-                    inner,
-                    scroll_y,
-                    sel,
-                    sel_bg,
-                    sel_fg,
-                );
+                apply_selection_highlight(f.buffer_mut(), inner, scroll_y, sel, sel_bg, sel_fg);
             }
         }
     }
@@ -359,7 +353,11 @@ pub(super) fn cached_transcript_wrapped_lines_with_meta(
     inner_width: usize,
     truecolor: bool,
     cache: Option<&mut TranscriptRenderCache>,
-) -> (TranscriptCacheKey, Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>) {
+) -> (
+    TranscriptCacheKey,
+    Arc<Vec<Line<'static>>>,
+    Arc<Vec<LineMeta>>,
+) {
     let (key, prefix_key, use_blocks) = compute_transcript_cache_keys_with_theme(
         state,
         theme,
@@ -396,8 +394,10 @@ pub(super) fn cached_transcript_wrapped_lines_with_meta(
                                 show_receipts,
                             ),
                         );
-                        let (pl, pm) =
-                            crate::markdown::wrap_tagged_lines_with_meta(prefix_tagged, inner_width);
+                        let (pl, pm) = crate::markdown::wrap_tagged_lines_with_meta(
+                            prefix_tagged,
+                            inner_width,
+                        );
                         (Arc::new(pl), Arc::new(pm))
                     };
                     let tail_tagged =
@@ -540,12 +540,15 @@ pub(super) fn recompute_search_for_render(
     lines: &[Line<'static>],
     inner_height: u16,
 ) -> Option<TranscriptSearchState> {
-    if !state.interaction.transcript_search.is_visible() || state.interaction.transcript_search.query.is_empty() {
+    if !state.interaction.transcript_search.is_visible()
+        || state.interaction.transcript_search.query.is_empty()
+    {
         return None;
     }
     let mut fresh = state.interaction.transcript_search.clone();
     let prev_active = state
-        .interaction.transcript_search
+        .interaction
+        .transcript_search
         .current_index
         .and_then(|i| state.interaction.transcript_search.matches.get(i))
         .cloned();
@@ -671,7 +674,9 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     );
 
     let mut updated_search = None;
-    if allow_search && state.interaction.transcript_search.is_visible() && !state.interaction.transcript_search.query.is_empty()
+    if allow_search
+        && state.interaction.transcript_search.is_visible()
+        && !state.interaction.transcript_search.query.is_empty()
     {
         let current_matches_fp =
             search_matches_fingerprint(&state.interaction.transcript_search.matches);
@@ -691,9 +696,9 @@ pub(super) fn render_agent_transcript_pane_for_slot(
                 transcript_inner_height,
             );
             if let Some(ref mut c) = cache {
-                let matches_fp = updated_search
-                    .as_ref()
-                    .map_or(current_matches_fp, |s| search_matches_fingerprint(&s.matches));
+                let matches_fp = updated_search.as_ref().map_or(current_matches_fp, |s| {
+                    search_matches_fingerprint(&s.matches)
+                });
                 c.record_search_computed(
                     base_key.clone(),
                     state.interaction.transcript_search.query.clone(),
@@ -748,7 +753,9 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     let end = start
         .saturating_add(inner.height as usize)
         .min(base_lines.len());
-    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
+    let effective_for_hl = updated_search
+        .as_ref()
+        .unwrap_or(&state.interaction.transcript_search);
     let mut visible_lines: Vec<Line<'static>> = if base_lines.is_empty()
         && inner.width >= 16
         && inner.height >= 2
@@ -776,7 +783,8 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             muted,
         )));
         hints
-    } else if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
+    } else if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty()
+    {
         let mut visible_matches = Vec::new();
         let mut visible_current = None;
         for (idx, m) in effective_for_hl.matches.iter().enumerate() {
@@ -807,7 +815,10 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             .thread_store
             .streaming_assistant_threads
             .contains(display_thread_id)
-            || state.ui_prefs.stream_reveal.has_pending_for(display_thread_id))
+            || state
+                .ui_prefs
+                .stream_reveal
+                .has_pending_for(display_thread_id))
         && (state.tick_count / 6).is_multiple_of(2)
     {
         let cursor_span = Span::styled("█", Style::default().fg(theme.accent));
@@ -832,7 +843,10 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         Arc::new(Vec::new())
     };
 
-    f.render_widget(Paragraph::new(visible_lines).block(block).scroll((0, 0)), area);
+    f.render_widget(
+        Paragraph::new(visible_lines).block(block).scroll((0, 0)),
+        area,
+    );
     if selection_active {
         if let Some(inner) = inner_rect {
             if let Some(ref sel) = state.interaction.pane_selection {

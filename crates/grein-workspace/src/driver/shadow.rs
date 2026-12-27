@@ -16,9 +16,9 @@ use crate::diff::{
 };
 use crate::git_status::inspect_git_status;
 use crate::port::{
-    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
-    CapturedSnapshot, SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats,
-    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus, CapturedSnapshot,
+    SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats, WorkspaceIsolationPort,
+    WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 use crate::shadow::{
     build_diff_exclude_paths_with_cache_base, detect_git_environment, ShadowSnapshot,
@@ -215,7 +215,11 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         let preferred_root = preferred_repo_hint.and_then(Self::resolve_primary_dir);
 
         let mut seen_roots = HashSet::new();
-        for path in search_paths.iter().map(PathBuf::as_path).chain(preferred_repo_hint) {
+        for path in search_paths
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(preferred_repo_hint)
+        {
             if let Some(root) = Self::resolve_primary_dir(path) {
                 seen_roots.insert(root);
             }
@@ -279,7 +283,10 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         _delete_branch: bool,
     ) -> Result<Option<String>, WorkspaceError> {
         let primary_root = Self::resolve_primary_dir(repo_root).ok_or_else(|| {
-            WorkspaceError::GitError(format!("Not a workspace directory: {}", repo_root.display()))
+            WorkspaceError::GitError(format!(
+                "Not a workspace directory: {}",
+                repo_root.display()
+            ))
         })?;
         let canonical_target = fs::canonicalize(target_path).map_err(|_| {
             WorkspaceError::GitError(format!(
@@ -321,7 +328,10 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
 
     fn prune_worktrees(&self, repo_hint: &Path) -> Result<String, WorkspaceError> {
         let primary_root = Self::resolve_primary_dir(repo_hint).ok_or_else(|| {
-            WorkspaceError::GitError(format!("Not a workspace directory: {}", repo_hint.display()))
+            WorkspaceError::GitError(format!(
+                "Not a workspace directory: {}",
+                repo_hint.display()
+            ))
         })?;
         let shadow_base = self.shadow_dir_for_workspace(&primary_root);
         if shadow_base.is_dir() {
@@ -354,8 +364,9 @@ impl WorktreePatchPort for ShadowCopyIsolator {
         let isolator = self.clone();
         tokio::task::spawn_blocking(move || {
             let sid = Self::validate_thread_id(&slug)?;
-            let actual_primary = Self::resolve_primary_dir(&primary_root)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "workspace root not found"))?;
+            let actual_primary = Self::resolve_primary_dir(&primary_root).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "workspace root not found")
+            })?;
             let shadow_base = isolator.shadow_dir_for_workspace(&actual_primary);
             let dest = shadow_base.join(sid);
             if fs::symlink_metadata(&dest).is_ok() {
@@ -393,9 +404,13 @@ impl WorktreePatchPort for ShadowCopyIsolator {
         let worktree_dir = worktree_dir.to_path_buf();
         let isolator = self.clone();
         tokio::task::spawn_blocking(move || {
-            let (primary_root, shadow_root) = Self::resolve_shadow_pair(&worktree_dir).ok_or_else(
-                || WorkspaceError::GitError(format!("Not a shadow workspace: {}", worktree_dir.display())),
-            )?;
+            let (primary_root, shadow_root) =
+                Self::resolve_shadow_pair(&worktree_dir).ok_or_else(|| {
+                    WorkspaceError::GitError(format!(
+                        "Not a shadow workspace: {}",
+                        worktree_dir.display()
+                    ))
+                })?;
             let cache_base = isolator.resolve_cache_base_dir();
             let excludes =
                 build_diff_exclude_paths_with_cache_base(&primary_root, &shadow_root, &cache_base);
@@ -429,10 +444,12 @@ impl WorktreePatchPort for ShadowCopyIsolator {
             }
             let (shadow_primary, _shadow_root) =
                 Self::resolve_shadow_pair(&racer_dir).ok_or_else(|| {
-                    WorkspaceError::GitError(format!("Not a shadow workspace: {}", racer_dir.display()))
+                    WorkspaceError::GitError(format!(
+                        "Not a shadow workspace: {}",
+                        racer_dir.display()
+                    ))
                 })?;
-            let target_canon =
-                fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
+            let target_canon = fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
             if target_canon != shadow_primary {
                 return Ok(ApplyPreflightReport {
                     status: ApplyPreflightStatus::Unsupported(
@@ -481,10 +498,12 @@ impl WorktreePatchPort for ShadowCopyIsolator {
             }
             let (shadow_primary, shadow_root) =
                 Self::resolve_shadow_pair(&racer_dir).ok_or_else(|| {
-                    WorkspaceError::GitError(format!("Not a shadow workspace: {}", racer_dir.display()))
+                    WorkspaceError::GitError(format!(
+                        "Not a shadow workspace: {}",
+                        racer_dir.display()
+                    ))
                 })?;
-            let target_canon =
-                fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
+            let target_canon = fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
             if target_canon != shadow_primary {
                 return Err(WorkspaceError::GitError(format!(
                     "Shadow workspace primary {} does not match target {}",
@@ -561,8 +580,11 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
             let snap_path = fs::canonicalize(snap.shadow_path())
                 .unwrap_or_else(|_| snap.shadow_path().to_path_buf());
             let (files_changed, insertions, deletions) = if worktree_canon != primary_root {
-                let excludes =
-                    build_diff_exclude_paths_with_cache_base(&primary_root, &snap_path, &cache_base);
+                let excludes = build_diff_exclude_paths_with_cache_base(
+                    &primary_root,
+                    &snap_path,
+                    &cache_base,
+                );
                 compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
             } else {
                 (0, 0, 0)
@@ -651,8 +673,9 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
         let isolator = self.clone();
         tokio::task::spawn_blocking(move || {
             let sid = Self::validate_thread_id(&slug)?;
-            let actual_primary = Self::resolve_primary_dir(&primary_root)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "workspace root not found"))?;
+            let actual_primary = Self::resolve_primary_dir(&primary_root).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "workspace root not found")
+            })?;
             let contained = isolator.resolve_contained_snapshot_path(&actual_primary, &handle)?;
             let snap_canon = Self::require_real_snapshot_dir(&contained)?;
             let shadow_base = isolator.shadow_dir_for_workspace(&actual_primary);

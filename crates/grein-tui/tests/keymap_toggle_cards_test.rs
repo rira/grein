@@ -213,7 +213,10 @@ fn ctrl_o_in_manage_tree_toggles_cards_while_plain_o_is_retired() {
     // Plain 'o' in MANAGE opens QuickSwitcher; close it with Esc before toggling cards again
     app.interaction.status_notice = None;
     assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
-    assert_eq!(app.top_modal(), Some(grein_tui::app::ActiveModal::QuickSwitcher));
+    assert_eq!(
+        app.top_modal(),
+        Some(grein_tui::app::ActiveModal::QuickSwitcher)
+    );
     assert_eq!(app.interaction.status_notice, None);
     assert!(app.handle_key_event(plain(KeyCode::Esc)));
     assert_eq!(app.top_modal(), None);

@@ -79,12 +79,14 @@ fn sole_root_group_delete_modal_shows_descendants_and_reseed_notice_then_queues_
     app.thread_store
         .thread_meta
         .insert("g1".to_string(), make_meta("g1", None, ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("a1".to_string(), make_meta("a1", Some("g1"), ThreadKind::Agent));
-    app.thread_store
-        .thread_meta
-        .insert("s1".to_string(), make_meta("s1", Some("a1"), ThreadKind::Terminal));
+    app.thread_store.thread_meta.insert(
+        "a1".to_string(),
+        make_meta("a1", Some("g1"), ThreadKind::Agent),
+    );
+    app.thread_store.thread_meta.insert(
+        "s1".to_string(),
+        make_meta("s1", Some("a1"), ThreadKind::Terminal),
+    );
 
     assert!(app.can_delete_thread("g1"));
     select_tree_thread(&mut app, "g1");
@@ -131,18 +133,22 @@ fn nested_group_delete_modal_shows_recursive_descendants_and_queues_delete() {
     app.thread_store
         .thread_meta
         .insert("g1".to_string(), make_meta("g1", None, ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("g2".to_string(), make_meta("g2", Some("g1"), ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("a1".to_string(), make_meta("a1", Some("g2"), ThreadKind::Agent));
-    app.thread_store
-        .thread_meta
-        .insert("s1".to_string(), make_meta("s1", Some("a1"), ThreadKind::Terminal));
-    app.thread_store
-        .thread_meta
-        .insert("a2".to_string(), make_meta("a2", Some("g1"), ThreadKind::Agent));
+    app.thread_store.thread_meta.insert(
+        "g2".to_string(),
+        make_meta("g2", Some("g1"), ThreadKind::Group),
+    );
+    app.thread_store.thread_meta.insert(
+        "a1".to_string(),
+        make_meta("a1", Some("g2"), ThreadKind::Agent),
+    );
+    app.thread_store.thread_meta.insert(
+        "s1".to_string(),
+        make_meta("s1", Some("a1"), ThreadKind::Terminal),
+    );
+    app.thread_store.thread_meta.insert(
+        "a2".to_string(),
+        make_meta("a2", Some("g1"), ThreadKind::Agent),
+    );
 
     assert!(app.can_delete_thread("g2"));
     select_tree_thread(&mut app, "g2");
@@ -187,12 +193,14 @@ fn nested_group_holding_only_non_groups_shows_reseed_notice() {
     app.thread_store
         .thread_meta
         .insert("g1".to_string(), make_meta("g1", None, ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("g2".to_string(), make_meta("g2", Some("g1"), ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("a1".to_string(), make_meta("a1", Some("g2"), ThreadKind::Agent));
+    app.thread_store.thread_meta.insert(
+        "g2".to_string(),
+        make_meta("g2", Some("g1"), ThreadKind::Group),
+    );
+    app.thread_store.thread_meta.insert(
+        "a1".to_string(),
+        make_meta("a1", Some("g2"), ThreadKind::Agent),
+    );
 
     select_tree_thread(&mut app, "g2");
     app.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
@@ -223,9 +231,10 @@ fn last_non_group_thread_delete_is_blocked_pre_modal_and_on_request() {
     app.thread_store
         .thread_meta
         .insert("g1".to_string(), make_meta("g1", None, ThreadKind::Group));
-    app.thread_store
-        .thread_meta
-        .insert("a1".to_string(), make_meta("a1", Some("g1"), ThreadKind::Agent));
+    app.thread_store.thread_meta.insert(
+        "a1".to_string(),
+        make_meta("a1", Some("g1"), ThreadKind::Agent),
+    );
 
     assert!(app.can_delete_thread("g1"));
     assert!(!app.can_delete_thread("a1"));

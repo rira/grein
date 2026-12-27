@@ -197,8 +197,11 @@ impl AgentDriver for RaceTestDriver {
                     .expect("write README");
             }
             DriverBehavior::ConflictEdit { tag } => {
-                std::fs::write(cwd.join("README.md"), format!("{tag} completely replaced\n"))
-                    .expect("overwrite README");
+                std::fs::write(
+                    cwd.join("README.md"),
+                    format!("{tag} completely replaced\n"),
+                )
+                .expect("overwrite README");
             }
             DriverBehavior::HoldUntilCancelled => {
                 let notify = Arc::new(Notify::new());
@@ -417,11 +420,8 @@ async fn start_race_validates_bounds_and_rolls_back_on_worktree_failure() {
     let alpha = Arc::new(RaceTestDriver::new(DriverBehavior::WriteUncommitted {
         tag: "a",
     }));
-    let (engine, storage) = build_race_engine(
-        temp.path(),
-        &repo,
-        vec![make_provider("alpha", alpha)],
-    );
+    let (engine, storage) =
+        build_race_engine(temp.path(), &repo, vec![make_provider("alpha", alpha)]);
 
     let main = engine.ensure_main_thread().await.expect("ensure main");
     let main_tid: ThreadId = serde_json::from_value(json!(main.thread_id)).unwrap();
@@ -534,10 +534,7 @@ async fn two_racer_parallel_execution_committed_delta_preflight_dirty_refusal_an
     let (engine, storage) = build_race_engine(
         temp.path(),
         &repo,
-        vec![
-            make_provider("alpha", alpha),
-            make_provider("beta", beta),
-        ],
+        vec![make_provider("alpha", alpha), make_provider("beta", beta)],
     );
 
     let main = engine.ensure_main_thread().await.expect("ensure main");
@@ -841,7 +838,10 @@ async fn three_racer_conflict_preserves_winner_worktree_and_adopt_switches_paren
         })
         .await
         .expect("adopt");
-    assert_eq!(adopted.race.resolution_mode, Some(RaceResolutionMode::Adopt));
+    assert_eq!(
+        adopted.race.resolution_mode,
+        Some(RaceResolutionMode::Adopt)
+    );
     assert_eq!(adopted.race.racers[1].status, RacerStatus::Adopted);
     assert_eq!(adopted.race.racers[0].status, RacerStatus::Discarded);
 
@@ -892,10 +892,9 @@ async fn cancel_race_keep_mode_and_rpc_stale_fallback() {
             ]
         }
     });
-    let start_resp: Value = serde_json::from_str(
-        &dispatch_json_rpc(engine.as_ref(), &cancel_req.to_string()).await,
-    )
-    .expect("json");
+    let start_resp: Value =
+        serde_json::from_str(&dispatch_json_rpc(engine.as_ref(), &cancel_req.to_string()).await)
+            .expect("json");
     let held_race: RaceSnapshot =
         serde_json::from_value(start_resp["result"].clone()).expect("RaceSnapshot");
 
@@ -925,10 +924,9 @@ async fn cancel_race_keep_mode_and_rpc_stale_fallback() {
         "method": "session.cancel_race",
         "params": { "race_id": held_race.id }
     });
-    let cancel_resp: Value = serde_json::from_str(
-        &dispatch_json_rpc(engine.as_ref(), &cancel_rpc.to_string()).await,
-    )
-    .expect("json");
+    let cancel_resp: Value =
+        serde_json::from_str(&dispatch_json_rpc(engine.as_ref(), &cancel_rpc.to_string()).await)
+            .expect("json");
     let cancelled: RaceSnapshot =
         serde_json::from_value(cancel_resp["result"].clone()).expect("cancelled RaceSnapshot");
     assert_eq!(cancelled.status, RaceStatus::Cancelled);

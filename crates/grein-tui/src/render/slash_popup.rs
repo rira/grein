@@ -143,7 +143,13 @@ pub(super) fn render_slash_popup(
         .enumerate()
         .map(|(idx, cand)| {
             let arg_hint = state.slash_popup_candidate_arg_hint(cand);
-            format_slash_popup_row_with_hint(cand, arg_hint, idx == selected, inner.width as usize, theme)
+            format_slash_popup_row_with_hint(
+                cand,
+                arg_hint,
+                idx == selected,
+                inner.width as usize,
+                theme,
+            )
         })
         .collect();
 

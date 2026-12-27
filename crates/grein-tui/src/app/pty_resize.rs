@@ -59,11 +59,12 @@ pub(crate) fn queue_pty_resize_if_changed(app: &mut App, thread_id: &str, rows: 
     if app.thread_store.last_pty_sizes.get(thread_id).copied() == Some((rows, cols)) {
         return;
     }
-    app.thread_store.last_pty_sizes
+    app.thread_store
+        .last_pty_sizes
         .insert(thread_id.to_string(), (rows, cols));
-    app.pending_actions.retain(|action| {
-        !matches!(action, AppAction::PtyResize { thread_id: tid, .. } if tid == thread_id)
-    });
+    app.pending_actions.retain(
+        |action| !matches!(action, AppAction::PtyResize { thread_id: tid, .. } if tid == thread_id),
+    );
     app.pending_actions.push_back(AppAction::PtyResize {
         thread_id: thread_id.to_string(),
         rows,
@@ -78,9 +79,10 @@ pub(crate) fn sync_rendered_split_pty_sizes(app: &mut App, sizes: &[(String, u16
     for (tid, rows, cols) in sizes {
         queue_pty_resize_if_changed(app, tid, *rows, *cols);
         if !app.thread_store.pty_screens.contains_key(tid) {
-            let already_queued = app.pending_actions.iter().any(|a| {
-                matches!(a, AppAction::PtySnapshot { thread_id, .. } if thread_id == tid)
-            });
+            let already_queued = app
+                .pending_actions
+                .iter()
+                .any(|a| matches!(a, AppAction::PtySnapshot { thread_id, .. } if thread_id == tid));
             if !already_queued && *rows >= 1 && *cols >= 1 {
                 app.pending_actions.push_back(AppAction::PtySnapshot {
                     thread_id: tid.clone(),

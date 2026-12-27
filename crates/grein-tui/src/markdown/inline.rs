@@ -106,8 +106,12 @@ struct StyleFrame {
 
 enum FrameKind {
     Style,
-    Strong { active: bool },
-    Strikethrough { active: bool },
+    Strong {
+        active: bool,
+    },
+    Strikethrough {
+        active: bool,
+    },
     Link {
         range_start: usize,
         range_end: usize,
@@ -380,7 +384,9 @@ fn parse_core_inline_with_pulldown(
                     (next_link_id, Arc::from(u))
                 });
                 let link_style = if valid_link.is_some() {
-                    cur_style.fg(colors.link_fg).add_modifier(Modifier::UNDERLINED)
+                    cur_style
+                        .fg(colors.link_fg)
+                        .add_modifier(Modifier::UNDERLINED)
                 } else {
                     cur_style
                 };
@@ -482,7 +488,11 @@ fn parse_core_inline_with_pulldown(
                 if frames.len() > 1 {
                     if let Some(StyleFrame {
                         style: img_style,
-                        kind: FrameKind::Image { mut outer_spans, alt },
+                        kind:
+                            FrameKind::Image {
+                                mut outer_spans,
+                                alt,
+                            },
                     }) = frames.pop()
                     {
                         let trimmed = alt.trim();

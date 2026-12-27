@@ -117,7 +117,10 @@ fn strip_duplicate_tool_prefix<'a>(description: &'a str, tool: &str) -> &'a str 
     if after.starts_with([' ', '\t']) {
         return after.trim_start_matches([' ', '\t']);
     }
-    if let Some(rest) = after.strip_prefix("\r\n").or_else(|| after.strip_prefix('\n')) {
+    if let Some(rest) = after
+        .strip_prefix("\r\n")
+        .or_else(|| after.strip_prefix('\n'))
+    {
         return rest;
     }
     description
@@ -307,9 +310,7 @@ pub(super) fn render_permission_modal(
     let ideal_inner_h =
         header_h + desc_total_rows + sep_opt_ideal + options_count + sep_footer_ideal + footer_h;
 
-    let popup_height = ((ideal_inner_h + 2) as u16)
-        .max(5)
-        .min(max_popup_height);
+    let popup_height = ((ideal_inner_h + 2) as u16).max(5).min(max_popup_height);
     let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
     let mut popup_block = rounded_popup_block(theme, title, theme.warning);

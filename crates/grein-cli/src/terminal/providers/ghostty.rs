@@ -39,8 +39,7 @@ fn config_dir(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let dir = config_dir(fs)?;
     let manual_steps = vec![
-        "Reload Ghostty configuration (Cmd+Shift+, on macOS or Ctrl+Shift+, on Linux)."
-            .to_string(),
+        "Reload Ghostty configuration (Cmd+Shift+, on macOS or Ctrl+Shift+, on Linux).".to_string(),
     ];
     Ok(TwoFileIncludeSpec {
         kind: TerminalKind::Ghostty,

@@ -378,13 +378,11 @@ fn feature_host_registration_lookup_and_routing() {
         Some(FeatureId::TimeTravelSnapshots)
     );
     assert_eq!(
-        host.resolve_command(":ask")
-            .map(|(d, c)| (d.id, c.name)),
+        host.resolve_command(":ask").map(|(d, c)| (d.id, c.name)),
         Some((FeatureId::SideQuestions, "ask"))
     );
     assert_eq!(
-        host.resolve_command("/side")
-            .map(|(d, c)| (d.id, c.name)),
+        host.resolve_command("/side").map(|(d, c)| (d.id, c.name)),
         Some((FeatureId::SideQuestions, "ask"))
     );
     assert_eq!(
@@ -500,9 +498,20 @@ fn builtin_features_register_with_zero_keybind_collisions() {
     let host = FeatureHost::with_builtin_features();
     assert_eq!(host.descriptors().len(), 5);
     for id in FeatureId::ALL {
-        assert!(host.descriptor(id).is_some(), "missing descriptor for {id:?}");
+        assert!(
+            host.descriptor(id).is_some(),
+            "missing descriptor for {id:?}"
+        );
     }
-    for cmd in ["btw", "ask", "snapshots", "checkpoint", "race", "tower", "trace"] {
+    for cmd in [
+        "btw",
+        "ask",
+        "snapshots",
+        "checkpoint",
+        "race",
+        "tower",
+        "trace",
+    ] {
         assert!(
             host.resolve_command(cmd).is_some(),
             "missing command resolution for '{cmd}'"

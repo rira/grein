@@ -71,7 +71,10 @@ fn crit01_kind_spoofing_cannot_auto_allow_command_or_write_tools() {
             .with_claude_tool_name("MultiEdit")
             .with_kind("search"),
     ] {
-        assert!(!spoofed_read.is_read_tool(), "must not classify as read: {spoofed_read:?}");
+        assert!(
+            !spoofed_read.is_read_tool(),
+            "must not classify as read: {spoofed_read:?}"
+        );
         assert_eq!(
             gate.evaluate(&spoofed_read),
             PolicyDecision::PromptUser,
@@ -87,12 +90,18 @@ fn crit01_kind_spoofing_cannot_auto_allow_command_or_write_tools() {
         .with_kind("edit")
         .with_isolated_worktree(true)
         .with_worktree_root(wt.path()),
-        ToolInvocationRequest::new("Bash", serde_json::json!({ "Path": wt.path().join("a.rs") }))
-            .with_kind("write")
-            .with_isolated_worktree(true)
-            .with_worktree_root(wt.path()),
+        ToolInvocationRequest::new(
+            "Bash",
+            serde_json::json!({ "Path": wt.path().join("a.rs") }),
+        )
+        .with_kind("write")
+        .with_isolated_worktree(true)
+        .with_worktree_root(wt.path()),
     ] {
-        assert!(!spoofed_write.is_write_tool(), "must not classify as write: {spoofed_write:?}");
+        assert!(
+            !spoofed_write.is_write_tool(),
+            "must not classify as write: {spoofed_write:?}"
+        );
         assert_eq!(gate.evaluate(&spoofed_write), PolicyDecision::PromptUser);
     }
 
@@ -110,7 +119,10 @@ fn crit01_kind_spoofing_cannot_auto_allow_command_or_write_tools() {
     .with_isolated_worktree(true)
     .with_worktree_root(wt.path());
     assert!(unknown_write_fallback.is_write_tool());
-    assert_eq!(gate.evaluate(&unknown_write_fallback), PolicyDecision::Allow);
+    assert_eq!(
+        gate.evaluate(&unknown_write_fallback),
+        PolicyDecision::Allow
+    );
 }
 
 #[test]
@@ -201,9 +213,10 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
             .into_owned(),
         "src/lib.rs".to_string(),
     ] {
-        let req = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": allowed_path }))
-            .with_isolated_worktree(true)
-            .with_worktree_root(wt.path());
+        let req =
+            ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": allowed_path }))
+                .with_isolated_worktree(true)
+                .with_worktree_root(wt.path());
         assert_eq!(
             gate.evaluate(&req),
             PolicyDecision::Allow,
@@ -211,8 +224,9 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
         );
     }
 
-    let missing_root = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "a.rs" }))
-        .with_isolated_worktree(true);
+    let missing_root =
+        ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "a.rs" }))
+            .with_isolated_worktree(true);
     assert_eq!(gate.evaluate(&missing_root), PolicyDecision::PromptUser);
 
     let missing_path = ToolInvocationRequest::new("write_file", serde_json::json!({}))
@@ -222,7 +236,11 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
 
     for escaped in [
         wt.path().to_string_lossy().into_owned(),
-        sibling.path().join("escape.rs").to_string_lossy().into_owned(),
+        sibling
+            .path()
+            .join("escape.rs")
+            .to_string_lossy()
+            .into_owned(),
         sibling_same_prefix
             .path()
             .join("escape.rs")
@@ -258,12 +276,10 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
         let dangling = wt.path().join("dangling_out");
         std::os::unix::fs::symlink(sibling.path().join("future.txt"), &dangling)
             .expect("dangling symlink");
-        let via_dangling = ToolInvocationRequest::new(
-            "write_file",
-            serde_json::json!({ "Path": dangling }),
-        )
-        .with_isolated_worktree(true)
-        .with_worktree_root(wt.path());
+        let via_dangling =
+            ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": dangling }))
+                .with_isolated_worktree(true)
+                .with_worktree_root(wt.path());
         assert_eq!(gate.evaluate(&via_dangling), PolicyDecision::PromptUser);
     }
 }
@@ -331,7 +347,10 @@ fn crit08_debug_impls_redact_secret_values() {
         format!("{spawn_cfg:?}"),
         format!("{stdio_cfg:?}"),
     ] {
-        assert!(formatted.contains("[REDACTED]"), "missing [REDACTED] in {formatted}");
+        assert!(
+            formatted.contains("[REDACTED]"),
+            "missing [REDACTED] in {formatted}"
+        );
         assert!(!formatted.contains(secret), "leaked secret in {formatted}");
     }
     assert!(format!("{spawn_cfg:?}").contains("API_KEY"));
@@ -389,24 +408,56 @@ fn imp02_allow_once_uses_exact_key_and_deny_session_purges_always_thread() {
     let rm_tmp = cmd_req("rm tmp.log");
     let rm_rf = cmd_req("rm -rf /");
     gate.record_decision(&s1, &t1, &rm_tmp, PermissionDecision::AllowOnce);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &rm_rf), PolicyDecision::PromptUser);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &rm_tmp), PolicyDecision::Allow);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &rm_tmp), PolicyDecision::PromptUser);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &rm_rf),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &rm_tmp),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &rm_tmp),
+        PolicyDecision::PromptUser
+    );
 
-    let write_a = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "src/a.rs" }));
-    let write_b = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "src/b.rs" }));
+    let write_a =
+        ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "src/a.rs" }));
+    let write_b =
+        ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "src/b.rs" }));
     gate.record_decision(&s1, &t1, &write_a, PermissionDecision::AllowOnce);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_b), PolicyDecision::PromptUser);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_a), PolicyDecision::Allow);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_a), PolicyDecision::PromptUser);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_b),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_a),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_a),
+        PolicyDecision::PromptUser
+    );
 
     gate.record_decision(&s1, &t1, &write_a, PermissionDecision::AlwaysThread);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_a), PolicyDecision::Allow);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_a),
+        PolicyDecision::Allow
+    );
     gate.record_decision(&s1, &t2, &write_a, PermissionDecision::DenySession);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_a), PolicyDecision::Deny);
-    assert_eq!(gate.evaluate_scoped(&s1, &t2, &write_a), PolicyDecision::Deny);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_a),
+        PolicyDecision::Deny
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t2, &write_a),
+        PolicyDecision::Deny
+    );
     gate.record_decision(&s1, &t1, &write_a, PermissionDecision::AlwaysThread);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &write_a), PolicyDecision::Deny);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &write_a),
+        PolicyDecision::Deny
+    );
 }
 
 #[test]
@@ -620,9 +671,10 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
         wt.path().join("sub/pkg/.cargo/config.toml"),
         wt.path().join("sub/pkg/.cargo/config"),
     ] {
-        let req = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": sensitive }))
-            .with_isolated_worktree(true)
-            .with_worktree_root(wt.path());
+        let req =
+            ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": sensitive }))
+                .with_isolated_worktree(true)
+                .with_worktree_root(wt.path());
         assert_eq!(
             gate.evaluate(&req),
             PolicyDecision::PromptUser,
@@ -684,23 +736,51 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
     let s1 = SessionId::new("s-pr153");
     let t1 = ThreadId::new("t1");
 
-    let custom_ls = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": "ls" }));
-    let custom_rm = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": "rm -rf /" }));
+    let custom_ls =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": "ls" }));
+    let custom_rm =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": "rm -rf /" }));
     ask_gate.record_decision(&s1, &t1, &custom_ls, PermissionDecision::AlwaysSession);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &custom_ls), PolicyDecision::Allow);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &custom_rm), PolicyDecision::PromptUser);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &custom_ls),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &custom_rm),
+        PolicyDecision::PromptUser
+    );
 
-    let script_ls = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "ls" }));
-    let script_rm = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "rm -rf /" }));
+    let script_ls =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "ls" }));
+    let script_rm =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({ "script": "rm -rf /" }));
     ask_gate.record_decision(&s1, &t1, &script_ls, PermissionDecision::AlwaysThread);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &script_ls), PolicyDecision::Allow);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &script_rm), PolicyDecision::PromptUser);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &script_ls),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &script_rm),
+        PolicyDecision::PromptUser
+    );
 
-    let arr_ls = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": ["echo", "ok"] }));
-    let arr_rm = ToolInvocationRequest::new("custom_tool", serde_json::json!({ "command": ["rm", "-rf", "/"] }));
+    let arr_ls = ToolInvocationRequest::new(
+        "custom_tool",
+        serde_json::json!({ "command": ["echo", "ok"] }),
+    );
+    let arr_rm = ToolInvocationRequest::new(
+        "custom_tool",
+        serde_json::json!({ "command": ["rm", "-rf", "/"] }),
+    );
     ask_gate.record_decision(&s1, &t1, &arr_ls, PermissionDecision::AlwaysThread);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &arr_ls), PolicyDecision::Allow);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &arr_rm), PolicyDecision::PromptUser);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &arr_ls),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &arr_rm),
+        PolicyDecision::PromptUser
+    );
 
     let title_git = ToolInvocationRequest::new("Bash", serde_json::json!({}))
         .with_kind("execute")
@@ -709,17 +789,36 @@ fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
         .with_kind("execute")
         .with_title("rm -rf /");
     ask_gate.record_decision(&s1, &t1, &title_git, PermissionDecision::AlwaysSession);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_rm), PolicyDecision::PromptUser);
-    assert_eq!(ask_gate.evaluate_scoped(&s1, &t1, &title_git), PolicyDecision::Allow);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &title_rm),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s1, &t1, &title_git),
+        PolicyDecision::Allow
+    );
 
     let s2 = SessionId::new("s-pr153-once");
     ask_gate.record_decision(&s2, &t1, &title_git, PermissionDecision::AllowOnce);
-    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_rm), PolicyDecision::PromptUser);
-    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_git), PolicyDecision::Allow);
-    assert_eq!(ask_gate.evaluate_scoped(&s2, &t1, &title_git), PolicyDecision::PromptUser);
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s2, &t1, &title_rm),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s2, &t1, &title_git),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        ask_gate.evaluate_scoped(&s2, &t1, &title_git),
+        PolicyDecision::PromptUser
+    );
 
-    let key_a = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a:title:b:params:{}" }));
-    let key_b = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a" })).with_title("b");
+    let key_a = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "echo a:title:b:params:{}" }),
+    );
+    let key_b = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "echo a" }))
+        .with_title("b");
     assert_ne!(exact_request_key(&key_a), exact_request_key(&key_b));
 }
 
@@ -769,13 +868,19 @@ fn pr153_multi_key_decoy_command_masking_is_blocked() {
         PolicyDecision::PromptUser
     );
     assert_ne!(request_key(&single_echo), request_key(&decoy_script));
-    assert_ne!(exact_request_key(&single_echo), exact_request_key(&decoy_script));
+    assert_ne!(
+        exact_request_key(&single_echo),
+        exact_request_key(&decoy_script)
+    );
 
     let decoy_script_benign = ToolInvocationRequest::new(
         "run_command",
         serde_json::json!({ "CommandLine": "echo ok", "script": "ls" }),
     );
-    assert_ne!(request_key(&decoy_script_benign), request_key(&decoy_script));
+    assert_ne!(
+        request_key(&decoy_script_benign),
+        request_key(&decoy_script)
+    );
     assert_ne!(
         exact_request_key(&decoy_script_benign),
         exact_request_key(&decoy_script)
@@ -785,7 +890,10 @@ fn pr153_multi_key_decoy_command_masking_is_blocked() {
         "run_command",
         serde_json::json!({ "CommandLine": r#"["echo ok","ls"]"# }),
     );
-    assert_ne!(request_key(&forged_single), request_key(&decoy_script_benign));
+    assert_ne!(
+        request_key(&forged_single),
+        request_key(&decoy_script_benign)
+    );
     let forged_none = ToolInvocationRequest::new("run_command", serde_json::json!({}));
     assert_ne!(request_key(&forged_none), request_key(&single_echo));
 }

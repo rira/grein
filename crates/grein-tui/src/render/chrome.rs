@@ -88,10 +88,7 @@ pub(super) fn display_width(text: &str) -> usize {
 }
 
 pub(super) fn truncate_single_line(text: &str, max_width: usize) -> String {
-    let sanitized: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let sanitized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     UnicodeTextDisplayMetrics.truncate_with_ellipsis(&sanitized, max_width)
 }
 
@@ -118,7 +115,8 @@ pub(super) fn truncate_spans_to_width(
             used += span_w;
             out.push(span);
         } else {
-            let clipped = UnicodeTextDisplayMetrics.truncate_with_ellipsis(&span.content, remaining);
+            let clipped =
+                UnicodeTextDisplayMetrics.truncate_with_ellipsis(&span.content, remaining);
             if !clipped.is_empty() {
                 out.push(Span::styled(clipped, span.style));
             }
@@ -128,10 +126,7 @@ pub(super) fn truncate_spans_to_width(
     out
 }
 
-pub(super) fn truncate_line_spans_to_width(
-    line: Line<'static>,
-    max_width: usize,
-) -> Line<'static> {
+pub(super) fn truncate_line_spans_to_width(line: Line<'static>, max_width: usize) -> Line<'static> {
     Line::from(truncate_spans_to_width(line.spans, max_width))
 }
 
@@ -291,23 +286,27 @@ pub(super) fn render_status_bar_with_theme(
     let active_id = state.active_thread_id();
     let active_is_terminal = state.is_terminal_thread(active_id);
     let active_is_group = state
-        .thread_store.thread_meta
+        .thread_store
+        .thread_meta
         .get(active_id)
         .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
     let tree_focused = state.interaction.focused_pane == crate::app::PaneFocus::Tree;
 
     let status = state
-        .thread_store.thread_statuses
+        .thread_store
+        .thread_statuses
         .get(active_id)
         .map(String::as_str)
         .unwrap_or("idle");
     let active_tool = state
-        .thread_store.thread_active_tool
+        .thread_store
+        .thread_active_tool
         .get(active_id)
         .and_then(|t| t.as_deref())
         .filter(|t| !t.trim().is_empty());
     let thought = state
-        .thread_store.thread_thoughts
+        .thread_store
+        .thread_thoughts
         .get(active_id)
         .map(String::as_str)
         .filter(|t| !t.trim().is_empty());
@@ -317,7 +316,10 @@ pub(super) fn render_status_bar_with_theme(
         && (matches!(
             status,
             "streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling"
-        ) || state.thread_store.cancelling_threads.contains_key(active_id)
+        ) || state
+            .thread_store
+            .cancelling_threads
+            .contains_key(active_id)
             || active_tool.is_some()
             || thought.is_some());
 
@@ -566,10 +568,10 @@ pub(super) fn render_status_bar_with_theme(
                     ));
                 }
             }
-            let remaining_for_hint =
-                width.saturating_sub(left_len + total_right_chars + 4);
+            let remaining_for_hint = width.saturating_sub(left_len + total_right_chars + 4);
             if remaining_for_hint >= 16 {
-                let compact_hint = truncate_single_line(&format!("· {left_hint}"), remaining_for_hint);
+                let compact_hint =
+                    truncate_single_line(&format!("· {left_hint}"), remaining_for_hint);
                 left_len += display_width(&compact_hint);
                 spans.push(Span::styled(
                     compact_hint,
@@ -606,7 +608,8 @@ pub(super) fn render_status_bar_with_theme(
             let avail = remaining - 1;
             for drop_prio in [2u8, 1u8] {
                 while right_segments.len() > 1 && right_segments_width(&right_segments) > avail {
-                    let Some(idx) = right_segments.iter().rposition(|s| s.priority == drop_prio) else {
+                    let Some(idx) = right_segments.iter().rposition(|s| s.priority == drop_prio)
+                    else {
                         break;
                     };
                     right_segments.remove(idx);
@@ -630,7 +633,10 @@ pub(super) fn render_status_bar_with_theme(
             let final_w = right_segments_width(&right_segments);
             let lead_pad = avail.saturating_sub(final_w);
             if lead_pad > 0 {
-                spans.push(Span::styled(" ".repeat(lead_pad), Style::default().bg(bar_bg)));
+                spans.push(Span::styled(
+                    " ".repeat(lead_pad),
+                    Style::default().bg(bar_bg),
+                ));
             }
             for (idx, seg) in right_segments.into_iter().enumerate() {
                 if idx > 0 {

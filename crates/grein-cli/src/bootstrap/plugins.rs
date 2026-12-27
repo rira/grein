@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AgentDriverFactory, StdioAgentDriverFactory};
-use grein_workspace::environment::{EnvironmentDetector, WorkspaceEnvironment};
 use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, ShadowCopyIsolator};
+use grein_workspace::environment::{EnvironmentDetector, WorkspaceEnvironment};
 use grein_workspace::port::{GitInspectorPort, WorkspaceIsolationPort};
 use grein_workspace::RoutingWorkspaceIsolator;
 
@@ -469,7 +469,8 @@ impl WorkspacePlugin for GitWorktreePlugin {
     }
 
     fn supports_cwd(&self, cwd: &Path) -> bool {
-        EnvironmentDetector::default().detect(cwd).environment == WorkspaceEnvironment::GitRepository
+        EnvironmentDetector::default().detect(cwd).environment
+            == WorkspaceEnvironment::GitRepository
     }
 
     fn workspace_isolator(&self) -> Arc<dyn WorkspaceIsolationPort> {

@@ -7,6 +7,6 @@ pub use dto::{
 };
 pub use outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
-    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,
-    SpanRepository, ThreadRepository,
+    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec,
+    SettingsTransferPort, SpanRepository, ThreadRepository,
 };

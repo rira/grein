@@ -1,6 +1,4 @@
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, SubagentSnapshot, SubagentStatus, ThreadMeta, TuiEngineEvent,
@@ -229,7 +227,10 @@ fn attention_driven_visibility_pinned_focused_vs_background_and_inspected_overri
             _ => None,
         })
         .collect();
-    assert_eq!(r1_with_inspected, vec!["r1-run".to_string(), "r1-c1".to_string()]);
+    assert_eq!(
+        r1_with_inspected,
+        vec!["r1-run".to_string(), "r1-c1".to_string()]
+    );
     assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
         n,
         TreeNode::SubagentGroup {
@@ -325,7 +326,9 @@ fn subagent_group_folding_navigation_mouse_and_guard1_selection_stability() {
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-bg-run"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-bg-run"),
+        )
         .unwrap();
     app.thread_store.tree.select_index(bg_run_idx);
     apply_engine_event(
@@ -366,10 +369,16 @@ fn subagent_group_folding_navigation_mouse_and_guard1_selection_stability() {
     handle_key_event(&mut app, key(KeyCode::Enter)).unwrap();
     assert!(app.interaction.expanded_subagent_groups.contains("r2"));
     let screen_expanded = render_screen(&mut app, 120, 26);
-    assert!(screen_expanded.contains("▾ ◈ 3 completed"), "{screen_expanded}");
+    assert!(
+        screen_expanded.contains("▾ ◈ 3 completed"),
+        "{screen_expanded}"
+    );
     assert!(screen_expanded.contains("◈ ✓ BgOne"), "{screen_expanded}");
     assert!(screen_expanded.contains("◈ ✓ BgTwo"), "{screen_expanded}");
-    assert!(screen_expanded.contains("◈ ✓ BgActive"), "{screen_expanded}");
+    assert!(
+        screen_expanded.contains("◈ ✓ BgActive"),
+        "{screen_expanded}"
+    );
 
     // Selection stays on SubagentGroup after expand; pressing Space collapses it back.
     assert!(matches!(
@@ -392,10 +401,16 @@ fn subagent_group_folding_navigation_mouse_and_guard1_selection_stability() {
     assert!(app.thread_has_children("r2"));
     handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
     assert!(app.thread_store.collapsed_threads.contains("r2"));
-    assert_eq!(app.thread_store.tree_hidden_counts.get("r2").copied(), Some(3));
-    assert!(!app.thread_store.tree.nodes.iter().any(|n| {
-        n.parent_thread_id() == Some("r2")
-    }));
+    assert_eq!(
+        app.thread_store.tree_hidden_counts.get("r2").copied(),
+        Some(3)
+    );
+    assert!(!app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .any(|n| { n.parent_thread_id() == Some("r2") }));
     let collapsed_screen = render_screen(&mut app, 120, 26);
     assert!(collapsed_screen.contains("(+3)"), "{collapsed_screen}");
 
@@ -408,7 +423,9 @@ fn subagent_group_folding_navigation_mouse_and_guard1_selection_stability() {
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-bg-2"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-bg-2"),
+        )
         .unwrap();
     let click_y = tree_inner.y + (target_row as u16 - app.thread_store.tree.scroll_offset);
     assert!(app.handle_mouse_event(MouseEvent {
@@ -481,7 +498,10 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
         "key 'd' on Running subagent must explain refusal: {:?}",
         app.interaction.status_notice
     );
-    assert!(app.pending_actions.is_empty(), "key 'd' on Running subagent must not emit action");
+    assert!(
+        app.pending_actions.is_empty(),
+        "key 'd' on Running subagent must not emit action"
+    );
     assert!(app.modals.thread_delete().is_none());
 
     for ch in ['r', 'f', 'a', 's', 'p'] {
@@ -494,7 +514,10 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
                 .is_some_and(|s| s.contains("read-only")),
             "key '{ch}' must show read-only notice on virtual subagent"
         );
-        assert!(app.pending_actions.is_empty(), "key '{ch}' must not emit action");
+        assert!(
+            app.pending_actions.is_empty(),
+            "key '{ch}' must not emit action"
+        );
         assert!(app.interaction.rename_prompt.is_none());
         assert!(app.modals.active.is_none());
         assert!(app.modals.thread_delete().is_none());
@@ -510,7 +533,10 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
                 .is_some_and(|s| s.contains("read-only")),
             "command '{cmd}' must show read-only notice on virtual subagent"
         );
-        assert!(app.pending_actions.is_empty(), "command '{cmd}' must not emit action");
+        assert!(
+            app.pending_actions.is_empty(),
+            "command '{cmd}' must not emit action"
+        );
         assert!(app.modals.active.is_none());
         assert!(app.modals.thread_delete().is_none());
     }
@@ -525,7 +551,9 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
     );
 
     // Guard 3: /:clear on r1 clears thread_subagents, expanded_subagent_groups, and inspected_subagent
-    app.interaction.expanded_subagent_groups.insert("r1".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("r1".to_string());
     assert!(app.execute_slash_command("/clear", false));
     assert!(!app.thread_store.thread_subagents.contains_key("r1"));
     assert!(!app.interaction.expanded_subagent_groups.contains("r1"));
@@ -574,7 +602,9 @@ fn pressing_d_dismisses_terminal_subagent_and_group_while_leaving_running_intact
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"),
+        )
         .expect("sa-done row");
     app.thread_store.tree.select_index(done_idx);
     handle_key_event(&mut app, key(KeyCode::Char('d'))).unwrap();

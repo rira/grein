@@ -196,7 +196,11 @@ pub(crate) fn list_worktrees_across_paths_with(
     let preferred_root = preferred_repo_hint.and_then(resolve_primary_repo_root);
 
     let mut seen_roots = HashSet::new();
-    for path in paths.iter().map(PathBuf::as_path).chain(preferred_repo_hint) {
+    for path in paths
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(preferred_repo_hint)
+    {
         if let Some(root) = resolve_primary_repo_root(path) {
             seen_roots.insert(root);
         }

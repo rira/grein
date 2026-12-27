@@ -16,7 +16,11 @@ fn push_basename_candidate(words: &[String], out: &mut Vec<String>) {
     let Some(head) = words.first() else {
         return;
     };
-    if let Some(base) = head.rsplit('/').next().filter(|b| !b.is_empty() && *b != head) {
+    if let Some(base) = head
+        .rsplit('/')
+        .next()
+        .filter(|b| !b.is_empty() && *b != head)
+    {
         let mut rebuilt = Vec::with_capacity(words.len());
         rebuilt.push(base.to_string());
         rebuilt.extend(words[1..].iter().cloned());
@@ -509,7 +513,10 @@ struct ShellDashCUnwrapper;
 impl WrapperUnwrapper for ShellDashCUnwrapper {
     fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
         let base = word_basename(words[idx].as_str());
-        if !matches!(base, "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh" | "ash") {
+        if !matches!(
+            base,
+            "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh" | "ash"
+        ) {
             return None;
         }
         let is_fish = base == "fish";
@@ -663,9 +670,7 @@ impl WrapperUnwrapper for SudoUnwrapper {
             "--command-timeout",
             "--close-from",
         ];
-        const SHORT_VALUE_FLAGS: &[char] = &[
-            'u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'T', 'R',
-        ];
+        const SHORT_VALUE_FLAGS: &[char] = &['u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'T', 'R'];
         let mut cur = idx + 1;
         let mut shell_mode = false;
         while cur < words.len() {

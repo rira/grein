@@ -125,7 +125,10 @@ impl LiveThreadPhase {
                 } else {
                     String::new()
                 };
-                format!("tool: {name}{detail}{extra} · {}", format_elapsed_secs(*elapsed_s))
+                format!(
+                    "tool: {name}{detail}{extra} · {}",
+                    format_elapsed_secs(*elapsed_s)
+                )
             }
             Self::Thinking { snippet, elapsed_s } => match snippet {
                 Some(s) => format!("thinking: {s} · {}", format_elapsed_secs(*elapsed_s)),
@@ -302,9 +305,7 @@ impl LiveThreadPhase {
                 ))
             }
             Self::Thinking { .. } => Some((" · thinking".to_string(), theme.muted)),
-            Self::RunningSubagents { count, .. } => {
-                Some((format!(" · {count} sub"), theme.muted))
-            }
+            Self::RunningSubagents { count, .. } => Some((format!(" · {count} sub"), theme.muted)),
             Self::Responding { .. } => Some((" · responding".to_string(), theme.muted)),
             Self::Connecting { .. } => Some((" · connecting".to_string(), theme.muted)),
             Self::WaitingForModel { .. } => Some((" · waiting".to_string(), theme.muted)),
@@ -414,31 +415,27 @@ fn active_tool_live_status(
     tool_name: &str,
 ) -> Option<String> {
     let blocks = app.thread_store.thread_blocks.get(thread_id)?;
-    blocks
-        .blocks
-        .iter()
-        .rev()
-        .find_map(|block| match block {
-            TranscriptBlock::ToolCall {
-                id,
-                tool_name: block_name,
-                completed,
-                live_status,
-                ..
-            } if !completed => {
-                let matches = match tool_call_id {
-                    Some(cid) => id.as_deref() == Some(cid),
-                    None => block_name == tool_name,
-                };
-                matches
-                    .then_some(live_status.as_deref())
-                    .flatten()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            }
-            _ => None,
-        })
+    blocks.blocks.iter().rev().find_map(|block| match block {
+        TranscriptBlock::ToolCall {
+            id,
+            tool_name: block_name,
+            completed,
+            live_status,
+            ..
+        } if !completed => {
+            let matches = match tool_call_id {
+                Some(cid) => id.as_deref() == Some(cid),
+                None => block_name == tool_name,
+            };
+            matches
+                .then_some(live_status.as_deref())
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }
+        _ => None,
+    })
 }
 
 pub fn resolve_live_thread_phase(app: &App, thread_id: &str) -> LiveThreadPhase {
@@ -463,9 +460,7 @@ pub(crate) fn resolve_live_thread_phase_at(
         .copied();
 
     // 1. Cancelling
-    if app.thread_store.cancelling_threads.contains_key(thread_id)
-        || raw_status == "cancelling"
-    {
+    if app.thread_store.cancelling_threads.contains_key(thread_id) || raw_status == "cancelling" {
         return LiveThreadPhase::Cancelling;
     }
 
@@ -631,9 +626,12 @@ pub fn plan_progress_label(app: &App, thread_id: &str) -> Option<(String, String
         .iter()
         .filter(|e| e.status == PlanEntryStatus::Completed)
         .count();
-    let is_active = plan
-        .iter()
-        .any(|e| matches!(e.status, PlanEntryStatus::InProgress | PlanEntryStatus::Pending));
+    let is_active = plan.iter().any(|e| {
+        matches!(
+            e.status,
+            PlanEntryStatus::InProgress | PlanEntryStatus::Pending
+        )
+    });
     let in_progress = plan
         .iter()
         .find(|e| e.status == PlanEntryStatus::InProgress)

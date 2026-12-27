@@ -92,23 +92,26 @@ fn open_btw_vs_ask_guards_and_follow_up_increments_question_id() {
         })]
     );
 
-    assert!(feature
-        .modal_mut()
-        .unwrap()
-        .apply_completed(
-            "sq-1",
-            "acp-42".to_string(),
-            "first answer".to_string(),
-            SideQuestionContextMode::Ask,
-        ));
+    assert!(feature.modal_mut().unwrap().apply_completed(
+        "sq-1",
+        "acp-42".to_string(),
+        "first answer".to_string(),
+        SideQuestionContextMode::Ask,
+    ));
 
     let agent_host = test_host_view(&theme, &keymap);
     for ch in ['n', 'e', 'x', 't'] {
-        let out = feature.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), &agent_host);
+        let out = feature.on_key(
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            &agent_host,
+        );
         assert!(out.handled);
         assert!(out.effects.is_empty());
     }
-    let submit_out = feature.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &agent_host);
+    let submit_out = feature.on_key(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        &agent_host,
+    );
     assert!(submit_out.handled);
     assert_eq!(
         submit_out.effects,
@@ -135,7 +138,9 @@ fn streaming_blocks_second_submit_until_completed() {
     assert_eq!(first.len(), 1);
     assert!(feature.modal().unwrap().streaming);
 
-    assert!(feature.submit_prompt("blocked while streaming".to_string()).is_empty());
+    assert!(feature
+        .submit_prompt("blocked while streaming".to_string())
+        .is_empty());
     feature.modal_mut().unwrap().input.set_text("typed");
     let enter_while_streaming =
         feature.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &host);
@@ -222,7 +227,10 @@ fn selection_aware_esc_ctrl_c_and_copy_fallbacks() {
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT),
         &sel_host,
     );
-    assert_eq!(alt_c_with_sel.effects, vec![HostEffect::CopyActiveSelection]);
+    assert_eq!(
+        alt_c_with_sel.effects,
+        vec![HostEffect::CopyActiveSelection]
+    );
 
     feature
         .modal_mut()

@@ -17,7 +17,10 @@ use tempfile::TempDir;
 fn sanitize_worktree_dir_slug_handles_edge_cases() {
     assert_eq!(sanitize_worktree_dir_slug("feat/auth"), "feat-auth");
     assert_eq!(sanitize_worktree_dir_slug("feat\\auth"), "feat-auth");
-    assert_eq!(sanitize_worktree_dir_slug("feat / auth  v2"), "feat-auth-v2");
+    assert_eq!(
+        sanitize_worktree_dir_slug("feat / auth  v2"),
+        "feat-auth-v2"
+    );
     assert_eq!(
         sanitize_worktree_dir_slug("release/v1.2_rc1"),
         "release-v1.2_rc1"
@@ -34,8 +37,14 @@ fn sanitize_worktree_dir_slug_handles_edge_cases() {
     assert_eq!(sanitize_worktree_dir_slug("a..b"), "a-b");
     assert_eq!(sanitize_worktree_dir_slug("a...b"), "a-b");
     assert_eq!(sanitize_worktree_dir_slug("a..--b"), "a-b");
-    assert_eq!(sanitize_worktree_dir_slug(".leading-and-trailing."), "leading-and-trailing");
-    assert_eq!(sanitize_worktree_dir_slug("-leading-and-trailing-"), "leading-and-trailing");
+    assert_eq!(
+        sanitize_worktree_dir_slug(".leading-and-trailing."),
+        "leading-and-trailing"
+    );
+    assert_eq!(
+        sanitize_worktree_dir_slug("-leading-and-trailing-"),
+        "leading-and-trailing"
+    );
 
     assert_eq!(sanitize_worktree_dir_slug(".."), "worktree");
     assert_eq!(sanitize_worktree_dir_slug("..."), "worktree");
@@ -63,8 +72,14 @@ fn root_and_branch_resolution_handles_primary_linked_detached_and_invalid_paths(
     let nested = repo.path().join("src").join("nested");
     fs::create_dir_all(&nested).expect("create nested dir");
 
-    assert_eq!(resolve_primary_repo_root(&nested), Some(canonical_primary.clone()));
-    assert_eq!(resolve_worktree_toplevel(&nested), Some(canonical_primary.clone()));
+    assert_eq!(
+        resolve_primary_repo_root(&nested),
+        Some(canonical_primary.clone())
+    );
+    assert_eq!(
+        resolve_worktree_toplevel(&nested),
+        Some(canonical_primary.clone())
+    );
     assert_eq!(current_branch_name(&nested).as_deref(), Some("feat/auth"));
 
     let linked_parent = TempDir::new().expect("create linked parent");
@@ -249,7 +264,11 @@ fn list_worktrees_across_paths_deduplicates_sorts_and_inspects_metadata() {
     let alpha_path = workspace.path().join("Alpha");
     let beta_path = workspace.path().join("beta");
     let zeta_path = workspace.path().join("Zeta");
-    for (p, br) in [(&alpha_path, "main"), (&beta_path, "main"), (&zeta_path, "zzz-primary")] {
+    for (p, br) in [
+        (&alpha_path, "main"),
+        (&beta_path, "main"),
+        (&zeta_path, "zzz-primary"),
+    ] {
         fs::create_dir_all(p).expect("create repo dir");
         run_git(p, &["init", "-b", br]);
         run_git(p, &["config", "user.name", "Grein Test"]);
@@ -342,7 +361,10 @@ fn list_worktrees_across_paths_deduplicates_sorts_and_inspects_metadata() {
     assert!(!discovered[0].is_grein_managed);
     assert!(!discovered[0].is_detached);
     assert_eq!(discovered[0].branch.as_deref(), Some("zzz-primary"));
-    assert_eq!(discovered[0].head_short.as_deref(), Some(zeta_head_short.as_str()));
+    assert_eq!(
+        discovered[0].head_short.as_deref(),
+        Some(zeta_head_short.as_str())
+    );
     assert_eq!(discovered[0].dirty_count, 0);
 
     assert_eq!(discovered[1].repo_name, "Zeta");
@@ -372,11 +394,17 @@ fn list_worktrees_across_paths_deduplicates_sorts_and_inspects_metadata() {
     // Remaining repos alphabetical (case-insensitive): Alpha before beta
     assert_eq!(discovered[4].repo_name, "Alpha");
     assert!(discovered[4].is_primary);
-    assert_eq!(discovered[4].repo_root, fs::canonicalize(&alpha_path).unwrap());
+    assert_eq!(
+        discovered[4].repo_root,
+        fs::canonicalize(&alpha_path).unwrap()
+    );
 
     assert_eq!(discovered[5].repo_name, "beta");
     assert!(discovered[5].is_primary);
-    assert_eq!(discovered[5].repo_root, fs::canonicalize(&beta_path).unwrap());
+    assert_eq!(
+        discovered[5].repo_root,
+        fs::canonicalize(&beta_path).unwrap()
+    );
 }
 
 #[test]
@@ -391,8 +419,8 @@ fn remove_worktree_enforces_safety_force_and_branch_deletion_rules() {
 
     // Refuses unknown path
     let unknown = canonical_primary.join("unknown-dir");
-    let err_unknown = remove_worktree(repo.path(), &unknown, true, true)
-        .expect_err("must refuse unknown path");
+    let err_unknown =
+        remove_worktree(repo.path(), &unknown, true, true).expect_err("must refuse unknown path");
     assert!(matches!(err_unknown, WorkspaceError::GitError(_)));
 
     // Create two grein-managed worktrees via allocator under GREIN_DATA_DIR
@@ -452,8 +480,8 @@ fn remove_worktree_enforces_safety_force_and_branch_deletion_rules() {
             ext_wt.to_str().expect("utf8"),
         ],
     );
-    let deleted_ext = remove_worktree(repo.path(), &ext_wt, false, true)
-        .expect("remove non-grein worktree");
+    let deleted_ext =
+        remove_worktree(repo.path(), &ext_wt, false, true).expect("remove non-grein worktree");
     assert_eq!(deleted_ext, None);
     assert!(!ext_wt.exists());
     assert!(
@@ -694,7 +722,17 @@ fn thread_id_validation_and_teardown_edge_cases() {
     );
     let driver = GitWorktreeDriver::new();
 
-    for bad_id in ["", " ", ".", "..", "a/b", r"a\b", "bad\0id", "-dash", "../escape"] {
+    for bad_id in [
+        "",
+        " ",
+        ".",
+        "..",
+        "a/b",
+        r"a\b",
+        "bad\0id",
+        "-dash",
+        "../escape",
+    ] {
         assert!(
             matches!(
                 allocator.open_session(ThreadId::from(bad_id)),
@@ -751,7 +789,10 @@ fn thread_id_validation_and_teardown_edge_cases() {
         .close(TeardownAction::AutoPruneClean)
         .expect_err("AutoPruneClean must fail when git status fails");
     assert!(matches!(prune_err, WorkspaceError::GitError(_)));
-    assert!(broken_wt.is_dir(), "worktree must not be deleted on status failure");
+    assert!(
+        broken_wt.is_dir(),
+        "worktree must not be deleted on status failure"
+    );
 }
 
 #[test]

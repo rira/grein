@@ -275,12 +275,17 @@ fn claude_discovery_ignores_plain_claude_and_custom_plugin_preserves_npx_args() 
         "[[agents]]\nname = \"claude\"\ncommand = [\"npx\", \"-y\", \"@agentclientprotocol/claude-agent-acp\"]\n",
     )
     .expect("write cfg");
-    let resolved =
-        CustomAcpAgentPlugin::resolve_from_config(Some(&cfg_path), None).expect("resolve from config");
+    let resolved = CustomAcpAgentPlugin::resolve_from_config(Some(&cfg_path), None)
+        .expect("resolve from config");
     assert_eq!(resolved.len(), 1);
-    let cfg = resolved[0].acp_backend_config(temp.path()).expect("npx cfg");
+    let cfg = resolved[0]
+        .acp_backend_config(temp.path())
+        .expect("npx cfg");
     assert_eq!(cfg.command, "npx");
-    assert_eq!(cfg.args, vec!["-y", "@agentclientprotocol/claude-agent-acp"]);
+    assert_eq!(
+        cfg.args,
+        vec!["-y", "@agentclientprotocol/claude-agent-acp"]
+    );
 }
 
 #[test]

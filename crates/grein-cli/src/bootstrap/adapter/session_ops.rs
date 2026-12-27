@@ -52,9 +52,7 @@ impl<E> EngineClientPort<E> {
 
     pub fn with_initial_cwd(self, cwd: Option<String>) -> Self {
         if let Ok(mut guard) = self.initial_cwd.lock() {
-            *guard = cwd
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
+            *guard = cwd.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         }
         self
     }
@@ -74,7 +72,11 @@ impl<E> EngineClientPort<E> {
         if path.is_relative() {
             if let Some(base) = self.get_initial_cwd() {
                 let joined = PathBuf::from(base).join(path);
-                return Some(normalize_lexical_path(&joined).to_string_lossy().into_owned());
+                return Some(
+                    normalize_lexical_path(&joined)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
         }
         Some(raw.to_string())
@@ -159,7 +161,9 @@ impl<E: GreinEngine> EngineClientPort<E> {
         Ok(())
     }
 
-    pub(super) async fn hydrate_empty_agent_mode(&self) -> io::Result<(String, Vec<HydratedThread>)> {
+    pub(super) async fn hydrate_empty_agent_mode(
+        &self,
+    ) -> io::Result<(String, Vec<HydratedThread>)> {
         let preferred = match self.get_initial_cwd() {
             Some(cwd) => self
                 .client

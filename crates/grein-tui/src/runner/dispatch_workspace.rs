@@ -202,8 +202,8 @@ pub(super) fn try_dispatch_workspace_action(
             tokio::spawn(async move {
                 match engine.ensure_thread_worktree(&thread_id).await {
                     Ok(path) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreeReady { thread_id, path });
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::WorktreeReady { thread_id, path });
                         refresh_worktrees_and_metadata(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
@@ -280,8 +280,8 @@ pub(super) fn try_dispatch_workspace_action(
             tokio::spawn(async move {
                 match engine.worktree_diff_preview(&path).await {
                     Ok(diff) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreeDiffLoaded { path, diff });
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::WorktreeDiffLoaded { path, diff });
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::WorktreeDiffFailed {

@@ -607,7 +607,9 @@ async fn run_delta_worker(weak_shared: Weak<RaceCoordinatorShared>) {
         if !shared.urgent.swap(false, Ordering::AcqRel) {
             let deadline = tokio::time::Instant::now() + RACE_DELTA_MAX_BURST_WAIT;
             loop {
-                if shared.shutdown.load(Ordering::Acquire) || shared.urgent.swap(false, Ordering::AcqRel) {
+                if shared.shutdown.load(Ordering::Acquire)
+                    || shared.urgent.swap(false, Ordering::AcqRel)
+                {
                     break;
                 }
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());

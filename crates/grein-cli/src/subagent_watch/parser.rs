@@ -48,7 +48,11 @@ pub(super) fn scan_brain_dir_candidates(
         if !path.is_dir() {
             continue;
         }
-        let Some(conv_id) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+        let Some(conv_id) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         let t_path = child_transcript_path(brain_root, &conv_id);
@@ -177,7 +181,11 @@ pub(super) fn read_complete_lines_from_bounded(
     }
     let cap = (len - start).min(max_bytes as u64) as usize;
     let mut buf = Vec::with_capacity(cap);
-    if (&file).take(max_bytes as u64).read_to_end(&mut buf).is_err() {
+    if (&file)
+        .take(max_bytes as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
         return (start, Vec::new());
     }
     let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
@@ -325,7 +333,14 @@ pub(super) fn find_matching_unlinked_key_for_thread(
                     && e.snapshot.agent_type.eq_ignore_ascii_case(t)
             })
             .collect();
-        if !multi_thread || matches.iter().map(|(_, e)| &e.thread_id).collect::<HashSet<_>>().len() == 1 {
+        if !multi_thread
+            || matches
+                .iter()
+                .map(|(_, e)| &e.thread_id)
+                .collect::<HashSet<_>>()
+                .len()
+                == 1
+        {
             if let Some((k, _)) = matches.first() {
                 return Some((*k).clone());
             }
@@ -336,7 +351,14 @@ pub(super) fn find_matching_unlinked_key_for_thread(
             .iter()
             .filter(|(_, e)| e.snapshot.role.eq_ignore_ascii_case(r))
             .collect();
-        if !multi_thread || matches.iter().map(|(_, e)| &e.thread_id).collect::<HashSet<_>>().len() == 1 {
+        if !multi_thread
+            || matches
+                .iter()
+                .map(|(_, e)| &e.thread_id)
+                .collect::<HashSet<_>>()
+                .len()
+                == 1
+        {
             if let Some((k, _)) = matches.first() {
                 return Some((*k).clone());
             }
@@ -396,12 +418,19 @@ pub(super) fn extract_transcript_correlation(vals: &[Value]) -> TranscriptCorrel
         if corr.session_id.is_none() {
             corr.session_id = first_non_empty_str(
                 val,
-                &["session_id", "sessionId", "conversation_id", "conversationId"],
+                &[
+                    "session_id",
+                    "sessionId",
+                    "conversation_id",
+                    "conversationId",
+                ],
             );
         }
         if corr.cwd.is_none() {
-            corr.cwd =
-                first_non_empty_str(val, &["cwd", "workspace_root", "workspaceRoot", "workspace"]);
+            corr.cwd = first_non_empty_str(
+                val,
+                &["cwd", "workspace_root", "workspaceRoot", "workspace"],
+            );
         }
     }
     corr
@@ -590,7 +619,11 @@ fn format_tool_activity(tc: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())?;
     let args = tc.get("args");
     let detail = args.and_then(|a| {
-        if let Some(p) = a.get("Path").or_else(|| a.get("path")).and_then(Value::as_str) {
+        if let Some(p) = a
+            .get("Path")
+            .or_else(|| a.get("path"))
+            .and_then(Value::as_str)
+        {
             let clean = strip_extra_quotes(p);
             return Path::new(clean)
                 .file_name()
@@ -606,7 +639,11 @@ fn format_tool_activity(tc: &Value) -> Option<String> {
             let clean = strip_extra_quotes(cmd);
             return Some(truncate_chars(clean, 28));
         }
-        if let Some(q) = a.get("query").or_else(|| a.get("Query")).and_then(Value::as_str) {
+        if let Some(q) = a
+            .get("query")
+            .or_else(|| a.get("Query"))
+            .and_then(Value::as_str)
+        {
             let clean = strip_extra_quotes(q);
             return Some(truncate_chars(clean, 28));
         }

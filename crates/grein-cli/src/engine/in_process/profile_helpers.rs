@@ -60,8 +60,9 @@ impl EngineRuntime {
         raw_name: Option<&str>,
     ) -> Result<ProfileConfig, EngineError> {
         let name = match raw_name.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => validate_profile_name(raw)
-                .map_err(|e| EngineError::InvalidParams(e.to_string()))?,
+            Some(raw) => {
+                validate_profile_name(raw).map_err(|e| EngineError::InvalidParams(e.to_string()))?
+            }
             None => self.default_profile_name(),
         };
 
@@ -248,9 +249,7 @@ impl EngineRuntime {
         custom_name: Option<String>,
     ) -> Result<Thread, EngineError> {
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
-        self.storage
-            .insert_node(&root_node)
-            .map_err(storage_err)?;
+        self.storage.insert_node(&root_node).map_err(storage_err)?;
         let title = root_title_for_workspace(Path::new(canonical_root));
         let group = self.insert_new_thread_with_anchor_and_profile(
             root_node.id,
@@ -276,8 +275,8 @@ impl EngineRuntime {
         profile_id: &str,
     ) -> Result<(Thread, bool), EngineError> {
         let threads = self.storage.list_threads().map_err(storage_err)?;
-        let target_prof = normalized_opt(Some(profile_id))
-            .unwrap_or_else(|| DEFAULT_PROFILE_NAME.to_string());
+        let target_prof =
+            normalized_opt(Some(profile_id)).unwrap_or_else(|| DEFAULT_PROFILE_NAME.to_string());
         if let Some(existing) = threads.iter().find(|t| {
             t.parent_thread_id.is_none()
                 && t.kind == ThreadKind::Group
@@ -289,9 +288,9 @@ impl EngineRuntime {
             return Ok((existing.clone(), false));
         }
 
-        let target_root_str = target_root
-            .to_str()
-            .ok_or_else(|| EngineError::InvalidParams("workspace root is not valid UTF-8".into()))?;
+        let target_root_str = target_root.to_str().ok_or_else(|| {
+            EngineError::InvalidParams("workspace root is not valid UTF-8".into())
+        })?;
         let created = self.create_profile_root_group(target_root_str, &target_prof, None)?;
         Ok((created, true))
     }
@@ -355,9 +354,8 @@ impl EngineRuntime {
             entry.profile_id = Some(effective_prof.clone());
             if let Some(cfg) = profiles.get(&effective_prof) {
                 let badge = cfg.effective_badge();
-                entry.profile_badge_tone = badge
-                    .as_ref()
-                    .map(|_| cfg.badge_tone.as_str().to_string());
+                entry.profile_badge_tone =
+                    badge.as_ref().map(|_| cfg.badge_tone.as_str().to_string());
                 entry.profile_badge = badge;
                 entry.profile_prompt_on_enter = cfg.prompt_on_enter;
             } else if effective_prof != DEFAULT_PROFILE_NAME {
@@ -420,13 +418,15 @@ impl EngineRuntime {
             .map(ToOwned::to_owned)
             .ok_or_else(|| EngineError::InvalidParams("root cwd is not valid UTF-8".into()))?;
         let target_root = self.resolve_canonical_workspace_root(&canonical_cwd);
-        let target_root_str = target_root
-            .to_str()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| {
-                EngineError::InvalidParams("workspace root is not valid UTF-8".into())
-            })?;
-        Ok((canonical_cwd, target_root, canonical_cwd_str, target_root_str))
+        let target_root_str = target_root.to_str().map(ToOwned::to_owned).ok_or_else(|| {
+            EngineError::InvalidParams("workspace root is not valid UTF-8".into())
+        })?;
+        Ok((
+            canonical_cwd,
+            target_root,
+            canonical_cwd_str,
+            target_root_str,
+        ))
     }
 
     pub(super) fn next_child_agent_title(&self, threads: &[Thread], for_main: bool) -> String {
@@ -441,9 +441,7 @@ impl EngineRuntime {
                 t.kind == ThreadKind::Agent
                     && t.parent_thread_id
                         .and_then(|pid| by_id.get(&pid).copied())
-                        .is_none_or(|p| {
-                            p.kind == ThreadKind::Group && p.parent_thread_id.is_none()
-                        })
+                        .is_none_or(|p| p.kind == ThreadKind::Group && p.parent_thread_id.is_none())
             })
             .count()
             + 1;

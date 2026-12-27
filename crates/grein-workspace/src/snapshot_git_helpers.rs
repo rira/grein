@@ -13,8 +13,9 @@ fn bytes_to_path_buf(bytes: &[u8]) -> Result<PathBuf, WorkspaceError> {
     }
     #[cfg(not(unix))]
     {
-        let s = std::str::from_utf8(bytes)
-            .map_err(|_| WorkspaceError::GitError("Non-UTF8 path in git diff output".to_string()))?;
+        let s = std::str::from_utf8(bytes).map_err(|_| {
+            WorkspaceError::GitError("Non-UTF8 path in git diff output".to_string())
+        })?;
         Ok(PathBuf::from(s))
     }
 }
@@ -129,7 +130,10 @@ pub(super) fn parse_diff_name_status_z(
     Ok((delete_paths, restore_paths))
 }
 
-pub(super) fn remove_deleted_path(toplevel: &Path, rel_path: &Path) -> Result<bool, WorkspaceError> {
+pub(super) fn remove_deleted_path(
+    toplevel: &Path,
+    rel_path: &Path,
+) -> Result<bool, WorkspaceError> {
     ensure_no_symlink_ancestors(toplevel, rel_path)?;
     let abs = toplevel.join(rel_path);
     let removed = match fs::symlink_metadata(&abs) {
@@ -164,7 +168,10 @@ pub(super) fn remove_deleted_path(toplevel: &Path, rel_path: &Path) -> Result<bo
     Ok(removed)
 }
 
-pub(super) fn clear_restore_blocker(toplevel: &Path, rel_path: &Path) -> Result<(), WorkspaceError> {
+pub(super) fn clear_restore_blocker(
+    toplevel: &Path,
+    rel_path: &Path,
+) -> Result<(), WorkspaceError> {
     ensure_no_symlink_ancestors(toplevel, rel_path)?;
     let abs = toplevel.join(rel_path);
     match fs::symlink_metadata(&abs) {

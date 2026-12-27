@@ -44,9 +44,17 @@ impl FeatureId {
             }
             "race" | "fork_and_race" | "fork-and-race" | "race_scorecard" | "race-scorecard"
             | "scorecard" => Some(Self::ForkAndRace),
-            "snapshots" | "snapshot" | "snaps" | "time_travel" | "time-travel"
-            | "time_travel_snapshots" | "time-travel-snapshots" | "checkpoint"
-            | "checkpoints" | "timeline" | "rewind" => Some(Self::TimeTravelSnapshots),
+            "snapshots"
+            | "snapshot"
+            | "snaps"
+            | "time_travel"
+            | "time-travel"
+            | "time_travel_snapshots"
+            | "time-travel-snapshots"
+            | "checkpoint"
+            | "checkpoints"
+            | "timeline"
+            | "rewind" => Some(Self::TimeTravelSnapshots),
             "side-questions" | "side_questions" | "side-question" | "side_question"
             | "sidequestions" | "btw" | "ask" => Some(Self::SideQuestions),
             _ => None,

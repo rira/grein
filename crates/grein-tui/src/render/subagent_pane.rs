@@ -429,7 +429,12 @@ fn push_rich_entry_lines(
         lines,
     );
 
-    if let Some(detail) = entry.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    if let Some(detail) = entry
+        .detail
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         render_prefixed_markdown_lines(
             detail,
             max_width,
@@ -458,7 +463,11 @@ fn push_fallback_status_card(
 
     lines.push(WrappableLine::plain(Line::raw("")));
     let mut rows = vec![
-        (" Role:     ", view.role, value_style.add_modifier(Modifier::BOLD)),
+        (
+            " Role:     ",
+            view.role,
+            value_style.add_modifier(Modifier::BOLD),
+        ),
         (" Type:     ", view.agent_type, value_style),
         (" Model:    ", view.model, value_style),
         (

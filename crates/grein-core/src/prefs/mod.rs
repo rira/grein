@@ -348,7 +348,8 @@ mod tests {
             serde_json::from_str(&json).expect("deserialize StageViewPrefs");
         assert_eq!(decoded, prefs);
 
-        let empty_json = serde_json::to_string(&StageViewPrefs::default()).expect("serialize empty");
+        let empty_json =
+            serde_json::to_string(&StageViewPrefs::default()).expect("serialize empty");
         assert_eq!(empty_json, "{}");
     }
 

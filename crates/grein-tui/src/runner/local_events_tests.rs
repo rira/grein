@@ -240,7 +240,10 @@ async fn concurrent_native_clipboard_copies_run_in_dispatch_order() {
     for h in state.clipboard_tasks {
         let _ = h.await;
     }
-    assert_eq!(*writes.lock().unwrap(), vec!["first".to_string(), "second".to_string()]);
+    assert_eq!(
+        *writes.lock().unwrap(),
+        vec!["first".to_string(), "second".to_string()]
+    );
 }
 
 #[test]
@@ -455,7 +458,10 @@ fn multi_instance_user_turn_started_dedupes_local_and_appends_remote_and_syncs_t
             status: UserTurnStatus::Active,
         } if content == "from screen 2\n[2 image attachment(s)]" && nid == "u-remote"
     ));
-    assert!(app.thread_store.active_transcript_md.contains("from screen 2"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("from screen 2"));
 
     // ThreadTranscriptUpdated syncs turns while preserving active_user_node_id
     process_streamed_engine_event(
@@ -633,7 +639,10 @@ fn snapshot_local_events_pin_restore_diff_refresh_and_fork_exit_focus() {
         &mut state,
     );
     assert!(app.snapshots_for_thread(&t_str)[0].pinned);
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Checkpoint pinned"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Checkpoint pinned")
+    );
 
     // 2. SnapshotRestored clears stale diff_preview and refreshes PreviewSnapshotDiff if show_diff is true
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
@@ -696,7 +705,10 @@ fn snapshot_local_events_pin_restore_diff_refresh_and_fork_exit_focus() {
 #[tokio::test]
 async fn dispatch_snapshots_handles_pin_and_optimistic_thread_created_on_fork() {
     use crate::engine_port::{HydratedSession, TuiEnginePort};
-    use grein_core::{RewindAndForkRequest, RewindAndForkResult, SnapshotBackend, SnapshotId, SnapshotTrigger, ThreadId, WorkspaceSnapshot};
+    use grein_core::{
+        RewindAndForkRequest, RewindAndForkResult, SnapshotBackend, SnapshotId, SnapshotTrigger,
+        ThreadId, WorkspaceSnapshot,
+    };
     use std::sync::Arc;
 
     struct StubSnapEngine {
@@ -723,14 +735,23 @@ async fn dispatch_snapshots_handles_pin_and_optimistic_thread_created_on_fork() 
         async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
             Ok(())
         }
-        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
             let (_tx, rx) = mpsc::unbounded_channel();
             Ok(rx)
         }
-        async fn set_snapshot_pinned(&self, _snapshot_id: &SnapshotId, _pinned: bool) -> Result<bool, String> {
+        async fn set_snapshot_pinned(
+            &self,
+            _snapshot_id: &SnapshotId,
+            _pinned: bool,
+        ) -> Result<bool, String> {
             Ok(true)
         }
-        async fn rewind_and_fork_snapshot(&self, _req: RewindAndForkRequest) -> Result<RewindAndForkResult, String> {
+        async fn rewind_and_fork_snapshot(
+            &self,
+            _req: RewindAndForkRequest,
+        ) -> Result<RewindAndForkResult, String> {
             Ok(RewindAndForkResult {
                 snapshot: self.snap.clone(),
                 thread_id: self.fork_tid,
@@ -773,31 +794,35 @@ async fn dispatch_snapshots_handles_pin_and_optimistic_thread_created_on_fork() 
     });
     let (tx, mut rx) = mpsc::unbounded_channel();
 
-    assert!(super::super::dispatch_snapshots::try_dispatch_snapshot_action(
-        &engine,
-        AppAction::SetSnapshotPinned {
-            thread_id: tid.to_string(),
-            snapshot_id: snap.id,
-            pinned: true,
-        },
-        &tx,
-    )
-    .is_ok());
+    assert!(
+        super::super::dispatch_snapshots::try_dispatch_snapshot_action(
+            &engine,
+            AppAction::SetSnapshotPinned {
+                thread_id: tid.to_string(),
+                snapshot_id: snap.id,
+                pinned: true,
+            },
+            &tx,
+        )
+        .is_ok()
+    );
     let ev = rx.recv().await.expect("pin updated");
     assert!(matches!(
         ev,
         RunnerLocalEvent::SnapshotPinUpdated { snapshot_id, pinned: true, .. } if snapshot_id == snap.id
     ));
 
-    assert!(super::super::dispatch_snapshots::try_dispatch_snapshot_action(
-        &engine,
-        AppAction::RewindAndForkSnapshot {
-            snapshot_id: snap.id,
-            title: None,
-        },
-        &tx,
-    )
-    .is_ok());
+    assert!(
+        super::super::dispatch_snapshots::try_dispatch_snapshot_action(
+            &engine,
+            AppAction::RewindAndForkSnapshot {
+                snapshot_id: snap.id,
+                title: None,
+            },
+            &tx,
+        )
+        .is_ok()
+    );
     let mut saw_thread_created = false;
     let mut saw_forked = false;
     for _ in 0..3 {
@@ -807,9 +832,7 @@ async fn dispatch_snapshots_handles_pin_and_optimistic_thread_created_on_fork() 
             {
                 saw_thread_created = true;
             }
-            RunnerLocalEvent::SnapshotRewoundAndForked(res)
-                if res.thread_id == fork_tid =>
-            {
+            RunnerLocalEvent::SnapshotRewoundAndForked(res) if res.thread_id == fork_tid => {
                 saw_forked = true;
             }
             _ => {}

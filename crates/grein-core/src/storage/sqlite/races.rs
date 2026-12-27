@@ -16,11 +16,13 @@ const MAX_RACER_SLOTS: u8 = 3;
 const MAX_LIST_RACES_LIMIT: i64 = 1_000;
 const RACER_BATCH_CHUNK_SIZE: usize = 500;
 
-const SESSION_COLUMNS: &str = "id, parent_thread_id, fork_node_id, prompt, workspace_root, base_cwd, \
+const SESSION_COLUMNS: &str =
+    "id, parent_thread_id, fork_node_id, prompt, workspace_root, base_cwd, \
     base_ref, base_branch, base_dirty, status, winner_thread_id, resolution_mode, \
     created_at_ms, resolved_at_ms";
 
-const RACER_COLUMNS: &str = "slot, thread_id, provider_id, model_override, effort_override, label, \
+const RACER_COLUMNS: &str =
+    "slot, thread_id, provider_id, model_override, effort_override, label, \
     worktree_path, branch_name, status, live_phase_json, started_at_ms, ended_at_ms, elapsed_ms, \
     files_changed, insertions, deletions, input_tokens, output_tokens, preflight_json, error";
 
@@ -228,9 +230,8 @@ fn hydrate_racers_for_races(conn: &Connection, races: &mut [RaceSnapshot]) -> Re
 }
 
 fn load_racers_for_race(conn: &Connection, race_id: &RaceId) -> Result<Vec<RacerSnapshot>> {
-    let sql = format!(
-        "SELECT {RACER_COLUMNS} FROM race_racers WHERE race_id = ?1 ORDER BY slot ASC"
-    );
+    let sql =
+        format!("SELECT {RACER_COLUMNS} FROM race_racers WHERE race_id = ?1 ORDER BY slot ASC");
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(params![race_id.to_string()])?;
     let mut racers = Vec::new();
@@ -311,9 +312,7 @@ impl SqliteStorage {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if !thread_exists(&tx, &race.parent_thread_id)? {
-            return Err(CoreError::ThreadNotFound(
-                race.parent_thread_id.to_string(),
-            ));
+            return Err(CoreError::ThreadNotFound(race.parent_thread_id.to_string()));
         }
         ensure_node_exists(&tx, &race.fork_node_id.0)?;
 

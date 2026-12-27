@@ -7,8 +7,8 @@ use ratatui::Frame;
 
 use super::keybinds::{verify_descriptor_collisions, ScopedKeybindConflict};
 use super::spi::{
-    FeatureCommandSpec, FeatureDescriptor, FeatureEventOutcome, FeatureId, FeatureKind,
-    HostEffect, HostView, ModalFeatureComponent, StageFeatureComponent,
+    FeatureCommandSpec, FeatureDescriptor, FeatureEventOutcome, FeatureId, FeatureKind, HostEffect,
+    HostView, ModalFeatureComponent, StageFeatureComponent,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

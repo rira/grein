@@ -28,7 +28,8 @@ impl AppSqlitePersistenceExt for App {
         }
 
         let thread_id = self
-            .thread_store.threads
+            .thread_store
+            .threads
             .first()
             .and_then(|t| t.id.parse().ok().map(ThreadId))
             .or_else(|| {
@@ -94,7 +95,8 @@ impl AppSqlitePersistenceExt for App {
         };
 
         let title = self
-            .thread_store.threads
+            .thread_store
+            .threads
             .first()
             .map(|t| t.title.clone())
             .filter(|t| !t.trim().is_empty())
@@ -117,7 +119,8 @@ impl AppSqlitePersistenceExt for App {
         }
         let _ = storage.delete_blackboard_entry("active_thread_custom_name");
         if let Some(custom_name) = self
-            .thread_store.threads
+            .thread_store
+            .threads
             .first()
             .and_then(|t| normalize_custom_name(t.custom_name.as_deref()))
         {
@@ -197,7 +200,9 @@ impl AppSqlitePersistenceExt for App {
         self.thread_store.thread_blocks_synced_md.clear();
 
         self.sync_anchors();
-        self.thread_store.thread_blocks.insert(tid_str.clone(), blocks);
+        self.thread_store
+            .thread_blocks
+            .insert(tid_str.clone(), blocks);
         sync_thread_blocks_md(self, &tid_str);
     }
 }

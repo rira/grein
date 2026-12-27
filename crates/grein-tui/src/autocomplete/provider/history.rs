@@ -1,6 +1,6 @@
 use crate::autocomplete::spi::{
-    is_colon_command_line, is_shell_command_line, push_unique, CompletionMode,
-    CompletionProvider, CompletionRequest, Suggestion, SuggestionTier, MAX_MATCHES,
+    is_colon_command_line, is_shell_command_line, push_unique, CompletionMode, CompletionProvider,
+    CompletionRequest, Suggestion, SuggestionTier, MAX_MATCHES,
 };
 
 pub struct PromptHistoryProvider;
@@ -15,7 +15,8 @@ impl CompletionProvider for PromptHistoryProvider {
     }
 
     fn complete(&self, req: &CompletionRequest<'_>, matches: &mut Vec<Suggestion>) {
-        let is_shell = req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
+        let is_shell =
+            req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
         if !is_shell
             || is_colon_command_line(req.before_cursor)
             || (req.is_first_token && req.prefix.starts_with('/'))

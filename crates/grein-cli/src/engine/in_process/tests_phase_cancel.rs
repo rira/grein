@@ -183,7 +183,8 @@ impl AgentDriver for PhaseCancelStubDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("reply:{prompt}"), parent_tool_use_id: None,
+                    text: format!("reply:{prompt}"),
+                    parent_tool_use_id: None,
                 },
             );
         } else {
@@ -191,7 +192,8 @@ impl AgentDriver for PhaseCancelStubDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("reply:{prompt}"), parent_tool_use_id: None,
+                    text: format!("reply:{prompt}"),
+                    parent_tool_use_id: None,
                 },
             );
         }
@@ -332,7 +334,13 @@ async fn prompt_completed_cancel_stop_reasons_emit_turn_cancelled_and_idle() {
             "expected idle status after TurnCancelled: {events:?}"
         );
         assert_eq!(
-            engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+            engine
+                .runtime
+                .storage
+                .get_thread(&tid)
+                .unwrap()
+                .unwrap()
+                .status,
             ThreadStatus::Idle
         );
     }
@@ -432,14 +440,16 @@ async fn tool_call_update_cancelled_and_aborted_statuses_are_terminal() {
         }
         let all_done = (0..3).all(|idx| {
             let tc_id = format!("tc-{idx}");
-            events.iter().any(|e| matches!(
-                e,
-                TuiEngineEvent::ToolResult {
-                    tool_call_id: Some(id),
-                    is_error: true,
-                    ..
-                } if id == &tc_id
-            ))
+            events.iter().any(|e| {
+                matches!(
+                    e,
+                    TuiEngineEvent::ToolResult {
+                        tool_call_id: Some(id),
+                        is_error: true,
+                        ..
+                    } if id == &tc_id
+                )
+            })
         });
         if all_done || tokio::time::Instant::now() >= deadline {
             break;
@@ -631,7 +641,10 @@ async fn cancel_turn_during_startup_initialize_aborts_cleanly_and_pauses_queue()
         .expect("enqueue 2");
     assert!(!second.started);
 
-    engine.cancel_turn(&main.thread_id).await.expect("cancel_turn");
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn");
 
     let mut saw_cancelled = false;
     let mut saw_idle = false;
@@ -669,7 +682,13 @@ async fn cancel_turn_during_startup_initialize_aborts_cleanly_and_pauses_queue()
     assert!(saw_idle, "expected idle status on startup cancel");
     assert!(saw_paused, "expected queue paused on startup cancel");
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
     assert_eq!(
@@ -709,7 +728,10 @@ async fn cancel_turn_during_new_session_aborts_cleanly_before_submit_prompt() {
         .await
         .expect("new_session entered");
 
-    engine.cancel_turn(&main.thread_id).await.expect("cancel_turn");
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn");
 
     let turn_res = timeout(Duration::from_secs(2), turn_task)
         .await
@@ -741,7 +763,13 @@ async fn cancel_turn_during_new_session_aborts_cleanly_before_submit_prompt() {
         "expected idle status: {events:?}"
     );
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
     assert_eq!(driver.prompt_count.load(Ordering::SeqCst), 0);

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use grein_core::ThreadKind;
 use grein_tui::app::{App, AppAction, FocusedPane, SidebarView};
 use grein_tui::engine_port::{
@@ -131,13 +133,13 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         cmd_c: None,
         alt_enter: Some(b"\r"),
         shift_enter: Some(b"\r"),
-        shift_up: Some(b"\x1b[1;2A"),       // $F700
-        shift_down: Some(b"\x1b[1;2B"),     // $F701
-        shift_left: Some(b"\x1b[1;2D"),     // $F702
-        shift_right: Some(b"\x1b[1;2C"),    // $F703
-        ctrl_shift_up: Some(b"\x1b[1;6A"),   // ^$F700
-        ctrl_shift_down: Some(b"\x1b[1;6B"), // ^$F701
-        ctrl_shift_left: Some(b"\x1b[1;6D"), // ^$F702
+        shift_up: Some(b"\x1b[1;2A"),         // $F700
+        shift_down: Some(b"\x1b[1;2B"),       // $F701
+        shift_left: Some(b"\x1b[1;2D"),       // $F702
+        shift_right: Some(b"\x1b[1;2C"),      // $F703
+        ctrl_shift_up: Some(b"\x1b[1;6A"),    // ^$F700
+        ctrl_shift_down: Some(b"\x1b[1;6B"),  // ^$F701
+        ctrl_shift_left: Some(b"\x1b[1;6D"),  // ^$F702
         ctrl_shift_right: Some(b"\x1b[1;6C"), // ^$F703
         bracket_next: Some(b"]"),
     },
@@ -545,7 +547,11 @@ fn attach_collapsed_tool_card(app: &mut App, thread_id: &str) {
 fn create_active_transcript_selection(app: &mut App) {
     let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
     draw_frame_mut(&mut term, app).unwrap();
-    let inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
+    let inner = app
+        .interaction
+        .pane_rects
+        .right_inner
+        .expect("right_inner rect");
     let target_y = (inner.y..inner.y + inner.height)
         .find(|&y| {
             let line: String = (inner.x..inner.x + inner.width)
@@ -670,7 +676,8 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
             let (mut app, _) = build_parity_app();
             attach_collapsed_tool_card(&mut app, "c1");
             feed_wire_to_app(&mut app, bytes);
-            app.interaction.status_notice
+            app.interaction
+                .status_notice
                 .as_deref()
                 .is_some_and(|s| s.contains("Expanded"))
         }
@@ -772,15 +779,24 @@ fn layer1_wire_profile_registry_decodes_expected_platform_differences() {
     );
     assert_eq!(
         decode_wire_events(apple_setup.shift_down.unwrap()),
-        vec![Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT))]
+        vec![Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT
+        ))]
     );
     assert_eq!(
         decode_wire_events(apple_setup.shift_left.unwrap()),
-        vec![Event::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT))]
+        vec![Event::Key(KeyEvent::new(
+            KeyCode::Left,
+            KeyModifiers::SHIFT
+        ))]
     );
     assert_eq!(
         decode_wire_events(apple_setup.shift_right.unwrap()),
-        vec![Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT))]
+        vec![Event::Key(KeyEvent::new(
+            KeyCode::Right,
+            KeyModifiers::SHIFT
+        ))]
     );
     assert_eq!(
         decode_wire_events(apple_setup.ctrl_shift_up.unwrap()),
@@ -927,9 +943,15 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         let (mut app, _) = build_parity_app();
         attach_collapsed_tool_card(&mut app, "c1");
         feed_wire_to_app(&mut app, seq);
-        assert!(app.quick_switcher().is_none(), "CapsLock must not trigger QuickSwitch");
         assert!(
-            app.interaction.status_notice.as_deref().is_some_and(|s| s.contains("Expanded")),
+            app.quick_switcher().is_none(),
+            "CapsLock must not trigger QuickSwitch"
+        );
+        assert!(
+            app.interaction
+                .status_notice
+                .as_deref()
+                .is_some_and(|s| s.contains("Expanded")),
             "CapsLock Ctrl+O must trigger ToggleCards for {seq:?}"
         );
     }
@@ -938,7 +960,11 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
     for (seq, expects_switcher) in [(b"\x1bo".as_slice(), true), (b"\x1bp".as_slice(), false)] {
         let mut decoder = TerminalInputDecoder::new();
         let immediate = decoder.feed(seq);
-        assert_eq!(immediate.len(), 1, "Alt+{seq:?} must decode immediately in feed()");
+        assert_eq!(
+            immediate.len(),
+            1,
+            "Alt+{seq:?} must decode immediately in feed()"
+        );
         assert!(!decoder.has_pending_idle_flush());
         assert!(!decoder.has_pending_esc());
 
@@ -999,7 +1025,9 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
     {
         let (mut app, clip) = build_parity_app();
         create_active_transcript_selection(&mut app);
-        app.thread_store.thread_statuses.insert("c1".to_string(), "streaming".to_string());
+        app.thread_store
+            .thread_statuses
+            .insert("c1".to_string(), "streaming".to_string());
         app.pending_actions.clear();
         feed_wire_to_app(&mut app, b"\x03");
         assert_eq!(clip.copies(), vec!["copy_target_token".to_string()]);
@@ -1024,7 +1052,10 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         for (i, ch) in text.chars().enumerate() {
             row[i].contents = ch.to_string();
         }
-        snap.cells = vec![vec![grein_tui::engine_port::PtyCell::default(); inner.width as usize]; inner.height as usize];
+        snap.cells = vec![
+            vec![grein_tui::engine_port::PtyCell::default(); inner.width as usize];
+            inner.height as usize
+        ];
         snap.cells[0] = row;
         app.thread_store.pty_screens.insert("s1".to_string(), snap);
         draw_frame_mut(&mut term, &mut app).unwrap();
@@ -1083,7 +1114,9 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
     // 4d. Without selection in WRITE · AGENT (busy / buffer / empty) and MANAGE
     {
         let (mut app, _) = build_parity_app();
-        app.thread_store.thread_statuses.insert("c1".to_string(), "streaming".to_string());
+        app.thread_store
+            .thread_statuses
+            .insert("c1".to_string(), "streaming".to_string());
         feed_wire_to_app(&mut app, b"\x03");
         assert_eq!(
             app.pending_actions.pop_front(),
@@ -1091,7 +1124,9 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
                 thread_id: "c1".to_string(),
             })
         );
-        app.thread_store.thread_statuses.insert("c1".to_string(), "idle".to_string());
+        app.thread_store
+            .thread_statuses
+            .insert("c1".to_string(), "idle".to_string());
         app.thread_store.cancelling_threads.remove("c1");
         app.composer.input_buffer = "draft".to_string();
         app.composer.cursor_position = 5;
@@ -1170,7 +1205,11 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         assert_eq!(app.focused_pane(), FocusedPane::Tree);
     }
 
-    let _ = (KeymapPreset::MacOs, BindableAction::QuickSwitch, BTreeMap::<String, String>::new());
+    let _ = (
+        KeymapPreset::MacOs,
+        BindableAction::QuickSwitch,
+        BTreeMap::<String, String>::new(),
+    );
 }
 
 #[test]
@@ -1179,7 +1218,11 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
-    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "default help modal must fit 110x30");
+    assert_eq!(
+        app.modals.help().map_or(0, |h| h.max_scroll),
+        0,
+        "default help modal must fit 110x30"
+    );
     let default_screen: String = {
         let buf = term.backend().buffer();
         let mut s = String::new();
@@ -1191,15 +1234,30 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
         }
         s
     };
-    assert!(default_screen.contains("Ctrl+Shift+Arrows"), "{default_screen}");
-    assert!(default_screen.contains("Ctrl+Shift+P / Alt+P"), "{default_screen}");
-    assert!(default_screen.contains("Ctrl+Shift+O / Alt+O"), "{default_screen}");
-    assert!(default_screen.contains("s, p, w, :, /, ?, z, o"), "{default_screen}");
+    assert!(
+        default_screen.contains("Ctrl+Shift+Arrows"),
+        "{default_screen}"
+    );
+    assert!(
+        default_screen.contains("Ctrl+Shift+P / Alt+P"),
+        "{default_screen}"
+    );
+    assert!(
+        default_screen.contains("Ctrl+Shift+O / Alt+O"),
+        "{default_screen}"
+    );
+    assert!(
+        default_screen.contains("s, p, w, :, /, ?, z, o"),
+        "{default_screen}"
+    );
     assert!(default_screen.contains("/:mouse"), "{default_screen}");
     assert!(default_screen.contains("Fn+drag"), "{default_screen}");
 
     // Customizing split-focus bindings updates the help modal row dynamically
-    app.ui_prefs.keymap.bind(BindableAction::FocusNextPane, "f8").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::FocusNextPane, "f8")
+        .unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0);
     let custom_screen: String = {
@@ -1218,4 +1276,3 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
         "help modal must read FocusNextPane dynamically from state.ui_prefs.keymap:\n{custom_screen}"
     );
 }
-

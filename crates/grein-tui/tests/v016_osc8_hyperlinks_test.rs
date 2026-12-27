@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use grein_tui::app::{App, OverlayModal, PaneFocus, SideQuestionModal, ThreadItem};
 use grein_tui::engine_port::{
-    SideQuestionContextMode, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
+    SideQuestionContextMode, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
+    SubagentTranscriptSnapshot,
 };
 use grein_tui::markdown::LineMeta;
 use grein_tui::render::{collect_screen_link_runs_from_meta, render_mut};
@@ -285,16 +285,16 @@ fn osc8_backend_rejects_control_char_and_scheme_injection_in_overlay() {
         Cell::new("n"),
         Cell::new("k"),
     ];
-    let items = cells
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (i as u16, 0u16, c));
+    let items = cells.iter().enumerate().map(|(i, c)| (i as u16, 0u16, c));
     backend.draw(items).unwrap();
     let bytes = buf.0.lock().unwrap().clone();
     let out = String::from_utf8_lossy(&bytes).to_string();
     assert!(!out.contains("evil.example"), "{out:?}");
     assert!(!out.contains("javascript:"), "{out:?}");
-    assert!(out.contains("\x1b]8;;http://ok.local:3000\x1b\\"), "{out:?}");
+    assert!(
+        out.contains("\x1b]8;;http://ok.local:3000\x1b\\"),
+        "{out:?}"
+    );
     assert!(out.contains("\x1b]8;;\x1b\\"), "{out:?}");
 }
 
@@ -334,9 +334,7 @@ fn render_pipeline_syncs_and_clears_screen_link_overlay_across_modals() {
     // Blocking modal clears any pre-seeded runs too.
     overlay.push(ScreenLinkRun::new(1, 1, 5, "https://stale-again.example"));
     app.modals.active = Some(OverlayModal::Help(Default::default()));
-    terminal
-        .draw(|f| render_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
     assert!(!overlay.has_runs());
 
     // SideQuestion (/btw) modal also runs through collect_screen_link_runs_from_meta cleanly.
@@ -345,10 +343,11 @@ fn render_pipeline_syncs_and_clears_screen_link_overlay_across_modals() {
         Some("t1".to_string()),
         "q1".to_string(),
     )));
-    terminal
-        .draw(|f| render_mut(f, &mut app))
-        .unwrap();
-    assert!(collect_screen_link_runs_from_meta(Rect::new(0, 0, 40, 10), 0, &[LineMeta::default()]).is_empty());
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+    assert!(
+        collect_screen_link_runs_from_meta(Rect::new(0, 0, 40, 10), 0, &[LineMeta::default()])
+            .is_empty()
+    );
 
     // Real Markdown links rendered in transcript populate ScreenLinkOverlay & emit OSC 8 via Osc8Backend.
     app.modals.active = None;
@@ -361,10 +360,17 @@ fn render_pipeline_syncs_and_clears_screen_link_overlay_across_modals() {
     let mut osc_term = Terminal::new(spy_backend).unwrap();
     osc_term.draw(|f| render_mut(f, &mut app)).unwrap();
     let runs = overlay.snapshot();
-    assert_eq!(runs.len(), 1, "only valid https link should produce a ScreenLinkRun: {runs:?}");
+    assert_eq!(
+        runs.len(),
+        1,
+        "only valid https link should produce a ScreenLinkRun: {runs:?}"
+    );
     assert_eq!(runs[0].url.as_ref(), "https://grein.dev");
     let emitted = osc_term.backend().inner().stream_str();
-    assert!(emitted.contains("\x1b]8;;https://grein.dev\x1b\\"), "{emitted:?}");
+    assert!(
+        emitted.contains("\x1b]8;;https://grein.dev\x1b\\"),
+        "{emitted:?}"
+    );
     assert!(emitted.contains("\x1b]8;;\x1b\\"), "{emitted:?}");
     assert!(!emitted.contains("javascript:"), "{emitted:?}");
 }
@@ -388,7 +394,10 @@ fn render_pipeline_clips_osc8_links_behind_active_slash_popup() {
 
     terminal.draw(|f| render_mut(f, &mut app)).unwrap();
     let before = terminal.backend().inner().stream_str();
-    assert!(before.contains("\x1b]8;;https://grein.dev/top\x1b\\"), "{before:?}");
+    assert!(
+        before.contains("\x1b]8;;https://grein.dev/top\x1b\\"),
+        "{before:?}"
+    );
     assert!(
         before.contains("\x1b]8;;https://grein.dev/occluded\x1b\\"),
         "{before:?}"
@@ -403,16 +412,22 @@ fn render_pipeline_clips_osc8_links_behind_active_slash_popup() {
 
     let runs = overlay.snapshot();
     assert!(
-        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/top"),
+        runs.iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/top"),
         "unoccluded top link should remain in overlay: {runs:?}"
     );
     assert!(
-        !runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/occluded"),
+        !runs
+            .iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/occluded"),
         "occluded bottom link must be clipped by slash popup: {runs:?}"
     );
 
     let after = terminal.backend().inner().stream_str();
-    assert!(after.contains("\x1b]8;;https://grein.dev/top\x1b\\"), "{after:?}");
+    assert!(
+        after.contains("\x1b]8;;https://grein.dev/top\x1b\\"),
+        "{after:?}"
+    );
     assert!(
         !after.contains("https://grein.dev/occluded"),
         "occluded row must emit no OSC 8 sequence for covered URL: {after:?}"
@@ -444,8 +459,14 @@ fn render_pipeline_clips_osc8_links_behind_sidebar_overflow_overlay() {
     // Unfocused sidebar does not render overflow overlay -> both links are emitted.
     terminal.draw(|f| render_mut(f, &mut app)).unwrap();
     let before = terminal.backend().inner().stream_str();
-    assert!(before.contains("\x1b]8;;https://grein.dev/covered\x1b\\"), "{before:?}");
-    assert!(before.contains("\x1b]8;;https://grein.dev/safe\x1b\\"), "{before:?}");
+    assert!(
+        before.contains("\x1b]8;;https://grein.dev/covered\x1b\\"),
+        "{before:?}"
+    );
+    assert!(
+        before.contains("\x1b]8;;https://grein.dev/safe\x1b\\"),
+        "{before:?}"
+    );
 
     // Focusing the sidebar draws the overflow overlay over row 1, clipping the covered link.
     app.set_focus(PaneFocus::Tree);
@@ -455,16 +476,22 @@ fn render_pipeline_clips_osc8_links_behind_sidebar_overflow_overlay() {
 
     let runs = overlay.snapshot();
     assert!(
-        !runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/covered"),
+        !runs
+            .iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/covered"),
         "sidebar overflow overlay must clip covered link on row 1: {runs:?}"
     );
     assert!(
-        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/safe"),
+        runs.iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/safe"),
         "uncovered row 2 link must remain: {runs:?}"
     );
     let after = terminal.backend().inner().stream_str();
     assert!(!after.contains("https://grein.dev/covered"), "{after:?}");
-    assert!(after.contains("\x1b]8;;https://grein.dev/safe\x1b\\"), "{after:?}");
+    assert!(
+        after.contains("\x1b]8;;https://grein.dev/safe\x1b\\"),
+        "{after:?}"
+    );
 }
 
 #[test]
@@ -504,11 +531,13 @@ fn subagent_inspector_populates_link_ranges_and_emits_osc8_hyperlinks() {
 
     let runs = overlay.snapshot();
     assert!(
-        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/sa-title"),
+        runs.iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/sa-title"),
         "expected subagent title link in overlay: {runs:?}"
     );
     assert!(
-        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/sa-detail"),
+        runs.iter()
+            .any(|r| r.url.as_ref() == "https://grein.dev/sa-detail"),
         "expected subagent detail bare URL in overlay: {runs:?}"
     );
     let emitted = terminal.backend().inner().stream_str();
@@ -517,7 +546,9 @@ fn subagent_inspector_populates_link_ranges_and_emits_osc8_hyperlinks() {
         "{emitted:?}"
     );
     assert!(
-        emitted.contains("\x1b]8;;https://grein.dev/sa-detail\x1b\\https://grein.dev/sa-detail\x1b]8;;\x1b\\"),
+        emitted.contains(
+            "\x1b]8;;https://grein.dev/sa-detail\x1b\\https://grein.dev/sa-detail\x1b]8;;\x1b\\"
+        ),
         "{emitted:?}"
     );
 }

@@ -177,7 +177,6 @@ pub struct SplitPaneSlot {
     pub is_focused: bool,
 }
 
-
 mod layout;
 mod pin_modal;
 #[cfg(test)]
@@ -322,7 +321,11 @@ impl SplitState {
             if slot_idx == self.stage_slot {
                 continue;
             }
-            if self.pinned.get(pin_cursor).is_some_and(|id| id == thread_id) {
+            if self
+                .pinned
+                .get(pin_cursor)
+                .is_some_and(|id| id == thread_id)
+            {
                 return SlotId::from_index(slot_idx);
             }
             pin_cursor += 1;
@@ -387,7 +390,14 @@ impl SplitState {
     }
 
     fn infer_existing_pin_order(&self, assignment: SlotAssignment) -> Option<[usize; 2]> {
-        match (self.pinned.len(), assignment.layout, self.layout, self.stage_slot, assignment.pin_slot, assignment.stage_slot) {
+        match (
+            self.pinned.len(),
+            assignment.layout,
+            self.layout,
+            self.stage_slot,
+            assignment.pin_slot,
+            assignment.stage_slot,
+        ) {
             (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftOneRightTwo, 2, 0, 3) => Some([1, 0]),
             (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftTwoRightOne, 0, 2, 0) => Some([1, 0]),
             (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftTwoRightOne, 0, 3, 0) => Some([1, 0]),
@@ -401,11 +411,23 @@ impl SplitState {
         assignment: SlotAssignment,
     ) -> Result<(), &'static str> {
         let inferred = self.infer_existing_pin_order(assignment);
-        self.pin_with_assignment_ordered(thread_id, assignment, inferred.as_ref().map(|o| o.as_slice()))
+        self.pin_with_assignment_ordered(
+            thread_id,
+            assignment,
+            inferred.as_ref().map(|o| o.as_slice()),
+        )
     }
 
-    pub fn pin_with_option(&mut self, thread_id: impl Into<String>, option: &PinSlotOption) -> Result<(), &'static str> {
-        self.pin_with_assignment_ordered(thread_id, option.assignment, Some(option.existing_pin_order.as_slice()))
+    pub fn pin_with_option(
+        &mut self,
+        thread_id: impl Into<String>,
+        option: &PinSlotOption,
+    ) -> Result<(), &'static str> {
+        self.pin_with_assignment_ordered(
+            thread_id,
+            option.assignment,
+            Some(option.existing_pin_order.as_slice()),
+        )
     }
 
     pub fn pin_with_assignment_ordered(
@@ -440,9 +462,14 @@ impl SplitState {
 
         let existing = std::mem::take(&mut self.pinned);
         let reordered_existing: Vec<ThreadId> = match existing_pin_order {
-            Some(order) if order.len() == existing.len() && order.iter().all(|&i| i < existing.len()) => {
+            Some(order)
+                if order.len() == existing.len() && order.iter().all(|&i| i < existing.len()) =>
+            {
                 let mut seen = vec![false; existing.len()];
-                if order.iter().all(|&i| !std::mem::replace(&mut seen[i], true)) {
+                if order
+                    .iter()
+                    .all(|&i| !std::mem::replace(&mut seen[i], true))
+                {
                     order.iter().map(|&i| existing[i].clone()).collect()
                 } else {
                     existing
@@ -751,9 +778,7 @@ impl SplitState {
     }
 
     pub fn hit_for_slot(&self, slot: SlotId) -> Option<&SplitPaneHit> {
-        self.rendered_panes
-            .iter()
-            .find(|hit| hit.slot_id == slot)
+        self.rendered_panes.iter().find(|hit| hit.slot_id == slot)
     }
 
     pub fn divider_hit_test(&self, pos: Position) -> Option<&SplitDividerHit> {
@@ -781,7 +806,11 @@ impl SplitState {
         area: Rect,
         stage_preview_active: bool,
     ) -> Vec<SplitDividerHit> {
-        layout::split_dividers_for_layout(self.effective_layout(stage_preview_active), area, self.ratios)
+        layout::split_dividers_for_layout(
+            self.effective_layout(stage_preview_active),
+            area,
+            self.ratios,
+        )
     }
 
     pub fn compute_split_rects(&self, area: Rect) -> Vec<SplitPaneSlot> {
@@ -797,7 +826,8 @@ impl SplitState {
             let stage_idx = self.stage_slot_id().index();
             let left_col_stage = stage_idx == 0 || stage_idx == 2;
             let three_layout = self.effective_layout(stage_preview_active);
-            let three_rects = layout::split_rects_for_layout_with_ratios(three_layout, area, self.ratios);
+            let three_rects =
+                layout::split_rects_for_layout_with_ratios(three_layout, area, self.ratios);
             let mut pin_cursor = 0usize;
             let mut out = Vec::with_capacity(3);
             for idx in 0..4usize {

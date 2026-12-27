@@ -526,7 +526,10 @@ mod tests {
         assert_eq!(sanitize_osc8_url("javascript:alert(1)"), None);
         assert_eq!(sanitize_osc8_url("data:text/html,hi"), None);
         assert_eq!(sanitize_osc8_url("ftp://example.com/file"), None);
-        assert_eq!(sanitize_osc8_url("https://evil.com/\x1b]52;c;AAAA\x07"), None);
+        assert_eq!(
+            sanitize_osc8_url("https://evil.com/\x1b]52;c;AAAA\x07"),
+            None
+        );
         assert_eq!(sanitize_osc8_url("https://evil.com/\x07bel"), None);
         assert_eq!(sanitize_osc8_url("https://evil.com/\nnewline"), None);
         assert_eq!(sanitize_osc8_url("https://evil.com/\rcr"), None);
@@ -643,7 +646,10 @@ mod tests {
         backend.draw(iter.into_iter()).unwrap();
         let bytes = buf.0.lock().unwrap().clone();
         let out = String::from_utf8_lossy(&bytes).to_string();
-        assert!(out.contains("\x1b]8;;https://example.com/demo\x1b\\"), "{out:?}");
+        assert!(
+            out.contains("\x1b]8;;https://example.com/demo\x1b\\"),
+            "{out:?}"
+        );
         assert!(out.contains("\x1b]8;;\x1b\\"), "{out:?}");
         let open_pos = out.find("\x1b]8;;https://example.com/demo\x1b\\").unwrap();
         let link_pos = out[open_pos..].find("link").unwrap() + open_pos;
@@ -657,8 +663,8 @@ mod tests {
         overlay.push(ScreenLinkRun::new(0, 0, 3, "https://one.example"));
         overlay.push(ScreenLinkRun::new(0, 6, 9, "https://two.example"));
 
-        let backend = Osc8Backend::new(RecordingOscBackend::new(16, 1), overlay, true)
-            .with_sync_output(true);
+        let backend =
+            Osc8Backend::new(RecordingOscBackend::new(16, 1), overlay, true).with_sync_output(true);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|f| {
@@ -668,13 +674,23 @@ mod tests {
 
         let rec = terminal.backend().inner();
         let stream = rec.stream_str();
-        assert!(rec.draw_calls > 1, "expected split draw calls, got {}", rec.draw_calls);
+        assert!(
+            rec.draw_calls > 1,
+            "expected split draw calls, got {}",
+            rec.draw_calls
+        );
         assert_eq!(stream.matches("\x1b[?2026h").count(), 1, "{stream:?}");
         assert_eq!(stream.matches("\x1b[?2026l").count(), 1, "{stream:?}");
         assert!(stream.starts_with("\x1b[?2026h"), "{stream:?}");
         assert!(stream.ends_with("\x1b[?2026l"), "{stream:?}");
-        assert!(stream.contains("\x1b]8;;https://one.example\x1b\\"), "{stream:?}");
-        assert!(stream.contains("\x1b]8;;https://two.example\x1b\\"), "{stream:?}");
+        assert!(
+            stream.contains("\x1b]8;;https://one.example\x1b\\"),
+            "{stream:?}"
+        );
+        assert!(
+            stream.contains("\x1b]8;;https://two.example\x1b\\"),
+            "{stream:?}"
+        );
     }
 
     #[test]

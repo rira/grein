@@ -36,7 +36,10 @@ fn palette_empty_enter_executes_first_entry_and_write_rename_opens_inline_rename
     app.open_command_palette("rename");
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     assert_eq!(
-        app.interaction.rename_prompt.as_ref().map(|p| p.thread_id.as_str()),
+        app.interaction
+            .rename_prompt
+            .as_ref()
+            .map(|p| p.thread_id.as_str()),
         Some("trunk")
     );
 }
@@ -65,7 +68,8 @@ fn composer_provider_colon_command_and_quit_confirm_and_registry_parity() {
         })
     );
 
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("trunk".to_string(), "streaming".to_string());
     for cmd in ["/quit", "/q", "/exit"] {
         app.modals.clear_quit_confirm();
@@ -219,9 +223,8 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
     ];
 
     for pk in paste_keys {
-        let mut app = App::with_services(
-            TuiServices::default().with_clipboard(Arc::new(FixedClip("th"))),
-        );
+        let mut app =
+            App::with_services(TuiServices::default().with_clipboard(Arc::new(FixedClip("th"))));
         app.open_command_palette("");
         assert!(app.handle_key_event(pk));
         assert_eq!(app.modals.palette().unwrap().input.buffer, "th");
@@ -233,7 +236,10 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         app.begin_inline_rename();
         assert!(app.handle_key_event(pk));
         assert_eq!(
-            app.interaction.rename_prompt.as_ref().map(|r| r.buffer.as_str()),
+            app.interaction
+                .rename_prompt
+                .as_ref()
+                .map(|r| r.buffer.as_str()),
             Some("MyTitle")
         );
 
@@ -245,9 +251,8 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         assert!(app.handle_key_event(pk));
         assert_eq!(app.interaction.transcript_search.query, "needle");
 
-        let mut app = App::with_services(
-            TuiServices::default().with_clipboard(Arc::new(FixedClip("feat"))),
-        );
+        let mut app =
+            App::with_services(TuiServices::default().with_clipboard(Arc::new(FixedClip("feat"))));
         app.set_focus(FocusedPane::Tree);
         app.worktree_panel.sidebar_view = SidebarView::Worktrees;
         app.worktree_panel.worktree_filter_active = true;
@@ -263,8 +268,7 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         }
         assert!(app.handle_key_event(pk));
         assert_eq!(
-            app.theme_picker()
-                .and_then(|p| p.color_input.as_deref()),
+            app.theme_picker().and_then(|p| p.color_input.as_deref()),
             Some("#112233")
         );
     }
@@ -276,9 +280,14 @@ fn keymap_command_unifies_with_settings_and_preserves_custom_binds() {
     app.submit_composer_prompt("/:bind help f5");
     app.submit_composer_prompt("/:keymap macos");
     assert_eq!(app.ui_prefs.keymap_profile.as_deref(), Some("macos"));
-    assert_eq!(app.ui_prefs.keymap.preset, crate::keymap::KeymapPreset::MacOs);
     assert_eq!(
-        app.ui_prefs.keymap.display_for(crate::keymap::BindableAction::Help),
+        app.ui_prefs.keymap.preset,
+        crate::keymap::KeymapPreset::MacOs
+    );
+    assert_eq!(
+        app.ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::Help),
         "F5"
     );
     assert!(app

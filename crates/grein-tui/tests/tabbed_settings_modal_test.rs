@@ -243,7 +243,10 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_reverts_unsaved_edits() 
     // First token is user_text; Space cycles swatch from "default" -> swatch[1] as live draft
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some(user_swatches[1])
     );
     assert_eq!(
@@ -255,7 +258,10 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_reverts_unsaved_edits() 
     // 'c' cycles to next swatch[2]
     app.handle_key_event(key(KeyCode::Char('c')));
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some(user_swatches[2])
     );
     assert!(app.pending_actions.is_empty());
@@ -306,7 +312,10 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_reverts_unsaved_edits() 
     assert!(app.theme_picker().unwrap().color_input.is_none());
     assert!(app.theme_picker().unwrap().color_error.is_none());
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("inline_code")
+            .map(String::as_str),
         Some("#ff00aa")
     );
     assert_eq!(
@@ -466,18 +475,31 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
     assert!(screen.contains("Dynamic max width"), "{screen}");
     assert!(screen.contains("Sidebar overflow marquee"), "{screen}");
     assert!(screen.contains("Keymap profile"), "{screen}");
-    assert!(screen.contains("Interactive shell for ! commands"), "{screen}");
+    assert!(
+        screen.contains("Interactive shell for ! commands"),
+        "{screen}"
+    );
     assert!(screen.contains("[x] Compact hints"), "{screen}");
     assert!(screen.contains("[ ] Desktop notifications"), "{screen}");
     assert!(screen.contains("[x] Mouse capture"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");
-    assert_eq!(single_agent_app.interaction.settings_modal_hit_map.unwrap().item_count, 25);
+    assert_eq!(
+        single_agent_app
+            .interaction
+            .settings_modal_hit_map
+            .unwrap()
+            .item_count,
+        25
+    );
 
     // Colors tab renders top 3 tokens visibly
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);
     let colors_screen = render_screen(&mut single_agent_app, 90, 24);
     assert!(colors_screen.contains("User text"), "{colors_screen}");
-    assert!(colors_screen.contains("Inline code (`code`)"), "{colors_screen}");
+    assert!(
+        colors_screen.contains("Inline code (`code`)"),
+        "{colors_screen}"
+    );
     assert!(colors_screen.contains("Code comments"), "{colors_screen}");
 }
 
@@ -492,14 +514,12 @@ fn mouse_navigation_tabs_arrows_right_click_list_click_scroll_and_dismiss() {
     assert!(screen.contains("Colors"), "{screen}");
     assert!(screen.contains("Settings"), "{screen}");
     let hit_map: SettingsModalHitMap = app
-        .interaction.settings_modal_hit_map
+        .interaction
+        .settings_modal_hit_map
         .expect("settings_modal_hit_map should be populated");
 
     // Left-click next_tab_rect -> Colors
-    assert!(app.handle_mouse_event(mouse_left(
-        hit_map.next_tab_rect.x,
-        hit_map.next_tab_rect.y
-    )));
+    assert!(app.handle_mouse_event(mouse_left(hit_map.next_tab_rect.x, hit_map.next_tab_rect.y)));
     assert_eq!(
         app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Colors
@@ -510,10 +530,7 @@ fn mouse_navigation_tabs_arrows_right_click_list_click_scroll_and_dismiss() {
     let hit_map = app.interaction.settings_modal_hit_map.unwrap();
 
     // Left-click prev_tab_rect -> Themes
-    assert!(app.handle_mouse_event(mouse_left(
-        hit_map.prev_tab_rect.x,
-        hit_map.prev_tab_rect.y
-    )));
+    assert!(app.handle_mouse_event(mouse_left(hit_map.prev_tab_rect.x, hit_map.prev_tab_rect.y)));
     assert_eq!(
         app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Themes
@@ -581,7 +598,10 @@ fn mouse_navigation_tabs_arrows_right_click_list_click_scroll_and_dismiss() {
     assert!(!app.ui_prefs.theme_overrides.contains_key("inline_code"));
     assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("inline_code")
+            .map(String::as_str),
         Some(expected_inline_swatch)
     );
 
@@ -751,7 +771,10 @@ fn themes_preview_reverts_when_switching_tab_and_preserves_overrides() {
     app.open_theme_picker();
     app.handle_key_event(key(KeyCode::Down));
     assert_ne!(app.ui_prefs.theme_preset, ThemePreset::Nord);
-    assert_eq!(app.ui_prefs.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(
+        app.ui_prefs.theme_palette.user_text,
+        Color::Rgb(0xa6, 0xe3, 0xa1)
+    );
 
     // Switch to Colors tab: uncommitted Themes preview reverts to Nord + saved overrides
     app.handle_key_event(key(KeyCode::Tab));
@@ -760,7 +783,10 @@ fn themes_preview_reverts_when_switching_tab_and_preserves_overrides() {
     assert_eq!(picker.selected_idx, nord_idx);
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some("#a6e3a1")
     );
     assert_eq!(
@@ -840,10 +866,7 @@ fn mouse_scroll_and_row_click_while_editing_color_input_do_not_apply_draft_to_ot
     );
 
     // Left-clicking visual row 2 (inline_code) cancels token A's draft before selecting token 1
-    assert!(app.handle_mouse_event(mouse_left(
-        hit_map.list_area.x + 2,
-        hit_map.list_area.y + 2
-    )));
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
     {
         let picker = app.theme_picker().unwrap();
         assert_eq!(picker.color_selected, 1);
@@ -987,13 +1010,15 @@ async fn runner_dispatches_preferences_through_preferences_port() {
         recorded: Arc::clone(&recorded),
         events_tx: Mutex::new(None),
     });
-    let services = TuiServices::default().with_preferences(Arc::new(SpyPrefs(Arc::clone(&recorded))));
+    let services =
+        TuiServices::default().with_preferences(Arc::new(SpyPrefs(Arc::clone(&recorded))));
 
     let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
     let mut app = App::new();
-    app.pending_actions.push_back(AppAction::SaveThemePreference {
-        theme: "nord".to_string(),
-    });
+    app.pending_actions
+        .push_back(AppAction::SaveThemePreference {
+            theme: "nord".to_string(),
+        });
     app.pending_actions
         .push_back(AppAction::SaveThemeColorOverride {
             token: "user_text".to_string(),
@@ -1054,7 +1079,8 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let col_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -1068,7 +1094,8 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let set_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -1147,7 +1174,10 @@ fn settings_keyboard_transitions_invalidate_hit_map_before_redraw() {
 
     // Keyboard tab switch invalidates stale hit map
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
     assert!(app.interaction.settings_modal_hit_map.is_none());
 
     // Re-render and verify keyboard scroll invalidates hit map

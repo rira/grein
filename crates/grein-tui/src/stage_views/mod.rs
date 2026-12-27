@@ -137,8 +137,17 @@ mod tests {
         ] {
             assert_eq!(StageViewId::from_slug(raw), Some(StageViewId::ControlTower));
         }
-        for raw in ["race", " RACE ", "race_scorecard", "Race-Scorecard", "scorecard"] {
-            assert_eq!(StageViewId::from_slug(raw), Some(StageViewId::RaceScorecard));
+        for raw in [
+            "race",
+            " RACE ",
+            "race_scorecard",
+            "Race-Scorecard",
+            "scorecard",
+        ] {
+            assert_eq!(
+                StageViewId::from_slug(raw),
+                Some(StageViewId::RaceScorecard)
+            );
         }
         for raw in [
             "snapshots",
@@ -177,12 +186,19 @@ mod tests {
 
     #[test]
     fn registry_startup_disabling_and_reenabling() {
-        let mut registry =
-            StageViewRegistry::from_disabled_slugs([" CONTROL-TOWER ", "race", "snapshots", "ignored"]);
+        let mut registry = StageViewRegistry::from_disabled_slugs([
+            " CONTROL-TOWER ",
+            "race",
+            "snapshots",
+            "ignored",
+        ]);
         assert!(!registry.is_enabled(StageViewId::ControlTower));
         assert!(!registry.is_enabled(StageViewId::RaceScorecard));
         assert!(!registry.is_enabled(StageViewId::Snapshots));
-        assert_eq!(registry.disabled_slugs(), vec!["tower", "race", "snapshots"]);
+        assert_eq!(
+            registry.disabled_slugs(),
+            vec!["tower", "race", "snapshots"]
+        );
         assert!(registry.enabled_views().is_empty());
 
         registry.set_enabled(StageViewId::ControlTower, true);

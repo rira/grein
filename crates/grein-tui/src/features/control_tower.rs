@@ -60,22 +60,54 @@ pub static CONTROL_TOWER_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
         tower_kb("move_down", &["j", "down"], "Select next thread row"),
         tower_kb("jump_top", &["home"], "Jump to first row"),
         tower_kb("jump_bottom", &["end"], "Jump to last row"),
-        tower_kb("scroll_half_up", &["pageup", "ctrl+u"], "Scroll half-page up"),
-        tower_kb("scroll_half_down", &["pagedown", "ctrl+d"], "Scroll half-page down"),
+        tower_kb(
+            "scroll_half_up",
+            &["pageup", "ctrl+u"],
+            "Scroll half-page up",
+        ),
+        tower_kb(
+            "scroll_half_down",
+            &["pagedown", "ctrl+d"],
+            "Scroll half-page down",
+        ),
         tower_kb("scroll_page_up", &["ctrl+b"], "Scroll full page up"),
         tower_kb("scroll_page_down", &["ctrl+f"], "Scroll full page down"),
         tower_kb("jump_thread", &["enter"], "Jump to selected thread"),
         tower_kb("approve_once", &["y"], "Allow pending permission once"),
-        tower_kb("approve_session", &["a", "s"], "Allow pending permission for session"),
+        tower_kb(
+            "approve_session",
+            &["a", "s"],
+            "Allow pending permission for session",
+        ),
         tower_kb("deny_permission", &["n"], "Deny pending permission"),
-        tower_kb("open_trace", &["t"], "Open execution trace for selected thread"),
-        tower_kb("open_diff", &["d"], "Open worktree diff for selected thread"),
-        tower_kb("toggle_pin", &["p"], "Pin or unpin selected thread in split view"),
-        tower_kb("cancel_turn", &["x"], "Cancel active or queued turn on selected thread"),
+        tower_kb(
+            "open_trace",
+            &["t"],
+            "Open execution trace for selected thread",
+        ),
+        tower_kb(
+            "open_diff",
+            &["d"],
+            "Open worktree diff for selected thread",
+        ),
+        tower_kb(
+            "toggle_pin",
+            &["p"],
+            "Pin or unpin selected thread in split view",
+        ),
+        tower_kb(
+            "cancel_turn",
+            &["x"],
+            "Cancel active or queued turn on selected thread",
+        ),
         tower_kb("cycle_filter", &["f"], "Cycle Control Tower filter"),
         tower_kb("toggle_scope", &["g"], "Toggle workspace or group scope"),
         tower_kb("refresh_stats", &["r"], "Refresh worktree diff stats"),
-        tower_kb("close", &["q", "c", "esc"], "Disarm approval, clear selection, or close Control Tower"),
+        tower_kb(
+            "close",
+            &["q", "c", "esc"],
+            "Disarm approval, clear selection, or close Control Tower",
+        ),
     ],
 };
 
@@ -317,9 +349,11 @@ pub fn handle_tower_key_with_intent(
                     state.scroll_y = 0;
                     TowerDispatchResult::sync_focus(TowerControlIntent::ScopeChanged)
                 }
-                TowerScope::Workspace => TowerDispatchResult::sync_focus(
-                    TowerControlIntent::RequestGroupScope { selected_thread_id },
-                ),
+                TowerScope::Workspace => {
+                    TowerDispatchResult::sync_focus(TowerControlIntent::RequestGroupScope {
+                        selected_thread_id,
+                    })
+                }
             }
         }
         (KeyCode::Char('r'), false, false, false) => TowerDispatchResult::handled(
@@ -457,14 +491,16 @@ impl ControlTowerFeature {
     }
 
     fn resolve_permission_in_snapshot(&mut self, request_id: &str) {
-        if let Some(row) = self
-            .base_snapshot
-            .rows
-            .iter_mut()
-            .find(|r| r.pending_permission.as_ref().is_some_and(|p| p.request_id == request_id))
-        {
+        if let Some(row) = self.base_snapshot.rows.iter_mut().find(|r| {
+            r.pending_permission
+                .as_ref()
+                .is_some_and(|p| p.request_id == request_id)
+        }) {
             row.pending_permission = None;
-            if matches!(row.phase_tone, TowerPhaseTone::Attention | TowerPhaseTone::Error) {
+            if matches!(
+                row.phase_tone,
+                TowerPhaseTone::Attention | TowerPhaseTone::Error
+            ) {
                 self.base_snapshot.attention_count =
                     self.base_snapshot.attention_count.saturating_sub(1);
                 self.base_snapshot.idle_count = self.base_snapshot.idle_count.saturating_add(1);
@@ -535,8 +571,10 @@ impl ControlTowerFeature {
             }
             TowerControlIntent::CancelTurn(row) => {
                 if !row.is_terminal {
-                    if matches!(row.phase_tone, TowerPhaseTone::Active | TowerPhaseTone::Attention)
-                        || row.queued_turns > 0
+                    if matches!(
+                        row.phase_tone,
+                        TowerPhaseTone::Active | TowerPhaseTone::Attention
+                    ) || row.queued_turns > 0
                     {
                         effects.push(HostEffect::ShowNotice {
                             kind: NoticeKind::Warning,
@@ -590,9 +628,14 @@ impl ControlTowerFeature {
                     }
                     TowerPermissionMode::Deny => (false, Some(PermissionDecisionScope::Once)),
                 };
-                effects.push(HostEffect::QueueAction(AppAction::ResolvePermissionDecision(
-                    PermissionDecisionPayload::with_option(&request_id, allow, None, scope),
-                )));
+                effects.push(HostEffect::QueueAction(
+                    AppAction::ResolvePermissionDecision(PermissionDecisionPayload::with_option(
+                        &request_id,
+                        allow,
+                        None,
+                        scope,
+                    )),
+                ));
                 self.resolve_permission_in_snapshot(&request_id);
                 let snap = self.snapshot();
                 if let Some(ref mut state) = self.state {

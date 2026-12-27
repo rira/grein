@@ -1,6 +1,4 @@
-use crate::app::{
-    shorten_terminal_cwd_with_home, AppState, FocusedPane,
-};
+use crate::app::{shorten_terminal_cwd_with_home, AppState, FocusedPane};
 use crate::engine_port::{PtyCell, PtyColor};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::split::SlotId;
@@ -174,20 +172,23 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
     }
 
     let raw_title = state
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .find(|t| t.id == display_thread_id)
         .map(|t| t.title.as_str())
         .unwrap_or("Terminal");
     let parts = state.display_parts_for_with_home(display_thread_id, raw_title, home_dir, false);
     let short_cwd = state
-        .thread_store.pty_screens
+        .thread_store
+        .pty_screens
         .get(display_thread_id)
         .and_then(|s| s.cwd.as_deref())
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
             state
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(display_thread_id)
                 .and_then(|m| m.cwd.as_deref())
                 .filter(|s| !s.trim().is_empty())
@@ -258,7 +259,8 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
     }
     if state.terminal_exit_code(display_thread_id).is_some() && !is_preview {
         let avail_w = area.width.saturating_sub(footer_used_w);
-        if let Some(hint_line) = super::pane_telemetry::format_exited_shell_hint_line(avail_w, theme)
+        if let Some(hint_line) =
+            super::pane_telemetry::format_exited_shell_hint_line(avail_w, theme)
         {
             block = block.title_bottom(hint_line.left_aligned());
         }
@@ -271,7 +273,8 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
     }
 
     let snap_opt = state
-        .interaction.frozen_pty_snapshot
+        .interaction
+        .frozen_pty_snapshot
         .as_ref()
         .filter(|(tid, _)| tid == display_thread_id)
         .map(|(_, snap)| snap)
@@ -403,4 +406,3 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
 
     Some(inner)
 }
-

@@ -31,9 +31,8 @@ async fn test_sqlite_hydration_across_reopen_preserves_threads_and_ignores_legac
             .expect("insert legacy row");
     }
 
-    let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("open legacy db");
+    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("open legacy db");
     assert!(engine.list_threads().await.expect("list").is_empty());
 
     let main = engine.ensure_main_thread().await.expect("ensure main");
@@ -94,9 +93,8 @@ async fn test_sqlite_hydration_across_reopen_preserves_threads_and_ignores_legac
 
     drop(engine);
 
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen db");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen db");
     let threads = reopened.list_threads().await.expect("reopened threads");
     assert_eq!(threads.len(), 3);
     assert_eq!(threads[1].thread_id, main.thread_id);
@@ -309,13 +307,15 @@ done
         .await
         .expect_err("joining root must fail");
     assert!(matches!(join_root_err, EngineError::InvalidParams(_)));
-    assert!(!engine
-        .runtime
-        .storage
-        .get_thread(&main_tid)
-        .unwrap()
-        .unwrap()
-        .merged);
+    assert!(
+        !engine
+            .runtime
+            .storage
+            .get_thread(&main_tid)
+            .unwrap()
+            .unwrap()
+            .merged
+    );
 
     let branch_a = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("Storage Choice"))
@@ -405,13 +405,15 @@ done
         .expect_err("joining blank root must fail");
     assert!(matches!(blank_join_err, EngineError::InvalidParams(_)));
     let blank_tid: ThreadId = parse_typed_id(&blank_root.thread_id).unwrap();
-    assert!(!engine
-        .runtime
-        .storage
-        .get_thread(&blank_tid)
-        .unwrap()
-        .unwrap()
-        .merged);
+    assert!(
+        !engine
+            .runtime
+            .storage
+            .get_thread(&blank_tid)
+            .unwrap()
+            .unwrap()
+            .merged
+    );
 
     engine
         .send_turn_for_thread(&blank_root.thread_id, "blank root prompt")
@@ -456,7 +458,10 @@ done
         .filter(|(sid, _)| *sid == "sess-3")
         .map(|(_, text)| *text)
         .collect();
-    assert_eq!(sibling_prompts, vec!["sibling initial", "sibling after join"]);
+    assert_eq!(
+        sibling_prompts,
+        vec!["sibling initial", "sibling after join"]
+    );
 
     // Main sess-1 got [Joined Context] with DecisionLandmark on turn 2, and clean prompt on turn 3.
     let main_prompts: Vec<&str> = prompts

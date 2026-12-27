@@ -1,7 +1,7 @@
 use crate::markdown::{
-    char_display_width, find_closing_backtick_run, find_closing_single_star,
-    find_closing_star_run, find_closing_tilde_run, is_closing_fence_for, next_grapheme_len,
-    parse_opening_fence, str_display_width,
+    char_display_width, find_closing_backtick_run, find_closing_single_star, find_closing_star_run,
+    find_closing_tilde_run, is_closing_fence_for, next_grapheme_len, parse_opening_fence,
+    str_display_width,
 };
 use crate::search::clamp_char_boundary;
 use crate::syntax::{default_highlighter, SyntaxPalette};
@@ -46,8 +46,7 @@ fn style_inline_markdown(
                 i = next_i;
             }
             '`' => {
-                if let Some((open_len, close_start, next_pos)) =
-                    find_closing_backtick_run(text, i)
+                if let Some((open_len, close_start, next_pos)) = find_closing_backtick_run(text, i)
                 {
                     if close_start > i + open_len {
                         let mut code_style = Style::default().fg(inline_code_color);
@@ -261,7 +260,11 @@ fn style_leading_command(input: &str, styles: &mut [Style], theme: &ThemePalette
             && rest
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '?')))
-        .then(|| Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))
+        .then(|| {
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        })
     } else if let Some(rest) = tok.strip_prefix('!') {
         (!rest.is_empty()).then(|| {
             Style::default()
@@ -392,7 +395,9 @@ pub(crate) fn layout_composer_visual_rows_styled(
     if max_width == Some(0) {
         return ComposerVisualLayout {
             lines: vec![Line::raw("")],
-            rows: vec![ComposerVisualRow { stops: vec![(0, 0)] }],
+            rows: vec![ComposerVisualRow {
+                stops: vec![(0, 0)],
+            }],
             cursor_col: 0,
             cursor_row: 0,
         };
@@ -420,7 +425,11 @@ pub(crate) fn layout_composer_visual_rows_styled(
             };
             if ch.is_whitespace() {
                 let byte_idx = line_start + idx;
-                let cw = if ch == '\t' { 1 } else { char_display_width(ch) };
+                let cw = if ch == '\t' {
+                    1
+                } else {
+                    char_display_width(ch)
+                };
                 if max_width.is_some_and(|w| cur_w > 0 && cur_w + cw > w) {
                     out_lines.push(take_styled_line(&mut cur_spans));
                     out_rows.push(ComposerVisualRow {
@@ -510,7 +519,9 @@ pub(crate) fn layout_composer_visual_rows_styled(
 
     if out_rows.is_empty() {
         out_lines.push(Line::raw(""));
-        out_rows.push(ComposerVisualRow { stops: vec![(0, 0)] });
+        out_rows.push(ComposerVisualRow {
+            stops: vec![(0, 0)],
+        });
     }
 
     ComposerVisualLayout {

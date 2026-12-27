@@ -82,7 +82,11 @@ pub(crate) fn synthesize_transcript_snapshot(
     if let Some(model) = snapshot.model.as_deref().filter(|s| !s.trim().is_empty()) {
         parts.push(format!("model: {}", model.trim()));
     }
-    if let Some(activity) = snapshot.activity.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(activity) = snapshot
+        .activity
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         parts.push(format!("activity: {}", activity.trim()));
     }
 
@@ -96,7 +100,8 @@ pub(crate) fn synthesize_transcript_snapshot(
         started_at_ms: snapshot.started_at_ms,
         completed_at_ms: snapshot.completed_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: false, seq: 0,
+        has_rich_log: false,
+        seq: 0,
         entries: vec![SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::Status,
             title: format!("Status: {}", status_label(snapshot.status)),
@@ -113,7 +118,10 @@ pub(super) fn read_subagent_transcript_blocking(
     snapshot: &SubagentSnapshot,
     child_conversation_id: Option<&str>,
 ) -> SubagentTranscriptSnapshot {
-    let Some(cid) = child_conversation_id.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(cid) = child_conversation_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return synthesize_transcript_snapshot(thread_id, snapshot);
     };
     let path = child_transcript_path(brain_root, cid);
@@ -149,7 +157,8 @@ pub(super) fn read_subagent_transcript_blocking(
         started_at_ms: snapshot.started_at_ms,
         completed_at_ms: snapshot.completed_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: true, seq: 0,
+        has_rich_log: true,
+        seq: 0,
         entries,
         truncated: exceeded_window || exceeded_entries,
     }
@@ -273,13 +282,12 @@ pub(super) fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTra
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let detail = format_tool_args_detail(val.get("args"))
-            .or_else(|| {
-                val.get("output")
-                    .or_else(|| val.get("content"))
-                    .and_then(Value::as_str)
-                    .and_then(truncate_detail_preview)
-            });
+        let detail = format_tool_args_detail(val.get("args")).or_else(|| {
+            val.get("output")
+                .or_else(|| val.get("content"))
+                .and_then(Value::as_str)
+                .and_then(truncate_detail_preview)
+        });
         out.push(SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::ToolCall,
             title: tool_name.to_string(),
@@ -326,7 +334,10 @@ pub(super) fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTra
         let (kind, title) = if ty.eq_ignore_ascii_case("SYSTEM_MESSAGE") {
             (SubagentTranscriptEntryKind::Status, "System".to_string())
         } else if is_terminal_ok {
-            (SubagentTranscriptEntryKind::Message, "Final Response".to_string())
+            (
+                SubagentTranscriptEntryKind::Message,
+                "Final Response".to_string(),
+            )
         } else {
             (SubagentTranscriptEntryKind::Message, "Message".to_string())
         };

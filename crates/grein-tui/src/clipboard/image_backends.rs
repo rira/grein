@@ -110,12 +110,7 @@ impl ClipboardImageReaderBackend for MacOsPngpasteBackend {
     }
 
     fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        run_direct_image_command(
-            self.runner.as_ref(),
-            "pngpaste",
-            &["-"],
-            &["no image data"],
-        )
+        run_direct_image_command(self.runner.as_ref(), "pngpaste", &["-"], &["no image data"])
     }
 }
 
@@ -263,7 +258,10 @@ impl ClipboardImageReaderBackend for WslPowershellImageReaderBackend {
             return handle_non_zero_exit("powershell.exe", &output, &[]);
         }
         let encoded = String::from_utf8_lossy(&output.stdout);
-        let cleaned: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let cleaned: String = encoded
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
         if cleaned.is_empty() {
             return Ok(None);
         }

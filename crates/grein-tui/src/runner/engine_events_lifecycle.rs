@@ -15,7 +15,9 @@ use crate::runner::tree_order::rebuild_tree_nodes;
 pub(super) fn cleanup_removed_thread_state(app: &mut App, thread_id: &str) {
     app.thread_store.remove_thread(thread_id);
     app.interaction.thread_last_activity_ms.remove(thread_id);
-    app.composer.pending_edit_originals.retain(|(tid, _), _| tid != thread_id);
+    app.composer
+        .pending_edit_originals
+        .retain(|(tid, _), _| tid != thread_id);
     let _ = app.ui_prefs.stream_reveal.flush_thread(thread_id);
     if app
         .composer
@@ -225,7 +227,8 @@ pub(super) fn apply_thread_created(app: &mut App, thread: HydratedThread) {
             existing.custom_name = incoming_custom;
         }
         if thread.agent_provider.is_some() {
-            app.thread_store.thread_meta
+            app.thread_store
+                .thread_meta
                 .entry(thread.id.clone())
                 .and_modify(|m| m.agent_provider = thread.agent_provider.clone())
                 .or_insert_with(|| ThreadMeta {
@@ -238,14 +241,18 @@ pub(super) fn apply_thread_created(app: &mut App, thread: HydratedThread) {
         return;
     }
     let transcript = hydrate::render_turns_md(&thread.turns);
-    let blocks =
-        build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
+    let blocks = build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
     let anchors = parse_anchors_for_transcript(&transcript);
     let new_id = thread.id.clone();
-    app.thread_store.thread_blocks_synced_md
+    app.thread_store
+        .thread_blocks_synced_md
         .insert(new_id.clone(), transcript.clone());
-    app.thread_store.thread_blocks.insert(new_id.clone(), blocks);
-    app.thread_store.thread_transcripts.insert(new_id.clone(), transcript);
+    app.thread_store
+        .thread_blocks
+        .insert(new_id.clone(), blocks);
+    app.thread_store
+        .thread_transcripts
+        .insert(new_id.clone(), transcript);
     if !thread.queued_turns.is_empty() {
         app.thread_store
             .thread_queued_turns
@@ -259,12 +266,14 @@ pub(super) fn apply_thread_created(app: &mut App, thread: HydratedThread) {
             .thread_statuses
             .insert(new_id.clone(), "streaming".to_string());
     } else {
-        app.thread_store.thread_statuses
+        app.thread_store
+            .thread_statuses
             .entry(new_id.clone())
             .or_insert_with(|| "idle".to_string());
     }
     if thread.agent_provider.is_some() {
-        app.thread_store.thread_meta
+        app.thread_store
+            .thread_meta
             .entry(new_id.clone())
             .and_modify(|m| m.agent_provider = thread.agent_provider.clone())
             .or_insert_with(|| ThreadMeta {
@@ -301,7 +310,8 @@ pub(super) fn apply_thread_merged(
     diff_stats: Option<(usize, usize)>,
 ) {
     let has_target = !target_thread_id.is_empty() && target_thread_id != thread_id;
-    app.thread_store.thread_meta
+    app.thread_store
+        .thread_meta
         .entry(thread_id.clone())
         .and_modify(|m| m.merged = true)
         .or_insert_with(|| ThreadMeta {
@@ -319,10 +329,8 @@ pub(super) fn apply_thread_merged(
             workspace_root: None,
             ..ThreadMeta::default()
         });
-    let display_source = app.display_title_for(
-        &thread_id,
-        source_title.as_deref().unwrap_or(&thread_id),
-    );
+    let display_source =
+        app.display_title_for(&thread_id, source_title.as_deref().unwrap_or(&thread_id));
     if has_target {
         let landmark_source = git_branch
             .as_deref()
@@ -337,7 +345,8 @@ pub(super) fn apply_thread_merged(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| {
-                app.thread_store.thread_meta
+                app.thread_store
+                    .thread_meta
                     .get(&thread_id)
                     .and_then(|m| m.git_branch.as_deref())
                     .map(str::trim)
@@ -346,7 +355,8 @@ pub(super) fn apply_thread_merged(
                     .unwrap_or_else(|| display_source.clone())
             });
         let resolved_diff_stats = diff_stats.or_else(|| {
-            app.thread_store.thread_meta
+            app.thread_store
+                .thread_meta
                 .get(&thread_id)
                 .filter(|m| m.git_added > 0 || m.git_deleted > 0)
                 .map(|m| (m.git_added, m.git_deleted))
@@ -362,7 +372,8 @@ pub(super) fn apply_thread_merged(
             ensure_paragraph_break(buf);
             buf.push_str(&note);
         });
-        app.thread_store.thread_blocks
+        app.thread_store
+            .thread_blocks
             .entry(target_thread_id.clone())
             .or_default()
             .push_join_landmark(landmark_source, resolved_diff_stats, clean_summary);
@@ -390,7 +401,9 @@ pub(super) fn apply_thread_deleted(
     cleanup_removed_thread_state(app, &thread_id);
     app.clear_status_notice();
     if app.thread_store.active_thread_id == thread_id
-        || !app.thread_store.contains_thread(&app.thread_store.active_thread_id)
+        || !app
+            .thread_store
+            .contains_thread(&app.thread_store.active_thread_id)
     {
         activate_fallback_thread_after_removal(app, &next_active_thread_id);
     }
@@ -418,10 +431,13 @@ pub(super) fn apply_context_usage_updated(
     usage: grein_core::port::dto::ContextUsage,
 ) {
     if usage.window_tokens > 0 {
-        app.thread_store.thread_context_usage.insert(thread_id, usage);
+        app.thread_store
+            .thread_context_usage
+            .insert(thread_id, usage);
     } else if usage.used_tokens > 0 {
         let window_tokens = app
-            .thread_store.thread_context_usage
+            .thread_store
+            .thread_context_usage
             .get(&thread_id)
             .map_or(0, |prev| prev.window_tokens);
         if window_tokens > 0 {
@@ -538,7 +554,8 @@ mod tests {
     #[test]
     fn apply_thread_metadata_preserves_optimistic_meta_and_clears_when_empty() {
         let mut app = App::default();
-        app.thread_store.replace_threads(vec![item("r1"), item("opt1")]);
+        app.thread_store
+            .replace_threads(vec![item("r1"), item("opt1")]);
         app.thread_store
             .authoritative_meta_ids
             .insert("r1".to_string());

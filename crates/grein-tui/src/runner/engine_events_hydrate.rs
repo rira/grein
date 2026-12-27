@@ -148,16 +148,12 @@ impl ReconnectRuntimeSnapshot {
 
         for &tid in &active_ids {
             if let Some(&prev_turns) = self.completed_idle_turns.get(tid) {
-                let hydrated_turns = session
-                    .threads
-                    .iter()
-                    .find(|t| t.id == tid)
-                    .map_or(0, |t| {
-                        t.turns
-                            .iter()
-                            .filter(|turn| turn.role.eq_ignore_ascii_case("user"))
-                            .count()
-                    });
+                let hydrated_turns = session.threads.iter().find(|t| t.id == tid).map_or(0, |t| {
+                    t.turns
+                        .iter()
+                        .filter(|turn| turn.role.eq_ignore_ascii_case("user"))
+                        .count()
+                });
                 if prev_turns >= hydrated_turns {
                     app.thread_store
                         .thread_statuses
@@ -380,10 +376,13 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
                 .insert(t.id.clone(), billed);
         }
         let anchors = parse_anchors_for_transcript(&transcript);
-        app.thread_store.thread_blocks_synced_md
+        app.thread_store
+            .thread_blocks_synced_md
             .insert(t.id.clone(), transcript.clone());
         app.thread_store.thread_blocks.insert(t.id.clone(), blocks);
-        app.thread_store.thread_transcripts.insert(t.id.clone(), transcript);
+        app.thread_store
+            .thread_transcripts
+            .insert(t.id.clone(), transcript);
         if !t.queued_turns.is_empty() {
             app.thread_store
                 .thread_queued_turns
@@ -404,7 +403,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
                 .or_insert_with(|| "idle".to_string());
         }
         if t.agent_provider.is_some() {
-            app.thread_store.thread_meta
+            app.thread_store
+                .thread_meta
                 .entry(t.id.clone())
                 .and_modify(|m| m.agent_provider = t.agent_provider.clone())
                 .or_insert_with(|| ThreadMeta {
@@ -422,7 +422,10 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     }
 
     let active_id = if !session.active_thread_id.is_empty()
-        && session.threads.iter().any(|t| t.id == session.active_thread_id)
+        && session
+            .threads
+            .iter()
+            .any(|t| t.id == session.active_thread_id)
     {
         session.active_thread_id.clone()
     } else if let Some(first) = session.threads.first() {
@@ -440,7 +443,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
         &app.thread_store.active_thread_id,
     );
     app.thread_store.active_transcript_md = app
-        .thread_store.thread_transcripts
+        .thread_store
+        .thread_transcripts
         .get(&app.thread_store.active_thread_id)
         .cloned()
         .unwrap_or_default();
@@ -451,23 +455,32 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.bump_paste_context_generation();
 }
 
-pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {
+pub(in crate::runner) fn apply_resumed_thread(
+    app: &mut App,
+    thread: HydratedThread,
+    cwd: Option<String>,
+) {
     let transcript = render_turns_md(&thread.turns);
     let blocks = build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
     let tid = thread.id.clone();
     let billed = sum_receipt_billed_tokens(&blocks);
     if billed > 0 {
-        app.thread_store.thread_billed_tokens.insert(tid.clone(), billed);
+        app.thread_store
+            .thread_billed_tokens
+            .insert(tid.clone(), billed);
     } else {
         app.thread_store.thread_billed_tokens.remove(&tid);
     }
     let anchors = parse_anchors_for_transcript(&transcript);
     let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
 
-    app.thread_store.thread_blocks_synced_md
+    app.thread_store
+        .thread_blocks_synced_md
         .insert(tid.clone(), transcript.clone());
     app.thread_store.thread_blocks.insert(tid.clone(), blocks);
-    app.thread_store.thread_transcripts.insert(tid.clone(), transcript.clone());
+    app.thread_store
+        .thread_transcripts
+        .insert(tid.clone(), transcript.clone());
     if thread.queued_turns.is_empty() {
         app.thread_store.thread_queued_turns.remove(&tid);
     } else {
@@ -501,7 +514,8 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     app.dopamine.turn_metrics.clear_thread(&tid);
 
     if thread.agent_provider.is_some() || cwd.is_some() {
-        app.thread_store.thread_meta
+        app.thread_store
+            .thread_meta
             .entry(tid.clone())
             .and_modify(|m| {
                 if thread.agent_provider.is_some() {
@@ -539,7 +553,12 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     }
 
     let _ = app.ui_prefs.stream_reveal.flush_thread(&tid);
-    if app.composer.editing_queued.as_ref().is_some_and(|e| e.thread_id == tid) {
+    if app
+        .composer
+        .editing_queued
+        .as_ref()
+        .is_some_and(|e| e.thread_id == tid)
+    {
         app.composer.editing_queued = None;
         if app.thread_store.active_thread_id == tid {
             app.restore_stashed_thread_draft(&tid);

@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "snapshot_git_helpers.rs"]
 mod snapshot_git_helpers;
-use snapshot_git_helpers::{
-    clear_restore_blocker, parse_diff_name_status_z, remove_deleted_path,
-};
+use snapshot_git_helpers::{clear_restore_blocker, parse_diff_name_status_z, remove_deleted_path};
 
 use crate::allocator::WorkspaceError;
 use crate::patch_apply::{
@@ -209,7 +207,9 @@ pub(crate) fn capture_git_snapshot(
             "git commit-tree",
         )));
     }
-    let commit_oid = String::from_utf8_lossy(&commit_out.stdout).trim().to_string();
+    let commit_oid = String::from_utf8_lossy(&commit_out.stdout)
+        .trim()
+        .to_string();
     if commit_oid.is_empty() {
         return Err(WorkspaceError::GitError(
             "git commit-tree returned an empty commit id".to_string(),
@@ -435,8 +435,7 @@ pub(crate) fn diff_git_snapshots(
     )?;
     if !diff_out.status.success() {
         return Err(WorkspaceError::GitError(git_stderr_or_status(
-            &diff_out,
-            "git diff",
+            &diff_out, "git diff",
         )));
     }
 
@@ -486,7 +485,10 @@ fn kill_update_ref_child(child: &mut std::process::Child) {
     let _ = child.wait_timeout(std::time::Duration::from_millis(500));
 }
 
-fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Result<(), WorkspaceError> {
+fn run_git_update_ref_stdin(
+    actual_primary: &Path,
+    stdin_payload: Vec<u8>,
+) -> Result<(), WorkspaceError> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
@@ -557,7 +559,9 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
         }
     };
     let drain_deadline = std::time::Instant::now() + Duration::from_millis(250);
-    let stdin_res = match stdin_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
+    let stdin_res = match stdin_rx
+        .recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now()))
+    {
         Ok(res) => res,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
             ErrorKind::TimedOut,
@@ -568,11 +572,15 @@ fn run_git_update_ref_stdin(actual_primary: &Path, stdin_payload: Vec<u8>) -> Re
             "git update-ref stdin writer thread exited unexpectedly",
         )),
     };
-    let (stderr_bytes, stderr_drain_note) = match stderr_rx.recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now())) {
+    let (stderr_bytes, stderr_drain_note) = match stderr_rx
+        .recv_timeout(drain_deadline.saturating_duration_since(std::time::Instant::now()))
+    {
         Ok(Ok(bytes)) => (bytes, None),
         Ok(Err(err)) => return Err(WorkspaceError::Io(err)),
         Err(mpsc::RecvTimeoutError::Timeout) => (Vec::new(), Some("stderr drain timed out")),
-        Err(mpsc::RecvTimeoutError::Disconnected) => (Vec::new(), Some("stderr drain disconnected")),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            (Vec::new(), Some("stderr drain disconnected"))
+        }
     };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();

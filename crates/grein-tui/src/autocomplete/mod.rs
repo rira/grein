@@ -17,6 +17,5 @@ pub use path_util::expand_tilde_with_home;
 pub use provider::{compute_completions, AutocompleteFactory};
 pub use spi::{
     ActiveCompletion, AutocompleteContext, BorrowedAutocompleteContext, CompletionMode,
-    CompletionProvider, CompletionRequest, PopupCandidate, Suggestion, SuggestionTier,
-    MAX_MATCHES,
+    CompletionProvider, CompletionRequest, PopupCandidate, Suggestion, SuggestionTier, MAX_MATCHES,
 };

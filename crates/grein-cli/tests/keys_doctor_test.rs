@@ -113,13 +113,19 @@ fn test_grein_doctor_terminal_env_reports_apple_terminal_fallback_and_truecolor(
         .expect("terminal_env check");
     assert_eq!(apple_term_check["status"], "ok");
     let apple_detail = apple_term_check["detail"].as_str().expect("detail string");
-    assert!(apple_detail.contains("TERM=xterm-256color"), "{apple_detail}");
+    assert!(
+        apple_detail.contains("TERM=xterm-256color"),
+        "{apple_detail}"
+    );
     assert!(
         apple_detail.contains("TERM_PROGRAM=Apple_Terminal"),
         "{apple_detail}"
     );
     assert!(apple_detail.contains("COLORTERM=<unset>"), "{apple_detail}");
-    assert!(apple_detail.contains("256-color fallback"), "{apple_detail}");
+    assert!(
+        apple_detail.contains("256-color fallback"),
+        "{apple_detail}"
+    );
     assert!(
         apple_detail.contains("256-color palette fallback"),
         "{apple_detail}"
@@ -151,7 +157,10 @@ fn test_grein_doctor_terminal_env_reports_apple_terminal_fallback_and_truecolor(
         .expect("terminal_env check")["detail"]
         .as_str()
         .expect("detail string");
-    assert!(iterm_detail.contains("TERM_PROGRAM=iTerm.app"), "{iterm_detail}");
+    assert!(
+        iterm_detail.contains("TERM_PROGRAM=iTerm.app"),
+        "{iterm_detail}"
+    );
     assert!(iterm_detail.contains("truecolor"), "{iterm_detail}");
     assert!(
         !iterm_detail.contains("256-color fallback"),

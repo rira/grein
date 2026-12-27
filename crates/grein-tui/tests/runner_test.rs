@@ -35,10 +35,7 @@ async fn test_runner_event_loop_ignores_q_and_quits_on_ctrl_c_in_manage() {
         crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
     let exit_ctrl_q = grein_tui::runner::handle_event(&mut app_state, ctrl_q)
         .expect("handling event should succeed");
-    assert!(
-        !exit_ctrl_q,
-        "Ctrl+Q must not abruptly quit from Composer"
-    );
+    assert!(!exit_ctrl_q, "Ctrl+Q must not abruptly quit from Composer");
 
     let mut tree_app = grein_tui::state::AppState::new();
     tree_app.set_focus(FocusedPane::Tree);
@@ -46,10 +43,7 @@ async fn test_runner_event_loop_ignores_q_and_quits_on_ctrl_c_in_manage() {
         crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
     let exit_q_in_manage = grein_tui::runner::handle_event(&mut tree_app, q_in_manage)
         .expect("handling event should succeed");
-    assert!(
-        !exit_q_in_manage,
-        "'q' key in MANAGE mode must not quit"
-    );
+    assert!(!exit_q_in_manage, "'q' key in MANAGE mode must not quit");
 
     let quit_event =
         crossterm::event::Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));

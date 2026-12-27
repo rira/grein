@@ -152,12 +152,7 @@ pub(crate) fn read_image_from_path_blocking(
             .open(path)
         {
             Ok(f) => f,
-            Err(err)
-                if matches!(
-                    err.raw_os_error(),
-                    Some(libc::ELOOP) | Some(libc::ENXIO)
-                ) =>
-            {
+            Err(err) if matches!(err.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENXIO)) => {
                 return Ok(None);
             }
             Err(_) => return Ok(None),
@@ -190,7 +185,11 @@ pub(crate) fn read_image_from_path_blocking(
         ));
     }
     let mut bytes = Vec::new();
-    if file.take(limit.saturating_add(1)).read_to_end(&mut bytes).is_err() {
+    if file
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
         return Ok(None);
     }
     if bytes.len() as u64 > limit {
@@ -322,10 +321,11 @@ impl App {
     pub(crate) fn queue_async_read_image_path(&mut self, path: PathBuf, fallback_text: String) {
         let target = self.capture_paste_target();
         self.interaction.pending_paste_targets.push_back(target);
-        self.pending_actions.push_back(AppAction::ReadPastedImagePath {
-            path,
-            fallback_text,
-        });
+        self.pending_actions
+            .push_back(AppAction::ReadPastedImagePath {
+                path,
+                fallback_text,
+            });
     }
 
     pub fn apply_pasted_image_path_for_target(
@@ -389,7 +389,8 @@ impl App {
                     return match self.services.clipboard.read_clipboard() {
                         Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
                         Ok(_) | Err(_) => {
-                            self.interaction.status_notice = Some(format!("Paste failed: {img_err}"));
+                            self.interaction.status_notice =
+                                Some(format!("Paste failed: {img_err}"));
                             false
                         }
                     };
@@ -479,5 +480,4 @@ impl App {
             }
         }
     }
-
 }

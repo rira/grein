@@ -18,7 +18,10 @@ async fn wait_for_socket_ready(socket_path: &Path) {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("daemon socket did not become ready: {}", socket_path.display());
+    panic!(
+        "daemon socket did not become ready: {}",
+        socket_path.display()
+    );
 }
 
 #[tokio::test]

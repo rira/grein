@@ -20,9 +20,6 @@ use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
 
 use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
-use super::queued_strip::{
-    queued_strip_height, render_queued_strip_with_theme, QueuedStripHitMap,
-};
 use super::chrome::render_subagent_strip;
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
@@ -32,6 +29,7 @@ use super::layout::{rounded_block, theme_text_style};
 use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
 };
+use super::queued_strip::{queued_strip_height, render_queued_strip_with_theme, QueuedStripHitMap};
 
 pub fn visible_split_subagent_count(state: &AppState) -> usize {
     let running_count = |tid: &str| -> usize {
@@ -129,10 +127,8 @@ fn render_empty_stage_pane(
     } else {
         Style::default().fg(theme.muted)
     };
-    let block = rounded_block(theme, pane_focused).title(Line::from(Span::styled(
-        " Stage ",
-        title_style,
-    )));
+    let block =
+        rounded_block(theme, pane_focused).title(Line::from(Span::styled(" Stage ", title_style)));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -199,7 +195,10 @@ pub(super) fn render_split_workspace(
 ) -> SplitRenderOutput {
     let active_id = state.active_thread_id();
     let focused_slot = effective_focused_slot(state, tree_focused);
-    let search_target_id = if tree_focused && !state.ui_prefs.sidebar_hidden && state.worktree_panel.sidebar_view == SidebarView::Grein {
+    let search_target_id = if tree_focused
+        && !state.ui_prefs.sidebar_hidden
+        && state.worktree_panel.sidebar_view == SidebarView::Grein
+    {
         preview.map(|(id, _)| id).unwrap_or(active_id)
     } else {
         active_id
@@ -247,8 +246,8 @@ pub(super) fn render_split_workspace(
     for slot in slots {
         let pane_focused = focused_slot == Some(slot.slot_id);
         let is_stage = !slot.is_pinned;
-        let selection_active =
-            state.interaction.pane_selection.is_some() && state.split.selection_slot == Some(slot.slot_id);
+        let selection_active = state.interaction.pane_selection.is_some()
+            && state.split.selection_slot == Some(slot.slot_id);
 
         if is_stage {
             if let Some(overlay) = super::stage_dispatch::try_render_stage_overlay(
@@ -602,28 +601,21 @@ pub(super) fn render_split_workspace(
             }
         }
 
-        let slot_composer_inner = if let (Some(c_area), Some(c_layout)) =
-            (composer_area, composer_layout_opt)
-        {
-            let composer_focused = pane_focused && !tree_focused && state.focused_pane() == FocusedPane::Composer;
-            let c_res = render_composer_pane(
-                f,
-                c_area,
-                state,
-                theme,
-                tid,
-                composer_focused,
-                c_layout,
-            );
-            composer_scroll_y = c_res.scroll_y;
-            composer_inner = c_res.inner;
-            if let Some(popup_rect) = c_res.popup_area {
-                occluded_rects.push(popup_rect);
-            }
-            c_res.inner
-        } else {
-            None
-        };
+        let slot_composer_inner =
+            if let (Some(c_area), Some(c_layout)) = (composer_area, composer_layout_opt) {
+                let composer_focused =
+                    pane_focused && !tree_focused && state.focused_pane() == FocusedPane::Composer;
+                let c_res =
+                    render_composer_pane(f, c_area, state, theme, tid, composer_focused, c_layout);
+                composer_scroll_y = c_res.scroll_y;
+                composer_inner = c_res.inner;
+                if let Some(popup_rect) = c_res.popup_area {
+                    occluded_rects.push(popup_rect);
+                }
+                c_res.inner
+            } else {
+                None
+            };
 
         if let Some(sa_area) = subagent_area {
             render_subagent_strip(f, sa_area, &slot_subagents, theme);
@@ -704,7 +696,20 @@ pub(super) fn render_split_workspace(
 fn is_box_drawing_border_symbol(sym: &str) -> bool {
     matches!(
         sym,
-        "─" | "│" | "╭" | "╮" | "╰" | "╯" | "┌" | "┐" | "└" | "┘" | "├" | "┤" | "┬" | "┴" | "┼"
+        "─" | "│"
+            | "╭"
+            | "╮"
+            | "╰"
+            | "╯"
+            | "┌"
+            | "┐"
+            | "└"
+            | "┘"
+            | "├"
+            | "┤"
+            | "┬"
+            | "┴"
+            | "┼"
     )
 }
 
@@ -784,9 +789,15 @@ mod tests {
             );
         }
         app.thread_store.active_thread_id = "a1".to_string();
-        app.thread_store.thread_subagents.insert("a1".into(), vec![sub("1")]);
-        app.thread_store.thread_subagents.insert("a2".into(), vec![sub("2"), sub("3")]);
-        app.thread_store.thread_subagents.insert("a3".into(), vec![sub("4"), sub("5"), sub("6")]);
+        app.thread_store
+            .thread_subagents
+            .insert("a1".into(), vec![sub("1")]);
+        app.thread_store
+            .thread_subagents
+            .insert("a2".into(), vec![sub("2"), sub("3")]);
+        app.thread_store
+            .thread_subagents
+            .insert("a3".into(), vec![sub("4"), sub("5"), sub("6")]);
 
         // Non-split: active thread only
         assert_eq!(visible_split_subagent_count(&app), 1);

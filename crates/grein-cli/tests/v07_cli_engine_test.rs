@@ -10,12 +10,11 @@ use grein_acp::{
     AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
-use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::bootstrap::{engine_deps_for_storage, in_memory_engine};
+use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError,
-    InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
-    WorktreeUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError, InProcessEngine,
+    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::model::ThreadKind;
@@ -163,7 +162,9 @@ impl AgentDriver for StubDriver {
                         status: "pending".into(),
                         kind: None,
                         claude_tool_name: Some("TaskCreate".into()),
-                        raw_input: Some(json!({"subject": "Write unit tests", "priority": "medium"})),
+                        raw_input: Some(
+                            json!({"subject": "Write unit tests", "priority": "medium"}),
+                        ),
                         parent_tool_use_id: None,
                     },
                 );
@@ -178,7 +179,9 @@ impl AgentDriver for StubDriver {
                         output: "Task #1 created".into(),
                         kind: None,
                         claude_tool_name: Some("TaskCreate".into()),
-                        raw_input: Some(json!({"subject": "Write unit tests", "priority": "medium"})),
+                        raw_input: Some(
+                            json!({"subject": "Write unit tests", "priority": "medium"}),
+                        ),
                         parent_tool_use_id: None,
                     },
                 );
@@ -601,7 +604,9 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
         Err(EngineError::InvalidParams(_))
     ));
     assert!(matches!(
-        engine.switch_thread_provider(&group.thread_id, "default").await,
+        engine
+            .switch_thread_provider(&group.thread_id, "default")
+            .await,
         Err(EngineError::InvalidParams(_))
     ));
     let opts = engine
@@ -718,7 +723,12 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
         .await
         .expect("nested group");
     let nested_child = engine
-        .create_agent_thread(Some("Nested Worker"), None, Some(&nested_group.thread_id), None)
+        .create_agent_thread(
+            Some("Nested Worker"),
+            None,
+            Some(&nested_group.thread_id),
+            None,
+        )
         .await
         .expect("nested child");
     let next_nested = engine
@@ -726,7 +736,10 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
         .await
         .expect("delete nested group");
     assert_ne!(next_nested, rpc_group_id);
-    let after_nested_meta = engine.thread_metadata().await.expect("meta after nested delete");
+    let after_nested_meta = engine
+        .thread_metadata()
+        .await
+        .expect("meta after nested delete");
     assert!(
         !after_nested_meta
             .iter()
@@ -1005,7 +1018,9 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         "expected single-active fallback child activity update: {sub_updates:?}"
     );
     assert!(
-        sub_updates.iter().any(|s| s.status == SubagentStatus::Completed),
+        sub_updates
+            .iter()
+            .any(|s| s.status == SubagentStatus::Completed),
         "expected Completed SubagentUpdated: {sub_updates:?}"
     );
     assert!(!events.iter().any(|e| matches!(
@@ -1068,7 +1083,9 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         !thread_subs.iter().any(|s| s.id == "tc-sub-1"),
         "prior-turn completed subagent tc-sub-1 must be pruned when subsequent turn starts"
     );
-    assert!(thread_subs.iter().any(|s| s.id == "tc-sub-bg" && s.status == SubagentStatus::Completed));
+    assert!(thread_subs
+        .iter()
+        .any(|s| s.id == "tc-sub-bg" && s.status == SubagentStatus::Completed));
 
     engine.shutdown().await;
 }

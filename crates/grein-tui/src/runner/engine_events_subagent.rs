@@ -6,12 +6,7 @@ use crate::engine_port::{
 
 const MAX_PENDING_SUBAGENT_DELTAS: usize = 500;
 
-fn accept_subagent_seq(
-    app: &mut App,
-    key: &(String, String),
-    seq: u64,
-    replace: bool,
-) -> bool {
+fn accept_subagent_seq(app: &mut App, key: &(String, String), seq: u64, replace: bool) -> bool {
     if let Some(&prev_seq) = app.interaction.subagent_transcript_seqs.get(key) {
         let is_reset = seq == 0 && replace;
         if seq <= prev_seq && !is_reset {
@@ -118,8 +113,8 @@ pub fn apply_subagent_transcript_updated(
     }
 
     let meta_snapshot = find_subagent_meta(app, thread_id, subagent_id).cloned();
-    let needs_authoritative_base =
-        app.interaction.inspected_subagent_snapshot.is_none() || app.interaction.subagent_snapshot_is_provisional;
+    let needs_authoritative_base = app.interaction.inspected_subagent_snapshot.is_none()
+        || app.interaction.subagent_snapshot_is_provisional;
     if replace {
         app.interaction.subagent_pending_deltas.remove(&key);
         app.interaction.subagent_snapshot_is_provisional = false;

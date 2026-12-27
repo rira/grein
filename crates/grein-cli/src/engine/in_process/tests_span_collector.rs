@@ -53,7 +53,12 @@ fn turn_tool_permission_allow_and_deny_usage_and_sqlite_merge() {
         thread_id: tid.clone(),
         content: "reading code".into(),
     });
-    host.note_tool_metadata(&tid, "tc-1", Some(&json!({"TargetFile": "src/lib.rs"})), &json!({}));
+    host.note_tool_metadata(
+        &tid,
+        "tc-1",
+        Some(&json!({"TargetFile": "src/lib.rs"})),
+        &json!({}),
+    );
     host.on_stream_event(&EngineStreamEvent::ToolInvoked {
         thread_id: tid.clone(),
         tool_name: "Edit".into(),
@@ -117,21 +122,35 @@ fn turn_tool_permission_allow_and_deny_usage_and_sqlite_merge() {
     assert_eq!(emitted.lock().unwrap().len(), before_count);
 
     let spans = host.list_spans(&tid).expect("list_spans");
-    let turn = spans.iter().find(|s| s.span_id == "turn:u-1").expect("turn");
+    let turn = spans
+        .iter()
+        .find(|s| s.span_id == "turn:u-1")
+        .expect("turn");
     assert_eq!(turn.phase, SpanPhase::Completed);
     assert_eq!(turn.input_tokens, Some(120));
     assert_eq!(turn.output_tokens, Some(45));
-    let tool = spans.iter().find(|s| s.span_id == "tool:tc-1").expect("tool");
+    let tool = spans
+        .iter()
+        .find(|s| s.span_id == "tool:tc-1")
+        .expect("tool");
     assert_eq!(tool.parent_span_id.as_deref(), Some("turn:u-1"));
     assert_eq!(tool.file_paths, vec!["src/lib.rs".to_string()]);
-    let perm1 = spans.iter().find(|s| s.span_id == "perm:sess:1").expect("perm1");
+    let perm1 = spans
+        .iter()
+        .find(|s| s.span_id == "perm:sess:1")
+        .expect("perm1");
     assert_eq!(perm1.parent_span_id.as_deref(), Some("tool:tc-1"));
     assert_eq!(perm1.phase, SpanPhase::Completed);
     assert_eq!(perm1.summary.as_deref(), Some("allowed (once)"));
-    let perm2 = spans.iter().find(|s| s.span_id == "perm:sess:2").expect("perm2");
+    let perm2 = spans
+        .iter()
+        .find(|s| s.span_id == "perm:sess:2")
+        .expect("perm2");
     assert_eq!(perm2.phase, SpanPhase::Cancelled);
     assert_eq!(perm2.summary.as_deref(), Some("denied (deny)"));
-    assert!(!spans.iter().any(|s| s.detail.as_deref() == Some("ignored during tool")));
+    assert!(!spans
+        .iter()
+        .any(|s| s.detail.as_deref() == Some("ignored during tool")));
 
     let fresh_host = SpanCollectorHost::new(
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
@@ -145,8 +164,12 @@ fn turn_tool_permission_allow_and_deny_usage_and_sqlite_merge() {
         attachment_count: 0,
     });
     let merged = fresh_host.list_spans(&tid).expect("merged");
-    assert!(merged.iter().any(|s| s.span_id == "turn:u-1" && s.phase == SpanPhase::Completed));
-    assert!(merged.iter().any(|s| s.span_id == "turn:u-2" && s.phase == SpanPhase::Running));
+    assert!(merged
+        .iter()
+        .any(|s| s.span_id == "turn:u-1" && s.phase == SpanPhase::Completed));
+    assert!(merged
+        .iter()
+        .any(|s| s.span_id == "turn:u-2" && s.phase == SpanPhase::Running));
 }
 
 #[test]
@@ -284,21 +307,31 @@ fn permission_denied_closes_waiting_phase_as_cancelled_and_restores_turn_running
     });
     let mid_spans = host.list_spans(&tid).expect("mid_spans");
     assert_eq!(
-        mid_spans.iter().find(|s| s.span_id == "turn:u-perm").unwrap().phase,
+        mid_spans
+            .iter()
+            .find(|s| s.span_id == "turn:u-perm")
+            .unwrap()
+            .phase,
         SpanPhase::WaitingPermission
     );
 
     host.on_permission_resolved(&tid, "req-deny", false, Some(PermissionDecisionScope::Deny));
 
     let spans = host.list_spans(&tid).expect("spans");
-    let perm = spans.iter().find(|s| s.span_id == "perm:req-deny").expect("perm");
+    let perm = spans
+        .iter()
+        .find(|s| s.span_id == "perm:req-deny")
+        .expect("perm");
     assert_eq!(perm.phase, SpanPhase::Cancelled);
     let wait_phase = spans
         .iter()
         .find(|s| s.kind == SpanKind::Phase && s.name == "WaitingPermission")
         .expect("waiting phase");
     assert_eq!(wait_phase.phase, SpanPhase::Cancelled);
-    let turn = spans.iter().find(|s| s.span_id == "turn:u-perm").expect("turn");
+    let turn = spans
+        .iter()
+        .find(|s| s.span_id == "turn:u-perm")
+        .expect("turn");
     assert_eq!(turn.phase, SpanPhase::Running);
 
     let last_turn_ev = emitted
@@ -404,8 +437,22 @@ fn subagent_transcript_replace_deletes_persisted_child_spans() {
 fn list_spans_preserves_multi_level_same_ms_topological_order() {
     let (_storage, tid, host, _emitted) = setup_collector();
     let specs = [
-        ("u-1", "turn:u-1", None, SpanKind::Turn, "Turn", SpanPhase::Running),
-        ("u-1", "tool:tc-1", Some("turn:u-1"), SpanKind::Tool, "Edit", SpanPhase::Running),
+        (
+            "u-1",
+            "turn:u-1",
+            None,
+            SpanKind::Turn,
+            "Turn",
+            SpanPhase::Running,
+        ),
+        (
+            "u-1",
+            "tool:tc-1",
+            Some("turn:u-1"),
+            SpanKind::Tool,
+            "Edit",
+            SpanPhase::Running,
+        ),
         (
             "u-1",
             "perm:req-1",
@@ -414,9 +461,30 @@ fn list_spans_preserves_multi_level_same_ms_topological_order() {
             "Permission",
             SpanPhase::WaitingPermission,
         ),
-        ("z-trace", "z-turn", None, SpanKind::Turn, "Turn", SpanPhase::Running),
-        ("z-trace", "m-sub", Some("z-turn"), SpanKind::Subagent, "Subagent", SpanPhase::Running),
-        ("z-trace", "a-tool", Some("m-sub"), SpanKind::Tool, "Read", SpanPhase::Running),
+        (
+            "z-trace",
+            "z-turn",
+            None,
+            SpanKind::Turn,
+            "Turn",
+            SpanPhase::Running,
+        ),
+        (
+            "z-trace",
+            "m-sub",
+            Some("z-turn"),
+            SpanKind::Subagent,
+            "Subagent",
+            SpanPhase::Running,
+        ),
+        (
+            "z-trace",
+            "a-tool",
+            Some("m-sub"),
+            SpanKind::Tool,
+            "Read",
+            SpanPhase::Running,
+        ),
     ];
 
     {

@@ -117,19 +117,29 @@ impl ThreadSpanTracker {
         }
     }
 
-    pub(super) fn close_active_phase(&mut self, phase: SpanPhase, now: u64, fx: &mut PendingEffects) {
+    pub(super) fn close_active_phase(
+        &mut self,
+        phase: SpanPhase,
+        now: u64,
+        fx: &mut PendingEffects,
+    ) {
         if let Some(phase_id) = self.active_phase_span_id.take() {
             self.close_span(&phase_id, phase, now, None, fx);
         }
     }
 
     pub(super) fn has_active_tool_or_wait(&self) -> bool {
-        self.spans
-            .values()
-            .any(|s| !s.phase.is_terminal() && matches!(s.kind, SpanKind::Tool | SpanKind::WaitPermission))
+        self.spans.values().any(|s| {
+            !s.phase.is_terminal() && matches!(s.kind, SpanKind::Tool | SpanKind::WaitPermission)
+        })
     }
 
-    pub(super) fn ensure_active_turn(&mut self, thread_id: &str, now: u64, fx: &mut PendingEffects) -> String {
+    pub(super) fn ensure_active_turn(
+        &mut self,
+        thread_id: &str,
+        now: u64,
+        fx: &mut PendingEffects,
+    ) -> String {
         if let Some(trace_id) = &self.active_trace_id {
             return trace_id.clone();
         }
@@ -192,7 +202,11 @@ impl ThreadSpanTracker {
         now: u64,
         fx: &mut PendingEffects,
     ) {
-        if let Some(cur) = self.active_phase_span_id.as_ref().and_then(|id| self.spans.get(id)) {
+        if let Some(cur) = self
+            .active_phase_span_id
+            .as_ref()
+            .and_then(|id| self.spans.get(id))
+        {
             if !cur.phase.is_terminal() && cur.name == name && cur.phase == phase {
                 return;
             }
@@ -243,7 +257,9 @@ impl ThreadSpanTracker {
             .collect();
         for sid in open_ids {
             let phase_for_child = match self.spans.get(&sid).map(|s| s.kind) {
-                Some(SpanKind::Phase) if terminal_phase == SpanPhase::Completed => SpanPhase::Completed,
+                Some(SpanKind::Phase) if terminal_phase == SpanPhase::Completed => {
+                    SpanPhase::Completed
+                }
                 _ => terminal_phase,
             };
             let child_err = (phase_for_child == SpanPhase::Failed)
@@ -359,7 +375,11 @@ impl ThreadSpanTracker {
         }
     }
 
-    pub(super) fn find_open_tool_span_id(&self, tool_call_id: Option<&str>, tool_name: &str) -> Option<String> {
+    pub(super) fn find_open_tool_span_id(
+        &self,
+        tool_call_id: Option<&str>,
+        tool_name: &str,
+    ) -> Option<String> {
         if let Some(tc_id) = tool_call_id.map(str::trim).filter(|s| !s.is_empty()) {
             let candidate = format!("tool:{tc_id}");
             if let Some(span) = self.spans.get(&candidate) {
@@ -405,7 +425,13 @@ impl ThreadSpanTracker {
         format!("subchild:{subagent_id}:{idx}")
     }
 
-    pub(super) fn on_thought_chunk(&mut self, thread_id: &str, content: &str, now: u64, fx: &mut PendingEffects) {
+    pub(super) fn on_thought_chunk(
+        &mut self,
+        thread_id: &str,
+        content: &str,
+        now: u64,
+        fx: &mut PendingEffects,
+    ) {
         if let Some(span_id) = self.active_phase_span_id.clone() {
             if let Some(cur) = self.spans.get_mut(&span_id) {
                 if !cur.phase.is_terminal() && cur.phase == SpanPhase::Thinking {
@@ -424,10 +450,10 @@ impl ThreadSpanTracker {
                         false
                     };
                     if was_updated {
-                        let should_emit = self
-                            .last_detail_emit_ms
-                            .get(&span_id)
-                            .is_none_or(|&last| now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS);
+                        let should_emit =
+                            self.last_detail_emit_ms.get(&span_id).is_none_or(|&last| {
+                                now.saturating_sub(last) >= DETAIL_EMIT_THROTTLE_MS
+                            });
                         if should_emit {
                             self.last_detail_emit_ms.insert(span_id, now);
                             fx.emit_only(cur.clone());
@@ -437,8 +463,8 @@ impl ThreadSpanTracker {
                 }
             }
         }
-        let detail = (!content.trim().is_empty())
-            .then(|| truncate_bytes_utf8(content, MAX_DETAIL_BYTES));
+        let detail =
+            (!content.trim().is_empty()).then(|| truncate_bytes_utf8(content, MAX_DETAIL_BYTES));
         self.transition_phase(
             thread_id,
             "Thinking".into(),
@@ -484,7 +510,10 @@ impl ThreadSpanTracker {
             started_at_ms.unwrap_or(now),
         );
         span.summary = summary.and_then(concise_summary);
-        span.file_paths = self.pending_tool_file_paths.remove(&tc_id).unwrap_or_default();
+        span.file_paths = self
+            .pending_tool_file_paths
+            .remove(&tc_id)
+            .unwrap_or_default();
         self.spans.insert(span_id, span.clone());
         fx.emit_only(span);
     }
@@ -511,7 +540,11 @@ impl ThreadSpanTracker {
             return;
         };
         if let Some(span) = self.spans.get_mut(&span_id) {
-            span.phase = if is_error { SpanPhase::Failed } else { SpanPhase::Completed };
+            span.phase = if is_error {
+                SpanPhase::Failed
+            } else {
+                SpanPhase::Completed
+            };
             span.ended_at_ms = Some(completed_at_ms.unwrap_or(now).max(span.started_at_ms));
             if !output.trim().is_empty() {
                 span.detail = Some(truncate_bytes_utf8(output, MAX_DETAIL_BYTES));
@@ -590,7 +623,11 @@ impl ThreadSpanTracker {
         } else {
             truncate_chars_with_ellipsis(command.trim(), 80)
         };
-        let phase = if exit_code == 0 { SpanPhase::Completed } else { SpanPhase::Failed };
+        let phase = if exit_code == 0 {
+            SpanPhase::Completed
+        } else {
+            SpanPhase::Failed
+        };
         let mut span = Self::make_span(
             thread_id,
             trace_id.clone(),
@@ -829,12 +866,11 @@ mod tests {
         );
         tracker.spans.insert(open.span_id.clone(), open);
 
+        assert_eq!(tracker.find_open_tool_span_id(Some("tc-1"), "Bash"), None);
         assert_eq!(
-            tracker.find_open_tool_span_id(Some("tc-1"), "Bash"),
-            None
-        );
-        assert_eq!(
-            tracker.find_open_tool_span_id(Some("tc-2"), "Bash").as_deref(),
+            tracker
+                .find_open_tool_span_id(Some("tc-2"), "Bash")
+                .as_deref(),
             Some("tool:tc-2")
         );
         assert_eq!(
@@ -880,8 +916,7 @@ mod tests {
         assert_eq!(phase_emits(&fx), 1);
 
         tracker.on_thought_chunk("t-1", "part4 ", 350, &mut fx);
-        let emits: Vec<&ExecutionSpan> =
-            fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
+        let emits: Vec<&ExecutionSpan> = fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
         assert_eq!(emits.len(), 2);
         assert_eq!(emits[1].detail.as_deref(), Some("part1 part2 part3 part4 "));
 
@@ -889,11 +924,13 @@ mod tests {
         assert_eq!(phase_emits(&fx), 2);
 
         tracker.close_active_phase(SpanPhase::Completed, 420, &mut fx);
-        let emits: Vec<&ExecutionSpan> =
-            fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
+        let emits: Vec<&ExecutionSpan> = fx.emit.iter().filter(|s| s.span_id == phase_id).collect();
         assert_eq!(emits.len(), 3);
         assert_eq!(emits[2].phase, SpanPhase::Completed);
-        assert_eq!(emits[2].detail.as_deref(), Some("part1 part2 part3 part4 part5"));
+        assert_eq!(
+            emits[2].detail.as_deref(),
+            Some("part1 part2 part3 part4 part5")
+        );
         assert_eq!(
             fx.persist
                 .iter()
@@ -909,11 +946,19 @@ mod tests {
         let mut mid_boundary = "a".repeat(MAX_SUMMARY_SCAN_BYTES - 1);
         mid_boundary.push('é');
         mid_boundary.push_str("tail");
-        assert_eq!(utf8_prefix_slice(&mid_boundary, MAX_SUMMARY_SCAN_BYTES).len(), MAX_SUMMARY_SCAN_BYTES - 1);
-        assert!(concise_summary(&mid_boundary).is_some_and(|s| s.chars().count() <= MAX_SUMMARY_CHARS));
+        assert_eq!(
+            utf8_prefix_slice(&mid_boundary, MAX_SUMMARY_SCAN_BYTES).len(),
+            MAX_SUMMARY_SCAN_BYTES - 1
+        );
+        assert!(
+            concise_summary(&mid_boundary).is_some_and(|s| s.chars().count() <= MAX_SUMMARY_CHARS)
+        );
 
         let emojis = "😀".repeat(200);
         assert!(utf8_prefix_slice(&emojis, MAX_SUMMARY_SCAN_BYTES).len() <= MAX_SUMMARY_SCAN_BYTES);
-        assert_eq!(concise_summary(&emojis).map(|s| s.chars().count()), Some(MAX_SUMMARY_CHARS));
+        assert_eq!(
+            concise_summary(&emojis).map(|s| s.chars().count()),
+            Some(MAX_SUMMARY_CHARS)
+        );
     }
 }

@@ -1,12 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    App, AppAction, FocusedPane, RenamePromptState, SidebarView, ThreadItem,
-};
+use grein_tui::app::{App, AppAction, FocusedPane, RenamePromptState, SidebarView, ThreadItem};
 use grein_tui::engine_port::{
     PtyCell, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, ThreadMeta, WorktreeEntry,
 };
@@ -105,10 +101,13 @@ fn setup_agent_app_with_services(services: TuiServices) -> App {
             anchors: Vec::new(),
         },
     ];
-    app.thread_store.thread_meta
+    app.thread_store
+        .thread_meta
         .insert("t1".to_string(), make_meta("t1", None, ThreadKind::Agent));
-    app.thread_store.thread_meta
-        .insert("t2".to_string(), make_meta("t2", Some("t1"), ThreadKind::Agent));
+    app.thread_store.thread_meta.insert(
+        "t2".to_string(),
+        make_meta("t2", Some("t1"), ThreadKind::Agent),
+    );
     app.thread_store.thread_meta.insert(
         "term1".to_string(),
         make_meta("term1", Some("t1"), ThreadKind::Terminal),
@@ -124,8 +123,10 @@ fn setup_agent_app_with_services(services: TuiServices) -> App {
         "hi 🦀world!",
     ]
     .join("\n");
-    app.thread_store.thread_transcripts
-        .insert("t1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_transcripts.insert(
+        "t1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.sync_anchors();
     app.select_active_thread_in_tree();
     app.interaction.focused_pane = FocusedPane::Composer;
@@ -146,7 +147,10 @@ fn setup_terminal_app(mode: PtyMouseMode) -> (App, Terminal<TestBackend>) {
     let mut wrapped_top = pty_row_from_str("hello ", 6);
     wrapped_top.truncate(6);
     if cols > 6 {
-        wrapped_top = pty_row_from_str(&format!("{:<width$}", "hello_long_word", width = cols), cols);
+        wrapped_top = pty_row_from_str(
+            &format!("{:<width$}", "hello_long_word", width = cols),
+            cols,
+        );
     }
     cells[1] = wrapped_top;
     cells[2] = pty_row_from_str("continued_tail", cols);
@@ -189,7 +193,11 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
         right_inner.y + 1,
         KeyModifiers::NONE,
     )));
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         right_inner.x + 2,
@@ -201,12 +209,14 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
 
     // Find wrapped "See https://..." rows in rendered lines.
     let url_start_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("See")))
         .expect("url intro row");
     let url_end_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .rposition(|l| l.spans.iter().any(|s| s.content.contains("rows")))
         .expect("url end row");
@@ -284,17 +294,23 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
         KeyModifiers::NONE,
     )));
     assert!(app.interaction.last_copied_text.is_none());
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
-    let copied = app.interaction.last_copied_text.clone().expect("explicitly copied URL");
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
+    let copied = app
+        .interaction
+        .last_copied_text
+        .clone()
+        .expect("explicitly copied URL");
     assert_eq!(
         copied,
         "See https://example.com/very/long/path/that/wraps/across/rows"
     );
     assert!(!copied.contains('│'));
-    assert!(app.interaction.status_notice.as_deref().unwrap_or("").contains("selection"));
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .unwrap_or("")
+        .contains("selection"));
 }
 
 #[test]
@@ -306,7 +322,8 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
     let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let scroll_y = app.interaction.last_transcript_scroll_y;
     let emoji_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("🦀world")))
         .expect("emoji row");
@@ -348,7 +365,8 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         KeyModifiers::NONE,
     )));
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("world")
@@ -366,14 +384,19 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         app.interaction.pane_selection.as_ref().map(|s| s.ordered()),
         Some(((emoji_row, 0), (emoji_row, 10)))
     );
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hi 🦀world!"));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("hi 🦀world!")
+    );
 
     // Click after >400ms resets click count back to 1 and snaps wide emoji cleanly on drag.
-    app.interaction.last_click_info = Some((now_epoch_ms().saturating_sub(500), right_inner.x + 4, vis_y, 2));
+    app.interaction.last_click_info = Some((
+        now_epoch_ms().saturating_sub(500),
+        right_inner.x + 4,
+        vis_y,
+        2,
+    ));
     app.interaction.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -395,10 +418,7 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         KeyModifiers::NONE,
     )));
     assert!(app.interaction.last_copied_text.is_none());
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some("🦀w"));
 
     // Double-click in trailing blank padding on the same row clears selection without copying.
@@ -489,7 +509,11 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
     )));
     assert!(app.pending_actions.is_empty());
     assert!(app.interaction.frozen_pty_snapshot.is_some());
-    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.dragging));
 
     // Mutate live PTY snapshot mid-drag to prove frozen snapshot protects selection.
     if let Some(snap) = app.thread_store.pty_screens.get_mut("term1") {
@@ -529,10 +553,7 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
     )));
     assert!(app.interaction.frozen_pty_snapshot.is_none());
     assert!(app.interaction.last_copied_text.is_none());
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
     assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -545,7 +566,10 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("echo hi 🦀!")
+    );
     assert!(app.pending_actions.is_empty());
 
     // After release, next draw renders live updated PTY frame.
@@ -583,9 +607,13 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         KeyModifiers::NONE,
     )));
     assert!(app.interaction.last_copied_text.is_none());
-    assert_eq!(app.interaction.pane_selection.as_ref().map(|s| s.pane), Some(SelectionPane::Terminal));
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction.pane_selection.as_ref().map(|s| s.pane),
+        Some(SelectionPane::Terminal)
+    );
+    assert_eq!(
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("hi")
@@ -600,21 +628,22 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
     )));
     assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("echo hi 🦀!")
     );
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
     assert!(app.interaction.last_copied_text.is_none());
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("echo hi 🦀!")
+    );
 
     // Click row 0 in `tree_inner` clears `pane_selection`, focuses `Tree`, selects row 0 ("t1").
     assert!(app.handle_mouse_event(mouse(
@@ -631,7 +660,11 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
     app.switch_thread("t1");
     app.focus_set_tree_for_test();
     draw_app(&mut terminal, &mut app);
-    let composer_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner visible");
+    let composer_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner visible");
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -678,7 +711,8 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Tree);
     app.worktree_panel.worktree_selected_idx = 1;
-    app.worktree_panel.worktree_diff_preview = "diff --git a/src/lib.rs b/src/lib.rs\n+let ok = 1;\n".to_string();
+    app.worktree_panel.worktree_diff_preview =
+        "diff --git a/src/lib.rs b/src/lib.rs\n+let ok = 1;\n".to_string();
 
     let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
     draw_app(&mut terminal, &mut app);
@@ -687,7 +721,8 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
 
     // Drag across "+let ok = 1;" in WorktreeDiff pane.
     let diff_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("+let ok = 1;")))
         .expect("diff line");
@@ -715,11 +750,11 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
         app.interaction.pane_selection.as_ref().map(|s| s.pane),
         Some(SelectionPane::WorktreeDiff)
     );
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("+let ok = 1;"));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("+let ok = 1;")
+    );
     assert!(app.interaction.pane_selection.is_none());
 
     // Re-select and verify clicking row 2 in `tree_inner` clears selection.
@@ -758,7 +793,8 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
         Ok("clip\r\npayload"),
         Ok("primary-payload"),
     ));
-    let mut app = setup_agent_app_with_services(TuiServices::default().with_clipboard(clip.clone()));
+    let mut app =
+        setup_agent_app_with_services(TuiServices::default().with_clipboard(clip.clone()));
     let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
     draw_app(&mut terminal, &mut app);
 
@@ -775,13 +811,18 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
         cursor: 1,
     });
     assert!(app.handle_paste_event("X\r\nY\n"));
-    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "aXYb");
+    assert_eq!(
+        app.interaction.rename_prompt.as_ref().unwrap().buffer,
+        "aXYb"
+    );
     app.interaction.rename_prompt = None;
 
     app.open_command_palette("th");
     assert!(app.handle_paste_event("em\ne\r\n"));
     assert_eq!(app.modals.palette().unwrap().input.buffer, "theme");
-    if app.is_palette_active() { app.modals.active = None; }
+    if app.is_palette_active() {
+        app.modals.active = None;
+    }
 
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.worktree_panel.worktree_filter_active = true;
@@ -886,8 +927,10 @@ fn test_pty_scrollback_bypasses_forwarding_and_scrolled_tree_click_and_headless_
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.thread_store.thread_meta
-        .insert("t3".to_string(), make_meta("t3", Some("t1"), ThreadKind::Agent));
+    app.thread_store.thread_meta.insert(
+        "t3".to_string(),
+        make_meta("t3", Some("t1"), ThreadKind::Agent),
+    );
     grein_tui::runner::rebuild_tree_nodes(&mut app);
     app.set_focus(FocusedPane::Tree);
     draw_app(&mut terminal, &mut app);
@@ -936,9 +979,7 @@ impl InjectedTestClipboard {
     fn new(clipboard: Result<&str, &str>, primary: Result<&str, &str>) -> Self {
         Self {
             copied: Mutex::new(Vec::new()),
-            clipboard_result: Mutex::new(
-                clipboard.map(str::to_string).map_err(str::to_string),
-            ),
+            clipboard_result: Mutex::new(clipboard.map(str::to_string).map_err(str::to_string)),
             primary_result: Mutex::new(primary.map(str::to_string).map_err(str::to_string)),
         }
     }
@@ -953,8 +994,7 @@ impl InjectedTestClipboard {
     }
 
     fn set_primary(&self, primary: Result<&str, &str>) {
-        *self.primary_result.lock().unwrap() =
-            primary.map(str::to_string).map_err(str::to_string);
+        *self.primary_result.lock().unwrap() = primary.map(str::to_string).map_err(str::to_string);
     }
 }
 
@@ -975,8 +1015,8 @@ impl grein_tui::ClipboardPort for InjectedTestClipboard {
 
 #[test]
 fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_without_env() {
-    use std::sync::Arc;
     use grein_tui::TuiServices;
+    use std::sync::Arc;
 
     let clip = Arc::new(InjectedTestClipboard::new(
         Ok("injected\r\nclip"),
@@ -985,7 +1025,10 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
     let services = TuiServices::default().with_clipboard(clip.clone());
     let mut app = App::with_services(services);
     let default_app = App::new();
-    assert_eq!(app, default_app, "TuiServices PartialEq preserves App equality");
+    assert_eq!(
+        app, default_app,
+        "TuiServices PartialEq preserves App equality"
+    );
 
     app.thread_store.active_thread_id = "t1".to_string();
     app.thread_store.threads = vec![
@@ -1002,22 +1045,29 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
             anchors: Vec::new(),
         },
     ];
-    app.thread_store.thread_meta
+    app.thread_store
+        .thread_meta
         .insert("t1".to_string(), make_meta("t1", None, ThreadKind::Agent));
     app.thread_store.thread_meta.insert(
         "term1".to_string(),
         make_meta("term1", Some("t1"), ThreadKind::Terminal),
     );
-    app.thread_store.active_transcript_md = "# User: hi\n\n## Assistant\nreply payload\n\n".to_string();
-    app.thread_store.thread_transcripts
-        .insert("t1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.active_transcript_md =
+        "# User: hi\n\n## Assistant\nreply payload\n\n".to_string();
+    app.thread_store.thread_transcripts.insert(
+        "t1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.sync_anchors();
     app.select_active_thread_in_tree();
 
     // 1. Copy via /copy routes through injected ClipboardPort
     app.submit_composer_prompt("/:copy");
     assert_eq!(clip.copied(), vec!["reply payload".to_string()]);
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("reply payload"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("reply payload")
+    );
     assert_eq!(
         app.interaction.status_notice.as_deref(),
         Some("Copied last reply (13 chars) via injected-test")
@@ -1045,7 +1095,9 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
     app.open_command_palette("");
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)));
     assert_eq!(app.modals.palette().unwrap().input.buffer, "injectedclip");
-    if app.is_palette_active() { app.modals.active = None; }
+    if app.is_palette_active() {
+        app.modals.active = None;
+    }
 
     // 4. Middle click reads primary from injected ClipboardPort, then falls back to clipboard
     let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
@@ -1077,14 +1129,14 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
 
 #[tokio::test]
 async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
-    use std::io;
-    use std::sync::Arc;
     use crossterm::event::Event;
     use grein_tui::engine_port::{
         HydratedSession, HydratedThread, HydratedTurn, TuiEngineEvent, TuiEnginePort,
     };
     use grein_tui::runner::run_with_engine_events_and_services;
     use grein_tui::TuiServices;
+    use std::io;
+    use std::sync::Arc;
     use tokio::sync::mpsc;
 
     struct MinimalEngine;
@@ -1147,7 +1199,10 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
         )))
         .unwrap();
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(

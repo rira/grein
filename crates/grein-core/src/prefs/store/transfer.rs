@@ -100,7 +100,8 @@ impl UserPrefsStore {
 
         let mut report = ImportReport::default();
         for (raw_section, sec_patch) in &patch.preferences {
-            let (section, _) = PreferencePolicyRegistry::validate_namespace_and_key(raw_section, "_")?;
+            let (section, _) =
+                PreferencePolicyRegistry::validate_namespace_and_key(raw_section, "_")?;
             if !section_matches_filter(only_sections, section) {
                 continue;
             }

@@ -70,7 +70,11 @@ pub(crate) fn clip_runs_against_rect(runs: &mut Vec<ScreenLinkRun>, occluded: Re
     let prev = std::mem::take(runs);
     runs.reserve(prev.len());
     for run in prev {
-        if run.row < occ_top || run.row >= occ_bottom || run.col_end < occ_start || run.col_start > occ_end {
+        if run.row < occ_top
+            || run.row >= occ_bottom
+            || run.col_end < occ_start
+            || run.col_start > occ_end
+        {
             runs.push(run);
             continue;
         }

@@ -300,11 +300,11 @@ impl PipeReader {
         #[cfg(unix)]
         if let Some(wake_write) = self.wake_write.take() {
             let byte = [1u8; 1];
+            let ptr = byte.as_ptr().cast();
+            let len = byte.len();
             // SAFETY: `wake_write` is a live owned pipe write-end FD and `byte` is a valid 1-byte
             // readable buffer.
-            let _ = unsafe {
-                libc::write(wake_write.as_raw_fd(), byte.as_ptr().cast(), byte.len())
-            };
+            let _ = unsafe { libc::write(wake_write.as_raw_fd(), ptr, len) };
             drop(wake_write);
         }
     }

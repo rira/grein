@@ -110,7 +110,8 @@ impl AgentDriver for PermListenerStubDriver {
                 "perm-sess-1",
                 DriverEvent::StreamChunk {
                     session_id: "perm-sess-1".into(),
-                    text: "fast-chunk".into(), parent_tool_use_id: None,
+                    text: "fast-chunk".into(),
+                    parent_tool_use_id: None,
                 },
             );
             tokio::task::yield_now().await;
@@ -208,7 +209,8 @@ impl AgentDriver for PermListenerStubDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"), parent_tool_use_id: None,
+                text: format!("ok:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -239,10 +241,7 @@ impl AgentDriverFactory for PermStubFactory {
     }
 }
 
-fn build_perm_engine(
-    temp_dir: &Path,
-    driver: Arc<PermListenerStubDriver>,
-) -> Arc<InProcessEngine> {
+fn build_perm_engine(temp_dir: &Path, driver: Arc<PermListenerStubDriver>) -> Arc<InProcessEngine> {
     let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
     let provider = RegisteredAgentProvider {
         id: "stub".into(),
@@ -399,8 +398,7 @@ async fn bug1_permission_restore_does_not_overwrite_streaming_or_idle_and_checks
     let mut req_ids = Vec::new();
     timeout(Duration::from_secs(2), async {
         while req_ids.len() < 2 {
-            if let Some(TuiEngineEvent::PermissionRequested { request_id, .. }) = rx2.recv().await
-            {
+            if let Some(TuiEngineEvent::PermissionRequested { request_id, .. }) = rx2.recv().await {
                 req_ids.push(request_id);
             }
         }
@@ -414,7 +412,13 @@ async fn bug1_permission_restore_does_not_overwrite_streaming_or_idle_and_checks
         .expect("resolve 1");
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(
-        engine2.runtime.storage.get_thread(&tid2).unwrap().unwrap().status,
+        engine2
+            .runtime
+            .storage
+            .get_thread(&tid2)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::PermissionRequired
     );
 
@@ -434,9 +438,18 @@ async fn bug1_permission_restore_does_not_overwrite_streaming_or_idle_and_checks
             }
         }
     }
-    assert!(saw_waiting, "resolving last pending permission must emit waiting");
+    assert!(
+        saw_waiting,
+        "resolving last pending permission must emit waiting"
+    );
     assert_eq!(
-        engine2.runtime.storage.get_thread(&tid2).unwrap().unwrap().status,
+        engine2
+            .runtime
+            .storage
+            .get_thread(&tid2)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Streaming
     );
 
@@ -494,7 +507,12 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
         "cancel_turn must call respond_permission(..., None)"
     );
     assert!(
-        engine.runtime.lock().unwrap().pending_permissions.is_empty(),
+        engine
+            .runtime
+            .lock()
+            .unwrap()
+            .pending_permissions
+            .is_empty(),
         "pending_permissions must be drained/pruned on cancel"
     );
 
@@ -581,7 +599,12 @@ async fn bug2_cancel_turn_during_permission_required_responds_none_and_prunes_pe
             message: "boom".into(),
         })
         .unwrap();
-    wait_for_pending_len(&engine, 0, "DriverEvent::Error must prune pending_permissions").await;
+    wait_for_pending_len(
+        &engine,
+        0,
+        "DriverEvent::Error must prune pending_permissions",
+    )
+    .await;
 
     drop(ev_tx);
     drop(cmd_tx);
@@ -739,7 +762,8 @@ async fn bug6_unsolicited_prompt_completed_trims_whitespace_and_skips_when_alrea
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-bug6".into(),
-            text: "   \n\t ".into(), parent_tool_use_id: None,
+            text: "   \n\t ".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -751,7 +775,11 @@ async fn bug6_unsolicited_prompt_completed_trims_whitespace_and_skips_when_alrea
         .unwrap();
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(
-        engine.get_thread_transcript(&main.thread_id).await.unwrap().is_empty(),
+        engine
+            .get_thread_transcript(&main.thread_id)
+            .await
+            .unwrap()
+            .is_empty(),
         "whitespace-only unsolicited PromptCompleted must not persist assistant node"
     );
     while rx.try_recv().is_ok() {}
@@ -808,12 +836,23 @@ async fn bug6_unsolicited_prompt_completed_trims_whitespace_and_skips_when_alrea
         .unwrap();
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Error,
         "stray PromptCompleted while Idle after Error must not clobber Error status"
     );
     assert!(
-        engine.runtime.lock().unwrap().pending_permissions.is_empty(),
+        engine
+            .runtime
+            .lock()
+            .unwrap()
+            .pending_permissions
+            .is_empty(),
         "stray PromptCompleted while Idle must still prune pending_permissions"
     );
 

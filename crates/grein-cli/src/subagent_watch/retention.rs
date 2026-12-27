@@ -94,11 +94,7 @@ pub(crate) struct Layer1SubagentStore {
 }
 
 impl Layer1SubagentStore {
-    pub(crate) fn upsert(
-        &mut self,
-        thread_id: &str,
-        snapshot: SubagentSnapshot,
-    ) -> Vec<String> {
+    pub(crate) fn upsert(&mut self, thread_id: &str, snapshot: SubagentSnapshot) -> Vec<String> {
         self.next_seq += 1;
         let seq = self.next_seq;
         let now = SystemTime::now();
@@ -291,9 +287,11 @@ impl Layer1SubagentStore {
             .get_mut(thread_id)?
             .iter_mut()
             .find(|e| e.snapshot.id == subagent_id)?;
-        if entry.entries.first().is_some_and(|e| {
-            e.kind == SubagentTranscriptEntryKind::Status && e.title == "Prompt"
-        }) {
+        if entry
+            .entries
+            .first()
+            .is_some_and(|e| e.kind == SubagentTranscriptEntryKind::Status && e.title == "Prompt")
+        {
             return None;
         }
         let item = SubagentTranscriptEntry {
@@ -498,11 +496,7 @@ impl Layer1SubagentStore {
         true
     }
 
-    pub fn sync_terminal_from_observer(
-        &mut self,
-        thread_id: &str,
-        snapshot: &SubagentSnapshot,
-    ) {
+    pub fn sync_terminal_from_observer(&mut self, thread_id: &str, snapshot: &SubagentSnapshot) {
         if snapshot.status == SubagentStatus::Running {
             return;
         }

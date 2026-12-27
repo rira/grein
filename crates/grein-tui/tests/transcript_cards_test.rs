@@ -76,8 +76,18 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     );
 
     // Two concurrent tool calls with same tool_name distinguished by id
-    t.start_tool_call(Some("call-1".into()), "read_file", Some("a.rs".into()), None);
-    t.start_tool_call(Some("call-2".into()), "read_file", Some("b.rs".into()), None);
+    t.start_tool_call(
+        Some("call-1".into()),
+        "read_file",
+        Some("a.rs".into()),
+        None,
+    );
+    t.start_tool_call(
+        Some("call-2".into()),
+        "read_file",
+        Some("b.rs".into()),
+        None,
+    );
     t.start_tool_call(None, "grep", Some("TODO".into()), None);
 
     // Complete call-1 (completed non-error tool calls default to collapsed: true)
@@ -145,7 +155,10 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
 
     // Shell pending + complete
     t.push_shell_pending("echo hi");
-    let twenty_four = (1..=24).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n");
+    let twenty_four = (1..=24)
+        .map(|i| format!("l{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     t.complete_shell("echo hi", twenty_four, String::new(), 0);
     match &t.blocks[6] {
         TranscriptBlock::ShellExecution {
@@ -160,7 +173,10 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     }
 
     // Unmatched shell > 24 lines auto-collapses
-    let twenty_five = (1..=25).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n");
+    let twenty_five = (1..=25)
+        .map(|i| format!("l{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     t.complete_shell("ls -la", twenty_five, "warn".into(), 1);
     match &t.blocks[7] {
         TranscriptBlock::ShellExecution {
@@ -287,7 +303,8 @@ fn test_latest_assistant_text_latest_code_block_and_plain_text() {
     let plain = t.full_plain_text();
     assert!(plain.contains("Show examples"));
     assert!(plain.contains("✦ Here is Python:\n~~~python\nprint('hi')\n~~~"));
-    assert!(plain.contains("✦ And nested markdown:\n````markdown\n```rust\nfn main() {}\n```\n````\nDone."));
+    assert!(plain
+        .contains("✦ And nested markdown:\n````markdown\n```rust\nfn main() {}\n```\n````\nDone."));
     assert!(!plain.contains("Assistant"));
     assert!(plain.contains("green_out"));
     assert!(!plain.contains("\x1b[32m"));
@@ -304,13 +321,7 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
     t.push_user("First line\nSecond line");
     t.append_assistant_chunk("Hello **world**");
     t.start_tool_call(Some("1".into()), "grep", Some("pattern".into()), None);
-    t.complete_tool_call(
-        Some("2"),
-        "read_file",
-        "1\n2\n3\n4\n5\n6",
-        false,
-        None,
-    );
+    t.complete_tool_call(Some("2"), "read_file", "1\n2\n3\n4\n5\n6", false, None);
     if let TranscriptBlock::ToolCall { summary, .. } = &mut t.blocks[3] {
         *summary = Some("src/lib.rs".into());
     }
@@ -328,7 +339,10 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
         .expect("user first line missing");
     assert_eq!(user_line0.spans[0].content, "❯ ");
     assert_eq!(user_line0.spans[0].style.fg, Some(Color::Green));
-    assert!(user_line0.spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(user_line0.spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
     assert_eq!(user_line0.spans[1].style.fg, Some(Color::Green));
 
     let user_line1 = rendered
@@ -350,11 +364,17 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
         .expect("Inline ✦ Assistant prose line missing");
     assert_eq!(asst_line.spans[0].content, "✦ ");
     assert_eq!(asst_line.spans[0].style.fg, Some(Color::Cyan));
-    assert!(asst_line.spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(asst_line.spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
     assert_eq!(asst_line.spans[1].content, "Hello ");
     assert_eq!(asst_line.spans[1].style.fg, None);
     assert_eq!(asst_line.spans[2].content, "world");
-    assert!(asst_line.spans[2].style.add_modifier.contains(Modifier::BOLD));
+    assert!(asst_line.spans[2]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
 
     // Running ToolCall: cyan ⚙ grep + DarkGray (pattern)
     let running_line = rendered
@@ -404,7 +424,10 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
         .find(|l| line_text(l) == "✗ Error: Disk full")
         .expect("error notice missing");
     assert_eq!(err_line.spans[0].style.fg, Some(Color::Red));
-    assert!(err_line.spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(err_line.spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
 }
 
 #[test]
@@ -443,7 +466,10 @@ fn test_render_lines_expanded_tool_diff_and_backtick_safety_and_shell_cards() {
     t.push_shell_pending("cargo build");
     t.blocks.push(TranscriptBlock::ShellExecution {
         command: "seq 30".into(),
-        stdout: (1..=30).map(|i| format!("{i}")).collect::<Vec<_>>().join("\n"),
+        stdout: (1..=30)
+            .map(|i| format!("{i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
         stderr: String::new(),
         exit_code: Some(0),
         collapsed: true,
@@ -636,10 +662,7 @@ fn test_assistant_markdown_code_fence_empty_and_plain_text_contracts() {
     assert_eq!(bt_texts[1], "╭─ rust ─ ⧉");
     assert_eq!(bt_texts[2], "fn main() {}");
     assert_eq!(bt_texts[3], "╰───");
-    assert_eq!(
-        backtick.full_plain_text(),
-        "✦\n```rust\nfn main() {}\n```"
-    );
+    assert_eq!(backtick.full_plain_text(), "✦\n```rust\nfn main() {}\n```");
     assert_eq!(
         backtick.latest_assistant_text().as_deref(),
         Some("```rust\nfn main() {}\n```")
@@ -778,11 +801,14 @@ fn test_user_turn_renders_full_markdown_and_fences_with_theme() {
     assert!(has_strike, "expected strikethrough user_text in UserTurn");
 
     let has_comment = lines.iter().any(|l| {
-        l.spans.iter().any(|s| {
-            s.content.contains("// comment") && s.style.fg == Some(palette.code_comment)
-        })
+        l.spans
+            .iter()
+            .any(|s| s.content.contains("// comment") && s.style.fg == Some(palette.code_comment))
     });
-    assert!(has_comment, "expected themed code comment in UserTurn fence");
+    assert!(
+        has_comment,
+        "expected themed code comment in UserTurn fence"
+    );
 }
 
 #[test]
@@ -831,7 +857,8 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
     app.thread_store.thread_blocks.insert("t1".to_string(), tr);
     grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
 
-    let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 18);
+    let (wrapped, meta) =
+        grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 18);
     assert_eq!(
         lines_text(&wrapped),
         vec!["✦ Alpha beta gamma", "delta epsilon"]
@@ -876,7 +903,8 @@ fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_ind
     app.thread_store.thread_blocks.insert("t1".to_string(), tr);
     grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
 
-    let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 20);
+    let (wrapped, meta) =
+        grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 20);
     let texts = lines_text(&wrapped);
 
     for (idx, text) in texts.iter().enumerate() {
@@ -893,7 +921,8 @@ fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_ind
             );
             if idx + 1 < meta.len() && meta[idx + 1].soft_wrapped {
                 assert_eq!(
-                    meta[idx + 1].hanging_indent_cols, 0,
+                    meta[idx + 1].hanging_indent_cols,
+                    0,
                     "unexpected hanging indent on continuation of row {idx} ({:?})",
                     texts[idx + 1]
                 );
@@ -905,7 +934,9 @@ fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_ind
         "expected real markdown bullet to retain hanging indent: {meta:?}"
     );
     assert!(
-        !texts.windows(2).any(|w| w[0].contains("ansi") && w[1].is_empty()),
+        !texts
+            .windows(2)
+            .any(|w| w[0].contains("ansi") && w[1].is_empty()),
         "unexpected Option 1 blank line inside ansi fence: {texts:?}"
     );
     assert!(

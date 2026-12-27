@@ -17,9 +17,7 @@ use super::keybinds::verify_descriptor_collisions;
 use super::spi::{
     FeatureId, FeatureKind, HostEffect, HostView, KeyScope, NoticeKind, StageFeatureComponent,
 };
-use super::trace_inspector::{
-    TraceDisplayRow, TraceInspectorFeature, TRACE_INSPECTOR_DESCRIPTOR,
-};
+use super::trace_inspector::{TraceDisplayRow, TraceInspectorFeature, TRACE_INSPECTOR_DESCRIPTOR};
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)

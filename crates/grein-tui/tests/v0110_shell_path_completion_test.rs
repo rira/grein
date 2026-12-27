@@ -12,7 +12,9 @@ use grein_tui::autocomplete::{
     AutocompleteCache, AutocompleteFactory, AutocompleteHost, BorrowedAutocompleteContext,
     CompletionMode, CompletionProvider, CompletionRequest, Suggestion, SuggestionTier,
 };
-use grein_tui::engine_port::{AgentSlashCommand, HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent};
+use grein_tui::engine_port::{
+    AgentSlashCommand, HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent,
+};
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -213,7 +215,10 @@ fn host_dispatches_custom_providers_strictly_by_completion_mode() {
         .complete(CompletionMode::LlmPlusShell, "alp", 3, ctx)
         .expect("llm match");
     assert_eq!(
-        llm.matches.iter().map(|m| m.full_text.as_str()).collect::<Vec<_>>(),
+        llm.matches
+            .iter()
+            .map(|m| m.full_text.as_str())
+            .collect::<Vec<_>>(),
         vec!["alpha_llm"]
     );
 
@@ -221,7 +226,11 @@ fn host_dispatches_custom_providers_strictly_by_completion_mode() {
         .complete(CompletionMode::Shell, "alp", 3, ctx)
         .expect("shell match");
     assert_eq!(
-        shell.matches.iter().map(|m| m.full_text.as_str()).collect::<Vec<_>>(),
+        shell
+            .matches
+            .iter()
+            .map(|m| m.full_text.as_str())
+            .collect::<Vec<_>>(),
         vec!["alpha_shell"]
     );
 
@@ -229,7 +238,11 @@ fn host_dispatches_custom_providers_strictly_by_completion_mode() {
         .complete(CompletionMode::GreinCommand, "alp", 3, ctx)
         .expect("grein match");
     assert_eq!(
-        grein.matches.iter().map(|m| m.full_text.as_str()).collect::<Vec<_>>(),
+        grein
+            .matches
+            .iter()
+            .map(|m| m.full_text.as_str())
+            .collect::<Vec<_>>(),
         vec!["alpha_grein"]
     );
 }
@@ -250,7 +263,9 @@ fn shell_path_command_completion_and_floating_popup_render_in_composer() {
     let _env = EnvRestoreGuard::set(&[("PATH", &bin_dir), ("HOME", temp.path())]);
 
     let scanned = scan_path_executables(Some(bin_dir.as_os_str()));
-    assert!(scanned.iter().any(|e| e.name == "grein_custom_cat" && !e.is_builtin));
+    assert!(scanned
+        .iter()
+        .any(|e| e.name == "grein_custom_cat" && !e.is_builtin));
     assert!(scanned.iter().any(|e| e.name == "echo" && e.is_builtin));
     assert!(!scanned.iter().any(|e| e.name == "grein_custom_nonexec"));
 
@@ -258,7 +273,8 @@ fn shell_path_command_completion_and_floating_popup_render_in_composer() {
     type_str(&mut app, "!grein_custom_c");
 
     let ac = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .expect("shell command ghost completion");
     assert_eq!(ac.active().unwrap().full_text, "!grein_custom_cat");
@@ -326,7 +342,9 @@ fn shell_path_tilde_dot_abs_relative_drilldown_and_dotfile_hiding() {
     assert!(tilde_entries[0].is_dir);
 
     let root_tilde = complete_fs_path("~/", Some(&cwd_dir), Some(&home_dir), 12);
-    assert!(!root_tilde.iter().any(|e| e.full_text.contains(".secret_rc")));
+    assert!(!root_tilde
+        .iter()
+        .any(|e| e.full_text.contains(".secret_rc")));
     let dot_tilde = complete_fs_path("~/.sec", Some(&cwd_dir), Some(&home_dir), 12);
     assert_eq!(dot_tilde[0].full_text, "~/.secret_rc");
 
@@ -359,8 +377,12 @@ fn shell_path_tilde_dot_abs_relative_drilldown_and_dotfile_hiding() {
     assert_eq!(app.composer_input(), "!cat ~/projects/");
 
     let nested_popup = app.slash_popup_candidates();
-    assert!(nested_popup.iter().any(|c| c.command == "~/projects/grein-nested/"));
-    assert!(nested_popup.iter().any(|c| c.command == "~/projects/alpha.txt"));
+    assert!(nested_popup
+        .iter()
+        .any(|c| c.command == "~/projects/grein-nested/"));
+    assert!(nested_popup
+        .iter()
+        .any(|c| c.command == "~/projects/alpha.txt"));
     assert_eq!(nested_popup[0].command, "~/projects/grein-nested/");
 
     app.handle_key_event(key(KeyCode::Tab));
@@ -371,7 +393,10 @@ fn shell_path_tilde_dot_abs_relative_drilldown_and_dotfile_hiding() {
     assert_eq!(leaf_popup[0].arg_hint, "file");
 
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.composer_input(), "!cat ~/projects/grein-nested/inside.rs");
+    assert_eq!(
+        app.composer_input(),
+        "!cat ~/projects/grein-nested/inside.rs"
+    );
 
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
@@ -412,7 +437,11 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
 
     // Normal Agent prompt ~/... completion + Tab drill-down
     type_str(&mut app, "inspect ~/pro");
-    let ac = app.composer.composer_completion.as_ref().expect("agent tilde match");
+    let ac = app
+        .composer
+        .composer_completion
+        .as_ref()
+        .expect("agent tilde match");
     assert_eq!(ac.active().unwrap().full_text, "~/projects/");
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "inspect ~/projects/");
@@ -424,7 +453,8 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/");
     let slash_cmds: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .unwrap()
         .matches
@@ -438,7 +468,8 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/:cl");
     let colon_cl: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .unwrap()
         .matches
@@ -451,7 +482,8 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/:res");
     let colon_res: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .unwrap()
         .matches

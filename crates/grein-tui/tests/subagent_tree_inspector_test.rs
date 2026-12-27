@@ -312,7 +312,8 @@ impl TuiEnginePort for MockInspectorEngine {
             started_at_ms: 100,
             completed_at_ms: None,
             activity: Some("reading".to_string()),
-            has_rich_log: true, seq: 0,
+            has_rich_log: true,
+            seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Message,
                 title: "Message".to_string(),
@@ -376,16 +377,34 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
 
     // Option 2A: Focused r1 and pinned r2 keep only Running inline and collapse completed into `▸ ◈ N completed`
     let screen_initial = render_app_to_string(&app, 140, 34);
-    assert!(screen_initial.contains("├─ ◈ ● ActiveScout"), "{screen_initial}");
-    assert!(screen_initial.contains("├─ ▸ ◈ 10 completed"), "{screen_initial}");
+    assert!(
+        screen_initial.contains("├─ ◈ ● ActiveScout"),
+        "{screen_initial}"
+    );
+    assert!(
+        screen_initial.contains("├─ ▸ ◈ 10 completed"),
+        "{screen_initial}"
+    );
     assert!(!screen_initial.contains("Done 10"), "{screen_initial}");
-    assert!(screen_initial.contains("├─ ◈ ● BgWorker"), "{screen_initial}");
-    assert!(screen_initial.contains("└─ ▸ ◈ 3 completed"), "{screen_initial}");
+    assert!(
+        screen_initial.contains("├─ ◈ ● BgWorker"),
+        "{screen_initial}"
+    );
+    assert!(
+        screen_initial.contains("└─ ▸ ◈ 3 completed"),
+        "{screen_initial}"
+    );
     assert!(!screen_initial.contains("BgDone 1"), "{screen_initial}");
     assert!(screen_initial.contains("1 "), "{screen_initial}");
     assert!(screen_initial.contains("2 "), "{screen_initial}");
-    assert!(!screen_initial.contains('\u{2716}'), "must never use emoji cross");
-    assert!(!screen_initial.contains('\u{2699}'), "must never use emoji gear");
+    assert!(
+        !screen_initial.contains('\u{2716}'),
+        "must never use emoji cross"
+    );
+    assert!(
+        !screen_initial.contains('\u{2699}'),
+        "must never use emoji gear"
+    );
 
     // Pinning r2 keeps r2's completed subagents collapsed under `▸ ◈ 3 completed`
     app.execute_sidebar_command(":pin r2 1");
@@ -393,7 +412,10 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
     let screen_pinned = render_app_to_string(&app, 140, 36);
     assert!(!screen_pinned.contains("◈ ✓ BgDone 1"), "{screen_pinned}");
     assert!(screen_pinned.contains("▸ ◈ 3 completed"), "{screen_pinned}");
-    assert!(screen_pinned.contains("├─ ▸ ◈ 10 completed"), "{screen_pinned}");
+    assert!(
+        screen_pinned.contains("├─ ▸ ◈ 10 completed"),
+        "{screen_pinned}"
+    );
 
     // Expanding `▸ ◈ 10 completed` via Space / l / Enter reveals finished items, and `h` jumps to r1
     app.set_focus(FocusedPane::Tree);
@@ -412,9 +434,18 @@ fn wave1_attention_driven_visibility_pinned_focused_vs_background_and_render_app
     app.thread_store.tree.select_index(r1_group_idx);
     handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
     let screen_expanded = render_app_to_string(&app, 140, 38);
-    assert!(screen_expanded.contains("├─ ▾ ◈ 10 completed"), "{screen_expanded}");
-    assert!(screen_expanded.contains("├─ ◈ ✗ Done 10"), "{screen_expanded}");
-    assert!(screen_expanded.contains("├─ ◈ ✓ Done 1"), "{screen_expanded}");
+    assert!(
+        screen_expanded.contains("├─ ▾ ◈ 10 completed"),
+        "{screen_expanded}"
+    );
+    assert!(
+        screen_expanded.contains("├─ ◈ ✗ Done 10"),
+        "{screen_expanded}"
+    );
+    assert!(
+        screen_expanded.contains("├─ ◈ ✓ Done 1"),
+        "{screen_expanded}"
+    );
 
     handle_key_event(&mut app, key(KeyCode::Char('h'))).unwrap();
     assert!(matches!(
@@ -466,7 +497,9 @@ fn guard1_selection_locks_onto_identity_across_bursts_and_inspected_stays_uncoll
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "r2-run"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "r2-run"),
+        )
         .expect("r2-run row");
     app.thread_store.tree.select_index(initial_idx);
 
@@ -570,7 +603,12 @@ async fn guard3_e2e_clear_provider_switch_and_resume_clear_subagents_and_inspect
         let _ = key_tx.send(Event::Key(key(KeyCode::Esc)));
         send_text(&key_tx, "/:clear");
         let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
-        let notified = engine_driver_ref.state.lock().unwrap().action_notify.clone();
+        let notified = engine_driver_ref
+            .state
+            .lock()
+            .unwrap()
+            .action_notify
+            .clone();
         timeout(Duration::from_millis(400), notified.notified())
             .await
             .expect("reset_thread_session called");
@@ -682,7 +720,10 @@ fn default_show_subagents_false_hides_bottom_strip_with_settings_toggle_and_stat
         }
     }
     let settings_screen = render_app_to_string(&app, 140, 34);
-    assert!(settings_screen.contains("Subagent strip"), "{settings_screen}");
+    assert!(
+        settings_screen.contains("Subagent strip"),
+        "{settings_screen}"
+    );
     assert!(
         app.ui_prefs.chrome_visibility.show_subagents,
         "Settings modal must allow toggling Subagent strip on"
@@ -695,7 +736,10 @@ fn default_show_subagents_false_hides_bottom_strip_with_settings_toggle_and_stat
 
     let on_screen = render_app_to_string(&app, 140, 28);
     assert!(on_screen.contains("1 active subagent"), "{on_screen}");
-    assert!(on_screen.contains("Agent(research: StripToggleWorker)"), "{on_screen}");
+    assert!(
+        on_screen.contains("Agent(research: StripToggleWorker)"),
+        "{on_screen}"
+    );
 }
 
 #[test]
@@ -715,7 +759,9 @@ fn non_destructive_guards_on_virtual_subagent_rows() {
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-guard"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-guard"),
+        )
         .expect("sa-guard row");
     app.thread_store.tree.select_index(sa_idx);
     app.pending_actions.clear();
@@ -753,7 +799,14 @@ fn non_destructive_guards_on_virtual_subagent_rows() {
         assert!(app.modals.thread_delete().is_none());
     }
 
-    for cmd in ["/join", "/fork", "/rename Nope", "/delete", "/pin", "/clear"] {
+    for cmd in [
+        "/join",
+        "/fork",
+        "/rename Nope",
+        "/delete",
+        "/pin",
+        "/clear",
+    ] {
         app.interaction.status_notice = None;
         assert!(app.execute_slash_command(cmd, true));
         assert!(
@@ -834,14 +887,20 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
     assert!(app.interaction.subagent_inspector_scroll.auto_follow);
     let initial_max = app.interaction.subagent_inspector_scroll.max_scroll;
     assert!(initial_max > 0);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, initial_max);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        initial_max
+    );
 
     // Grow transcript while auto_follow == true -> stays pinned at new bottom
     app.apply_subagent_transcript_loaded("r1", "sa-follow", Some(mk_snapshot(45)));
     let _ = render_and_apply(&mut app, 100, 18);
     let grown_max = app.interaction.subagent_inspector_scroll.max_scroll;
     assert!(grown_max > initial_max);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, grown_max);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        grown_max
+    );
 
     // Scroll up -> pauses auto_follow
     handle_key_event(&mut app, key(KeyCode::PageUp)).unwrap();
@@ -860,7 +919,10 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
     // Pressing `End` (or `G`) resumes sticky-bottom auto-follow immediately
     handle_key_event(&mut app, key(KeyCode::End)).unwrap();
     assert!(app.interaction.subagent_inspector_scroll.auto_follow);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, latest_max);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        latest_max
+    );
 }
 
 #[test]
@@ -939,7 +1001,9 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-stage"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-stage"),
+        )
         .expect("sa-stage row");
     app.thread_store.tree.select_index(sa_idx);
     handle_key_event(&mut app, key(KeyCode::Enter)).unwrap();
@@ -954,7 +1018,10 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
     assert!(screen.contains("◈ StageScout"), "{screen}");
 
     // Refocusing back onto pinned pane clears inspector and de-mounts Stage (`1/2` reclaimed)
-    let pin_a_slot: SlotId = app.split.pinned_slot_for_thread("r1").expect("r1 pinned slot");
+    let pin_a_slot: SlotId = app
+        .split
+        .pinned_slot_for_thread("r1")
+        .expect("r1 pinned slot");
     assert!(app.focus_split_slot(pin_a_slot));
     assert!(app.interaction.inspected_subagent.is_none());
     let _ = render_and_apply(&mut app, 140, 34);

@@ -189,9 +189,7 @@ impl App {
                 FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
             )
         {
-            self.set_persistent_notice(
-                "Control Tower is read-only — press Esc to return",
-            );
+            self.set_persistent_notice("Control Tower is read-only — press Esc to return");
             self.sync_focus_out();
             return true;
         }
@@ -201,9 +199,7 @@ impl App {
                 FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
             )
         {
-            self.set_persistent_notice(
-                "Race Scorecard is read-only — press Esc to return",
-            );
+            self.set_persistent_notice("Race Scorecard is read-only — press Esc to return");
             self.sync_focus_out();
             return true;
         }
@@ -213,9 +209,7 @@ impl App {
                 FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
             )
         {
-            self.set_persistent_notice(
-                "Snapshots timeline is read-only — press Esc to return",
-            );
+            self.set_persistent_notice("Snapshots timeline is read-only — press Esc to return");
             self.sync_focus_out();
             return true;
         }
@@ -225,9 +219,7 @@ impl App {
                 FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
             )
         {
-            self.set_persistent_notice(
-                "Trace inspector is read-only — press Esc to return",
-            );
+            self.set_persistent_notice("Trace inspector is read-only — press Esc to return");
             self.sync_focus_out();
             return true;
         }
@@ -248,7 +240,8 @@ impl App {
                 return false;
             }
             let bracketed = self
-                .thread_store.pty_screens
+                .thread_store
+                .pty_screens
                 .get(&self.thread_store.active_thread_id)
                 .is_some_and(|s| s.bracketed_paste);
             let bytes = crate::vt_input::encode_paste(text, bracketed);
@@ -271,7 +264,9 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
-            if self.worktree_panel.sidebar_view == SidebarView::Worktrees && self.worktree_panel.worktree_filter_active {
+            if self.worktree_panel.sidebar_view == SidebarView::Worktrees
+                && self.worktree_panel.worktree_filter_active
+            {
                 let _ = crate::ui::insert_single_line_into(
                     &mut self.worktree_panel.worktree_filter_query,
                     &mut self.worktree_panel.worktree_filter_cursor,
@@ -387,7 +382,8 @@ impl App {
     }
 
     pub fn composer_cursor_2d(&self) -> (u16, u16) {
-        let clamped_pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        let clamped_pos =
+            clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
         let prefix = &self.composer.input_buffer[..clamped_pos];
         let row = prefix.bytes().filter(|&b| b == b'\n').count() as u16;
         let col = match prefix.rfind('\n') {
@@ -427,7 +423,8 @@ impl App {
             return false;
         }
         let desired_col = *self
-            .composer.composer_desired_col
+            .composer
+            .composer_desired_col
             .get_or_insert(layout.cursor_col as usize);
         let target_row = &layout.rows[target_row_isize as usize];
         let best_byte = target_row
@@ -535,7 +532,8 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let is_vertical = matches!(key.code, KeyCode::Up | KeyCode::Down) && !ctrl && !alt && !shift;
+        let is_vertical =
+            matches!(key.code, KeyCode::Up | KeyCode::Down) && !ctrl && !alt && !shift;
         let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
         let mut history_recalled = false;
 
@@ -568,7 +566,8 @@ impl App {
                 true
             }
             (KeyCode::Char('b' | 'B'), true, false) => {
-                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back()
+                {
                     self.composer.cursor_position = idx;
                 } else {
                     self.composer.cursor_position = 0;
@@ -603,7 +602,9 @@ impl App {
                 true
             }
             (KeyCode::Char('u' | 'U'), true, false) => {
-                if self.composer.input_buffer.is_empty() && !self.composer.pending_attachments.is_empty() {
+                if self.composer.input_buffer.is_empty()
+                    && !self.composer.pending_attachments.is_empty()
+                {
                     self.composer.pending_attachments.clear();
                     self.interaction.status_notice = Some("Cleared attachments".to_string());
                     self.promote_eligible_deferred_permissions();
@@ -637,7 +638,8 @@ impl App {
             | (KeyCode::Char('b' | 'B'), false, true)
                 if !shift || matches!(key.code, KeyCode::Char(_)) =>
             {
-                self.composer.cursor_position = prev_word_boundary(&self.composer.input_buffer, pos);
+                self.composer.cursor_position =
+                    prev_word_boundary(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Right, true, false)
@@ -645,12 +647,15 @@ impl App {
             | (KeyCode::Char('f' | 'F'), false, true)
                 if !shift || matches!(key.code, KeyCode::Char(_)) =>
             {
-                self.composer.cursor_position = next_word_boundary(&self.composer.input_buffer, pos);
+                self.composer.cursor_position =
+                    next_word_boundary(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Char('y' | 'Y'), true, false) => {
                 if !self.composer.kill_ring.is_empty() {
-                    self.composer.input_buffer.insert_str(pos, &self.composer.kill_ring);
+                    self.composer
+                        .input_buffer
+                        .insert_str(pos, &self.composer.kill_ring);
                     self.composer.cursor_position = pos + self.composer.kill_ring.len();
                 } else {
                     self.composer.cursor_position = pos;
@@ -681,7 +686,8 @@ impl App {
                 true
             }
             (KeyCode::Backspace, false, false) if pos > 0 => {
-                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back()
+                {
                     self.composer.input_buffer.remove(idx);
                     self.composer.cursor_position = idx;
                     true
@@ -695,7 +701,8 @@ impl App {
                 true
             }
             (KeyCode::Left, false, false) if !shift && pos > 0 => {
-                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back()
+                {
                     self.composer.cursor_position = idx;
                     true
                 } else {
@@ -745,7 +752,8 @@ impl App {
             }
             _ => false,
         };
-        if (!is_vertical && (handled || self.composer.input_buffer != prev_buf)) || history_recalled {
+        if (!is_vertical && (handled || self.composer.input_buffer != prev_buf)) || history_recalled
+        {
             self.composer.composer_desired_col = None;
         }
         if history_recalled {

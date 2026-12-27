@@ -28,7 +28,11 @@ fn truncate_chars_with_positions(
     if max_width == 1 {
         let (prefix, _) = metrics.truncate_to_width(text, 1);
         let kept_chars = prefix.chars().count();
-        let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
+        let filtered = positions
+            .iter()
+            .copied()
+            .filter(|&p| p < kept_chars)
+            .collect();
         return (prefix.to_string(), filtered);
     }
     let (prefix, _) = metrics.truncate_to_width(text, max_width - 1);
@@ -36,7 +40,11 @@ fn truncate_chars_with_positions(
     let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
     out.push_str(prefix);
     out.push('…');
-    let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
+    let filtered = positions
+        .iter()
+        .copied()
+        .filter(|&p| p < kept_chars)
+        .collect();
     (out, filtered)
 }
 
@@ -54,9 +62,7 @@ fn render_palette_command_row(
     let metrics = UnicodeTextDisplayMetrics;
     let right_cat = format!("[{}]", entry.category);
     let right_w = metrics.display_width(&right_cat)
-        + key_str
-            .as_ref()
-            .map_or(0, |k| metrics.display_width(k) + 2)
+        + key_str.as_ref().map_or(0, |k| metrics.display_width(k) + 2)
         + 1;
 
     let cmd_text = format!(":{}", entry.name);
@@ -119,8 +125,11 @@ fn render_palette_command_row(
     let sep_len = metrics.display_width(sep);
     if used + sep_len + 1 < max_left {
         let avail_desc = max_left - used - sep_len;
-        let (desc_slice, desc_pos) =
-            truncate_chars_with_positions(&entry.description, avail_desc, &entry.desc_match_positions);
+        let (desc_slice, desc_pos) = truncate_chars_with_positions(
+            &entry.description,
+            avail_desc,
+            &entry.desc_match_positions,
+        );
         if !desc_slice.is_empty() {
             spans.push(Span::styled(sep, muted_style));
             let slice_len = metrics.display_width(&desc_slice);
@@ -339,13 +348,8 @@ pub(super) fn render_palette_modal(
             {
                 let is_sel = abs_i == sel_idx;
                 let row_rect = Rect::new(inner.x, list_y + offset_y + row_i as u16, inner.width, 1);
-                let line = render_palette_arg_row(
-                    cand,
-                    prefix_chars,
-                    is_sel,
-                    inner.width as usize,
-                    theme,
-                );
+                let line =
+                    render_palette_arg_row(cand, prefix_chars, is_sel, inner.width as usize, theme);
                 let mut p = Paragraph::new(line);
                 if is_sel {
                     p = p.style(Style::default().bg(theme.selection_bg));

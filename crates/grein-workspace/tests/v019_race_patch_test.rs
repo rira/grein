@@ -157,7 +157,8 @@ async fn compute_delta_from_base_counts_committed_unstaged_and_untracked_without
         staged_after.trim().is_empty(),
         "real git index must not be mutated, got: {staged_after}"
     );
-    let untracked_still_present = run_git(&racer.path, &["ls-files", "--others", "--exclude-standard"]);
+    let untracked_still_present =
+        run_git(&racer.path, &["ls-files", "--others", "--exclude-standard"]);
     assert!(untracked_still_present.contains("brand_new.txt"));
 
     // Clean base_ref=None fallback on committed-only clean worktree reports dirty=false.
@@ -203,7 +204,12 @@ async fn preview_and_apply_3way_handle_clean_moved_conflict_and_dirty_target() {
         .await
         .expect("create moved racer");
     let racer_conflict = driver
-        .create_worktree_at_ref(&repo, "racer-conflict", "race/conflict-apply", Some(&base_sha))
+        .create_worktree_at_ref(
+            &repo,
+            "racer-conflict",
+            "race/conflict-apply",
+            Some(&base_sha),
+        )
         .await
         .expect("create conflict racer");
 
@@ -364,8 +370,11 @@ async fn routing_isolator_delegates_patch_port_for_git_and_shadow_workspaces() {
         .expect("create shadow racer");
     assert_eq!(shadow_racer.branch, None);
 
-    fs::write(shadow_racer.path.join("notes.txt"), "line1\nline2-edited\nline3\n")
-        .expect("edit shadow");
+    fs::write(
+        shadow_racer.path.join("notes.txt"),
+        "line1\nline2-edited\nline3\n",
+    )
+    .expect("edit shadow");
     let shadow_delta = router
         .compute_delta_from_base(&shadow_racer.path, None)
         .await

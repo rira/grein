@@ -145,7 +145,8 @@ pub fn render_profile_template_toml(cfg: &ProfileConfig) -> Result<String> {
         top_ref.push_str("# badge = \"PROD-RO\"                  # Short tag shown on non-default roots/status bar\n");
     }
     if cfg.default_agent_provider.is_none() {
-        top_ref.push_str("# default_agent_provider = \"claude\"  # Optional preferred ACP provider\n");
+        top_ref
+            .push_str("# default_agent_provider = \"claude\"  # Optional preferred ACP provider\n");
     }
     if cfg.env_from_host.is_empty() {
         top_ref.push_str("# env_from_host = [\"API_KEY\"]\n");
@@ -343,7 +344,12 @@ fn render_mcp_servers_json_inner(
 
         match server.transport {
             McpTransport::Stdio => {
-                if let Some(cmd) = server.command.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(cmd) = server
+                    .command
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     obj.insert("command".to_string(), Value::String(cmd.to_string()));
                 }
                 obj.insert(
@@ -363,7 +369,12 @@ fn render_mcp_servers_json_inner(
                     "type".to_string(),
                     Value::String(server.transport.as_str().to_string()),
                 );
-                if let Some(url) = server.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(url) = server
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     obj.insert("url".to_string(), Value::String(url.to_string()));
                 }
                 if !server.headers.is_empty() {

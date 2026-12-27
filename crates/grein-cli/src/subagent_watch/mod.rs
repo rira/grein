@@ -27,14 +27,14 @@ pub use claude_observer::ClaudeSubagentObserver;
 pub use parser::{extract_created_subagent, shorten_model_name, DiscoveredSubagent};
 pub use retention::MAX_SUBAGENTS_PER_THREAD;
 
+use parser::{child_transcript_path, subagent_key};
 #[cfg(test)]
 use parser::{scan_brain_dir_candidates, MAX_BRAIN_DIR_ENTRIES};
-use parser::{child_transcript_path, subagent_key};
 use retention::{now_epoch_ms, retention_sort_key};
 use watcher_poll::{
-    dismiss_watcher_subagent_locked, enforce_thread_retention_locked,
-    evict_watcher_expired_locked, prune_watcher_terminal_locked, remove_watcher_entry_locked,
-    TrackedEntry, WatcherShared, WatcherState,
+    dismiss_watcher_subagent_locked, enforce_thread_retention_locked, evict_watcher_expired_locked,
+    prune_watcher_terminal_locked, remove_watcher_entry_locked, TrackedEntry, WatcherShared,
+    WatcherState,
 };
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -578,7 +578,9 @@ impl SubagentWatcher {
             let check_candidates = || {
                 let mut stale = Vec::new();
                 for (key, cid_opt, gen_id, last_activity_at) in candidates {
-                    let elapsed_mem = now.duration_since(last_activity_at).unwrap_or(Duration::ZERO);
+                    let elapsed_mem = now
+                        .duration_since(last_activity_at)
+                        .unwrap_or(Duration::ZERO);
                     let last_update = if elapsed_mem >= threshold {
                         if let Some(cid) = cid_opt.as_deref() {
                             let c_path = child_transcript_path(&self.shared.brain_root, cid);
@@ -689,11 +691,7 @@ impl SubagentWatcher {
                 let seq = guard.transcript_seqs.get(&key).copied().unwrap_or(0);
                 let mut snap = entry.snapshot.clone();
                 snap.completed_at_ms = snap.completed_at_ms.or(entry.completed_at_ms);
-                (
-                    snap,
-                    entry.child_conversation_id.clone(),
-                    seq,
-                )
+                (snap, entry.child_conversation_id.clone(), seq)
             };
             let mut snap = transcript::read_subagent_transcript_blocking(
                 &shared.brain_root,
@@ -763,7 +761,9 @@ impl SubagentWatcher {
             guard.cwd_to_threads.values_mut().for_each(|set| {
                 set.remove(thread_id);
             });
-            guard.parent_cursors.retain(|_, c| c.owner_thread_id.as_deref() != Some(thread_id));
+            guard
+                .parent_cursors
+                .retain(|_, c| c.owner_thread_id.as_deref() != Some(thread_id));
             out
         };
         self.shared.emit_removed(removed);

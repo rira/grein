@@ -74,7 +74,10 @@ fn lossy_bounded_line_codec_discards_streaming_oversized_frame_and_shrinks() {
 
     // First chunk exceeds MAX_FRAME_BYTES without a newline -> enters discarding state
     buf.extend_from_slice(&vec![b'x'; MAX_FRAME_BYTES + 64]);
-    assert_eq!(codec.decode(&mut buf).expect("decode oversized chunk"), None);
+    assert_eq!(
+        codec.decode(&mut buf).expect("decode oversized chunk"),
+        None
+    );
     assert!(buf.is_empty());
     assert!(buf.capacity() <= SHRINK_BUF_CAPACITY);
 

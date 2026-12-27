@@ -50,9 +50,10 @@ impl ProfileService {
             .or_else(|| matching_groups.first().copied());
 
         if let Some(group) = preferred_group {
-            if let Some(agent) = threads.iter().find(|t| {
-                t.kind == ThreadKind::Agent && t.parent_thread_id == Some(group.id)
-            }) {
+            if let Some(agent) = threads
+                .iter()
+                .find(|t| t.kind == ThreadKind::Agent && t.parent_thread_id == Some(group.id))
+            {
                 let is_first = threads.first().is_some_and(|t| t.id == agent.id);
                 return Ok(thread_to_summary(agent, is_first));
             }
@@ -71,10 +72,14 @@ impl ProfileService {
             None
         };
 
-        let (group, _) = self
+        let (group, _) = self.runtime.ensure_profile_root_group(
+            &canonical_cwd,
+            &target_root,
+            &default_profile,
+        )?;
+        let profile_cfg = self
             .runtime
-            .ensure_profile_root_group(&canonical_cwd, &target_root, &default_profile)?;
-        let profile_cfg = self.runtime.resolve_profile_config_or_default(&default_profile);
+            .resolve_profile_config_or_default(&default_profile);
         let resolved_provider = self
             .runtime
             .resolve_default_provider_for_profile(&profile_cfg, None)?;
@@ -173,16 +178,16 @@ impl ProfileService {
             self.runtime.resolve_canonical_dir_input(cwd)?;
         let child_cwd = cwd_was_explicit.then_some(canonical_cwd_str);
 
-        let root_group = self.runtime.create_profile_root_group(
-            &target_root_str,
-            &profile_cfg.name,
-            None,
-        )?;
+        let root_group =
+            self.runtime
+                .create_profile_root_group(&target_root_str, &profile_cfg.name, None)?;
         self.runtime.emit_group_created(&root_group);
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let explicit_custom = normalize_custom_name(title);
-        let default_title = self.runtime.next_child_agent_title(&existing_threads, false);
+        let default_title = self
+            .runtime
+            .next_child_agent_title(&existing_threads, false);
 
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
         if let Err(err) = self
@@ -269,8 +274,9 @@ impl ProfileService {
                         })
                 };
                 let existing_child = match preferred_kind {
-                    None => find_child(ThreadKind::Agent)
-                        .or_else(|| find_child(ThreadKind::Terminal)),
+                    None => {
+                        find_child(ThreadKind::Agent).or_else(|| find_child(ThreadKind::Terminal))
+                    }
                     Some(ThreadKind::Agent) => find_child(ThreadKind::Agent),
                     Some(ThreadKind::Terminal) => find_child(ThreadKind::Terminal),
                     Some(ThreadKind::Group) => None,
@@ -408,7 +414,9 @@ impl ProfileService {
         };
         prefs.set_default_profile(name).map_err(|e| {
             let msg = e.to_string();
-            if msg.contains("unknown profile") || msg.contains("invalid profile") || msg.contains("empty")
+            if msg.contains("unknown profile")
+                || msg.contains("invalid profile")
+                || msg.contains("empty")
             {
                 EngineError::InvalidParams(msg)
             } else {

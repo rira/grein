@@ -1,8 +1,8 @@
 mod actions;
 mod agent_picker;
-mod command_registry;
 mod bindable_actions;
 mod cancel_ux;
+mod command_registry;
 mod commands;
 mod completion;
 mod composer_state;
@@ -10,9 +10,8 @@ pub mod control_tower;
 mod dopamine;
 mod editing;
 mod feature_host;
-mod paste;
-mod history;
 mod help_modal;
+mod history;
 mod input;
 mod input_tree;
 mod interaction;
@@ -23,6 +22,7 @@ mod mouse_links;
 mod mouse_selection;
 mod navigation;
 mod palette;
+mod paste;
 mod permissions;
 mod pickers;
 mod profiles;
@@ -64,39 +64,33 @@ pub mod workspace_label;
 mod worktree_panel;
 mod worktrees;
 
+pub use crate::split::{
+    PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
+    SplitPaneSlot, SplitState, MAX_PINNED_PANES,
+};
+pub(crate) use actions::NoopPreferencesPort;
 #[allow(unused_imports)]
 pub(crate) use cancel_ux::truncate_preview_text;
-#[allow(unused_imports)]
-pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use command_registry::{
     resolve_arg_candidates, resolve_composer_arg_candidates, CommandSpec, COMMAND_SPECS,
 };
+#[allow(unused_imports)]
+pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use control_tower::{ArmedProtectedApproval, ControlTowerState, TOWER_APPROVAL_GRACE};
+pub(crate) use dopamine::write_terminal_escape_if_tty;
 pub use dopamine::{
     CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
 };
-pub(crate) use dopamine::write_terminal_escape_if_tty;
-pub(crate) use paste::read_image_from_path_blocking;
-pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
 pub(crate) use editing::{is_altgr_char, is_paste_key};
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
 pub use history::ComposerHistory;
+pub use modal_host::{PendingActionConfirm, PendingActionKind};
+pub use palette::{palette_command_specs, PaletteEntry};
+pub(crate) use paste::read_image_from_path_blocking;
+pub use permissions::PermissionUiMeta;
 #[allow(unused_imports)]
 pub(crate) use pickers::{find_config_option, is_config_option_kind, match_config_choice};
-pub(crate) use settings_rows::{
-    is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows,
-};
-pub use threads::{
-    active_shell_label, display_thread_title, format_terminal_sidebar_cwd_with_home,
-    is_generic_agent_placeholder, normalize_custom_name, shell_label_from_env,
-    shorten_terminal_cwd, shorten_terminal_cwd_with_home, thread_display_parts,
-    thread_display_parts_with_home,
-};
-#[allow(unused_imports)]
-pub(crate) use transcript_ops::CopyMode;
-pub use modal_host::{PendingActionConfirm, PendingActionKind};
-pub use permissions::PermissionUiMeta;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 pub use quick_switcher::{
     QuickSwitcherItem, QuickSwitcherKind, QuickSwitcherMatch, QuickSwitcherModal,
@@ -110,48 +104,53 @@ pub use render_cache::{
     TranscriptCacheKey, TranscriptRenderCache, DEFAULT_TOAST_TTL,
 };
 pub use session_picker::SessionPickerModal;
+pub(crate) use settings_rows::{
+    is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows,
+};
 pub use side_question::{SideQuestionExchange, SideQuestionModal};
 pub use slash_popup::SlashPopupCandidate;
-pub use stream_reveal::StreamStyle;
 pub use snapshots::{
     ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotDiffMode, SnapshotHitRow,
     SnapshotsTimelineState,
 };
-pub use crate::split::{
-    PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
-    SplitPaneSlot, SplitState, MAX_PINNED_PANES,
+pub use stream_reveal::StreamStyle;
+pub(crate) use subagent_merge::merge_entries_into_snapshot;
+pub use threads::{
+    active_shell_label, display_thread_title, format_terminal_sidebar_cwd_with_home,
+    is_generic_agent_placeholder, normalize_custom_name, shell_label_from_env,
+    shorten_terminal_cwd, shorten_terminal_cwd_with_home, thread_display_parts,
+    thread_display_parts_with_home,
 };
+pub use trace_inspector::{
+    build_trace_display_rows, TraceDisplayRow, TraceInspectorState, TraceTurnSummary,
+};
+pub use transcript_helpers::sync_thread_blocks_md;
+pub(crate) use transcript_helpers::{
+    apply_stream_chunk_immediate, ensure_paragraph_break, flush_all_stream_reveal,
+    flush_thread_stream_reveal,
+};
+#[allow(unused_imports)]
+pub(crate) use transcript_ops::CopyMode;
+pub use tree_order::rebuild_tree_nodes;
 pub use types::{
     ActiveModal, ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig,
     AppEvent, AppState, ComposerState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane,
     HelpModalState, InteractionState, ModalHost, OverlayModal, PaletteModalState, PaneFocus,
     PasteModalTag, PasteTarget, PendingPermission, PendingQuitConfirm, PendingThreadDelete,
-    PendingWorktreeDelete,
-    RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, SubagentInspectorScroll,
-    ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction, TuiError, TuiExitReason,
-    TuiServices, UiPrefsState, SIDEBAR_DEFAULT_FIXED_COLS, SIDEBAR_DEFAULT_FIXED_PCT,
+    PendingWorktreeDelete, RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView,
+    SubagentInspectorScroll, ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction, TuiError,
+    TuiExitReason, TuiServices, UiPrefsState, UrgentModal, WorktreeAutocompleteItem,
+    WorktreePanelState, WorktreeRow, SIDEBAR_DEFAULT_FIXED_COLS, SIDEBAR_DEFAULT_FIXED_PCT,
     SIDEBAR_DEFAULT_MAX_PCT, SIDEBAR_DEFAULT_MIN_PCT, SIDEBAR_FIXED_COLS_RANGE,
     SIDEBAR_FIXED_PCT_RANGE, SIDEBAR_MAX_PCT_RANGE, SIDEBAR_MIN_PCT_RANGE,
-    UrgentModal, WorktreeAutocompleteItem, WorktreePanelState, WorktreeRow,
 };
 pub use workspace_label::{
     compute_root_agent_sidebar_labels, effective_thread_workspace_path,
     root_workspace_label_with_home, SidebarAgentRowLabels,
 };
-pub use trace_inspector::{
-    build_trace_display_rows, TraceDisplayRow, TraceInspectorState, TraceTurnSummary,
-};
+pub use worktrees::worktree_display_label;
 #[allow(unused_imports)]
 pub(crate) use worktrees::{parse_worktree_autocomplete_query, worktree_matches_autocomplete};
-pub(crate) use actions::NoopPreferencesPort;
-pub(crate) use subagent_merge::merge_entries_into_snapshot;
-pub(crate) use transcript_helpers::{
-    apply_stream_chunk_immediate, ensure_paragraph_break, flush_all_stream_reveal,
-    flush_thread_stream_reveal,
-};
-pub use transcript_helpers::sync_thread_blocks_md;
-pub use tree_order::rebuild_tree_nodes;
-pub use worktrees::worktree_display_label;
 
 use std::collections::BTreeSet;
 use std::io::IsTerminal;

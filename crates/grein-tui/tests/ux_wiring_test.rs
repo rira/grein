@@ -6,8 +6,8 @@ use std::time::Duration;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use grein_tui::app::{App, AppAction, FocusedPane, PendingPermission};
 use grein_tui::engine_port::{
-    AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentSlashCommand,
-    HydratedSession, HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentSlashCommand, HydratedSession,
+    HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort,
 };
 use grein_tui::layout::{
     compute_layout, compute_layout_with_chrome, compute_layout_with_chrome_and_sidebar,
@@ -64,8 +64,7 @@ fn send_text(tx: &mpsc::UnboundedSender<Event>, text: &str) {
 }
 
 fn send_key(tx: &mpsc::UnboundedSender<Event>, code: KeyCode, modifiers: KeyModifiers) {
-    tx.send(Event::Key(KeyEvent::new(code, modifiers)))
-        .unwrap();
+    tx.send(Event::Key(KeyEvent::new(code, modifiers))).unwrap();
 }
 
 async fn wait_for<F>(desc: &str, mut cond: F)
@@ -445,7 +444,8 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
 
     // Fallback rule: directly mutating app.thread_store.active_transcript_md must render mutated markdown
     app.set_focus(FocusedPane::Composer);
-    app.thread_store.active_transcript_md = "## Direct Test Override\nVisible fallback line".to_string();
+    app.thread_store.active_transcript_md =
+        "## Direct Test Override\nVisible fallback line".to_string();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let fallback_screen = render_screen(&terminal);
     assert!(
@@ -464,9 +464,9 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                 id: "r1".to_string(),
                 title: "Root".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -481,9 +481,9 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                     role: "User".to_string(),
                     content: "branch work".to_string(),
                 }],
-                        custom_name: None,
-                        agent_provider: None,
-                        ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             },
         },
     );
@@ -543,9 +543,9 @@ fn test_exact_transcript_scroll_no_bottom_clipping_and_submit_auto_scroll() {
                 id: "t-1".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -695,9 +695,9 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
                 id: "t-1".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -794,7 +794,8 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     );
     app.submit_composer_prompt("/:commands");
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("/review") && s.contains("/compact")));
 
@@ -805,9 +806,9 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             id: "t-main".to_string(),
             title: "Main".to_string(),
             turns: Vec::new(),
-                          custom_name: None,
-                          agent_provider: None,
-                          ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         }],
     };
     let engine = ConfigMockEngine::new(session);
@@ -918,14 +919,16 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     let mut modal_term = Terminal::new(TestBackend::new(100, 26)).unwrap();
     draw_frame_mut(&mut modal_term, &mut modal_app).unwrap();
     let modal_screen = render_screen(&modal_term);
-    assert!(modal_screen.contains("Default for new branches"), "{modal_screen}");
+    assert!(
+        modal_screen.contains("Default for new branches"),
+        "{modal_screen}"
+    );
     assert!(modal_screen.contains("Gemini 2.5 Pro"), "{modal_screen}");
     assert!(modal_screen.contains("Claude Sonnet 4"), "{modal_screen}");
 
     // Verify theme.success on active row ("Gemini 2.5 Pro") and theme selection bg/fg (no REVERSED) on selected row ("Claude Sonnet 4")
-    let palette = grein_tui::theme::ThemePalette::from_preset(
-        grein_tui::theme::ThemePreset::TokyoNight,
-    );
+    let palette =
+        grein_tui::theme::ThemePalette::from_preset(grein_tui::theme::ThemePreset::TokyoNight);
     let buf = modal_term.backend().buffer();
     let mut found_themed_active = false;
     let mut found_themed_selected = false;
@@ -997,9 +1000,9 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
                         content: "Explanation:\n```rust\nfn demo() {}\n```\nDone.".to_string(),
                     },
                 ],
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -1068,7 +1071,10 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     );
 
     app.submit_composer_prompt("/:copy code");
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("fn demo() {}"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("fn demo() {}")
+    );
 
     app.submit_composer_prompt("/:copy all");
     let copied_all = app.interaction.last_copied_text.as_deref().unwrap_or("");

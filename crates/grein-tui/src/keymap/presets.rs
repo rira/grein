@@ -69,33 +69,25 @@ pub trait KeymapPrefs {
 
 impl KeymapPrefs for BTreeMap<String, String> {
     fn collect_prefs(&self) -> Vec<(&str, &str)> {
-        self.iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect()
+        self.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 }
 
 impl KeymapPrefs for [(String, String)] {
     fn collect_prefs(&self) -> Vec<(&str, &str)> {
-        self.iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect()
+        self.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 }
 
 impl<const N: usize> KeymapPrefs for [(String, String); N] {
     fn collect_prefs(&self) -> Vec<(&str, &str)> {
-        self.iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect()
+        self.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 }
 
 impl KeymapPrefs for Vec<(String, String)> {
     fn collect_prefs(&self) -> Vec<(&str, &str)> {
-        self.iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect()
+        self.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 }
 
@@ -124,7 +116,10 @@ mod tests {
         assert_eq!(KeymapPreset::MacOs.to_string(), "macos");
 
         for alias in ["standard", "DEFAULT", "linux"] {
-            assert_eq!(alias.parse::<KeymapPreset>().unwrap(), KeymapPreset::Standard);
+            assert_eq!(
+                alias.parse::<KeymapPreset>().unwrap(),
+                KeymapPreset::Standard
+            );
         }
         for alias in ["macos", "MAC", "leader"] {
             assert_eq!(alias.parse::<KeymapPreset>().unwrap(), KeymapPreset::MacOs);

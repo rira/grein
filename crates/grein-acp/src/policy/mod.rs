@@ -235,7 +235,10 @@ fn merge_unique_ci(target: &mut Vec<String>, incoming: Vec<String>) {
         if trimmed.is_empty() {
             continue;
         }
-        if !target.iter().any(|existing| existing.trim().eq_ignore_ascii_case(trimmed)) {
+        if !target
+            .iter()
+            .any(|existing| existing.trim().eq_ignore_ascii_case(trimmed))
+        {
             target.push(trimmed.to_string());
         }
     }
@@ -396,8 +399,9 @@ impl PolicyGate {
                 return PolicyDecision::Allow;
             }
 
-            if let Some(PermissionDecision::AlwaysSession) =
-                guard.session_permissions.get(&(session_id.clone(), req_key))
+            if let Some(PermissionDecision::AlwaysSession) = guard
+                .session_permissions
+                .get(&(session_id.clone(), req_key))
             {
                 return PolicyDecision::Allow;
             }

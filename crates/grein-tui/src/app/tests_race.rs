@@ -139,7 +139,9 @@ fn race_launch_modal_slot_add_remove_and_provider_cycling() {
     // Cycle effort
     assert!(app.handle_key_event(key(KeyCode::Char('e'))));
     assert_eq!(
-        app.race_launch().unwrap().slots[0].effort_override.as_deref(),
+        app.race_launch().unwrap().slots[0]
+            .effort_override
+            .as_deref(),
         Some("low")
     );
 
@@ -379,10 +381,29 @@ fn race_scorecard_navigation_dirty_target_arming_and_resolution_keys() {
 
     // Navigate down to slot 1 clears armed_action, 'r' emits preflight, 'o' + 'n' disarms
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_some());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_some());
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 1);
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_none());
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        1
+    );
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
 
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(matches!(
@@ -397,7 +418,13 @@ fn race_scorecard_navigation_dirty_target_arming_and_resolution_keys() {
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
     assert!(app.pending_actions.is_empty());
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
 
     assert!(app.handle_key_event(key(KeyCode::Char('x'))));
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
@@ -410,7 +437,13 @@ fn race_scorecard_navigation_dirty_target_arming_and_resolution_keys() {
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert!(app.is_race_scorecard_visible());
-    assert!(app.interaction.race_scorecard.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert!(!app.is_race_scorecard_visible());
 
@@ -541,7 +574,10 @@ fn stage_view_prefs_race_opt_out_and_hidden_layout_preservation() {
     let mut ui = BTreeMap::new();
     ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "race".to_string());
     app.sync_stage_views_from_ui_prefs(&ui);
-    assert!(!app.interaction.stage_views.is_enabled(StageViewId::RaceScorecard));
+    assert!(!app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::RaceScorecard));
     app.open_race_scorecard(Some(race_id));
     assert!(!app.is_race_scorecard_visible());
     assert!(app.interaction.status_notice.is_some());
@@ -571,7 +607,14 @@ fn stage_view_prefs_race_opt_out_and_hidden_layout_preservation() {
 
     // Mouse single-click selects slot 1, double-click jumps to racer B
     assert!(app.handle_race_scorecard_press(Position::new(10, 6)));
-    assert_eq!(app.interaction.race_scorecard.as_ref().unwrap().selected_slot, 1);
+    assert_eq!(
+        app.interaction
+            .race_scorecard
+            .as_ref()
+            .unwrap()
+            .selected_slot,
+        1
+    );
     assert!(app.is_race_scorecard_visible());
     assert!(app.handle_race_scorecard_press(Position::new(10, 6)));
     assert!(!app.is_race_scorecard_visible());
@@ -580,7 +623,10 @@ fn stage_view_prefs_race_opt_out_and_hidden_layout_preservation() {
     // Re-open then disable via StageViewPrefs -> auto-closes
     app.open_race_scorecard(Some(race_id));
     assert!(app.is_race_scorecard_visible());
-    ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "race-scorecard".to_string());
+    ui.insert(
+        DISABLED_STAGE_VIEWS_KEY.to_string(),
+        "race-scorecard".to_string(),
+    );
     app.sync_stage_views_from_ui_prefs(&ui);
     assert!(!app.is_race_scorecard_visible());
 

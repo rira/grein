@@ -139,7 +139,10 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 0,
         modifiers: KeyModifiers::NONE,
     }));
-    assert!(app.theme_picker().is_some(), "outside click must not close settings behind confirm");
+    assert!(
+        app.theme_picker().is_some(),
+        "outside click must not close settings behind confirm"
+    );
     app.modals.clear_profile_enter();
 
     // Test higher-priority urgent modal or modal replacement via ModalHost
@@ -153,7 +156,10 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 0,
         modifiers: KeyModifiers::NONE,
     }));
-    assert!(app.theme_picker().is_some(), "outside click must not close settings behind quit confirm");
+    assert!(
+        app.theme_picker().is_some(),
+        "outside click must not close settings behind quit confirm"
+    );
     app.modals.clear_quit_confirm();
     app.modals.active = None;
 
@@ -172,7 +178,11 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 10,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.modals.help().unwrap().scroll_offset, 0, "higher-priority modal must block help wheel scroll");
+    assert_eq!(
+        app.modals.help().unwrap().scroll_offset,
+        0,
+        "higher-priority modal must block help wheel scroll"
+    );
 
     app.modals.clear_quit_confirm();
     assert!(app.handle_mouse_event(MouseEvent {
@@ -181,7 +191,11 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 10,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.modals.help().unwrap().scroll_offset, 2, "help wheel scroll must clamp to help_max_scroll");
+    assert_eq!(
+        app.modals.help().unwrap().scroll_offset,
+        2,
+        "help wheel scroll must clamp to help_max_scroll"
+    );
 
     // 3. prepare_for_modal clears pane_selection.dragging and non-confirmation sibling modals
     app.interaction.pane_selection = Some(crate::selection::PaneSelection {
@@ -246,9 +260,9 @@ fn settings_colors_mouse_click_ignores_category_headers_and_selects_scrolled_tok
 
 #[test]
 fn queued_strip_hit_map_clears_on_switch_and_hydrate_and_refuses_draft_overwrite() {
+    use crate::engine_port::{HydratedSession, HydratedThread, QueuedTurnSummary};
     use crate::render::queued_strip::QueuedStripItemHit;
     use crate::render::QueuedStripHitMap;
-    use crate::engine_port::{HydratedSession, HydratedThread, QueuedTurnSummary};
     use ratatui::layout::Rect;
 
     let mut app = App::new();
@@ -357,7 +371,10 @@ fn leaving_composer_via_focus_tree_or_set_focus_promotes_deferred_permissions() 
     let mut p1 = crate::app::PendingPermission::simple("perm-1", "Allow?");
     p1.thread_id = Some("t1".to_string());
     app.push_permission(p1);
-    assert!(app.active_permission().is_none(), "must defer while typing in Composer");
+    assert!(
+        app.active_permission().is_none(),
+        "must defer while typing in Composer"
+    );
 
     app.set_focus(FocusedPane::Transcript);
     assert_eq!(
@@ -447,7 +464,10 @@ fn queued_strip_click_begins_in_place_edit_and_respects_draft_guard() {
         .map(|i| i.queue_id.as_str())
         .collect();
     assert_eq!(order, vec!["q-1", "q-2", "q-3"]);
-    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "first edited");
+    assert_eq!(
+        app.thread_store.thread_queued_turns["t1"][0].content,
+        "first edited"
+    );
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EditQueuedPrompt {
@@ -494,8 +514,14 @@ fn esc_cancels_queued_edit_without_cancelling_turn_or_removing_item() {
     assert!(app.composer.editing_queued.is_none());
     assert!(app.composer.input_buffer.is_empty());
     assert!(app.pending_actions.is_empty());
-    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "keep me");
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Cancelled queued edit"));
+    assert_eq!(
+        app.thread_store.thread_queued_turns["t1"][0].content,
+        "keep me"
+    );
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Cancelled queued edit")
+    );
 }
 
 #[test]
@@ -528,7 +554,9 @@ fn steer_reliability_permission_required_paused_draft_empty_toast_and_slash_comm
     app.thread_store
         .thread_statuses
         .insert("t1".to_string(), "idle".to_string());
-    app.thread_store.thread_queue_paused.insert("t1".to_string());
+    app.thread_store
+        .thread_queue_paused
+        .insert("t1".to_string());
     app.composer.input_buffer = "steer while paused".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));

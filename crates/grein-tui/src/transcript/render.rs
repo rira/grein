@@ -88,11 +88,17 @@ pub(super) fn truncate_to_display_width(text: &str, max_width: usize) -> String 
     out
 }
 
-pub(super) fn truncate_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Line<'static> {
+pub(super) fn truncate_spans_to_width(
+    spans: Vec<Span<'static>>,
+    max_width: usize,
+) -> Line<'static> {
     if max_width == 0 {
         return Line::from(spans);
     }
-    let total: usize = spans.iter().map(|s| display_width(s.content.as_ref())).sum();
+    let total: usize = spans
+        .iter()
+        .map(|s| display_width(s.content.as_ref()))
+        .sum();
     if total <= max_width {
         return Line::from(spans);
     }
@@ -152,9 +158,7 @@ fn starts_with_table_or_hr(content: &str, body: &[WrappableLine]) -> bool {
         .find(|s| !s.trim().is_empty())
         .is_some_and(|rendered| {
             let trimmed = rendered.trim_start();
-            trimmed.starts_with('┌')
-                || trimmed.starts_with('╭')
-                || trimmed.starts_with("───")
+            trimmed.starts_with('┌') || trimmed.starts_with('╭') || trimmed.starts_with("───")
         })
 }
 
@@ -170,10 +174,7 @@ fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(WrappableLine::plain));
 }
 
-fn wrappable_from_line_meta(
-    line: Line<'static>,
-    meta: crate::markdown::LineMeta,
-) -> WrappableLine {
+fn wrappable_from_line_meta(line: Line<'static>, meta: crate::markdown::LineMeta) -> WrappableLine {
     let mut w = WrappableLine::plain(line);
     w.no_wrap = meta.is_fence_chrome || meta.table_row.is_some();
     w.table_row = meta.table_row.map(|b| *b);
@@ -193,11 +194,8 @@ fn wrap_user_markdown_tagged(
     wrap_width: Option<usize>,
     theme: &ThemePalette,
 ) -> (Vec<Line<'static>>, Vec<crate::markdown::LineMeta>) {
-    let md_tagged = crate::markdown::render_user_markdown_tagged_with_width_and_theme(
-        clean,
-        wrap_width,
-        theme,
-    );
+    let md_tagged =
+        crate::markdown::render_user_markdown_tagged_with_width_and_theme(clean, wrap_width, theme);
     match wrap_width {
         Some(w) => crate::markdown::wrap_tagged_lines_with_meta(md_tagged, w),
         None => {
@@ -262,7 +260,10 @@ pub(super) fn render_block_with_theme_tagged(
                         active_pill(),
                     ])));
                 } else {
-                    out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
+                    out.push(WrappableLine::plain(Line::from(Span::styled(
+                        "❯ ",
+                        prompt_style,
+                    ))));
                 }
                 return;
             }
@@ -275,7 +276,10 @@ pub(super) fn render_block_with_theme_tagged(
                         active_pill(),
                     ])));
                 } else {
-                    out.push(WrappableLine::plain(Line::from(Span::styled("❯", prompt_style))));
+                    out.push(WrappableLine::plain(Line::from(Span::styled(
+                        "❯",
+                        prompt_style,
+                    ))));
                 }
                 for (line, meta) in body_lines.into_iter().zip(body_meta) {
                     out.push(wrappable_from_line_meta(line, meta));
@@ -291,7 +295,10 @@ pub(super) fn render_block_with_theme_tagged(
                         active_pill(),
                     ])));
                 } else {
-                    out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
+                    out.push(WrappableLine::plain(Line::from(Span::styled(
+                        "❯ ",
+                        prompt_style,
+                    ))));
                 }
                 return;
             }
@@ -306,7 +313,10 @@ pub(super) fn render_block_with_theme_tagged(
                 }
                 spans.extend(line.spans);
                 if is_active && idx == total_lines - 1 {
-                    let line_w: usize = spans.iter().map(|s| display_width(s.content.as_ref())).sum();
+                    let line_w: usize = spans
+                        .iter()
+                        .map(|s| display_width(s.content.as_ref()))
+                        .sum();
                     let pill = active_pill();
                     let pill_w = display_width(pill.content.as_ref()) + 1;
                     if width == 0 || line_w + pill_w <= width {
@@ -337,18 +347,22 @@ pub(super) fn render_block_with_theme_tagged(
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD);
             let body: Vec<WrappableLine> =
-                crate::markdown::render_markdown_tagged_with_width_and_theme(
-                    content, width, theme,
-                )
-                .into_iter()
-                .skip_while(is_blank_wrappable_line)
-                .collect();
+                crate::markdown::render_markdown_tagged_with_width_and_theme(content, width, theme)
+                    .into_iter()
+                    .skip_while(is_blank_wrappable_line)
+                    .collect();
             if content.trim().is_empty() || body.is_empty() {
-                out.push(WrappableLine::plain(Line::from(Span::styled("✦", accent_style))));
+                out.push(WrappableLine::plain(Line::from(Span::styled(
+                    "✦",
+                    accent_style,
+                ))));
                 return;
             }
             if starts_with_standalone_block(content, &body) {
-                out.push(WrappableLine::plain(Line::from(Span::styled("✦", accent_style))));
+                out.push(WrappableLine::plain(Line::from(Span::styled(
+                    "✦",
+                    accent_style,
+                ))));
                 out.extend(body);
             } else {
                 let mut iter = body.into_iter();
@@ -475,7 +489,6 @@ pub(super) struct ToolCallView<'a> {
     pub(super) completed_at_ms: Option<u64>,
     pub(super) live_status: Option<&'a str>,
 }
-
 
 fn parse_fence_open(line: &str) -> Option<(char, usize)> {
     let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();

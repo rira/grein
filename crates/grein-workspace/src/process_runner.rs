@@ -343,7 +343,10 @@ mod tests {
         );
         assert!(out.status.success());
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("ORPHAN_OK"), "stdout missing child output: {stdout:?}");
+        assert!(
+            stdout.contains("ORPHAN_OK"),
+            "stdout missing child output: {stdout:?}"
+        );
         if let Some(pid) = stdout
             .lines()
             .find_map(|l| l.strip_prefix("PID="))
@@ -427,11 +430,18 @@ mod tests {
         );
         let envs: std::collections::HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
         for var in REQUIRED_STATIC_VARS {
-            assert_eq!(envs.get(OsStr::new(var)), Some(&None), "missing removal for {var}");
+            assert_eq!(
+                envs.get(OsStr::new(var)),
+                Some(&None),
+                "missing removal for {var}"
+            );
         }
         assert_eq!(envs.get(OsStr::new("GIT_CONFIG_KEY_0")), Some(&None));
         assert_eq!(envs.get(OsStr::new("GIT_CONFIG_VALUE_0")), Some(&None));
-        assert_eq!(envs.get(OsStr::new("KEEP_ME")), Some(&Some(OsStr::new("ok"))));
+        assert_eq!(
+            envs.get(OsStr::new("KEEP_ME")),
+            Some(&Some(OsStr::new("ok")))
+        );
     }
 
     #[test]

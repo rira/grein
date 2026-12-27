@@ -55,10 +55,7 @@ fn test_pty_and_pipe_scrub_terminal_env_vars_isolated() {
     )
     .expect("pipe env check");
 
-    for (label, out, expected_cf) in [
-        ("pty", &pty_out, "UNSET"),
-        ("pipe", &pipe_out, "1"),
-    ] {
+    for (label, out, expected_cf) in [("pty", &pty_out, "UNSET"), ("pipe", &pipe_out, "1")] {
         assert_eq!(out.exit_code, 0, "{label} failed: {}", out.stderr);
         for &var in crate::pty_session::unix::SCRUBBED_TERMINAL_ENV_VARS {
             let needle = format!("{var}=UNSET");
@@ -205,13 +202,10 @@ fn test_pty_sets_grein_bang_and_sources_explicit_rc_file_aliases_and_functions()
 #[cfg(unix)]
 #[test]
 fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
-    let Some(zsh_bin) = [
-        "/run/current-system/sw/bin/zsh",
-        "/bin/zsh",
-        "/usr/bin/zsh",
-    ]
-    .into_iter()
-    .find(|p| Path::new(p).exists()) else {
+    let Some(zsh_bin) = ["/run/current-system/sw/bin/zsh", "/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
         return;
     };
 
@@ -261,11 +255,31 @@ fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
         "unexpected zsh interactive stderr: {:?}",
         out.stderr
     );
-    assert!(out.stdout.contains("FROM_ZSHRC:1"), "stdout: {:?}", out.stdout);
-    assert!(out.stdout.contains("FROM_SHELLRC:1"), "stdout: {:?}", out.stdout);
-    assert!(out.stdout.contains("SHELLRC_FN:arg1"), "stdout: {:?}", out.stdout);
-    assert!(out.stdout.contains("ZSHRC_LS:item"), "stdout: {:?}", out.stdout);
-    assert!(out.stdout.contains("ZSHRC_GREP:pat"), "stdout: {:?}", out.stdout);
+    assert!(
+        out.stdout.contains("FROM_ZSHRC:1"),
+        "stdout: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("FROM_SHELLRC:1"),
+        "stdout: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("SHELLRC_FN:arg1"),
+        "stdout: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("ZSHRC_LS:item"),
+        "stdout: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("ZSHRC_GREP:pat"),
+        "stdout: {:?}",
+        out.stdout
+    );
 
     let non_interactive_opts = ShellExecOptions::default();
     let non_int_out = run_shell_command_with_pty_and_env_blocking(
@@ -346,7 +360,12 @@ fn test_pty_sh_eval_handles_leading_dash_command_without_double_dash() {
     let dash_cmd = bin_dir.join("-dashcmd");
     let dash_cmd_str = dash_cmd.to_string_lossy().into_owned();
     let mut child = Command::new("/bin/sh")
-        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh", &dash_cmd_str])
+        .args([
+            "-c",
+            "cat > \"$1\" && chmod 0755 \"$1\"",
+            "sh",
+            &dash_cmd_str,
+        ])
         .stdin(Stdio::piped())
         .spawn()
         .expect("spawn helper sh to create -dashcmd");
@@ -361,7 +380,10 @@ fn test_pty_sh_eval_handles_leading_dash_command_without_double_dash() {
     let rc_path = dir.path().join("dash.rc");
     std::fs::write(
         &rc_path,
-        format!("PATH={}:$PATH\n", posix_single_quote(&bin_dir.to_string_lossy())),
+        format!(
+            "PATH={}:$PATH\n",
+            posix_single_quote(&bin_dir.to_string_lossy())
+        ),
     )
     .expect("write dash.rc");
 
@@ -412,24 +434,40 @@ fn test_pty_collapses_50_ticks_of_colored_csi_cpl_progress_bars() {
         "  }",
         "}'"
     );
-    let out = run_shell_command_with_pty_blocking(
-        dir.path(),
-        script,
-        Duration::from_secs(5),
-        65536,
-    )
-    .expect("50-tick progress command runs");
+    let out =
+        run_shell_command_with_pty_blocking(dir.path(), script, Duration::from_secs(5), 65536)
+            .expect("50-tick progress command runs");
 
     assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
     assert!(!out.timed_out);
     assert!(out.stdout.contains("Tick 50"), "stdout: {:?}", out.stdout);
     assert!(out.stdout.contains("Bar  50"), "stdout: {:?}", out.stdout);
     assert!(out.stdout.contains("Done 50"), "stdout: {:?}", out.stdout);
-    assert!(!out.stdout.contains("Tick 1\n"), "stale tick 1 leaked: {:?}", out.stdout);
-    assert!(!out.stdout.contains("Tick 49"), "stale tick 49 leaked: {:?}", out.stdout);
-    assert!(out.stdout.contains("\x1b["), "expected SGR color preserved: {:?}", out.stdout);
-    assert!(out.stdout.contains("\x1b[0m"), "expected SGR reset: {:?}", out.stdout);
-    assert!(out.stdout.len() < 512, "expected compact collapsed output, got {} bytes", out.stdout.len());
+    assert!(
+        !out.stdout.contains("Tick 1\n"),
+        "stale tick 1 leaked: {:?}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("Tick 49"),
+        "stale tick 49 leaked: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("\x1b["),
+        "expected SGR color preserved: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("\x1b[0m"),
+        "expected SGR reset: {:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.len() < 512,
+        "expected compact collapsed output, got {} bytes",
+        out.stdout.len()
+    );
     assert!(!out.stdout.contains("...[truncated]"));
 }
 
@@ -446,9 +484,11 @@ fn test_shlex_quoter_quotes_metacharacters_and_sanitizes_nul() {
 #[cfg(unix)]
 #[test]
 fn test_bash_auto_interactive_pipe_mode_isolated() {
-    let Some(bash_bin) = std::env::var_os("PATH")
-        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("bash")).find(|c| c.is_file()))
-    else {
+    let Some(bash_bin) = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("bash"))
+            .find(|c| c.is_file())
+    }) else {
         return;
     };
     let bash_path = bash_bin.to_string_lossy().into_owned();
@@ -482,7 +522,11 @@ fn test_bash_auto_interactive_pipe_mode_isolated() {
     .expect("pipe bash alias runs");
     assert_eq!(pipe_out.exit_code, 0, "pipe stderr: {}", pipe_out.stderr);
     assert_eq!(pipe_out.stdout.trim(), "GIT_OK update");
-    assert!(pipe_out.stderr.trim().is_empty(), "pipe stderr: {:?}", pipe_out.stderr);
+    assert!(
+        pipe_out.stderr.trim().is_empty(),
+        "pipe stderr: {:?}",
+        pipe_out.stderr
+    );
 
     let unknown = run_pipe_command_with_config(
         dir.path(),

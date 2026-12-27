@@ -31,9 +31,10 @@ fn seed_streaming_app() -> App {
         live_status: None,
     });
     app.thread_store.active_transcript_md = "# User: Show a summary\n\n".to_string();
-    app.thread_store
-        .thread_transcripts
-        .insert("t1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_transcripts.insert(
+        "t1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.thread_store
         .thread_blocks
         .insert("t1".to_string(), blocks);
@@ -74,7 +75,11 @@ fn stream_chunks_reuse_prefix_cache_and_match_full_render() {
             .prefix_lines,
     );
 
-    for chunk in ["with **bold** ", "and - item one\n- item two\n", "tail end."] {
+    for chunk in [
+        "with **bold** ",
+        "and - item one\n- item two\n",
+        "tail end.",
+    ] {
         apply_engine_event(
             &mut app,
             TuiEngineEvent::StreamChunk {
@@ -285,7 +290,10 @@ fn search_highlight_reuses_base_lines_arc_and_highlights_visible_match() {
         .draw(|f| render_app_mut_with_color_support(f, &mut app, true))
         .unwrap();
 
-    assert!(Arc::ptr_eq(&base_before, &app.interaction.last_rendered_lines));
+    assert!(Arc::ptr_eq(
+        &base_before,
+        &app.interaction.last_rendered_lines
+    ));
     assert_eq!(app.interaction.transcript_search.matches.len(), 1);
     assert_ne!(terminal.backend().buffer(), &plain_buffer);
 }

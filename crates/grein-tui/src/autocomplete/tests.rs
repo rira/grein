@@ -147,7 +147,9 @@ fn enforces_tier_thresholds() {
 
     let at_branch = compute_completions("@ma", 3, &ctx).expect("@ matches git branch");
     assert_eq!(
-        at_branch.active().map(|s| (s.full_text.as_str(), s.insert_suffix.as_str())),
+        at_branch
+            .active()
+            .map(|s| (s.full_text.as_str(), s.insert_suffix.as_str())),
         Some(("@main", "in"))
     );
 
@@ -272,13 +274,22 @@ fn requires_at_or_path_prefix_for_workspace_and_branch_completions() {
     );
 
     let at_upd = compute_completions("@upd", 4, &ctx).expect("@upd matches repo-relative paths");
-    assert!(at_upd.matches.iter().any(|m| m.full_text == "@update_notes.md"));
-    assert!(at_upd.matches.iter().any(|m| m.full_text == "@src/update_handler.rs"));
+    assert!(at_upd
+        .matches
+        .iter()
+        .any(|m| m.full_text == "@update_notes.md"));
+    assert!(at_upd
+        .matches
+        .iter()
+        .any(|m| m.full_text == "@src/update_handler.rs"));
 
     let at_main = compute_completions("@ma", 3, &ctx).expect("@ma matches file and git branches");
     assert!(at_main.matches.iter().any(|m| m.full_text == "@main.rs"));
     assert!(at_main.matches.iter().any(|m| m.full_text == "@main"));
-    assert!(at_main.matches.iter().any(|m| m.full_text == "@main-refactor"));
+    assert!(at_main
+        .matches
+        .iter()
+        .any(|m| m.full_text == "@main-refactor"));
 
     let unique = format!(
         "grein-at-fs-{}",
@@ -344,8 +355,8 @@ fn shell_only_prompt_history_fires_for_shell_and_bang_never_prose() {
     );
 
     // Inline !cmd triggers shell prompt history
-    let bang_res = compute_completions("!git status --", 14, &ctx)
-        .expect("inline !cmd matches shell history");
+    let bang_res =
+        compute_completions("!git status --", 14, &ctx).expect("inline !cmd matches shell history");
     let first = bang_res.active().expect("has active");
     assert!(first.is_full_line);
     assert_eq!(first.tier, SuggestionTier::TranscriptOrHistory);
@@ -412,7 +423,10 @@ fn fuzzy_at_matches_full_repo_relative_paths_and_bare_at() {
 
     let fuzzy = compute_completions("check @srv.rs", 13, &ctx).expect("fuzzy @srv.rs");
     assert!(
-        fuzzy.matches.iter().any(|m| m.full_text == "@src/server.rs"),
+        fuzzy
+            .matches
+            .iter()
+            .any(|m| m.full_text == "@src/server.rs"),
         "expected @src/server.rs in {:?}",
         fuzzy.matches
     );
@@ -560,7 +574,8 @@ fn colon_command_arg_completion_matches_prefix_without_fallback() {
     assert_eq!(one_char.matches[0].full_text, "default");
     assert_eq!(one_char.matches[0].insert_suffix, "efault");
 
-    let ci_match = compute_completions("/:profile P", 11, &ctx).expect("case-insensitive arg match");
+    let ci_match =
+        compute_completions("/:profile P", 11, &ctx).expect("case-insensitive arg match");
     assert_eq!(ci_match.matches[0].full_text, "prod-ro");
     assert_eq!(ci_match.matches[1].full_text, "prod-rw");
 

@@ -313,8 +313,9 @@ fn focus_events_false_gates_enable_and_disable_focus_change() {
     assert!(opts.focus_change);
     assert!(!adapter.capabilities(&env).focus_events);
 
-    let mut host = TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
-        .expect("enter_with_writer should succeed");
+    let mut host =
+        TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
+            .expect("enter_with_writer should succeed");
 
     assert!(!host.active_modes().focus_change);
     let enter_written = String::from_utf8_lossy(&writer.bytes).to_string();
@@ -341,8 +342,9 @@ fn terminal_session_host_set_mouse_capture_updates_modes_and_skips_redundant_wri
     let env = TerminalEnv::default();
     let opts = TerminalSessionOptions::default();
 
-    let mut host = TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
-        .expect("enter_with_writer should succeed");
+    let mut host =
+        TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
+            .expect("enter_with_writer should succeed");
     assert!(host.active_modes().mouse_capture);
 
     writer.bytes.clear();
@@ -359,7 +361,10 @@ fn terminal_session_host_set_mouse_capture_updates_modes_and_skips_redundant_wri
     writer.bytes.clear();
     host.set_mouse_capture_with_writer(false, &mut writer)
         .expect("idempotent disable");
-    assert!(writer.bytes.is_empty(), "same-state disable must be a no-op");
+    assert!(
+        writer.bytes.is_empty(),
+        "same-state disable must be a no-op"
+    );
 
     host.set_mouse_capture_with_writer(true, &mut writer)
         .expect("re-enable mouse capture");
@@ -427,12 +432,27 @@ fn restore_with_writer_executes_all_disable_sequences_after_first_write_error() 
         Ok(())
     });
     assert!(res.is_err());
-    assert!(disabled_raw, "raw mode must still be disabled after write error");
+    assert!(
+        disabled_raw,
+        "raw mode must still be disabled after write error"
+    );
     let out = String::from_utf8_lossy(&writer.bytes).to_string();
-    assert!(out.contains("\x1b[?1004l"), "missing DisableFocusChange: {out:?}");
-    assert!(out.contains("\x1b[?1000l"), "missing DisableMouseCapture: {out:?}");
-    assert!(out.contains("\x1b[?2004l"), "missing DisableBracketedPaste: {out:?}");
-    assert!(out.contains("\x1b[?1049l"), "missing LeaveAlternateScreen: {out:?}");
+    assert!(
+        out.contains("\x1b[?1004l"),
+        "missing DisableFocusChange: {out:?}"
+    );
+    assert!(
+        out.contains("\x1b[?1000l"),
+        "missing DisableMouseCapture: {out:?}"
+    );
+    assert!(
+        out.contains("\x1b[?2004l"),
+        "missing DisableBracketedPaste: {out:?}"
+    );
+    assert!(
+        out.contains("\x1b[?1049l"),
+        "missing LeaveAlternateScreen: {out:?}"
+    );
 }
 
 #[test]
@@ -471,5 +491,8 @@ fn enter_with_writer_with_rollback_disables_raw_mode_when_enter_write_fails() {
     );
     assert!(res.is_err());
     assert!(enabled);
-    assert!(disabled, "rollback after enter write failure must disable raw mode");
+    assert!(
+        disabled,
+        "rollback after enter write failure must disable raw mode"
+    );
 }

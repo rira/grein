@@ -83,7 +83,8 @@ async fn default_agent_driver_trait_methods_covered() {
         driver.fork_session("s1", Path::new("/tmp"), &[]).await,
         Err(AgentDriverError::Unsupported(msg)) if msg.contains("fork_session")
     ));
-    let opts = AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
+    let opts =
+        AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
     assert!(matches!(
         driver
             .load_session_with_options("s1", Path::new("/tmp"), &[], &opts)
@@ -109,10 +110,7 @@ fn formats_stderr_snippet_and_terminated_detail() {
     use super::driver::{format_stderr_snippet, format_terminated_detail};
 
     assert_eq!(format_stderr_snippet(vec![]), None);
-    assert_eq!(
-        format_stderr_snippet(vec!["  ".into(), "".into()]),
-        None
-    );
+    assert_eq!(format_stderr_snippet(vec!["  ".into(), "".into()]), None);
     assert_eq!(
         format_stderr_snippet(vec![
             "ignored-1".into(),
@@ -203,10 +201,7 @@ async fn dropping_acp_stdio_driver_without_shutdown_kills_child_and_closes_strea
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(
-        dead,
-        "child process {pid} leaked after AcpStdioDriver drop"
-    );
+    assert!(dead, "child process {pid} leaked after AcpStdioDriver drop");
 }
 
 #[cfg(unix)]
@@ -215,7 +210,8 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir_path = std::env::temp_dir().join(format!("grein-acp-fork-{}-{nanos}", std::process::id()));
+    let dir_path =
+        std::env::temp_dir().join(format!("grein-acp-fork-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir_path).expect("create temp test dir");
     let capture = dir_path.join("capture.jsonl");
     let script = dir_path.join("acp_fork.sh");
@@ -234,21 +230,40 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
     .expect("write script");
 
     let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
-    let driver = StdioAgentDriverFactory::new().spawn(&cfg).await.expect("spawn");
-    assert!(driver.initialize().await.expect("init").session_capabilities.fork);
+    let driver = StdioAgentDriverFactory::new()
+        .spawn(&cfg)
+        .await
+        .expect("spawn");
+    assert!(
+        driver
+            .initialize()
+            .await
+            .expect("init")
+            .session_capabilities
+            .fork
+    );
 
     let mcp = vec![crate::mcp::AcpMcpServer::Http {
         name: "remote".into(),
         url: "https://example.com".into(),
         headers: vec![],
     }];
-    let forked = driver.fork_session("sess-parent", &dir_path, &mcp).await.expect("fork_session");
+    let forked = driver
+        .fork_session("sess-parent", &dir_path, &mcp)
+        .await
+        .expect("fork_session");
     assert_eq!(forked.session_id, "sess-fork-1");
     assert_eq!(forked.current_model_id.as_deref(), Some("sonnet"));
 
     let logged = std::fs::read_to_string(&capture).expect("read capture");
-    assert!(logged.contains("\"method\":\"session/fork\"") && logged.contains("\"sessionId\":\"sess-parent\""));
-    assert!(!logged.contains("remote"), "unsupported MCP must be filtered");
+    assert!(
+        logged.contains("\"method\":\"session/fork\"")
+            && logged.contains("\"sessionId\":\"sess-parent\"")
+    );
+    assert!(
+        !logged.contains("remote"),
+        "unsupported MCP must be filtered"
+    );
 
     driver.shutdown().await.expect("shutdown");
     let _ = std::fs::remove_dir_all(&dir_path);
@@ -264,7 +279,8 @@ fn session_options_claude_extra_arg_and_is_empty() {
     };
     assert!(with_empty_map.is_empty());
 
-    let opts = AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
+    let opts =
+        AcpSessionOptions::default().with_claude_extra_arg("chrome", serde_json::Value::Null);
     assert!(!opts.is_empty());
     assert_eq!(
         serde_json::Value::Object(opts.extra_meta.clone().expect("extra_meta present")),
@@ -386,7 +402,10 @@ done
     std::fs::write(&script, body).expect("write script");
 
     let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
-    let driver = StdioAgentDriverFactory::new().spawn(&cfg).await.expect("spawn");
+    let driver = StdioAgentDriverFactory::new()
+        .spawn(&cfg)
+        .await
+        .expect("spawn");
     driver.initialize().await.expect("init");
 
     let chrome_opts =
@@ -431,7 +450,9 @@ done
     let requests: Vec<serde_json::Value> = logged
         .lines()
         .map(|line| serde_json::from_str(line).expect("valid json-rpc line"))
-        .filter(|v: &serde_json::Value| v.get("method").and_then(|m| m.as_str()) != Some("initialize"))
+        .filter(|v: &serde_json::Value| {
+            v.get("method").and_then(|m| m.as_str()) != Some("initialize")
+        })
         .collect();
     assert_eq!(requests.len(), 8);
 

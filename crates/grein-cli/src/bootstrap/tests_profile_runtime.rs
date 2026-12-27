@@ -19,7 +19,10 @@ fn sanitize_sidecar_name_lowercases_and_caps_at_63_chars() {
     );
     assert!(name.len() <= 63, "len {} > 63: {name}", name.len());
     assert_eq!(name, name.to_ascii_lowercase());
-    assert!(name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()));
+    assert!(name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric()));
 }
 
 #[test]
@@ -260,7 +263,7 @@ fn podman_teardown_scope_serializes_with_prepare_spawn_via_scope_lock() {
         ensure_called: AtomicBool::new(false),
     });
     let provider = Arc::new(PodmanPodIsolationProvider::new(
-        Arc::clone(&rt) as Arc<dyn ContainerRuntimePort>,
+        Arc::clone(&rt) as Arc<dyn ContainerRuntimePort>
     ));
 
     let temp = tempfile::tempdir().expect("tempdir");

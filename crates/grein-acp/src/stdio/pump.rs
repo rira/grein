@@ -173,10 +173,8 @@ pub(super) async fn pump(
                         let _ = pending.tx.send(Ok(resp.result));
                     }
                 } else {
-                    let message = format!(
-                        "received JSON-RPC response with non-u64 id: {}",
-                        resp.id
-                    );
+                    let message =
+                        format!("received JSON-RPC response with non-u64 id: {}", resp.id);
                     tracing::warn!("{message}");
                     fail_pending_waiters(&rpc_client, &router, &message);
                 }

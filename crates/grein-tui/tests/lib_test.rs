@@ -19,14 +19,18 @@ fn test_composer_enter_updates_transcript_anchors_and_sqlite() {
     let _ = handle_key_event(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     assert!(app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("# User: Inspect DAG anchors"));
     assert_eq!(app.thread_store.threads.len(), 1);
     assert!(app.thread_store.threads[0].anchors.is_empty());
     assert_eq!(app.thread_store.tree.nodes.len(), 1);
 
     app.apply_agent_response("### Verification Plan\n- Checked SQLite persistence");
-    assert!(app.thread_store.active_transcript_md.contains("## Agent (agy)"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("## Agent (agy)"));
     assert_eq!(app.thread_store.threads[0].anchors.len(), 1);
     assert_eq!(app.thread_store.tree.nodes.len(), 1);
 }
@@ -45,9 +49,13 @@ fn test_sqlite_persistence_roundtrip() {
     loaded_app.load_state_from_sqlite(&temp_db);
 
     assert_eq!(loaded_app.thread_store.threads.len(), 1);
-    assert_eq!(loaded_app.thread_store.threads[0].title, "Verify persistence roundtrip");
+    assert_eq!(
+        loaded_app.thread_store.threads[0].title,
+        "Verify persistence roundtrip"
+    );
     assert!(loaded_app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("# User: Verify persistence roundtrip"));
     assert!(loaded_app.thread_store.threads[0].anchors.is_empty());
 

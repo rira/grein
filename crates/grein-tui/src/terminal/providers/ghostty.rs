@@ -73,14 +73,12 @@ mod tests {
     #[test]
     fn diagnostic_hints_include_mono_nerd_font_and_adjust_icon_height_info_hint() {
         let hints = GhosttyProvider.diagnostic_hints(&TerminalEnv::default());
-        let font_hint = hints
-            .iter()
-            .find(|h| {
-                h.level == HintLevel::Info
-                    && h.message.contains("Nerd Font Mono")
-                    && h.message.contains("Symbols Nerd Font Mono")
-                    && h.message.contains("adjust-icon-height")
-            });
+        let font_hint = hints.iter().find(|h| {
+            h.level == HintLevel::Info
+                && h.message.contains("Nerd Font Mono")
+                && h.message.contains("Symbols Nerd Font Mono")
+                && h.message.contains("adjust-icon-height")
+        });
         assert!(
             font_hint.is_some(),
             "expected Info hint advising Mono Nerd Font / adjust-icon-height, got: {hints:?}"

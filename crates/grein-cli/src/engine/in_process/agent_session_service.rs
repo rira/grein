@@ -28,7 +28,10 @@ fn is_generic_thread_title(title: &str) -> bool {
     ) {
         return true;
     }
-    if let Some(rest) = lower.strip_prefix("agent ").or_else(|| lower.strip_prefix("root ")) {
+    if let Some(rest) = lower
+        .strip_prefix("agent ")
+        .or_else(|| lower.strip_prefix("root "))
+    {
         return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
     }
     false
@@ -235,8 +238,9 @@ impl AgentSessionService {
             );
             (group_id, effective_cwd, ws_root)
         } else {
-            let (_, _, canonical_cwd_str, target_root_str) =
-                self.runtime.resolve_canonical_dir_input(effective_cwd.as_deref())?;
+            let (_, _, canonical_cwd_str, target_root_str) = self
+                .runtime
+                .resolve_canonical_dir_input(effective_cwd.as_deref())?;
             let (root_group, group_created) = self.runtime.ensure_profile_root_group(
                 PathBuf::from(&canonical_cwd_str).as_path(),
                 PathBuf::from(&target_root_str).as_path(),
@@ -245,13 +249,19 @@ impl AgentSessionService {
             if group_created {
                 self.runtime.emit_group_created(&root_group);
             }
-            (root_group.id, Some(canonical_cwd_str), Some(target_root_str))
+            (
+                root_group.id,
+                Some(canonical_cwd_str),
+                Some(target_root_str),
+            )
         };
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let default_title = match explicit_title.map(str::trim).filter(|s| !s.is_empty()) {
             Some(t) => t.to_string(),
-            None => self.runtime.next_child_agent_title(&existing_threads, false),
+            None => self
+                .runtime
+                .next_child_agent_title(&existing_threads, false),
         };
 
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
@@ -295,7 +305,10 @@ impl AgentSessionService {
         let anchor_id_str = anchor_tid.0.to_string();
         let resolved_cwd = canonicalize_dir_arg(cwd)?;
 
-        let anchor_guard = self.runtime.acquire_thread_turn_lock(&anchor_id_str).await?;
+        let anchor_guard = self
+            .runtime
+            .acquire_thread_turn_lock(&anchor_id_str)
+            .await?;
         let anchor_thread = self
             .runtime
             .storage
@@ -306,7 +319,9 @@ impl AgentSessionService {
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let dedup_match = existing_threads
             .iter()
-            .find(|t| t.kind == ThreadKind::Agent && t.acp_session_id.as_deref() == Some(trimmed_sid))
+            .find(|t| {
+                t.kind == ThreadKind::Agent && t.acp_session_id.as_deref() == Some(trimmed_sid)
+            })
             .cloned();
 
         let (_turn_guard, target_thread, newly_created, already_attached) =
@@ -356,7 +371,10 @@ impl AgentSessionService {
                         .await?;
                     drop(anchor_guard);
                     let created_id_str = created.id.0.to_string();
-                    let guard = self.runtime.acquire_thread_turn_lock(&created_id_str).await?;
+                    let guard = self
+                        .runtime
+                        .acquire_thread_turn_lock(&created_id_str)
+                        .await?;
                     (guard, created, true, false)
                 }
             };
@@ -408,10 +426,11 @@ impl AgentSessionService {
                     .update_thread_title(&target_tid, &new_title)
                     .map_err(storage_err)?;
                 if !newly_created {
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadTitleUpdated {
-                        thread_id: target_id_str.clone(),
-                        title: new_title,
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadTitleUpdated {
+                            thread_id: target_id_str.clone(),
+                            title: new_title,
+                        });
                 }
             }
         }
@@ -536,13 +555,15 @@ impl AgentSessionService {
                     for tid in invalidated {
                         self.runtime.reconcile_parent_idle(&tid, true);
                     }
-                    return Err(if matches!(err, AgentDriverError::Unsupported(_))
-                        || is_unsupported_method_error(&err)
-                    {
-                        EngineError::Protocol(msg)
-                    } else {
-                        EngineError::Transport(msg)
-                    });
+                    return Err(
+                        if matches!(err, AgentDriverError::Unsupported(_))
+                            || is_unsupported_method_error(&err)
+                        {
+                            EngineError::Protocol(msg)
+                        } else {
+                            EngineError::Transport(msg)
+                        },
+                    );
                 }
             };
 
@@ -616,13 +637,15 @@ impl AgentSessionService {
                 for tid in invalidated {
                     self.runtime.reconcile_parent_idle(&tid, true);
                 }
-                return Err(if matches!(err, AgentDriverError::Unsupported(_))
-                    || is_unsupported_method_error(&err)
-                {
-                    EngineError::Protocol(msg)
-                } else {
-                    EngineError::Transport(msg)
-                });
+                return Err(
+                    if matches!(err, AgentDriverError::Unsupported(_))
+                        || is_unsupported_method_error(&err)
+                    {
+                        EngineError::Protocol(msg)
+                    } else {
+                        EngineError::Transport(msg)
+                    },
+                );
             }
         };
 

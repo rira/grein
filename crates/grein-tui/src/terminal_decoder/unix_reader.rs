@@ -24,9 +24,7 @@ mod imp {
     use crossterm::event::Event;
 
     use super::{KittyProbeResult, ReadNextOutcome};
-    use crate::terminal_decoder::parser::{
-        DecodedInput, KittyProbeScanner, TerminalInputDecoder,
-    };
+    use crate::terminal_decoder::parser::{DecodedInput, KittyProbeScanner, TerminalInputDecoder};
 
     const ESC_IDLE_TIMEOUT: Duration = Duration::from_millis(25);
     const KITTY_AND_DA1_PROBE: &[u8] = b"\x1b[?u\x1b[c";

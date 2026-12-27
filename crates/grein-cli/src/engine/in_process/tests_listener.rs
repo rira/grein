@@ -78,7 +78,8 @@ async fn test_listener_eof_during_solicited_vs_unsolicited_buffered_text() {
     ev_tx2
         .send(DriverEvent::StreamChunk {
             session_id: "s2".into(),
-            text: "unsolicited flushed on EOF".into(), parent_tool_use_id: None,
+            text: "unsolicited flushed on EOF".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx2);
@@ -93,13 +94,11 @@ async fn test_listener_eof_during_solicited_vs_unsolicited_buffered_text() {
     while let Ok(ev) = rx.try_recv() {
         events.push(ev);
     }
-    assert!(events
-        .iter()
-        .any(|e| matches!(
-            e,
-            TuiEngineEvent::ThreadError { thread_id, message }
-                if thread_id == &main.thread_id && message.contains("ACP stream closed")
-        )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::ThreadError { thread_id, message }
+            if thread_id == &main.thread_id && message.contains("ACP stream closed")
+    )));
     assert!(events
         .iter()
         .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { .. })));
@@ -134,7 +133,8 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-mix".into(),
-            text: "waiting on perm".into(), parent_tool_use_id: None,
+            text: "waiting on perm".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -183,7 +183,8 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-mix".into(),
-            text: "discarded on error".into(), parent_tool_use_id: None,
+            text: "discarded on error".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -195,9 +196,18 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     tokio::time::sleep(Duration::from_millis(30)).await;
 
     // 4. ToolCall & ToolCallUpdate fallbacks (empty name + empty title -> "tool", empty name -> active_tool_names, failed + empty output -> status)
-    let user_node = ConversationNode::new(NodeId::new(), Some(flushed_leaf), AuthorRole::User, "u".into());
+    let user_node = ConversationNode::new(
+        NodeId::new(),
+        Some(flushed_leaf),
+        AuthorRole::User,
+        "u".into(),
+    );
     engine.runtime.storage.insert_node(&user_node).unwrap();
-    engine.runtime.storage.update_thread_leaf(&tid, &user_node.id).unwrap();
+    engine
+        .runtime
+        .storage
+        .update_thread_leaf(&tid, &user_node.id)
+        .unwrap();
 
     let (done_tx, done_rx) = oneshot::channel();
     let (ack_tx, ack_rx) = oneshot::channel();
@@ -262,7 +272,9 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
         })
         .unwrap();
     let err_res = done_rx.await.unwrap();
-    assert!(matches!(err_res, Err(super::super::types::EngineError::Transport(m)) if m == "solicited boom"));
+    assert!(
+        matches!(err_res, Err(super::super::types::EngineError::Transport(m)) if m == "solicited boom")
+    );
 
     let (abort_tx, abort_rx) = oneshot::channel();
     cmd_tx
@@ -280,9 +292,9 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     assert!(events
         .iter()
         .any(|e| matches!(e, TuiEngineEvent::PermissionRequested { .. })));
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, TuiEngineEvent::ToolInvoked { tool_name, .. } if tool_name == "tool")));
+    assert!(events.iter().any(
+        |e| matches!(e, TuiEngineEvent::ToolInvoked { tool_name, .. } if tool_name == "tool")
+    ));
     assert!(events.iter().any(|e| matches!(
         e,
         TuiEngineEvent::ToolResult { tool_name, output, is_error: true, .. }
@@ -293,24 +305,19 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
         TuiEngineEvent::ToolResult { tool_name, output, is_error: false, .. }
             if tool_name == "tool" && output.is_empty()
     )));
-    assert!(events
-        .iter()
-        .any(|e| matches!(
-            e,
-            TuiEngineEvent::ThreadError { thread_id, message }
-                if thread_id == &main.thread_id && message == "unsolicited err"
-        )));
-    assert!(events
-        .iter()
-        .any(|e| matches!(
-            e,
-            TuiEngineEvent::ThreadError { thread_id, message }
-                if thread_id == &main.thread_id && message == "solicited boom"
-        )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::ThreadError { thread_id, message }
+            if thread_id == &main.thread_id && message == "unsolicited err"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::ThreadError { thread_id, message }
+            if thread_id == &main.thread_id && message == "solicited boom"
+    )));
 
     let _ = driver.shutdown().await;
 }
-
 
 #[test]
 fn test_is_isolated_worktree_path_uses_xdg_bases_without_legacy_dot_grein() {
@@ -454,7 +461,8 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx1
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-quiet".into(),
-            text: "   \n".into(), parent_tool_use_id: None,
+            text: "   \n".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -488,7 +496,13 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
         "expected TurnCompleted after quiet timeout: {events1:?}"
     );
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
 
@@ -510,7 +524,8 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx2
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-eof".into(),
-            text: " \t\n".into(), parent_tool_use_id: None,
+            text: " \t\n".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx2);
@@ -535,7 +550,13 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
         "expected TurnCompleted on EOF: {events2:?}"
     );
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
 
@@ -556,7 +577,8 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx3
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-prep".into(),
-            text: "  \n".into(), parent_tool_use_id: None,
+            text: "  \n".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -588,7 +610,13 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
         "expected TurnCompleted on PrepareSolicited: {events3:?}"
     );
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
     assert!(

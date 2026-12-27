@@ -173,9 +173,8 @@ async fn test_e2e_hydration_across_restart_streaming_branch_isolation_and_legacy
 
     // Close DB and reopen engine -> verify SQLite hydration across restart.
     drop(engine);
-    let reopened =
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("reopen engine");
+    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("reopen engine");
 
     let hydrated_threads = reopened.list_threads().await.expect("list threads");
     assert_eq!(hydrated_threads.len(), 4);
@@ -369,24 +368,29 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
         .await
         .expect("collector timeout")
         .expect("collector join");
-    assert!(saw_subagent, "expected SubagentUpdated event from invoke_subagent");
-    assert!(completed_count >= 2, "expected solicited + wakeup TurnCompleted, got {completed_count}");
+    assert!(
+        saw_subagent,
+        "expected SubagentUpdated event from invoke_subagent"
+    );
+    assert!(
+        completed_count >= 2,
+        "expected solicited + wakeup TurnCompleted, got {completed_count}"
+    );
     assert!(streamed.contains("Spawned background subagent."));
     assert!(streamed.contains("WAKEUP_OK: background subagent finished"));
 
     // Verify SQLite persistence across full engine reopen.
     drop(engine);
-    let reopened =
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
-            .expect("reopen engine");
+    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg.clone()))
+        .expect("reopen engine");
     let persisted_main = reopened
         .get_thread_transcript(&main.thread_id)
         .await
         .expect("persisted main transcript");
     assert!(
-        persisted_main
-            .iter()
-            .any(|t| t.role == "assistant" && t.content.contains("WAKEUP_OK: background subagent finished")),
+        persisted_main.iter().any(|t| t.role == "assistant"
+            && t.content
+                .contains("WAKEUP_OK: background subagent finished")),
         "unsolicited wakeup output must persist in SQLite across reopen: {persisted_main:?}"
     );
 
@@ -409,7 +413,10 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
         .iter()
         .find(|m| m.thread_id == fork.thread_id)
         .expect("fork metadata");
-    assert_eq!(fork_meta.parent_thread_id.as_deref(), Some(main.thread_id.as_str()));
+    assert_eq!(
+        fork_meta.parent_thread_id.as_deref(),
+        Some(main.thread_id.as_str())
+    );
     assert!(
         fork_meta.inherited_turn_count >= 4,
         "expected >= 4 inherited trunk turns above fork point, got {}",
@@ -424,9 +431,13 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
         .get_thread_transcript(&fork.thread_id)
         .await
         .expect("fork branch-local transcript");
-    assert!(fork_after.iter().any(|t| t.content == "branch-only-question"));
+    assert!(fork_after
+        .iter()
+        .any(|t| t.content == "branch-only-question"));
     assert!(
-        !fork_after.iter().any(|t| t.content == "trunk-seed-question"),
+        !fork_after
+            .iter()
+            .any(|t| t.content == "trunk-seed-question"),
         "ancestor trunk turns must not duplicate inside forked transcript: {fork_after:?}"
     );
 
@@ -459,10 +470,12 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
     );
 
     drop(reopened);
-    let reopened_again =
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("reopen after delete");
-    assert_eq!(reopened_again.list_threads().await.expect("threads").len(), 2);
+    let reopened_again = open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("reopen after delete");
+    assert_eq!(
+        reopened_again.list_threads().await.expect("threads").len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -597,11 +610,7 @@ async fn test_e2e_join_landmark_preservation_and_blank_root_context_invariant() 
 
     // Run /join on branch_a -> commits DecisionLandmark onto Main and queues pending landmark for live Main session.
     let joined = engine
-        .merge_thread_with_summary(
-            &branch_a.thread_id,
-            None,
-            Some("LANDMARK_ED25519_SELECTED"),
-        )
+        .merge_thread_with_summary(&branch_a.thread_id, None, Some("LANDMARK_ED25519_SELECTED"))
         .await
         .expect("join branch_a");
     assert!(joined.merged);
@@ -668,9 +677,7 @@ async fn test_e2e_join_landmark_preservation_and_blank_root_context_invariant() 
         .collect();
     assert_eq!(main_prompt_sessions.len(), 3);
     assert!(
-        main_prompt_sessions
-            .windows(2)
-            .all(|w| w[0] == w[1]),
+        main_prompt_sessions.windows(2).all(|w| w[0] == w[1]),
         "Main must reuse the exact same ACP sessionId after /join: {main_prompt_sessions:?}"
     );
 
@@ -885,7 +892,10 @@ async fn test_e2e_agent_options_before_turn1_config_set_and_default_propagation(
             }
         }
     }
-    assert!(saw_cfg_ev, "expected AgentConfigUpdated after set_agent_config");
+    assert!(
+        saw_cfg_ev,
+        "expected AgentConfigUpdated after set_agent_config"
+    );
 
     let branch_local = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("per-thread-isolation"))
@@ -1039,13 +1049,22 @@ async fn test_e2e_agent_options_before_turn1_config_set_and_default_propagation(
     let legacy_engine =
         open_engine_with_config(&legacy_db, temp.path().to_path_buf(), Some(legacy_cfg))
             .expect("open legacy");
-    let legacy_main = legacy_engine.ensure_main_thread().await.expect("legacy main");
+    let legacy_main = legacy_engine
+        .ensure_main_thread()
+        .await
+        .expect("legacy main");
     let legacy_opts = legacy_engine
         .agent_options(&legacy_main.thread_id)
         .await
         .expect("legacy agent_options");
-    assert!(legacy_opts.config_options.iter().any(|o| o.id == "model" && o.current_value == "fake-model"));
-    assert!(legacy_opts.config_options.iter().any(|o| o.id == "mode" && o.current_value == "default"));
+    assert!(legacy_opts
+        .config_options
+        .iter()
+        .any(|o| o.id == "model" && o.current_value == "fake-model"));
+    assert!(legacy_opts
+        .config_options
+        .iter()
+        .any(|o| o.id == "mode" && o.current_value == "default"));
 
     let legacy_model_res = legacy_engine
         .set_agent_config(&legacy_main.thread_id, "model", "fake-model-fast", true)
@@ -1111,7 +1130,8 @@ async fn test_e2e_concurrent_turn_serialization_and_enriched_tool_events() {
         async move { e1.send_turn_for_thread(&t1, "STREAM_SLOW").await },
         async move {
             tokio::time::sleep(Duration::from_millis(25)).await;
-            e2.send_turn_for_thread(&t2, "ECHO_LAST_PROMPT after slow").await
+            e2.send_turn_for_thread(&t2, "ECHO_LAST_PROMPT after slow")
+                .await
         }
     );
     r1.expect("first overlapping turn must succeed");

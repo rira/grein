@@ -63,8 +63,8 @@ pub(super) fn try_dispatch_snapshot_action(
                 };
                 match engine.create_snapshot(req).await {
                     Ok(snapshot) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::SnapshotCreated(Box::new(snapshot)));
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::SnapshotCreated(Box::new(snapshot)));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -83,7 +83,10 @@ pub(super) fn try_dispatch_snapshot_action(
             let engine = Arc::clone(engine);
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
-                match engine.snapshot_diff(&snapshot_id, compare_to.as_ref()).await {
+                match engine
+                    .snapshot_diff(&snapshot_id, compare_to.as_ref())
+                    .await
+                {
                     Ok(diff) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotDiffLoaded {
                             diff: Box::new(diff),
@@ -131,9 +134,8 @@ pub(super) fn try_dispatch_snapshot_action(
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             crate::engine_port::TuiEngineEvent::ThreadCreated { thread },
                         ));
-                        let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotRewoundAndForked(
-                            Box::new(result),
-                        ));
+                        let _ = local_ev_tx
+                            .send(RunnerLocalEvent::SnapshotRewoundAndForked(Box::new(result)));
                         poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
@@ -158,8 +160,8 @@ pub(super) fn try_dispatch_snapshot_action(
                 };
                 match engine.restore_snapshot(req).await {
                     Ok(result) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::SnapshotRestored(Box::new(result)));
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::SnapshotRestored(Box::new(result)));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(

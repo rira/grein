@@ -328,7 +328,10 @@ async fn unsubscribed_child_permission_routes_to_active_parent_or_cancels() {
     match reply {
         JsonRpcMessage::Response(resp) => {
             assert_eq!(resp.id, json!("orphan-perm"));
-            assert_eq!(resp.result, json!({ "outcome": { "outcome": "cancelled" } }));
+            assert_eq!(
+                resp.result,
+                json!({ "outcome": { "outcome": "cancelled" } })
+            );
         }
         other => panic!("expected cancelled Response, got {other:?}"),
     }
@@ -512,14 +515,18 @@ done
         .expect("oversized response must not hang initialize()")
         .expect_err("oversized response must fail initialize()");
     assert!(
-        err.to_string().contains("oversized") || err.to_string().contains(&MAX_FRAME_BYTES.to_string()),
+        err.to_string().contains("oversized")
+            || err.to_string().contains(&MAX_FRAME_BYTES.to_string()),
         "unexpected error: {err}"
     );
 
-    let sess = timeout(Duration::from_secs(2), driver.new_session(std::path::Path::new("/tmp"), None))
-        .await
-        .expect("subsequent rpc must still work after oversized frame")
-        .expect("new_session ok");
+    let sess = timeout(
+        Duration::from_secs(2),
+        driver.new_session(std::path::Path::new("/tmp"), None),
+    )
+    .await
+    .expect("subsequent rpc must still work after oversized frame")
+    .expect("new_session ok");
     assert_eq!(sess.session_id, "after-oversize");
     driver.shutdown().await.expect("shutdown");
 
@@ -629,7 +636,10 @@ async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
         .await
         .expect("send early remap notification");
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(rx.try_recv().is_err(), "early event on alias must wait until alias_session");
+    assert!(
+        rx.try_recv().is_err(),
+        "early event on alias must wait until alias_session"
+    );
 
     assert!(AgentDriver::alias_session(driver.as_ref(), "remap-sess-2", "req-sess-1").await);
     let ev1 = timeout(Duration::from_secs(2), rx.recv())
@@ -667,15 +677,20 @@ async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
         .await
         .expect("send live req");
 
-    let ev2 = timeout(Duration::from_secs(2), rx.recv()).await.expect("ev2").expect("ev2");
-    let ev3 = timeout(Duration::from_secs(2), rx.recv()).await.expect("ev3").expect("ev3");
+    let ev2 = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("ev2")
+        .expect("ev2");
+    let ev3 = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("ev3")
+        .expect("ev3");
     assert!(matches!(ev2, DriverEvent::StreamChunk { ref text, .. } if text == "live-remap"));
     assert!(matches!(ev3, DriverEvent::StreamChunk { ref text, .. } if text == "live-req"));
 
     let driver_for_prompt = Arc::clone(&driver);
-    let prompt_task = tokio::spawn(async move {
-        driver_for_prompt.submit_prompt("remap-sess-2", "hi").await
-    });
+    let prompt_task =
+        tokio::spawn(async move { driver_for_prompt.submit_prompt("remap-sess-2", "hi").await });
     let prompt_req = timeout(Duration::from_secs(2), server_rx.recv())
         .await
         .expect("prompt req")
@@ -708,9 +723,8 @@ async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
     ));
 
     let driver_for_close = Arc::clone(&driver);
-    let close_task = tokio::spawn(async move {
-        driver_for_close.close_session("remap-sess-2").await
-    });
+    let close_task =
+        tokio::spawn(async move { driver_for_close.close_session("remap-sess-2").await });
     let close_req = timeout(Duration::from_secs(2), server_rx.recv())
         .await
         .expect("close req")
@@ -733,8 +747,13 @@ async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
         .expect("join ok")
         .expect("close ok");
 
-    let closed = timeout(Duration::from_secs(2), rx.recv()).await.expect("closed");
-    assert!(closed.is_none(), "close_session on alias must remove canonical sink");
+    let closed = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("closed");
+    assert!(
+        closed.is_none(),
+        "close_session on alias must remove canonical sink"
+    );
 
     driver.shutdown().await.expect("shutdown");
 }

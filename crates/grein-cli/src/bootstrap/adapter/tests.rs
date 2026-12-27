@@ -20,8 +20,7 @@ async fn test_engine_client_port_hydrates_main_thread_and_no_duplicate_errors() 
     let db_path = temp.path().join("session.db");
 
     let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("open");
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
     let port = EngineClientPort::new(engine);
 
     let session = port.hydrate_session().await.expect("hydrate");
@@ -75,9 +74,8 @@ async fn test_engine_client_port_hydrates_main_thread_and_no_duplicate_errors() 
 
     drop(port);
 
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen");
     let port2 = EngineClientPort::new(reopened);
     let session2 = port2.hydrate_session().await.expect("rehydrate");
     assert_eq!(session2.threads.len(), 3);
@@ -118,9 +116,8 @@ done
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open");
+    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("open");
     let port = Arc::new(EngineClientPort::new(engine));
 
     let session = port.hydrate_session().await.expect("hydrate");
@@ -162,7 +159,10 @@ done
         .iter()
         .find(|m| m.thread_id == forked.id)
         .expect("fork meta");
-    assert_eq!(fork_meta.parent_thread_id.as_deref(), Some(main_id.as_str()));
+    assert_eq!(
+        fork_meta.parent_thread_id.as_deref(),
+        Some(main_id.as_str())
+    );
     assert_eq!(fork_meta.inherited_turn_count, 2);
 
     port.merge_thread(&forked.id, &main_id)
@@ -172,16 +172,12 @@ done
         .await
         .expect_err("unknown permission request_id must error");
 
-    let next_active = port
-        .delete_thread(&forked.id)
-        .await
-        .expect("delete_thread");
+    let next_active = port.delete_thread(&forked.id).await.expect("delete_thread");
     assert_eq!(next_active, main_id);
     assert!(port.delete_thread(&main_id).await.is_err());
 
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen");
     let port2 = EngineClientPort::new(reopened);
     let hydrated = port2.hydrate_session().await.expect("rehydrate");
     assert_eq!(hydrated.threads.len(), 2);
@@ -325,8 +321,7 @@ async fn test_engine_client_port_forwards_async_background_errors() {
     while let Ok(Some(ev)) =
         tokio::time::timeout(std::time::Duration::from_millis(150), sub_rx.recv()).await
     {
-        if matches!(ev, TuiEngineEvent::Error { ref message } if message == "async wakeup failed")
-        {
+        if matches!(ev, TuiEngineEvent::Error { ref message } if message == "async wakeup failed") {
             saw_bg_err = true;
             break;
         }
@@ -348,7 +343,10 @@ async fn test_engine_client_port_offline_fallbacks_and_metadata_error_forwarding
     // Drain initial events via direct receiver? Actually subscribe_events on InProcessEngine
     // would flip has_live_stream to true. So test offline EngineClientPort with a no-stream
     // DaemonEngine wrapper or test create_root/rename/merge before subscribe_events!
-    let root2 = port.create_root(Some("Offline Root")).await.expect("create_root");
+    let root2 = port
+        .create_root(Some("Offline Root"))
+        .await
+        .expect("create_root");
     assert_eq!(root2.custom_name.as_deref(), Some("Offline Root"));
     assert_eq!(root2.title, "Root 2");
     port.rename_thread(&root2.id, "Renamed Offline Root")
@@ -415,32 +413,79 @@ async fn test_engine_client_port_offline_fallbacks_and_metadata_error_forwarding
                 profile_id: None,
             })
         }
-        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread_with_title(
+            &self,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
         async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
             Ok(vec![self.ensure_main_thread().await?])
         }
-        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn get_thread_transcript(
+            &self,
+            _: &str,
+        ) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn merge_thread_with_summary(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
+            unreachable!()
+        }
         async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, EngineError> {
             Err(EngineError::Storage("metadata db failure".to_string()))
         }
     }
     #[async_trait::async_trait]
     impl AgentTurnPort for FailingMetaEngine {
-        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
-        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { Ok(()) }
+        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn send_turn_for_thread(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn resolve_permission(
+            &self,
+            _: PermissionDecisionPayload,
+        ) -> Result<EngineEvent, EngineError> {
+            unreachable!()
+        }
+        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
     }
     #[async_trait::async_trait]
     impl EngineEventPort for FailingMetaEngine {
-        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
+        async fn ping(&self) -> Result<(), EngineError> {
+            Ok(())
+        }
     }
     super::impl_default_auxiliary_ports!(FailingMetaEngine);
 
@@ -482,26 +527,71 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
                 profile_id: None,
             })
         }
-        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread_with_title(
+            &self,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
         async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
             Ok(vec![self.ensure_main_thread().await?])
         }
-        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn get_thread_transcript(
+            &self,
+            _: &str,
+        ) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn merge_thread_with_summary(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
+            unreachable!()
+        }
     }
 
     #[async_trait::async_trait]
     impl AgentTurnPort for CachedMetaEngine {
-        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
-        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { Ok(()) }
+        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn send_turn_for_thread(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn resolve_permission(
+            &self,
+            _: PermissionDecisionPayload,
+        ) -> Result<EngineEvent, EngineError> {
+            unreachable!()
+        }
+        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
         async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {
             Ok(vec![AgentMetaEntry {
                 thread_id: "t-cached".into(),
@@ -528,7 +618,10 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
                 context_usage: None,
             }])
         }
-        async fn agent_options(&self, thread_id: &str) -> Result<AgentOptionsSnapshot, EngineError> {
+        async fn agent_options(
+            &self,
+            thread_id: &str,
+        ) -> Result<AgentOptionsSnapshot, EngineError> {
             Ok(AgentOptionsSnapshot {
                 thread_id: thread_id.to_string(),
                 config_options: self.agent_metadata().await?.remove(0).config_options,
@@ -558,7 +651,9 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
 
     #[async_trait::async_trait]
     impl EngineEventPort for CachedMetaEngine {
-        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
+        async fn ping(&self) -> Result<(), EngineError> {
+            Ok(())
+        }
     }
     super::impl_default_auxiliary_ports!(CachedMetaEngine);
 

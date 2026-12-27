@@ -112,7 +112,11 @@ fn split_state_directional_nav_single_and_two_equal_and_outer_edges() {
     assert_eq!(two.last_focused_pane, None);
 
     // Outer-edge no-ops from Slot1
-    for dir in [SplitDirection::Left, SplitDirection::Up, SplitDirection::Down] {
+    for dir in [
+        SplitDirection::Left,
+        SplitDirection::Up,
+        SplitDirection::Down,
+    ] {
         assert_eq!(two.neighbor_slot(dir), None);
         assert_eq!(two.focus_direction(dir), None);
     }
@@ -120,17 +124,27 @@ fn split_state_directional_nav_single_and_two_equal_and_outer_edges() {
     assert_eq!(two.last_focused_pane, None);
 
     // Slot1 -> Right -> Slot2 -> Left -> Slot1
-    assert_eq!(two.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
+    assert_eq!(
+        two.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot2)
+    );
     assert_eq!(two.focused_pane, SlotId::Slot2);
     assert_eq!(two.last_focused_pane, Some(SlotId::Slot1));
 
-    for dir in [SplitDirection::Right, SplitDirection::Up, SplitDirection::Down] {
+    for dir in [
+        SplitDirection::Right,
+        SplitDirection::Up,
+        SplitDirection::Down,
+    ] {
         assert_eq!(two.focus_direction(dir), None);
     }
     assert_eq!(two.focused_pane, SlotId::Slot2);
     assert_eq!(two.last_focused_pane, Some(SlotId::Slot1));
 
-    assert_eq!(two.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(
+        two.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
     assert_eq!(two.focused_pane, SlotId::Slot1);
     assert_eq!(two.last_focused_pane, Some(SlotId::Slot2));
 }
@@ -162,28 +176,46 @@ fn split_state_directional_nav_1_plus_2_with_last_focused_memory() {
     st.last_focused_pane = None;
 
     // Default Right from Full-L lands on TR (Slot2)
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot2)
+    );
     assert_eq!(st.focused_pane, SlotId::Slot2);
 
     // TR -> Down -> BR (Slot3)
-    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Down),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(st.focused_pane, SlotId::Slot3);
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot2));
 
     // BR -> Left -> Full-L -> Right -> BR (restores via last_focused_pane)
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
     assert_eq!(st.focused_pane, SlotId::Slot1);
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot3));
 
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(st.focused_pane, SlotId::Slot3);
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot1));
 
     // BR -> Up -> TR -> Left -> Full-L -> Right -> TR
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot2)
+    );
 
     // Outer-edge no-ops across all 3 panes
     assert_eq!(st.focus_direction(SplitDirection::Up), None);
@@ -224,19 +256,37 @@ fn split_state_directional_nav_2_plus_1_with_last_focused_memory() {
     st.last_focused_pane = None;
 
     // Default Left from Full-R lands on TL (Slot1)
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
     // TL -> Down -> BL (Slot2)
-    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot2));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Down),
+        Some(SlotId::Slot2)
+    );
     // BL -> Right -> Full-R -> Left -> BL (via last_focused_pane)
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot2));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot2)
+    );
 
     // BL -> Up -> TL -> Right -> Full-R -> Left -> TL
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot1));
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(st.last_focused_pane, Some(SlotId::Slot1));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
 
     // Outer edges
     assert_eq!(st.focus_direction(SplitDirection::Up), None);
@@ -285,13 +335,28 @@ fn split_state_directional_nav_2_by_2_four_grid_and_cleanup_on_unpin() {
     st.last_focused_pane = None;
 
     // Pinned focus in 3-pin layout demounts Stage (Slot4): Slot1=TL, Slot3=BL, Slot2=Full-R
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot2)
+    );
     assert_eq!(st.focus_direction(SplitDirection::Down), None);
     assert_eq!(st.focus_direction(SplitDirection::Right), None);
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
-    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot3));
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot1)
+    );
+    assert_eq!(
+        st.focus_direction(SplitDirection::Down),
+        Some(SlotId::Slot3)
+    );
+    assert_eq!(
+        st.focus_direction(SplitDirection::Right),
+        Some(SlotId::Slot2)
+    );
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot3)
+    );
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot1));
 
     // Focusing Stage (Slot4) mounts 2x2: Stage exits cleanly to Slot2 (Up) or Slot3 (Left)
@@ -300,7 +365,10 @@ fn split_state_directional_nav_2_by_2_four_grid_and_cleanup_on_unpin() {
     assert_eq!(st.focus_direction(SplitDirection::Down), None);
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot2));
     assert!(st.focus_slot(SlotId::Slot4));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
+    assert_eq!(
+        st.focus_direction(SplitDirection::Left),
+        Some(SlotId::Slot3)
+    );
 
     // Outer edges on pinned slots when Stage is demounted
     for (slot, bad_dirs) in [
@@ -404,11 +472,15 @@ fn keymap_focus_pane_actions_defaults_aliases_and_rebind() {
     assert_eq!(app.split.focused_pane, SlotId::Slot2);
     app.execute_sidebar_command(":bind focus_pane_left alt+h");
     assert_eq!(
-        app.ui_prefs.keymap.canonical_for(BindableAction::FocusPaneLeft),
+        app.ui_prefs
+            .keymap
+            .canonical_for(BindableAction::FocusPaneLeft),
         "alt+h"
     );
     assert_eq!(
-        app.ui_prefs.keymap.match_write_key(ctrl_shift(KeyCode::Left)),
+        app.ui_prefs
+            .keymap
+            .match_write_key(ctrl_shift(KeyCode::Left)),
         None
     );
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT)));
@@ -505,7 +577,8 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Active Stage is empty")));
 

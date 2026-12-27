@@ -164,9 +164,8 @@ async fn thread_metadata_and_list_worktrees_surface_diff_stats_and_join_landmark
 
     // Clean worktree initially -> 0/0
     let db_path = temp.path().join("session.db");
-    let engine = Arc::new(
-        open_engine_with_config(&db_path, repo.clone(), None).expect("open engine"),
-    );
+    let engine =
+        Arc::new(open_engine_with_config(&db_path, repo.clone(), None).expect("open engine"));
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
     let branch = engine
@@ -234,8 +233,7 @@ async fn thread_metadata_and_list_worktrees_surface_diff_stats_and_join_landmark
         .iter()
         .find(|t| t.content.contains("(+5 -2)"))
         .expect("landmark turn with diff stats");
-    let parsed =
-        DecisionLandmark::parse(&landmark_entry.content).expect("DecisionLandmark::parse");
+    let parsed = DecisionLandmark::parse(&landmark_entry.content).expect("DecisionLandmark::parse");
     assert_eq!(parsed.source_thread_id, branch.thread_id);
     assert_eq!(parsed.source_topic, "feat-join");
     assert_eq!(parsed.diff_stats, Some((5, 2)));
@@ -248,9 +246,8 @@ async fn prompt_completed_and_shell_command_emit_background_thread_metadata_upda
     let repo = init_git_repo(&temp.path().join("repo"));
     let db_path = temp.path().join("acp.db");
     let cfg = fake_acp_config(&repo);
-    let engine = Arc::new(
-        open_engine_with_config(&db_path, repo.clone(), Some(cfg)).expect("open engine"),
-    );
+    let engine =
+        Arc::new(open_engine_with_config(&db_path, repo.clone(), Some(cfg)).expect("open engine"));
 
     let main = engine.ensure_main_thread().await.expect("ensure main");
     let mut rx = engine.subscribe_tui_events();

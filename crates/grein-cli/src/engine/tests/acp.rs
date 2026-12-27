@@ -66,8 +66,7 @@ fn test_acp_backend_config_discover_default_env_overrides_and_fallback() {
 
     let only_claude_dir = temp.path().join("only_claude");
     std::fs::create_dir_all(&only_claude_dir).expect("mkdir claude");
-    let _only_claude =
-        write_executable_script(&only_claude_dir, "claude", "#!/bin/sh\nexit 0\n");
+    let _only_claude = write_executable_script(&only_claude_dir, "claude", "#!/bin/sh\nexit 0\n");
     let plain_claude_only = AcpBackendConfig::discover_default_from(
         temp.path().to_path_buf(),
         None,
@@ -260,12 +259,24 @@ done
         .await
         .expect("events timeout")
         .expect("join");
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::ThoughtChunk { content, .. } if content == "thinking")));
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::ToolInvoked { tool_name, .. } if tool_name == "run_command")));
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::ToolResult { output, .. } if output == "ok-tool")));
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content == "Hello ")));
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content == "world!")));
-    assert!(evs1.iter().any(|e| matches!(e, TuiEngineEvent::TurnCompleted { .. })));
+    assert!(evs1.iter().any(
+        |e| matches!(e, TuiEngineEvent::ThoughtChunk { content, .. } if content == "thinking")
+    ));
+    assert!(evs1.iter().any(
+        |e| matches!(e, TuiEngineEvent::ToolInvoked { tool_name, .. } if tool_name == "run_command")
+    ));
+    assert!(evs1
+        .iter()
+        .any(|e| matches!(e, TuiEngineEvent::ToolResult { output, .. } if output == "ok-tool")));
+    assert!(evs1
+        .iter()
+        .any(|e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content == "Hello ")));
+    assert!(evs1
+        .iter()
+        .any(|e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content == "world!")));
+    assert!(evs1
+        .iter()
+        .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { .. })));
 
     // Turn 2 reuses sess-1 cleanly without whiteboard delta prefix.
     timeout(
@@ -331,7 +342,10 @@ done
     let main_id = main.thread_id.clone();
     let cancel_handle = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(80)).await;
-        engine_cancel.cancel_turn(&main_id).await.expect("cancel ok");
+        engine_cancel
+            .cancel_turn(&main_id)
+            .await
+            .expect("cancel ok");
     });
     timeout(
         Duration::from_secs(5),
@@ -350,20 +364,16 @@ done
         capture_resume.to_string_lossy(),
         mock_script
     );
-    let script_resume =
-        write_executable_script(temp.path(), "mock_acp_resume.sh", &wrapper_resume);
+    let script_resume = write_executable_script(temp.path(), "mock_acp_resume.sh", &wrapper_resume);
     let cfg_resume = AcpBackendConfig {
         command: script_resume.to_string_lossy().into_owned(),
         args: Vec::new(),
         auth_method: None,
         cwd: temp.path().to_path_buf(),
     };
-    let reopened = InProcessEngine::open_with_config(
-        &db_path,
-        temp.path().to_path_buf(),
-        Some(cfg_resume),
-    )
-    .expect("reopen");
+    let reopened =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg_resume))
+            .expect("reopen");
     timeout(
         Duration::from_secs(5),
         reopened.send_turn_for_thread(&main.thread_id, "resumed prompt"),
@@ -736,10 +746,7 @@ async fn test_ensure_driver_surfaces_stderr_and_exit_code_and_strips_claudecode_
             Ok(())
         }
         fn recent_stderr(&self) -> Vec<String> {
-            vec![
-                "stderr line one".to_string(),
-                "stderr line two".to_string(),
-            ]
+            vec!["stderr line one".to_string(), "stderr line two".to_string()]
         }
         fn exit_status(&self) -> Option<String> {
             Some("exit status 9".to_string())

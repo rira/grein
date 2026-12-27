@@ -162,7 +162,12 @@ pub(crate) fn profile_picker_geometry(
         .saturating_sub(1 + footer_rows + desc_rows) as usize;
     let scroll_offset = compute_modal_scroll_offset(selected_idx, profiles.len(), list_h);
     let list_area = if inner_area.width > 0 && list_h > 0 {
-        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+        Rect::new(
+            inner_area.x,
+            inner_area.y + 1,
+            inner_area.width,
+            list_h as u16,
+        )
     } else {
         Rect::default()
     };
@@ -202,7 +207,12 @@ pub(crate) fn agent_picker_geometry(
         .saturating_sub(1 + footer_rows + hint_rows) as usize;
     let scroll_offset = compute_modal_scroll_offset(selected_idx, providers.len(), list_h);
     let list_area = if inner_area.width > 0 && list_h > 0 {
-        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+        Rect::new(
+            inner_area.x,
+            inner_area.y + 1,
+            inner_area.width,
+            list_h as u16,
+        )
     } else {
         Rect::default()
     };
@@ -338,7 +348,12 @@ pub(crate) fn quick_switcher_geometry(
     let list_h = inner_area.height.saturating_sub(1 + footer_rows) as usize;
     let (scroll_offset, _) = palette_window_bounds(matched_count, modal.selected_idx, list_h);
     let list_area = if inner_area.width > 0 && list_h > 0 {
-        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+        Rect::new(
+            inner_area.x,
+            inner_area.y + 1,
+            inner_area.width,
+            list_h as u16,
+        )
     } else {
         Rect::default()
     };
@@ -390,7 +405,11 @@ fn truncate_chars_with_positions(
     if max_width == 1 {
         let (prefix, _) = metrics.truncate_to_width(text, 1);
         let kept_chars = prefix.chars().count();
-        let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
+        let filtered = positions
+            .iter()
+            .copied()
+            .filter(|&p| p < kept_chars)
+            .collect();
         return (prefix.to_string(), filtered);
     }
     let (prefix, _) = metrics.truncate_to_width(text, max_width - 1);
@@ -398,7 +417,11 @@ fn truncate_chars_with_positions(
     let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
     out.push_str(prefix);
     out.push('…');
-    let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
+    let filtered = positions
+        .iter()
+        .copied()
+        .filter(|&p| p < kept_chars)
+        .collect();
     (out, filtered)
 }
 
@@ -572,11 +595,8 @@ fn render_quick_switcher_row(
         let min_title = (avail_after_prefix / 2).max(14).min(raw_title_w);
         let remaining_for_meta = avail_after_prefix.saturating_sub(min_title + 2);
         let actual_meta = remaining_for_meta.min(full_meta_w);
-        let title_w = avail_after_prefix.saturating_sub(if actual_meta > 0 {
-            actual_meta + 2
-        } else {
-            0
-        });
+        let title_w =
+            avail_after_prefix.saturating_sub(if actual_meta > 0 { actual_meta + 2 } else { 0 });
         (title_w, actual_meta)
     };
 
@@ -585,7 +605,12 @@ fn render_quick_switcher_row(
     let mut used = left_prefix_w + metrics.display_width(&title_text) + badge_w;
 
     let mut spans = vec![marker, glyph_span];
-    spans.extend(highlight_spans(&title_text, &title_pos, title_base, title_hl));
+    spans.extend(highlight_spans(
+        &title_text,
+        &title_pos,
+        title_base,
+        title_hl,
+    ));
 
     if let Some((glyph_s, color, bold)) = status_badge {
         let mut style = with_bg(Style::default().fg(color));
@@ -595,7 +620,10 @@ fn render_quick_switcher_row(
         spans.push(Span::styled(glyph_s, style));
     }
     if let Some(pin) = pin_badge {
-        spans.push(Span::styled(pin, with_bg(Style::default().fg(theme.accent))));
+        spans.push(Span::styled(
+            pin,
+            with_bg(Style::default().fg(theme.accent)),
+        ));
     }
 
     let mut rendered_meta: Vec<Span<'static>> = Vec::new();

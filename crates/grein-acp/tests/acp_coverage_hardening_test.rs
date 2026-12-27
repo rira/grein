@@ -242,9 +242,18 @@ fn framing_encodes_notifications_and_responses_and_rejects_protocol_violations()
         (b"[1, 2, 3]", "Expected JSON object"),
         (b"\"scalar\"", "Expected JSON object"),
         (b"{\"jsonrpc\":\"1.0\",\"method\":\"m\"}", "jsonrpc"),
-        (b"{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"m\"}", "Invalid 'id'"),
-        (b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":123}", "Field 'method' must be a valid string"),
-        (b"{\"jsonrpc\":\"2.0\",\"id\":1}", "must contain either 'method', 'result', or 'error'"),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"m\"}",
+            "Invalid 'id'",
+        ),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":123}",
+            "Field 'method' must be a valid string",
+        ),
+        (
+            b"{\"jsonrpc\":\"2.0\",\"id\":1}",
+            "must contain either 'method', 'result', or 'error'",
+        ),
         (
             b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":\"bad\"}",
             "Invalid 'error' object",
@@ -281,7 +290,9 @@ fn framing_encodes_notifications_and_responses_and_rejects_protocol_violations()
     assert!(io_err.to_string().contains("IO error:"));
     assert!(io_err.source().is_some());
 
-    let ser_err: AcpError = serde_json::from_str::<serde_json::Value>("{").unwrap_err().into();
+    let ser_err: AcpError = serde_json::from_str::<serde_json::Value>("{")
+        .unwrap_err()
+        .into();
     assert!(ser_err.to_string().contains("Serialization error:"));
     assert!(ser_err.source().is_some());
 
@@ -386,10 +397,12 @@ async fn subprocess_runner_drains_large_stderr_without_deadlock() {
         "i=$((i+1)); done; ",
         "IFS= read -r line; echo \"$line\""
     );
-    let mut runner =
-        SubprocessRunner::spawn(SubprocessConfig::new("sh", vec!["-c".into(), script.into()]))
-            .await
-            .expect("spawn");
+    let mut runner = SubprocessRunner::spawn(SubprocessConfig::new(
+        "sh",
+        vec!["-c".into(), script.into()],
+    ))
+    .await
+    .expect("spawn");
 
     let rx = runner
         .send_request(RunnerRequest::new("stderr-1", "ping", json!({})))
@@ -460,10 +473,9 @@ async fn stdio_process_runner_drops_non_v2_frames_and_handles_kill_and_double_te
         "printf '{\"jsonrpc\":\"2.0\",\"method\":\"valid_one\"}\\n';",
         "sleep 5"
     );
-    let mut runner =
-        StdioProcessRunner::spawn(StdioProcessConfig::new("sh", ["-c", script]))
-            .await
-            .expect("spawn");
+    let mut runner = StdioProcessRunner::spawn(StdioProcessConfig::new("sh", ["-c", script]))
+        .await
+        .expect("spawn");
 
     let mut notif_rx = runner.take_notification_rx().expect("first notif rx");
     assert!(runner.take_notification_rx().is_none());
@@ -490,9 +502,10 @@ async fn stdio_process_runner_drops_non_v2_frames_and_handles_kill_and_double_te
     assert!(matches!(second, StdioRunnerError::ProcessTerminated(_)));
     assert!(second.to_string().contains("terminated"));
 
-    let cat_runner = StdioProcessRunner::spawn(StdioProcessConfig::new("cat", Vec::<String>::new()))
-        .await
-        .expect("spawn cat");
+    let cat_runner =
+        StdioProcessRunner::spawn(StdioProcessConfig::new("cat", Vec::<String>::new()))
+            .await
+            .expect("spawn cat");
     let (tx, mut rx) = cat_runner.into_channels();
     tx.send(StdioMessage::Notification(StdioNotification {
         jsonrpc: "1.0".into(),
@@ -591,7 +604,10 @@ async fn stdio_driver_broadcasts_unmatched_errors_and_fails_pending_rpcs_on_shut
     assert!(!pending_init.is_finished());
 
     driver.shutdown().await.expect("first shutdown");
-    driver.shutdown().await.expect("double shutdown is idempotent");
+    driver
+        .shutdown()
+        .await
+        .expect("double shutdown is idempotent");
 
     let init_err = timeout(Duration::from_secs(2), pending_init)
         .await
@@ -613,7 +629,10 @@ async fn stdio_driver_broadcasts_unmatched_errors_and_fails_pending_rpcs_on_shut
     ));
 
     let post_shutdown = driver.initialize().await.expect_err("post-shutdown rpc");
-    assert!(matches!(post_shutdown, StdioRunnerError::ProcessTerminated(_)));
+    assert!(matches!(
+        post_shutdown,
+        StdioRunnerError::ProcessTerminated(_)
+    ));
     let closed_sub = driver.subscribe_session("after-shutdown").recv().await;
     assert!(closed_sub.is_none());
 

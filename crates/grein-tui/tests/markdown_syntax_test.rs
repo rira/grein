@@ -70,10 +70,7 @@ fn test_syntax_highlight_rust_tokens_and_multiline_block_comments() {
         find_span(&body_line, "println").style.fg,
         Some(Color::LightBlue)
     );
-    assert_eq!(
-        find_span(&body_line, "\"hi\"").style.fg,
-        Some(Color::Green)
-    );
+    assert_eq!(find_span(&body_line, "\"hi\"").style.fg, Some(Color::Green));
     assert_eq!(
         find_span(&body_line, "42").style.fg,
         Some(Color::LightYellow)
@@ -114,7 +111,10 @@ fn test_syntax_highlight_rust_tokens_and_multiline_block_comments() {
         .style
         .add_modifier
         .contains(Modifier::ITALIC));
-    assert_eq!(find_span(&lines[2], "close */").style.fg, Some(Color::DarkGray));
+    assert_eq!(
+        find_span(&lines[2], "close */").style.fg,
+        Some(Color::DarkGray)
+    );
     assert_eq!(find_span(&lines[2], "let").style.fg, Some(Color::Magenta));
     assert_eq!(find_span(&lines[2], "7").style.fg, Some(Color::LightYellow));
     assert_eq!(
@@ -155,7 +155,10 @@ fn test_syntax_highlight_all_languages_and_neutral_plain() {
         find_span(&py_lines[0], "@dataclass").style.fg,
         Some(Color::LightBlue)
     );
-    assert_eq!(find_span(&py_lines[1], "def").style.fg, Some(Color::Magenta));
+    assert_eq!(
+        find_span(&py_lines[1], "def").style.fg,
+        Some(Color::Magenta)
+    );
     assert_eq!(find_span(&py_lines[1], "str").style.fg, Some(Color::Cyan));
     assert_eq!(
         find_span(&py_lines[1], "# hi").style.fg,
@@ -166,10 +169,7 @@ fn test_syntax_highlight_all_languages_and_neutral_plain() {
         Some(Color::Magenta)
     );
 
-    let sh_lines = highlight_code_lines(
-        "bash",
-        "if [ -n \"$HOME\" ]; then export N=3; fi # done",
-    );
+    let sh_lines = highlight_code_lines("bash", "if [ -n \"$HOME\" ]; then export N=3; fi # done");
     assert_eq!(find_span(&sh_lines[0], "if").style.fg, Some(Color::Magenta));
     assert_eq!(
         find_span(&sh_lines[0], "\"$HOME\"").style.fg,
@@ -201,10 +201,7 @@ fn test_syntax_highlight_all_languages_and_neutral_plain() {
         Some(Color::Magenta)
     );
 
-    let toml_lines = highlight_code_lines(
-        "toml",
-        "[package]\nname = \"grein\"\nport = 8080 # dev",
-    );
+    let toml_lines = highlight_code_lines("toml", "[package]\nname = \"grein\"\nport = 8080 # dev");
     assert_eq!(
         find_span(&toml_lines[0], "[package]").style.fg,
         Some(Color::LightBlue)
@@ -244,10 +241,7 @@ fn test_syntax_highlight_all_languages_and_neutral_plain() {
         Some(Color::LightYellow)
     );
 
-    let nix_lines = highlight_code_lines(
-        "nix",
-        "let x = \"ok\"; in { inherit x; } # flake",
-    );
+    let nix_lines = highlight_code_lines("nix", "let x = \"ok\"; in { inherit x; } # flake");
     assert_eq!(
         find_span(&nix_lines[0], "let").style.fg,
         Some(Color::Magenta)
@@ -261,10 +255,7 @@ fn test_syntax_highlight_all_languages_and_neutral_plain() {
         Some(Color::DarkGray)
     );
 
-    let sql_lines = highlight_code_lines(
-        "sql",
-        "select id from users where age > 18 -- adult",
-    );
+    let sql_lines = highlight_code_lines("sql", "select id from users where age > 18 -- adult");
     assert_eq!(
         find_span(&sql_lines[0], "select").style.fg,
         Some(Color::Magenta)
@@ -375,22 +366,27 @@ Inline ```ticks``` not fence.";
     assert_eq!(lines[13].spans[0].content, "plain block");
     assert_eq!(lines[13].spans[0].style.fg, Some(Color::Magenta));
     assert_eq!(lines[13].spans[0].style.bg, None);
-    assert!(!lines[13].spans[0].style.add_modifier.contains(Modifier::DIM));
+    assert!(!lines[13].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::DIM));
     assert_eq!(texts[14], "╰───");
 
     let last = lines.last().unwrap();
     assert_eq!(line_text(last), "Inline ticks not fence.");
-    assert!(last
-        .spans
-        .iter()
-        .any(|s| s.content == "ticks" && s.style.fg == Some(Color::Magenta) && s.style.bg.is_none()));
+    assert!(last.spans.iter().any(|s| s.content == "ticks"
+        && s.style.fg == Some(Color::Magenta)
+        && s.style.bg.is_none()));
 }
 
 #[test]
 fn test_render_ansi_text_persists_style_across_lines() {
     let ansi = "\x1b[32mgreen_1\ngreen_2\x1b[0m\n[stderr]\n\x1b[31merr\x1b[0m";
     let lines = render_ansi_text(ansi);
-    assert_eq!(lines_text(&lines), vec!["green_1", "green_2", "[stderr]", "err"]);
+    assert_eq!(
+        lines_text(&lines),
+        vec!["green_1", "green_2", "[stderr]", "err"]
+    );
     assert_eq!(lines[0].spans[0].style.fg, Some(Color::Green));
     assert_eq!(lines[1].spans[0].style.fg, Some(Color::Green));
     assert_eq!(lines[2].spans[0].style.fg, Some(Color::Red));
@@ -434,12 +430,14 @@ fn test_wrap_styled_line_and_lines_unicode_and_styles() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert_eq!(joined_no_ws, "helloworld_token_long");
-    assert!(wrapped
+    assert!(wrapped.iter().any(|l| l
+        .spans
         .iter()
-        .any(|l| l.spans.iter().any(|s| s.style == s1 && s.content.contains("hello"))));
-    assert!(wrapped
+        .any(|s| s.style == s1 && s.content.contains("hello"))));
+    assert!(wrapped.iter().any(|l| l
+        .spans
         .iter()
-        .any(|l| l.spans.iter().any(|s| s.style == s2 && s.content.contains("world"))));
+        .any(|s| s.style == s2 && s.content.contains("world"))));
 
     let wide = Line::from(Span::styled("🦀🦀🦀🦀 日本語テスト", s1));
     let wrapped_wide = wrap_styled_line(wide, 5);
@@ -461,15 +459,9 @@ fn test_wrap_styled_line_and_lines_unicode_and_styles() {
     assert_eq!(empty.len(), 1);
     assert_eq!(line_text(&empty[0]), "");
 
-    let batch = wrap_styled_lines(
-        vec![Line::raw("one two three"), Line::raw("four five")],
-        7,
-    );
+    let batch = wrap_styled_lines(vec![Line::raw("one two three"), Line::raw("four five")], 7);
     assert!(batch.iter().all(|l| l.width() <= 7));
-    assert_eq!(
-        lines_text(&batch),
-        vec!["one two", "three", "four", "five"]
-    );
+    assert_eq!(lines_text(&batch), vec!["one two", "three", "four", "five"]);
 }
 
 #[test]
@@ -491,12 +483,7 @@ fn test_assistant_accent_wrapping_and_fenced_headers() {
     let fenced = "````markdown\n## Assistant\n## Agent (agy)\n````";
     assert_eq!(
         lines_text(&render_markdown_lines(fenced)),
-        vec![
-            "╭─ markdown ─ ⧉",
-            "## Assistant",
-            "## Agent (agy)",
-            "╰───"
-        ]
+        vec!["╭─ markdown ─ ⧉", "## Assistant", "## Agent (agy)", "╰───"]
     );
 }
 
@@ -533,15 +520,24 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
         .find(|l| line_text(l).contains("❯ check code here"))
         .expect("user line missing");
     assert_eq!(user_line.spans[0].style.fg, Some(palette.user_accent));
-    assert_eq!(find_span(user_line, "check ").style.fg, Some(palette.user_text));
-    assert_eq!(find_span(user_line, "code").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(user_line, "check ").style.fg,
+        Some(palette.user_text)
+    );
+    assert_eq!(
+        find_span(user_line, "code").style.fg,
+        Some(palette.inline_code)
+    );
     assert_eq!(find_span(user_line, "code").style.bg, None);
 
     let asst_line = lines
         .iter()
         .find(|l| line_text(l).contains("Use val:"))
         .expect("assistant line missing");
-    assert_eq!(find_span(asst_line, "val").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(asst_line, "val").style.fg,
+        Some(palette.inline_code)
+    );
     assert_eq!(find_span(asst_line, "val").style.bg, None);
 
     let plain_fence_line = lines
@@ -630,8 +626,14 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l) == "• bullet item")
         .expect("bullet line missing");
     assert_eq!(bullet_line.spans[0].content, "• ");
-    assert_eq!(bullet_line.spans[0].style.fg, Some(palette.accent_secondary));
-    assert_eq!(find_span(bullet_line, "bullet ").style.fg, Some(palette.text));
+    assert_eq!(
+        bullet_line.spans[0].style.fg,
+        Some(palette.accent_secondary)
+    );
+    assert_eq!(
+        find_span(bullet_line, "bullet ").style.fg,
+        Some(palette.text)
+    );
     assert_eq!(find_span(bullet_line, "item").style.fg, Some(palette.text));
     assert!(find_span(bullet_line, "item")
         .style
@@ -657,7 +659,10 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
     assert_eq!(num2_line.spans[0].content, "  2. ");
     assert_eq!(num2_line.spans[0].style.fg, Some(palette.accent_secondary));
     assert_eq!(find_span(num2_line, "nested ").style.fg, Some(palette.text));
-    assert_eq!(find_span(num2_line, "cmd").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(num2_line, "cmd").style.fg,
+        Some(palette.inline_code)
+    );
 
     let rule_line = lines
         .iter()
@@ -757,7 +762,10 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l).contains("val1"))
         .expect("table body row missing");
     assert_eq!(body_row.spans[0].style.fg, Some(palette.table_border));
-    assert_eq!(find_span(body_row, "code1").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(body_row, "code1").style.fg,
+        Some(palette.inline_code)
+    );
     assert_eq!(find_span(body_row, "code1").style.bg, None);
 
     let mut chip_overrides = std::collections::BTreeMap::new();
@@ -808,7 +816,10 @@ fn tight_plus_paren_multiline_and_nested_block_list_items_are_preserved() {
     let joined = plain.join("\n");
 
     assert!(joined.contains("• plus item"), "missing + item:\n{joined}");
-    assert!(joined.contains("1) paren item"), "missing 1) item:\n{joined}");
+    assert!(
+        joined.contains("1) paren item"),
+        "missing 1) item:\n{joined}"
+    );
     assert!(
         joined.contains("tight line one") && joined.contains("tight line two"),
         "missing tight multiline continuation:\n{joined}"
@@ -866,11 +877,15 @@ fn table_respects_backtick_pipes_and_guards_wide_chars_in_col1() {
         3,
         "backtick pipe must not split into 3 columns: {plain:?}"
     );
-    assert!(body.contains("a | b"), "missing backtick pipe cell: {body:?}");
+    assert!(
+        body.contains("a | b"),
+        "missing backtick pipe cell: {body:?}"
+    );
 
     // Width-2 emoji/CJK in col_w == 1 cell (max_width = 9 -> 4*2+1 = 9 -> col_w = 1)
     let md_wide = "| A | B |\n| - | - |\n| 🦀 | 你 |";
-    let wide_lines = render_markdown_lines_with_width_and_theme(md_wide, 9, &ThemePalette::default());
+    let wide_lines =
+        render_markdown_lines_with_width_and_theme(md_wide, 9, &ThemePalette::default());
     let wide_plain = lines_text(&wide_lines);
     let top_w = wide_plain[0].width();
     for row in &wide_plain {

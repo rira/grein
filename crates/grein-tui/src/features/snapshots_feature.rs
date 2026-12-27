@@ -9,8 +9,8 @@ use crate::status::now_epoch_ms;
 
 use super::snapshots::{
     handle_timeline_key, handle_timeline_press, resolve_diff_pair, selected_snapshot_id,
-    sort_snapshots_newest_first, sync_timeline_selection, SnapshotHitRow,
-    SnapshotsTimelineState, SNAPSHOTS_DESCRIPTOR,
+    sort_snapshots_newest_first, sync_timeline_selection, SnapshotHitRow, SnapshotsTimelineState,
+    SNAPSHOTS_DESCRIPTOR,
 };
 use super::spi::{
     FeatureDescriptor, FeatureEventOutcome, HostEffect, HostView, StageFeatureComponent,
@@ -131,7 +131,11 @@ impl StageFeatureComponent for SnapshotsFeature {
         ]
     }
 
-    fn on_key(&mut self, key: crossterm::event::KeyEvent, host: &HostView<'_>) -> FeatureEventOutcome {
+    fn on_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        host: &HostView<'_>,
+    ) -> FeatureEventOutcome {
         let Some(ref mut state) = self.state else {
             return FeatureEventOutcome::unhandled();
         };
@@ -151,9 +155,11 @@ impl StageFeatureComponent for SnapshotsFeature {
             return FeatureEventOutcome::unhandled();
         };
         match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                handle_timeline_press(state, &self.snapshots, Position::new(mouse.column, mouse.row))
-            }
+            MouseEventKind::Down(MouseButton::Left) => handle_timeline_press(
+                state,
+                &self.snapshots,
+                Position::new(mouse.column, mouse.row),
+            ),
             MouseEventKind::ScrollUp => {
                 state.scroll_up(3);
                 FeatureEventOutcome::handled_empty()

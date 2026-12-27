@@ -104,11 +104,7 @@ pub fn encode_key_event(key: KeyEvent, application_cursor: bool) -> Option<Vec<u
             let b = if ctrl { 0x08 } else { 0x7f };
             Some(if alt { vec![0x1b, b] } else { vec![b] })
         }
-        KeyCode::Esc => Some(if alt {
-            vec![0x1b, 0x1b]
-        } else {
-            vec![0x1b]
-        }),
+        KeyCode::Esc => Some(if alt { vec![0x1b, 0x1b] } else { vec![0x1b] }),
         KeyCode::Up => Some(encode_csi_or_ss3('A', m, application_cursor)),
         KeyCode::Down => Some(encode_csi_or_ss3('B', m, application_cursor)),
         KeyCode::Right => Some(encode_csi_or_ss3('C', m, application_cursor)),

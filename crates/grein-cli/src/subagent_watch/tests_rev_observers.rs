@@ -97,12 +97,17 @@ async fn claude_observer_retired_paths_never_relink_after_dismiss_prune_or_evict
     observer.register_subagent("t-ret", make_snap("sa-new", "New", "Explore"));
     observer.poll_once();
     assert!(!observer.has_linked_transcript("t-ret", "sa-new"));
-    assert!(observer.subagent_transcript("t-ret", "sa-new").await.is_none());
+    assert!(observer
+        .subagent_transcript("t-ret", "sa-new")
+        .await
+        .is_none());
     assert_eq!(observer.debug_map_counts(), (0, 0));
 
     write_jsonl_lines(
         &subagents_dir.join("agent-fresh.jsonl"),
-        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Brand new"}})],
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Brand new"}}),
+        ],
     );
     observer.poll_once();
     assert!(observer.has_linked_transcript("t-ret", "sa-new"));
@@ -232,7 +237,9 @@ fn is_confirmed_running_treats_future_mtime_as_fresh_in_both_observers() {
         .join("agent-fut1.jsonl");
     write_jsonl_lines(
         &agent_file,
-        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Future"}})],
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Future"}}),
+        ],
     );
     let observer = ClaudeSubagentObserver::with_timings(
         projects_root,
@@ -412,7 +419,10 @@ async fn reregistering_existing_subagent_id_cleans_old_link_state_in_both_observ
     observer.register_subagent("t-cr", make_snap("sa-reuse", "Reuse", "Explore"));
     assert_eq!(observer.debug_map_counts(), (0, 0));
     assert!(!observer.has_linked_transcript("t-cr", "sa-reuse"));
-    assert!(observer.subagent_transcript("t-cr", "sa-reuse").await.is_none());
+    assert!(observer
+        .subagent_transcript("t-cr", "sa-reuse")
+        .await
+        .is_none());
     assert_eq!(
         observer.subagent_status("t-cr", "sa-reuse"),
         Some(SubagentStatus::Running)
@@ -433,8 +443,14 @@ async fn reregistering_existing_subagent_id_cleans_old_link_state_in_both_observ
         .await
         .expect("new transcript");
     assert_eq!(tx.seq, 1);
-    assert!(tx.entries.iter().any(|e| e.detail.as_deref() == Some("New output")));
-    assert!(!tx.entries.iter().any(|e| e.detail.as_deref() == Some("Old done")));
+    assert!(tx
+        .entries
+        .iter()
+        .any(|e| e.detail.as_deref() == Some("New output")));
+    assert!(!tx
+        .entries
+        .iter()
+        .any(|e| e.detail.as_deref() == Some("Old done")));
     observer.shutdown();
 }
 
@@ -442,7 +458,10 @@ async fn reregistering_existing_subagent_id_cleans_old_link_state_in_both_observ
 fn claude_parser_rejects_null_undefined_hints_and_resets_terminal_on_api_error() {
     assert_eq!(extract_claude_agent_id_hint("agentId: null"), None);
     assert_eq!(extract_claude_agent_id_hint("\"agentId\": \"NULL\""), None);
-    assert_eq!(extract_claude_agent_id_hint("\"agent_id\": \"undefined\""), None);
+    assert_eq!(
+        extract_claude_agent_id_hint("\"agent_id\": \"undefined\""),
+        None
+    );
     assert_eq!(extract_claude_agent_id_hint("agent_id: Undefined"), None);
     assert_eq!(
         extract_claude_agent_id_hint("\"agentId\": null, \"agent_id\": \"abc123\"").as_deref(),

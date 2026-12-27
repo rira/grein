@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use assert_cmd::Command;
-use grein_cli::terminal::port::{
-    ConfigFsPort, InstallStatus, OsFamily, TerminalSetupError,
-};
+use grein_cli::terminal::port::{ConfigFsPort, InstallStatus, OsFamily, TerminalSetupError};
 use grein_cli::terminal::providers::default_providers;
 use grein_cli::terminal::TerminalSetupHost;
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
@@ -126,12 +124,14 @@ impl ConfigFsPort for InMemoryConfigFs {
         let maybe_bytes = self.state.lock().expect("lock").files.get(path).cloned();
         match maybe_bytes {
             None => Ok(None),
-            Some(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|err| TerminalSetupError::Io {
-                    path: path.to_path_buf(),
-                    message: err.to_string(),
-                }),
+            Some(bytes) => {
+                String::from_utf8(bytes)
+                    .map(Some)
+                    .map_err(|err| TerminalSetupError::Io {
+                        path: path.to_path_buf(),
+                        message: err.to_string(),
+                    })
+            }
         }
     }
 
@@ -186,17 +186,20 @@ impl ConfigFsPort for InMemoryConfigFs {
             .recorded_commands
             .push((program.to_string(), args_vec.clone()));
 
-        if let Some(out) = guard.command_outputs.get(&(program.to_string(), args_vec.clone())) {
+        if let Some(out) = guard
+            .command_outputs
+            .get(&(program.to_string(), args_vec.clone()))
+        {
             return Ok(out.clone());
         }
 
         if program == "defaults" {
-            let plist_path = self.terminal_plist_path().ok_or_else(|| {
-                TerminalSetupError::CommandFailed {
-                    program: program.to_string(),
-                    message: "missing HOME".to_string(),
-                }
-            })?;
+            let plist_path =
+                self.terminal_plist_path()
+                    .ok_or_else(|| TerminalSetupError::CommandFailed {
+                        program: program.to_string(),
+                        message: "missing HOME".to_string(),
+                    })?;
 
             match args {
                 ["read", "com.apple.Terminal", key] => {
@@ -241,15 +244,14 @@ impl ConfigFsPort for InMemoryConfigFs {
                     return Ok(String::new());
                 }
                 ["import", "com.apple.Terminal", in_path] => {
-                    let bytes =
-                        guard
-                            .files
-                            .get(Path::new(in_path))
-                            .cloned()
-                            .ok_or_else(|| TerminalSetupError::CommandFailed {
-                                program: program.to_string(),
-                                message: format!("import file missing: {in_path}"),
-                            })?;
+                    let bytes = guard
+                        .files
+                        .get(Path::new(in_path))
+                        .cloned()
+                        .ok_or_else(|| TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: format!("import file missing: {in_path}"),
+                        })?;
                     let value = Value::from_reader(Cursor::new(&bytes)).map_err(|err| {
                         TerminalSetupError::CommandFailed {
                             program: program.to_string(),
@@ -292,7 +294,10 @@ fn make_host(fs: Arc<InMemoryConfigFs>) -> TerminalSetupHost {
 fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
     let mut basic_profile = Dictionary::new();
-    basic_profile.insert("Font".to_string(), Value::Data(vec![0xde, 0xad, 0xbe, 0xef]));
+    basic_profile.insert(
+        "Font".to_string(),
+        Value::Data(vec![0xde, 0xad, 0xbe, 0xef]),
+    );
     basic_profile.insert("useOptionAsMetaKey".to_string(), Value::Boolean(false));
     let mut window_settings = Dictionary::new();
     window_settings.insert("Basic".to_string(), Value::Dictionary(basic_profile));
@@ -328,15 +333,18 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let guard_err = host
         .apply("apple-terminal", &env)
         .expect_err("must block apply when Terminal.app is running");
-    assert!(matches!(guard_err, TerminalSetupError::ProcessRunning { .. }));
+    assert!(matches!(
+        guard_err,
+        TerminalSetupError::ProcessRunning { .. }
+    ));
 
     fs.set_running("Terminal", false);
     let receipt = host.apply("apple-terminal", &env).expect("apply");
     assert!(receipt.applied);
     assert_eq!(receipt.status_after, InstallStatus::Configured);
-    assert!(receipt
-        .changed_paths
-        .contains(&PathBuf::from("/Users/alice/Library/Preferences/com.apple.Terminal.plist")));
+    assert!(receipt.changed_paths.contains(&PathBuf::from(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist"
+    )));
     assert!(fs.has_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak"));
     assert_eq!(
         fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak")
@@ -447,7 +455,10 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
     pro_keymap.insert("$F704".to_string(), Value::String("custom-f1".to_string()));
     let mut pro = Dictionary::new();
     pro.insert("Font".to_string(), Value::Data(font_pro.clone()));
-    pro.insert("BackgroundColor".to_string(), Value::Data(color_pro.clone()));
+    pro.insert(
+        "BackgroundColor".to_string(),
+        Value::Data(color_pro.clone()),
+    );
     pro.insert("CursorType".to_string(), Value::Integer(1.into()));
     pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
     pro.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
@@ -538,7 +549,9 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
 
     let pro_after = ws.get("Pro").and_then(Value::as_dictionary).expect("Pro");
     assert_eq!(
-        pro_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+        pro_after
+            .get("useOptionAsMetaKey")
+            .and_then(Value::as_boolean),
         Some(true)
     );
     assert_eq!(
@@ -635,7 +648,10 @@ fn test_apple_terminal_rejects_bare_f700_escaped_strings_and_missing_plist() {
     bare_keymap.insert("F703".to_string(), Value::String("\x1b[1;2C".to_string()));
     let mut basic = Dictionary::new();
     basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
-    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(bare_keymap));
+    basic.insert(
+        "keyMapBoundKeys".to_string(),
+        Value::Dictionary(bare_keymap),
+    );
     let mut ws = Dictionary::new();
     ws.insert("Basic".to_string(), Value::Dictionary(basic));
     let mut root = Dictionary::new();
@@ -662,10 +678,7 @@ fn test_apple_terminal_rejects_bare_f700_escaped_strings_and_missing_plist() {
     esc_keymap.insert("$F703".to_string(), Value::String("\\033[1;2C".to_string()));
     let mut basic_esc = Dictionary::new();
     basic_esc.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
-    basic_esc.insert(
-        "keyMapBoundKeys".to_string(),
-        Value::Dictionary(esc_keymap),
-    );
+    basic_esc.insert("keyMapBoundKeys".to_string(), Value::Dictionary(esc_keymap));
     let mut ws_esc = Dictionary::new();
     ws_esc.insert("Basic".to_string(), Value::Dictionary(basic_esc));
     let mut root_esc = Dictionary::new();
@@ -724,9 +737,9 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
 
     let revert = host.revert("apple-terminal", &env).expect("revert");
     assert!(revert.reverted);
-    assert!(revert
-        .restored_paths
-        .contains(&PathBuf::from("/Users/alice/Library/Preferences/com.apple.Terminal.plist")));
+    assert!(revert.restored_paths.contains(&PathBuf::from(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist"
+    )));
 
     let after_bytes = fs
         .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
@@ -778,7 +791,10 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
     basic_keymap.insert("^$F702".to_string(), Value::String("\x1b[1;6D".to_string()));
     basic_keymap.insert("^$F703".to_string(), Value::String("\x1b[1;6C".to_string()));
     let mut basic = Dictionary::new();
-    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
+    basic.insert(
+        "keyMapBoundKeys".to_string(),
+        Value::Dictionary(basic_keymap),
+    );
 
     let mut pro = Dictionary::new();
     pro.insert("Font".to_string(), Value::Data(vec![0x01, 0x02]));
@@ -925,12 +941,18 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
     basic_keymap.insert("F702".to_string(), Value::String("\\033[1;2D".to_string()));
     basic_keymap.insert("F703".to_string(), Value::String("\\033[1;2C".to_string()));
     let mut basic = Dictionary::new();
-    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
+    basic.insert(
+        "keyMapBoundKeys".to_string(),
+        Value::Dictionary(basic_keymap),
+    );
 
     let mut pro_keymap = Dictionary::new();
     pro_keymap.insert("F700".to_string(), Value::String("\x1b[A".to_string()));
     pro_keymap.insert("F701".to_string(), Value::String("custom-down".to_string()));
-    pro_keymap.insert("~$F700".to_string(), Value::String("custom-opt-shift-up".to_string()));
+    pro_keymap.insert(
+        "~$F700".to_string(),
+        Value::String("custom-opt-shift-up".to_string()),
+    );
     let mut pro = Dictionary::new();
     pro.insert("Font".to_string(), Value::Data(vec![9, 8]));
     pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
@@ -1072,18 +1094,16 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
         &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
             .expect("plist"),
     );
-    assert!(
-        cleaned_plist
-            .as_dictionary()
-            .and_then(|d| d.get("Window Settings"))
-            .and_then(Value::as_dictionary)
-            .and_then(|ws| ws.get("Basic"))
-            .and_then(Value::as_dictionary)
-            .and_then(|b| b.get("keyMapBoundKeys"))
-            .and_then(Value::as_dictionary)
-            .and_then(|km| km.get("F700"))
-            .is_none()
-    );
+    assert!(cleaned_plist
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .and_then(|ws| ws.get("Basic"))
+        .and_then(Value::as_dictionary)
+        .and_then(|b| b.get("keyMapBoundKeys"))
+        .and_then(Value::as_dictionary)
+        .and_then(|km| km.get("F700"))
+        .is_none());
 }
 
 #[test]
@@ -1108,7 +1128,8 @@ fn test_real_config_fs_atomic_bytes_and_process_check() {
     assert_eq!(fs.read_bytes(&nested).expect("read missing"), None);
 
     let payload = b"bplist00\x00\x01\x1b[1;2A\xff";
-    fs.write_bytes_atomic(&nested, payload).expect("write_bytes_atomic");
+    fs.write_bytes_atomic(&nested, payload)
+        .expect("write_bytes_atomic");
     assert_eq!(
         fs.read_bytes(&nested).expect("read written").as_deref(),
         Some(payload.as_slice())
@@ -1165,10 +1186,19 @@ fn test_iterm2_macos_lifecycle_idempotency_and_revert() {
         .read_file("/Users/alice/Library/Application Support/iTerm2/DynamicProfiles/grein.json")
         .expect("grein.json");
     let parsed: serde_json::Value = serde_json::from_str(&json_text).expect("valid json");
-    assert_eq!(parsed["Profiles"][0]["Dynamic Profile Parent Name"], "Default");
+    assert_eq!(
+        parsed["Profiles"][0]["Dynamic Profile Parent Name"],
+        "Default"
+    );
     assert_eq!(parsed["Profiles"][0]["Option Key Sends"], 2);
-    assert_eq!(parsed["Profiles"][0]["Keyboard Map"]["0xf700-0x220000"]["Text"], "[1;2A");
-    assert_eq!(parsed["Profiles"][0]["Keyboard Map"]["0xd-0x20000"]["Text"], "[13;2u");
+    assert_eq!(
+        parsed["Profiles"][0]["Keyboard Map"]["0xf700-0x220000"]["Text"],
+        "[1;2A"
+    );
+    assert_eq!(
+        parsed["Profiles"][0]["Keyboard Map"]["0xd-0x20000"]["Text"],
+        "[13;2u"
+    );
 
     let second = host.apply("iterm2", &env).expect("second apply");
     assert!(!second.applied);
@@ -1176,7 +1206,9 @@ fn test_iterm2_macos_lifecycle_idempotency_and_revert() {
 
     let revert = host.revert("iterm2", &env).expect("revert");
     assert!(revert.reverted);
-    assert!(!fs.has_file("/Users/alice/Library/Application Support/iTerm2/DynamicProfiles/grein.json"));
+    assert!(
+        !fs.has_file("/Users/alice/Library/Application Support/iTerm2/DynamicProfiles/grein.json")
+    );
 }
 
 #[test]
@@ -1193,8 +1225,11 @@ fn test_ghostty_macos_vs_xdg_precedence_backup_idempotency_and_revert() {
     let receipt = mac_host.apply("auto", &env).expect("mac apply");
     assert!(receipt.applied);
     assert_eq!(receipt.terminal, TerminalKind::Ghostty);
-    assert!(mac_fs.has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf"));
-    assert!(mac_fs.has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/config.grein.bak"));
+    assert!(mac_fs
+        .has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf"));
+    assert!(mac_fs.has_file(
+        "/Users/alice/Library/Application Support/com.mitchellh.ghostty/config.grein.bak"
+    ));
 
     let grein_conf = mac_fs
         .read_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")
@@ -1227,7 +1262,8 @@ fn test_ghostty_macos_vs_xdg_precedence_backup_idempotency_and_revert() {
             .as_deref(),
         Some("font-size = 14\n")
     );
-    assert!(!mac_fs.has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf"));
+    assert!(!mac_fs
+        .has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf"));
 
     // macOS falls back to XDG if XDG config exists and Application Support config does not
     let mac_xdg_fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
@@ -1263,10 +1299,8 @@ fn test_ghostty_macos_vs_xdg_precedence_backup_idempotency_and_revert() {
     let stale_host = make_host(Arc::clone(&stale_fs));
     let stale_plan = stale_host.plan("ghostty", &env).expect("stale plan");
     assert_eq!(stale_plan.status_before, InstallStatus::Partial);
-    assert!(stale_plan
-        .changes
-        .iter()
-        .any(|c| c.path == Path::new("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")));
+    assert!(stale_plan.changes.iter().any(|c| c.path
+        == Path::new("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")));
     let reapplied = stale_host.apply("ghostty", &env).expect("reapply");
     assert!(reapplied.applied);
     assert_eq!(reapplied.status_after, InstallStatus::Configured);
@@ -1295,7 +1329,8 @@ fn test_kitty_lifecycle_backup_idempotency_and_revert() {
     assert!(receipt.applied);
     assert_eq!(receipt.status_after, InstallStatus::Configured);
     assert_eq!(
-        fs.read_file("/home/alice/.config/kitty/grein.conf").as_deref(),
+        fs.read_file("/home/alice/.config/kitty/grein.conf")
+            .as_deref(),
         Some("macos_option_as_alt yes\n")
     );
     let kitty_conf = fs
@@ -1312,7 +1347,8 @@ fn test_kitty_lifecycle_backup_idempotency_and_revert() {
     let revert = host.revert("kitty", &env).expect("revert");
     assert!(revert.reverted);
     assert_eq!(
-        fs.read_file("/home/alice/.config/kitty/kitty.conf").as_deref(),
+        fs.read_file("/home/alice/.config/kitty/kitty.conf")
+            .as_deref(),
         Some("font_size 13.0\n")
     );
     assert!(!fs.has_file("/home/alice/.config/kitty/grein.conf"));
@@ -1338,12 +1374,17 @@ fn test_wezterm_inserts_before_return_and_reverts() {
         .expect("grein.lua");
     assert!(grein_lua.contains("enable_kitty_keyboard = true"));
 
-    let wezterm_lua = fs.read_file("/home/alice/.wezterm.lua").expect(".wezterm.lua");
+    let wezterm_lua = fs
+        .read_file("/home/alice/.wezterm.lua")
+        .expect(".wezterm.lua");
     let block_pos = wezterm_lua
         .find("-- BEGIN GREIN TERMINAL CONFIG")
         .expect("begin marker");
     let return_pos = wezterm_lua.find("return config").expect("return config");
-    assert!(block_pos < return_pos, "loader block must precede return config");
+    assert!(
+        block_pos < return_pos,
+        "loader block must precede return config"
+    );
 
     let second = host.apply("wezterm", &env).expect("second");
     assert!(!second.applied);
@@ -1509,7 +1550,9 @@ fn test_alacritty_reverts_comma_adjacent_and_tilde_imports_without_backup() {
         "[general]\nimport = [\"~/.config/alacritty/grein.toml\",\"/other.toml\"]\n",
     );
     let host_leading = make_host(Arc::clone(&fs_leading));
-    let rev_leading = host_leading.revert("alacritty", &env).expect("revert leading");
+    let rev_leading = host_leading
+        .revert("alacritty", &env)
+        .expect("revert leading");
     assert!(rev_leading.reverted);
     assert_eq!(
         fs_leading
@@ -1524,7 +1567,9 @@ fn test_alacritty_reverts_comma_adjacent_and_tilde_imports_without_backup() {
         "[general]\nimport = [\"/first.toml\",\"/home/alice/.config/alacritty/grein.toml\",\"/last.toml\"]\n",
     );
     let host_middle = make_host(Arc::clone(&fs_middle));
-    let rev_middle = host_middle.revert("alacritty", &env).expect("revert middle");
+    let rev_middle = host_middle
+        .revert("alacritty", &env)
+        .expect("revert middle");
     assert!(rev_middle.reverted);
     let middle_after = fs_middle
         .read_file("/home/alice/.config/alacritty/alacritty.toml")
@@ -1541,7 +1586,9 @@ fn test_alacritty_reverts_comma_adjacent_and_tilde_imports_without_backup() {
         "[general]\nimport = [\"/first.toml\",\"/home/alice/.config/alacritty/grein.toml\"]\n",
     );
     let host_trailing = make_host(Arc::clone(&fs_trailing));
-    let rev_trailing = host_trailing.revert("alacritty", &env).expect("revert trailing");
+    let rev_trailing = host_trailing
+        .revert("alacritty", &env)
+        .expect("revert trailing");
     assert!(rev_trailing.reverted);
     assert_eq!(
         fs_trailing
@@ -1554,7 +1601,10 @@ fn test_alacritty_reverts_comma_adjacent_and_tilde_imports_without_backup() {
 #[test]
 fn test_zellij_lifecycle_idempotency_and_revert() {
     let fs = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
-    fs.seed_file("/home/alice/.config/zellij/config.kdl", "theme \"default\"\n");
+    fs.seed_file(
+        "/home/alice/.config/zellij/config.kdl",
+        "theme \"default\"\n",
+    );
     let host = make_host(Arc::clone(&fs));
     let env = TerminalEnv::default().with_zellij("0");
 
@@ -1728,24 +1778,40 @@ fn test_wezterm_handles_trailing_comment_table_literal_and_builder_returns() {
     let host_comment = make_host(Arc::clone(&fs_comment));
     let receipt = host_comment.apply("wezterm", &env).expect("apply comment");
     assert!(receipt.applied);
-    assert!(receipt.warnings.is_empty(), "warnings: {:?}", receipt.warnings);
+    assert!(
+        receipt.warnings.is_empty(),
+        "warnings: {:?}",
+        receipt.warnings
+    );
     let updated = fs_comment.read_file("/home/alice/.wezterm.lua").unwrap();
     let block_pos = updated.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
     let ret_pos = updated.find("return config -- trailing comment").unwrap();
-    assert!(block_pos < ret_pos, "loader block must precede return:\n{updated}");
-    let rev = host_comment.revert("wezterm", &env).expect("revert comment");
+    assert!(
+        block_pos < ret_pos,
+        "loader block must precede return:\n{updated}"
+    );
+    let rev = host_comment
+        .revert("wezterm", &env)
+        .expect("revert comment");
     assert!(rev.reverted);
-    assert_eq!(fs_comment.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_comment));
+    assert_eq!(
+        fs_comment.read_file("/home/alice/.wezterm.lua").as_deref(),
+        Some(src_comment)
+    );
 
     // 2. `return { ... }`
     let fs_table = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
     let src_table = "return {\n  font_size = 14,\n}\n";
     fs_table.seed_file("/home/alice/.wezterm.lua", src_table);
     let host_table = make_host(Arc::clone(&fs_table));
-    let receipt = host_table.apply("wezterm", &env).expect("apply table return");
+    let receipt = host_table
+        .apply("wezterm", &env)
+        .expect("apply table return");
     assert!(receipt.applied);
     let updated_table = fs_table.read_file("/home/alice/.wezterm.lua").unwrap();
-    let block_pos = updated_table.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
+    let block_pos = updated_table
+        .find("-- BEGIN GREIN TERMINAL CONFIG")
+        .unwrap();
     let last_ret = updated_table.rfind("return ").unwrap();
     assert!(
         block_pos < last_ret,
@@ -1757,7 +1823,10 @@ fn test_wezterm_handles_trailing_comment_table_literal_and_builder_returns() {
     );
     let rev = host_table.revert("wezterm", &env).expect("revert table");
     assert!(rev.reverted);
-    assert_eq!(fs_table.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_table));
+    assert_eq!(
+        fs_table.read_file("/home/alice/.wezterm.lua").as_deref(),
+        Some(src_table)
+    );
 
     // 3. `return wezterm.config_builder()`
     let fs_builder = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
@@ -1767,15 +1836,22 @@ fn test_wezterm_handles_trailing_comment_table_literal_and_builder_returns() {
     let receipt = host_builder.apply("wezterm", &env).expect("apply builder");
     assert!(receipt.applied);
     let updated_builder = fs_builder.read_file("/home/alice/.wezterm.lua").unwrap();
-    let block_pos = updated_builder.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
+    let block_pos = updated_builder
+        .find("-- BEGIN GREIN TERMINAL CONFIG")
+        .unwrap();
     let last_ret = updated_builder.rfind("return ").unwrap();
     assert!(
         block_pos < last_ret,
         "loader block must precede final return:\n{updated_builder}"
     );
-    let rev = host_builder.revert("wezterm", &env).expect("revert builder");
+    let rev = host_builder
+        .revert("wezterm", &env)
+        .expect("revert builder");
     assert!(rev.reverted);
-    assert_eq!(fs_builder.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_builder));
+    assert_eq!(
+        fs_builder.read_file("/home/alice/.wezterm.lua").as_deref(),
+        Some(src_builder)
+    );
 
     // 4. Bare / multi-value `return` must fail with InvalidConfig rather than appending after return.
     let fs_multi = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
@@ -1796,7 +1872,10 @@ fn test_apple_terminal_backup_uses_live_cfprefsd_bytes_over_stale_disk() {
         let mut ws = Dictionary::new();
         ws.insert("Basic".to_string(), Value::Dictionary(basic));
         let mut root = Dictionary::new();
-        root.insert("Default Window Settings".to_string(), Value::String("Basic".to_string()));
+        root.insert(
+            "Default Window Settings".to_string(),
+            Value::String("Basic".to_string()),
+        );
         root.insert("Window Settings".to_string(), Value::Dictionary(ws));
         encode_binary_plist(&Value::Dictionary(root))
     };
@@ -1815,10 +1894,7 @@ fn test_apple_terminal_backup_uses_live_cfprefsd_bytes_over_stale_disk() {
     // For now, test via `defaults export` returning `live_cfprefsd_bytes`:
     let host = make_host(Arc::clone(&fs));
     let env = TerminalEnv::default().with_term_program("Apple_Terminal");
-    fs.state
-        .lock()
-        .unwrap()
-        .live_export_bytes = Some(live_cfprefsd_bytes.clone());
+    fs.state.lock().unwrap().live_export_bytes = Some(live_cfprefsd_bytes.clone());
 
     let receipt = host.apply("apple-terminal", &env).expect("apply");
     assert!(receipt.applied);
@@ -1886,7 +1962,9 @@ fn test_alacritty_handles_string_general_import_and_parse_errors() {
         "[general]\nimport = \"~/.config/alacritty/theme.toml\"\n",
     );
     let host_str = make_host(Arc::clone(&fs_str));
-    let receipt = host_str.apply("alacritty", &env).expect("apply string import");
+    let receipt = host_str
+        .apply("alacritty", &env)
+        .expect("apply string import");
     assert!(receipt.applied);
     let updated = fs_str
         .read_file("/home/alice/.config/alacritty/alacritty.toml")
@@ -1906,7 +1984,10 @@ fn test_alacritty_handles_string_general_import_and_parse_errors() {
     assert!(!fs_str_only.has_file("/home/alice/.config/alacritty/alacritty.toml"));
 
     let fs_bad = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
-    fs_bad.seed_file("/home/alice/.config/alacritty/alacritty.toml", "[general\nbad =\n");
+    fs_bad.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general\nbad =\n",
+    );
     let err = make_host(fs_bad)
         .revert("alacritty", &env)
         .expect_err("invalid TOML must error on revert");

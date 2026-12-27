@@ -44,8 +44,10 @@ pub fn hydrate_launch_menu_options(
     let summaries = prefs
         .list_profile_summaries()
         .unwrap_or_else(|_| vec![ProfileConfig::builtin_default().summary(true)]);
-    let profiles: Vec<LaunchMenuProfileOption> =
-        summaries.iter().map(LaunchMenuProfileOption::from).collect();
+    let profiles: Vec<LaunchMenuProfileOption> = summaries
+        .iter()
+        .map(LaunchMenuProfileOption::from)
+        .collect();
     let default_profile = prefs
         .default_profile()
         .ok()
@@ -104,9 +106,7 @@ pub fn build_reload_tail_args(
     resolved_sandbox: bool,
     resolved_profile: Option<&str>,
 ) -> Vec<OsString> {
-    let resolved_profile = resolved_profile
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let resolved_profile = resolved_profile.map(str::trim).filter(|s| !s.is_empty());
     let mut out = Vec::with_capacity(raw_tail.len() + 3);
     let mut passthrough_tail: Option<&[OsString]> = None;
     let mut i = 0usize;

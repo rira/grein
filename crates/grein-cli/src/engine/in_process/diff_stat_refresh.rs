@@ -79,11 +79,7 @@ impl DiffStatRefreshHost {
             EngineStreamEvent::ThreadDeleted { thread_id, .. } => {
                 let canonical = normalize_thread_id(thread_id);
                 {
-                    let mut cache = self
-                        .shared
-                        .cache
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let mut cache = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
                     cache.delete_seq = cache.delete_seq.saturating_add(1);
                     let seq = cache.delete_seq;
                     if !canonical.is_empty() {
@@ -458,7 +454,15 @@ mod tests {
         ] {
             assert!(is_readonly_tool_name(name), "{name} should be readonly");
         }
-        for name in ["Write", "write_file", "Edit", "edit_file", "bash", "run_command", ""] {
+        for name in [
+            "Write",
+            "write_file",
+            "Edit",
+            "edit_file",
+            "bash",
+            "run_command",
+            "",
+        ] {
             assert!(!is_readonly_tool_name(name), "{name} must not be readonly");
         }
     }
@@ -576,17 +580,15 @@ mod tests {
         let emitter: EventEmitter = Arc::new(move |ev| {
             let _ = ev_tx.send(ev);
         });
-        let host = DiffStatRefreshHost::new(
-            storage,
-            inspector,
-            temp.path().to_path_buf(),
-            emitter,
-        );
+        let host = DiffStatRefreshHost::new(storage, inspector, temp.path().to_path_buf(), emitter);
 
         let dead_worker = tokio::spawn(async {});
         let dead_abort = dead_worker.abort_handle();
         let _ = dead_worker.await;
-        assert!(dead_abort.is_finished(), "prior worker handle must be finished");
+        assert!(
+            dead_abort.is_finished(),
+            "prior worker handle must be finished"
+        );
         *host.worker.lock().expect("worker lock") = Some(dead_abort);
 
         host.on_stream_event(&EngineStreamEvent::TurnCompleted {

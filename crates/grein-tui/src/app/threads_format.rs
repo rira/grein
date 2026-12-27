@@ -166,10 +166,7 @@ pub fn format_terminal_sidebar_cwd_with_home(
         if !elide || full.chars().count() <= 24 {
             return full;
         }
-        let leaf = sub
-            .rsplit('/')
-            .find(|s| !s.is_empty())
-            .unwrap_or(sub);
+        let leaf = sub.rsplit('/').find(|s| !s.is_empty()).unwrap_or(sub);
         let compact = format!("worktree: {wt_id}/.../{leaf}");
         if compact.chars().count() <= 28 {
             return compact;

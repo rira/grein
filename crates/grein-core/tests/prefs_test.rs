@@ -1,10 +1,10 @@
+use grein_core::port::outbound::{PreferenceRepository, SettingsCodec};
 use grein_core::prefs::resolve_prefs_db_path_from_env;
 use grein_core::{
     default_prefs_db_path, ChromeVisibilityPrefs, CoreError, ImportReport, JsonSettingsCodec,
     SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot, TomlSettingsCodec,
     UserPrefsStore,
 };
-use grein_core::port::outbound::{PreferenceRepository, SettingsCodec};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -1144,7 +1144,10 @@ fn test_imports_and_patch_parsers_strip_leading_utf8_bom() {
         .import_str(bom_json, None, None, false)
         .expect("import BOM-prefixed json");
     assert_eq!(json_report.updated, 1);
-    assert_eq!(store.get("ui", "a").expect("read ui.a"), Some("1".to_string()));
+    assert_eq!(
+        store.get("ui", "a").expect("read ui.a"),
+        Some("1".to_string())
+    );
 
     let toml_store = UserPrefsStore::in_memory().expect("in_memory store for toml");
     let toml_report = toml_store
@@ -1193,7 +1196,10 @@ fn test_imports_and_patch_parsers_strip_leading_utf8_bom() {
     store
         .import_theme_str(bom_theme_json, None, true)
         .expect("import BOM-prefixed theme json");
-    assert_eq!(store.theme().expect("theme after json"), Some("nord".to_string()));
+    assert_eq!(
+        store.theme().expect("theme after json"),
+        Some("nord".to_string())
+    );
 
     store
         .import_theme_str(bom_theme_toml, None, true)
@@ -1229,7 +1235,9 @@ fn test_set_theme_color_override_set_overwrite_reset_and_validation() {
         .set_theme_color_override("accent", Some("#5e81ac"))
         .expect("overwrite accent override");
     assert_eq!(
-        store.theme_prefs().expect("read theme_prefs after overwrite"),
+        store
+            .theme_prefs()
+            .expect("read theme_prefs after overwrite"),
         BTreeMap::from([
             ("accent".to_string(), "#5e81ac".to_string()),
             ("bg".to_string(), "#2e3440".to_string()),
@@ -1272,14 +1280,15 @@ fn test_set_theme_color_override_set_overwrite_reset_and_validation() {
     }
 
     assert_eq!(
-        store.theme_prefs().expect("theme_prefs unchanged after errors"),
+        store
+            .theme_prefs()
+            .expect("theme_prefs unchanged after errors"),
         BTreeMap::from([
             ("bg".to_string(), "#2e3440".to_string()),
             ("name".to_string(), "nord".to_string()),
         ])
     );
 }
-
 
 #[test]
 fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
@@ -1357,10 +1366,15 @@ fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
     {
         let store = UserPrefsStore::open(&db_path).expect("open store");
         assert_eq!(
-            store.chrome_visibility().expect("default chrome_visibility"),
+            store
+                .chrome_visibility()
+                .expect("default chrome_visibility"),
             ChromeVisibilityPrefs::default()
         );
-        assert_eq!(store.keymap_profile().expect("default keymap_profile"), None);
+        assert_eq!(
+            store.keymap_profile().expect("default keymap_profile"),
+            None
+        );
         assert!(!store
             .bang_interactive_shell()
             .expect("default bang_interactive_shell"));
@@ -1506,9 +1520,7 @@ bang_shell_rc = "~/.bashrc"
         .import_str(partial_toml, Some(SettingsFormat::Toml), None, false)
         .expect("import partial toml");
     assert_eq!(
-        partial_store
-            .chrome_visibility()
-            .expect("partial chrome"),
+        partial_store.chrome_visibility().expect("partial chrome"),
         ChromeVisibilityPrefs {
             compact_hints: false,
             header_show_branch: true,
@@ -1535,10 +1547,7 @@ bang_shell_rc = "~/.bashrc"
         partial_store.chrome_visibility().expect("reset chrome"),
         ChromeVisibilityPrefs::default()
     );
-    assert_eq!(
-        partial_store.keymap_profile().expect("reset keymap"),
-        None
-    );
+    assert_eq!(partial_store.keymap_profile().expect("reset keymap"), None);
     assert_eq!(partial_store.bang_shell_rc().expect("reset bang rc"), None);
 }
 
@@ -1591,8 +1600,14 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
 
     let wal_path = ro_dir.join("grein.db-wal");
     let shm_path = ro_dir.join("grein.db-shm");
-    assert!(!wal_path.exists(), "cleanly closed host db should have no -wal");
-    assert!(!shm_path.exists(), "cleanly closed host db should have no -shm");
+    assert!(
+        !wal_path.exists(),
+        "cleanly closed host db should have no -wal"
+    );
+    assert!(
+        !shm_path.exists(),
+        "cleanly closed host db should have no -shm"
+    );
 
     let meta_before = std::fs::metadata(&db_path).expect("metadata before");
     let mtime_before = meta_before.modified().expect("mtime before");
@@ -1665,7 +1680,9 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
     );
     let meta_after_writable = std::fs::metadata(&db_path).expect("metadata after writable");
     assert_eq!(
-        meta_after_writable.modified().expect("mtime after writable"),
+        meta_after_writable
+            .modified()
+            .expect("mtime after writable"),
         mtime_before
     );
     assert_eq!(meta_after_writable.len(), len_before);
@@ -1755,7 +1772,9 @@ fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
         let json_encoded = JsonSettingsCodec.encode(&snap).expect("encode json");
 
         let from_toml = UserPrefsStore::in_memory().expect("mem store toml");
-        let toml_patch = TomlSettingsCodec.decode(&toml_encoded).expect("decode toml");
+        let toml_patch = TomlSettingsCodec
+            .decode(&toml_encoded)
+            .expect("decode toml");
         from_toml
             .import_patch(&toml_patch, None, false)
             .expect("import toml");
@@ -1767,7 +1786,9 @@ fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
         );
 
         let from_json = UserPrefsStore::in_memory().expect("mem store json");
-        let json_patch = JsonSettingsCodec.decode(&json_encoded).expect("decode json");
+        let json_patch = JsonSettingsCodec
+            .decode(&json_encoded)
+            .expect("decode json");
         from_json
             .import_patch(&json_patch, None, false)
             .expect("import json");
@@ -1824,7 +1845,9 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
 
     {
         let store = UserPrefsStore::open(&db_path).expect("open store");
-        assert!(store.mouse_capture().expect("default mouse_capture is true"));
+        assert!(store
+            .mouse_capture()
+            .expect("default mouse_capture is true"));
 
         store
             .set_ui_pref("mouse_capture", "off")
@@ -1841,25 +1864,35 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
                 .expect_err("invalid mouse_capture must error");
             assert!(matches!(err, CoreError::Validation(_)));
         }
-        assert!(!store.mouse_capture().expect("unchanged after invalid write"));
+        assert!(!store
+            .mouse_capture()
+            .expect("unchanged after invalid write"));
 
-        store.set_mouse_capture(true).expect("set_mouse_capture true");
+        store
+            .set_mouse_capture(true)
+            .expect("set_mouse_capture true");
         assert!(store.mouse_capture().expect("read true"));
-        store.set_mouse_capture(false).expect("set_mouse_capture false");
+        store
+            .set_mouse_capture(false)
+            .expect("set_mouse_capture false");
 
         let snap = store.export_snapshot(None).expect("export snapshot");
         let toml_encoded = TomlSettingsCodec.encode(&snap).expect("encode toml");
         let json_encoded = JsonSettingsCodec.encode(&snap).expect("encode json");
 
         let from_toml = UserPrefsStore::in_memory().expect("mem store toml");
-        let toml_patch = TomlSettingsCodec.decode(&toml_encoded).expect("decode toml");
+        let toml_patch = TomlSettingsCodec
+            .decode(&toml_encoded)
+            .expect("decode toml");
         from_toml
             .import_patch(&toml_patch, None, false)
             .expect("import toml");
         assert!(!from_toml.mouse_capture().expect("toml mouse_capture"));
 
         let from_json = UserPrefsStore::in_memory().expect("mem store json");
-        let json_patch = JsonSettingsCodec.decode(&json_encoded).expect("decode json");
+        let json_patch = JsonSettingsCodec
+            .decode(&json_encoded)
+            .expect("decode json");
         from_json
             .import_patch(&json_patch, None, false)
             .expect("import json");
@@ -1867,7 +1900,9 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
     }
 
     let reopened = UserPrefsStore::open(&db_path).expect("reopen store");
-    assert!(!reopened.mouse_capture().expect("persisted mouse_capture false"));
+    assert!(!reopened
+        .mouse_capture()
+        .expect("persisted mouse_capture false"));
 
     let invalid_toml = "[ui]\nmouse_capture = \"bogus\"\n";
     let err = reopened
@@ -1882,12 +1917,16 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
         .expect("import valid bool toml");
     assert!(reopened.mouse_capture().expect("read true after import"));
 
-    reopened.set_mouse_capture(false).expect("set false before reset");
+    reopened
+        .set_mouse_capture(false)
+        .expect("set false before reset");
     let reset_json = r#"{"ui": {"mouse_capture": null}}"#;
     reopened
         .import_str(reset_json, Some(SettingsFormat::Json), None, false)
         .expect("reset via json null");
-    assert!(reopened.mouse_capture().expect("reset returns default true"));
+    assert!(reopened
+        .mouse_capture()
+        .expect("reset returns default true"));
 }
 
 #[test]
@@ -1930,7 +1969,10 @@ fn test_preference_policy_registry_enforces_uniform_validation_across_write_path
     store
         .set("ui", "keymap_profile", " MacOS ")
         .expect("set normalizes keymap_profile");
-    assert_eq!(store.keymap_profile().expect("keymap"), Some("macos".to_string()));
+    assert_eq!(
+        store.keymap_profile().expect("keymap"),
+        Some("macos".to_string())
+    );
     store
         .set("ui", "keymap_profile", "auto")
         .expect("set auto clears keymap_profile");
@@ -1970,9 +2012,17 @@ fn test_open_read_only_snapshot_rejects_all_mutations_and_reads_live_wal() {
     assert!(snap.delete_profile("other").is_err());
     assert!(snap.set_default_profile("default").is_err());
     assert!(snap
-        .import_str("[theme]\nname = \"gruvbox\"\n", Some(SettingsFormat::Toml), None, false)
+        .import_str(
+            "[theme]\nname = \"gruvbox\"\n",
+            Some(SettingsFormat::Toml),
+            None,
+            false
+        )
         .is_err());
-    assert_eq!(snap.theme().expect("theme unchanged"), Some("nord".to_string()));
+    assert_eq!(
+        snap.theme().expect("theme unchanged"),
+        Some("nord".to_string())
+    );
     assert_eq!(
         snap.get("ui", "density").expect("density unchanged"),
         Some("compact".to_string())
@@ -2014,7 +2064,10 @@ fn test_toml_utf8_after_backslash_and_inline_table_null_resets() {
         panic!("expected theme entries");
     };
     assert_eq!(entries.get("name"), Some(&Some("foo\\é".to_string())));
-    assert_eq!(entries.get("multiline"), Some(&Some("hello 🔥".to_string())));
+    assert_eq!(
+        entries.get("multiline"),
+        Some(&Some("hello 🔥".to_string()))
+    );
 
     // Invalid escape before multi-byte UTF-8 must return Validation error rather than panicking.
     let invalid_utf8_escape = "[theme]\nname = \"foo\\é\"\n";

@@ -91,7 +91,10 @@ fn sample_podman_profile() -> ProfileConfig {
                 name: "fs".into(),
                 transport: McpTransport::Stdio,
                 command: Some("npx".into()),
-                args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into()],
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into(),
+                ],
                 env: mcp_env,
                 env_from_host: vec!["HOME".into(), "MISSING_VAR".into()],
                 ..McpServerConfig::default()
@@ -116,10 +119,7 @@ fn profile_name_validation_and_effective_badge() {
         validate_profile_name("  My_Profile-01 ").unwrap(),
         "my_profile-01"
     );
-    assert_eq!(
-        validate_profile_name(&"a".repeat(48)).unwrap().len(),
-        48
-    );
+    assert_eq!(validate_profile_name(&"a".repeat(48)).unwrap().len(), 48);
 
     assert!(validate_profile_name("").is_err());
     assert!(validate_profile_name("   ").is_err());
@@ -391,9 +391,8 @@ fn prefs_store_profile_crud_default_and_readonly_snapshot() {
     assert_eq!(summaries[1].backend, "podman");
     assert_eq!(summaries[1].mcp_count, 2);
 
-    let repo: Arc<dyn PreferenceRepository> = Arc::new(
-        UserPrefsStore::open_read_only_snapshot(&db_path).expect("readonly snapshot"),
-    );
+    let repo: Arc<dyn PreferenceRepository> =
+        Arc::new(UserPrefsStore::open_read_only_snapshot(&db_path).expect("readonly snapshot"));
     assert_eq!(repo.default_profile().unwrap(), "sandbox_prod-1");
     assert_eq!(repo.list_profiles().unwrap().len(), 2);
 
@@ -411,11 +410,7 @@ fn paths_config_base_dir_precedence() {
         None
     );
     assert_eq!(
-        resolve_config_base_from_env(
-            Some("/custom/grein-cfg"),
-            Some("/xdg/cfg"),
-            Some("/home/u"),
-        ),
+        resolve_config_base_from_env(Some("/custom/grein-cfg"), Some("/xdg/cfg"), Some("/home/u"),),
         Some(PathBuf::from("/custom/grein-cfg"))
     );
     assert_eq!(
@@ -501,12 +496,18 @@ fn sqlite_migrates_legacy_threads_without_profile_id_and_persists_profile_id() {
     repo.update_thread_profile_id(&legacy_tid, Some("strict"))
         .unwrap();
     assert_eq!(
-        repo.get_thread(&legacy_tid.0).unwrap().unwrap().profile_id(),
+        repo.get_thread(&legacy_tid.0)
+            .unwrap()
+            .unwrap()
+            .profile_id(),
         Some("strict")
     );
     repo.update_thread_profile_id(&legacy_tid, None).unwrap();
     assert_eq!(
-        repo.get_thread(&legacy_tid.0).unwrap().unwrap().profile_id(),
+        repo.get_thread(&legacy_tid.0)
+            .unwrap()
+            .unwrap()
+            .profile_id(),
         None
     );
     assert!(repo
@@ -517,8 +518,7 @@ fn sqlite_migrates_legacy_threads_without_profile_id_and_persists_profile_id() {
 #[test]
 fn dto_serde_backwards_compatibility_for_profile_fields() {
     let legacy_summary: ThreadSummary =
-        serde_json::from_str(r#"{"thread_id":"t1","parent_node_id":"n1","merged":false}"#)
-            .unwrap();
+        serde_json::from_str(r#"{"thread_id":"t1","parent_node_id":"n1","merged":false}"#).unwrap();
     assert_eq!(legacy_summary.profile_id, None);
     let legacy_summary_json = serde_json::to_string(&legacy_summary).unwrap();
     assert!(!legacy_summary_json.contains("profile_id"));
@@ -551,10 +551,9 @@ fn dto_serde_backwards_compatibility_for_profile_fields() {
         serde_json::from_str(&serde_json::to_string(&full_meta).unwrap()).unwrap();
     assert_eq!(meta_rt, full_meta);
 
-    let legacy_prefs: UserPreferencesSnapshot = serde_json::from_str(
-        r#"{"theme":null,"theme_overrides":{},"keybindings":{},"ui":{}}"#,
-    )
-    .unwrap();
+    let legacy_prefs: UserPreferencesSnapshot =
+        serde_json::from_str(r#"{"theme":null,"theme_overrides":{},"keybindings":{},"ui":{}}"#)
+            .unwrap();
     assert_eq!(legacy_prefs.default_profile, None);
     assert!(legacy_prefs.profiles.is_empty());
 
@@ -683,11 +682,17 @@ fn migrate_legacy_root_threads_to_profile_roots_groups_by_workspace_and_profile_
     let migrated_fork = storage.get_thread(a_fork_id).unwrap().unwrap();
     let migrated_prod = storage.get_thread(a_prod_id).unwrap().unwrap();
 
-    assert_eq!(migrated_agent.parent_thread_id, migrated_term.parent_thread_id);
+    assert_eq!(
+        migrated_agent.parent_thread_id,
+        migrated_term.parent_thread_id
+    );
     assert!(migrated_agent.parent_thread_id.is_some());
     assert_eq!(migrated_agent.profile_id.as_deref(), Some("default"));
     assert_eq!(migrated_fork.parent_thread_id, Some(a_agent_id));
-    assert_ne!(migrated_prod.parent_thread_id, migrated_agent.parent_thread_id);
+    assert_ne!(
+        migrated_prod.parent_thread_id,
+        migrated_agent.parent_thread_id
+    );
     assert_eq!(migrated_prod.profile_id.as_deref(), Some("prod-ro"));
 
     // Idempotent second run
@@ -834,7 +839,9 @@ fn prefs_validation_bom_stripping_and_corrupted_profile_skipping() {
     let good_patch = TomlSettingsCodec
         .decode("\u{feff}[ ui ]\n keymap_profile = \"linux\" \n")
         .expect("decode BOM toml");
-    store.import_patch(&good_patch, None, false).expect("import");
+    store
+        .import_patch(&good_patch, None, false)
+        .expect("import");
     assert_eq!(store.keymap_profile().unwrap().as_deref(), Some("linux"));
 
     // Insert corrupted non-default profile row directly and verify list_profiles skips it
@@ -889,8 +896,11 @@ fn sqlite_dangling_parent_reparent_and_profile_root_backfill() {
         }
         let raw = Connection::open(&db_file).unwrap();
         raw.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-        raw.execute("DELETE FROM nodes WHERE id = ?1", params![root.id.to_string()])
-            .unwrap();
+        raw.execute(
+            "DELETE FROM nodes WHERE id = ?1",
+            params![root.id.to_string()],
+        )
+        .unwrap();
         drop(raw);
         let reopened = SqliteStorage::open(&db_file).unwrap();
         let err = reopened.get_trunk_path(child.id.0).unwrap_err();
@@ -918,7 +928,11 @@ fn sqlite_dangling_parent_reparent_and_profile_root_backfill() {
         .replace_thread_root(&old_tid, &new_root, &rep_thread)
         .unwrap();
     assert_eq!(
-        storage.get_thread(child_tid).unwrap().unwrap().parent_thread_id,
+        storage
+            .get_thread(child_tid)
+            .unwrap()
+            .unwrap()
+            .parent_thread_id,
         Some(new_tid)
     );
 
@@ -946,7 +960,13 @@ fn sqlite_dangling_parent_reparent_and_profile_root_backfill() {
     s2.insert_thread(&leg).unwrap();
 
     let desc_id = ThreadId::new_v7();
-    let mut desc = Thread::new(desc_id, rn.id, AnchorId::new_v7(), rn.id, ThreadStatus::Idle);
+    let mut desc = Thread::new(
+        desc_id,
+        rn.id,
+        AnchorId::new_v7(),
+        rn.id,
+        ThreadStatus::Idle,
+    );
     desc.parent_thread_id = Some(leg_id);
     s2.insert_thread(&desc).unwrap();
 
@@ -1075,7 +1095,10 @@ fn migrate_legacy_root_threads_terminates_on_cyclic_parent_thread_id() {
         .expect("migration result");
     assert_eq!(migrated, 1);
     let child_b_loaded = child_b_loaded.expect("child_b exists");
-    assert_eq!(child_b_loaded.workspace_root.as_deref(), Some("/repo/cyclic"));
+    assert_eq!(
+        child_b_loaded.workspace_root.as_deref(),
+        Some("/repo/cyclic")
+    );
     assert_eq!(child_b_loaded.profile_id.as_deref(), Some("default"));
 }
 
@@ -1087,7 +1110,8 @@ fn render_profile_template_toml_preserves_multiline_description_with_bracket_lin
     cfg.env.insert("FOO".into(), "bar".into());
 
     let rendered = render_profile_template_toml(&cfg).expect("render template");
-    let parsed = parse_profile_toml(&rendered).expect("rendered template must round-trip as valid TOML");
+    let parsed =
+        parse_profile_toml(&rendered).expect("rendered template must round-trip as valid TOML");
     assert_eq!(parsed.name, "multiline-test");
     assert_eq!(parsed.description, cfg.description);
     assert_eq!(parsed.env.get("FOO").map(String::as_str), Some("bar"));

@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use grein_tui::app::{App, AppAction, FocusedPane, PendingPermission, ThreadItem, UnreadBadge};
 use grein_tui::clipboard::ClipboardPort;
 use grein_tui::engine_port::{
-    HydratedSession, HydratedThread, PermissionOption, PtyCell, PtyScreenSnapshot,
-    ThreadMeta, TuiEngineEvent, UserPreferencesSnapshot,
+    HydratedSession, HydratedThread, PermissionOption, PtyCell, PtyScreenSnapshot, ThreadMeta,
+    TuiEngineEvent, UserPreferencesSnapshot,
 };
 use grein_tui::runner::{
     apply_engine_event, apply_hydrated_session, draw_frame_mut, handle_event, now_epoch_ms,
@@ -267,10 +269,11 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
             }
         })
         .expect("should find ! cell on BgWorker row");
-    assert_eq!(buf_attention[bang_cell].fg, app.ui_prefs.theme_palette.error);
-    assert!(buf_attention[bang_cell]
-        .modifier
-        .contains(Modifier::BOLD));
+    assert_eq!(
+        buf_attention[bang_cell].fg,
+        app.ui_prefs.theme_palette.error
+    );
+    assert!(buf_attention[bang_cell].modifier.contains(Modifier::BOLD));
 
     // Background permission does not steal modal; reviewing via :permissions and resolving clears unread badge for t-bg
     assert!(app.active_permission().is_none());
@@ -351,8 +354,10 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
 fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let mut app = setup_two_thread_app();
     app.thread_store.active_transcript_md = "Hello world from assistant\n".to_string();
-    app.thread_store.thread_transcripts
-        .insert("t-active".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_transcripts.insert(
+        "t-active".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.thread_store.threads.push(ThreadItem {
         id: "t-term".to_string(),
         title: "Terminal".to_string(),
@@ -388,7 +393,11 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
 
     // Initial render populates pane_rects & last_rendered_lines
     let _ = render_buffer(&mut app, 100, 24);
-    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
+    let right_inner = app
+        .interaction
+        .pane_rects
+        .right_inner
+        .expect("right_inner rect");
 
     // 1) Mouse drag marks selection without flash, then explicit Ctrl+C copies, clears selection, and triggers border_only flash
     let drag_y = right_inner.y;
@@ -415,13 +424,16 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     let sel_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(sel_buf[(start_x, drag_y)].bg, app.ui_prefs.theme_palette.selection_bg);
-    assert_eq!(sel_buf[(start_x, drag_y)].fg, app.ui_prefs.theme_palette.selection_fg);
+    assert_eq!(
+        sel_buf[(start_x, drag_y)].bg,
+        app.ui_prefs.theme_palette.selection_bg
+    );
+    assert_eq!(
+        sel_buf[(start_x, drag_y)].fg,
+        app.ui_prefs.theme_palette.selection_fg
+    );
 
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL,
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL,)));
     assert!(app.interaction.pane_selection.is_none());
 
     let flash = app
@@ -435,7 +447,10 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let border_x = right_inner.x.saturating_sub(1);
     let border_y = right_inner.y;
     let flash_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(flash_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
+    assert_eq!(
+        flash_buf[(border_x, border_y)].fg,
+        app.ui_prefs.theme_palette.success
+    );
 
     // Expiry before deadline is a no-op; expiry after 150ms reverts border flash
     let before = flash.expires_at - Duration::from_millis(10);
@@ -447,7 +462,10 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     let reverted_buf = render_buffer(&mut app, 100, 24);
-    assert_ne!(reverted_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
+    assert_ne!(
+        reverted_buf[(border_x, border_y)].fg,
+        app.ui_prefs.theme_palette.success
+    );
 
     // clear_pane_selection clears any active flash
     app.trigger_copy_flash(FocusedPane::Transcript, false);
@@ -468,7 +486,10 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let border_buf = render_buffer(&mut app, 100, 24);
     let border_x = right_inner.x.saturating_sub(1);
     let border_y = right_inner.y;
-    assert_eq!(border_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
+    assert_eq!(
+        border_buf[(border_x, border_y)].fg,
+        app.ui_prefs.theme_palette.success
+    );
 
     // switch_thread clears flash
     app.switch_thread("t-term");
@@ -477,7 +498,10 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     // Expire check with real Instant sleep (>150ms)
     app.trigger_copy_flash(FocusedPane::Terminal, true);
     let term_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(term_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
+    assert_eq!(
+        term_buf[(border_x, border_y)].fg,
+        app.ui_prefs.theme_palette.success
+    );
     std::thread::sleep(Duration::from_millis(160));
     assert!(app.expire_copy_flash_if_needed(Instant::now()));
     assert!(app.dopamine.copy_flash.is_none());
@@ -494,12 +518,17 @@ fn copy_flash_interior_maintains_high_contrast_across_dark_light_and_ansi_themes
         app.ui_prefs.theme_preset = preset;
         app.ui_prefs.theme_palette = ThemePalette::from_preset(preset);
         app.thread_store.active_transcript_md = "Hello contrast world\n".to_string();
-        app.thread_store
-            .thread_transcripts
-            .insert("t-active".to_string(), app.thread_store.active_transcript_md.clone());
+        app.thread_store.thread_transcripts.insert(
+            "t-active".to_string(),
+            app.thread_store.active_transcript_md.clone(),
+        );
 
         let _ = render_buffer(&mut app, 100, 24);
-        let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
+        let right_inner = app
+            .interaction
+            .pane_rects
+            .right_inner
+            .expect("right_inner rect");
         let y = right_inner.y;
         app.handle_mouse_event(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -554,7 +583,9 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
         &WezTermProvider,
     ] {
         assert_eq!(
-            provider.encode_notification("Grein", "Build done").as_deref(),
+            provider
+                .encode_notification("Grein", "Build done")
+                .as_deref(),
             Some("\x1b]9;Grein: Build done\x07")
         );
     }
@@ -626,7 +657,8 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
 
     // 4) Dispatch gating: desktop_notifications && !terminal_focused && (elapsed >= 10s or permission)
     app.interaction.terminal_focused = false;
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(15_000));
     apply_engine_event(
         &mut app,
@@ -635,12 +667,16 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
             billed_tokens: None,
         },
     );
-    assert!(sent.lock().unwrap().is_empty(), "disabled setting must not notify");
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "disabled setting must not notify"
+    );
 
     // Enable setting, but terminal is focused -> no notification
     app.dopamine.desktop_notifications = true;
     app.interaction.terminal_focused = true;
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(15_000));
     apply_engine_event(
         &mut app,
@@ -649,11 +685,15 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
             billed_tokens: None,
         },
     );
-    assert!(sent.lock().unwrap().is_empty(), "focused terminal must not notify");
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "focused terminal must not notify"
+    );
 
     // Unfocused, but elapsed < 10s (5s) -> no notification
     app.interaction.terminal_focused = false;
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(5_000));
     apply_engine_event(
         &mut app,
@@ -665,7 +705,8 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
     assert!(sent.lock().unwrap().is_empty(), "<10s turn must not notify");
 
     // Unfocused and elapsed >= 10s -> notifies!
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(12_000));
     apply_engine_event(
         &mut app,

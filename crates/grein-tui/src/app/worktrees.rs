@@ -108,7 +108,9 @@ impl App {
             return;
         }
         let Some(entry) = self.selected_worktree_entry() else {
-            if self.worktree_panel.worktree_diff_path.is_some() || !self.worktree_panel.worktree_diff_preview.is_empty() {
+            if self.worktree_panel.worktree_diff_path.is_some()
+                || !self.worktree_panel.worktree_diff_preview.is_empty()
+            {
                 self.clear_pane_selection();
             }
             self.worktree_panel.worktree_diff_path = None;
@@ -179,13 +181,15 @@ impl App {
     pub fn active_worktree_path(&self) -> Option<String> {
         let active_id = self.active_thread_id();
         let cwd = self
-            .thread_store.pty_screens
+            .thread_store
+            .pty_screens
             .get(active_id)
             .and_then(|s| s.cwd.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| {
-                self.thread_store.thread_meta
+                self.thread_store
+                    .thread_meta
                     .get(active_id)
                     .and_then(|m| m.cwd.as_deref())
                     .map(str::trim)
@@ -197,7 +201,8 @@ impl App {
                 return None;
             }
             return self
-                .worktree_panel.worktrees
+                .worktree_panel
+                .worktrees
                 .iter()
                 .filter_map(|w| {
                     let w_comps = normalized_path_components(&w.path);
@@ -213,7 +218,8 @@ impl App {
                 .max_by_key(|(score, _)| *score)
                 .map(|(_, path)| path);
         }
-        self.worktree_panel.worktrees
+        self.worktree_panel
+            .worktrees
             .iter()
             .find(|w| w.attached_thread_ids.iter().any(|id| id == active_id))
             .map(|w| w.path.clone())
@@ -221,19 +227,29 @@ impl App {
 
     pub fn active_worktree_repo_root(&self) -> Option<String> {
         if let Some(active_path) = self.active_worktree_path() {
-            if let Some(entry) = self.worktree_panel.worktrees.iter().find(|w| w.path == active_path) {
+            if let Some(entry) = self
+                .worktree_panel
+                .worktrees
+                .iter()
+                .find(|w| w.path == active_path)
+            {
                 return Some(entry.repo_root.clone());
             }
         }
         let active_id = self.active_thread_id();
-        self.worktree_panel.worktrees
+        self.worktree_panel
+            .worktrees
             .iter()
             .find(|w| w.attached_thread_ids.iter().any(|id| id == active_id))
             .map(|w| w.repo_root.clone())
     }
 
     pub fn visible_worktree_rows(&self) -> Vec<WorktreeRow> {
-        let q = self.worktree_panel.worktree_filter_query.trim().to_ascii_lowercase();
+        let q = self
+            .worktree_panel
+            .worktree_filter_query
+            .trim()
+            .to_ascii_lowercase();
         let mut groups: Vec<(String, String, Vec<WorktreeEntry>)> = Vec::new();
         for entry in &self.worktree_panel.worktrees {
             if let Some(last) = groups.last_mut() {
@@ -263,7 +279,10 @@ impl App {
             if filtered.is_empty() {
                 continue;
             }
-            let collapsed = self.worktree_panel.collapsed_worktree_repos.contains(&repo_root);
+            let collapsed = self
+                .worktree_panel
+                .collapsed_worktree_repos
+                .contains(&repo_root);
             rows.push(WorktreeRow::RepoHeader {
                 repo_root,
                 repo_name,
@@ -285,7 +304,8 @@ impl App {
             self.worktree_panel.worktree_selected_idx = 0;
             self.worktree_panel.worktree_scroll_offset = 0;
         } else {
-            self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.min(count - 1);
+            self.worktree_panel.worktree_selected_idx =
+                self.worktree_panel.worktree_selected_idx.min(count - 1);
         }
     }
 
@@ -343,7 +363,8 @@ impl App {
         if count == 0 {
             self.worktree_panel.worktree_autocomplete_idx = 0;
         } else {
-            self.worktree_panel.worktree_autocomplete_idx = self.worktree_panel.worktree_autocomplete_idx.min(count - 1);
+            self.worktree_panel.worktree_autocomplete_idx =
+                self.worktree_panel.worktree_autocomplete_idx.min(count - 1);
         }
     }
 
@@ -413,7 +434,8 @@ impl App {
         self.worktree_panel.sidebar_view = SidebarView::Worktrees;
         self.worktree_panel.worktree_filter_active = false;
         self.worktree_panel.worktree_filter_query = filter_query.unwrap_or_default();
-        self.worktree_panel.worktree_filter_cursor = self.worktree_panel.worktree_filter_query.len();
+        self.worktree_panel.worktree_filter_cursor =
+            self.worktree_panel.worktree_filter_query.len();
         self.worktree_panel.worktree_selected_idx = 0;
         self.worktree_panel.worktree_scroll_offset = 0;
         self.clamp_worktree_selection();
@@ -430,12 +452,18 @@ impl App {
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(exact) = self.worktree_panel.worktrees.iter().find(|w| w.path == trimmed) {
+        if let Some(exact) = self
+            .worktree_panel
+            .worktrees
+            .iter()
+            .find(|w| w.path == trimmed)
+        {
             return Some(exact.path.clone());
         }
         let q_lower = trimmed.to_ascii_lowercase();
         let matches: Vec<&WorktreeEntry> = self
-            .worktree_panel.worktrees
+            .worktree_panel
+            .worktrees
             .iter()
             .filter(|w| worktree_matches_autocomplete(w, &q_lower))
             .collect();
@@ -447,15 +475,25 @@ impl App {
     }
 
     fn toggle_worktree_repo_fold(&mut self, repo_root: &str) {
-        if !self.worktree_panel.collapsed_worktree_repos.insert(repo_root.to_string()) {
-            self.worktree_panel.collapsed_worktree_repos.remove(repo_root);
+        if !self
+            .worktree_panel
+            .collapsed_worktree_repos
+            .insert(repo_root.to_string())
+        {
+            self.worktree_panel
+                .collapsed_worktree_repos
+                .remove(repo_root);
         }
         self.clamp_worktree_selection();
         let rows = self.visible_worktree_rows();
-        if let Some(hdr_idx) = rows.iter().position(|r| {
-            matches!(r, WorktreeRow::RepoHeader { repo_root: rr, .. } if rr == repo_root)
-        }) {
-            if self.worktree_panel.collapsed_worktree_repos.contains(repo_root) {
+        if let Some(hdr_idx) = rows.iter().position(
+            |r| matches!(r, WorktreeRow::RepoHeader { repo_root: rr, .. } if rr == repo_root),
+        ) {
+            if self
+                .worktree_panel
+                .collapsed_worktree_repos
+                .contains(repo_root)
+            {
                 self.worktree_panel.worktree_selected_idx = hdr_idx;
             }
         }
@@ -507,7 +545,10 @@ impl App {
         if candidates.is_empty() {
             return false;
         }
-        let idx = self.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
+        let idx = self
+            .worktree_panel
+            .worktree_autocomplete_idx
+            .min(candidates.len() - 1);
 
         match (key.code, ctrl, alt, shift) {
             (KeyCode::Down, false, false, false) | (KeyCode::Char('n' | 'N'), true, false, _) => {
@@ -517,12 +558,14 @@ impl App {
             }
             (KeyCode::Up, false, false, false) | (KeyCode::Char('p' | 'P'), true, false, _) => {
                 self.composer.composer_desired_col = None;
-                self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
+                self.worktree_panel.worktree_autocomplete_idx =
+                    (idx + candidates.len() - 1) % candidates.len();
                 true
             }
             (KeyCode::BackTab, false, false, _) => {
                 self.composer.composer_desired_col = None;
-                self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
+                self.worktree_panel.worktree_autocomplete_idx =
+                    (idx + candidates.len() - 1) % candidates.len();
                 true
             }
             (KeyCode::Tab, false, false, false) => {
@@ -587,7 +630,8 @@ impl App {
         if ctrl && !alt {
             match key.code {
                 KeyCode::Char('n' | 'N') => {
-                    if !rows.is_empty() && self.worktree_panel.worktree_selected_idx + 1 < rows.len()
+                    if !rows.is_empty()
+                        && self.worktree_panel.worktree_selected_idx + 1 < rows.len()
                     {
                         self.worktree_panel.worktree_selected_idx += 1;
                         self.maybe_fetch_selected_worktree_diff(false);
@@ -614,7 +658,8 @@ impl App {
                 }
             }
             (KeyCode::Up, false) | (KeyCode::Char('k'), _) => {
-                self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.saturating_sub(1);
+                self.worktree_panel.worktree_selected_idx =
+                    self.worktree_panel.worktree_selected_idx.saturating_sub(1);
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             (KeyCode::Home, false) => {
@@ -679,7 +724,9 @@ impl App {
             }
             (KeyCode::Char('H'), _) => {
                 for wt in &self.worktree_panel.worktrees {
-                    self.worktree_panel.collapsed_worktree_repos.insert(wt.repo_root.clone());
+                    self.worktree_panel
+                        .collapsed_worktree_repos
+                        .insert(wt.repo_root.clone());
                 }
                 self.clamp_worktree_selection();
                 self.maybe_fetch_selected_worktree_diff(false);
@@ -697,7 +744,9 @@ impl App {
                         ..
                     }) => {
                         if collapsed {
-                            self.worktree_panel.collapsed_worktree_repos.remove(&repo_root);
+                            self.worktree_panel
+                                .collapsed_worktree_repos
+                                .remove(&repo_root);
                             self.clamp_worktree_selection();
                         } else if self.worktree_panel.worktree_selected_idx + 1 < rows.len()
                             && matches!(

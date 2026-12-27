@@ -23,8 +23,7 @@ async fn test_run_shell_command_and_json_rpc_new_methods() {
     let temp = tempfile::tempdir().expect("tempdir");
     let db_path = temp.path().join("session.db");
     let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("open");
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
     let mut rx = engine.subscribe_tui_events();
 
     let ensured = dispatch_json_rpc(
@@ -112,7 +111,10 @@ async fn test_unix_socket_client_stale_daemon_32601_hint() {
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     let resp = rpc_error(id, -32601, format!("method not found: {method}"));
-                    if write.write_all(format!("{resp}\n").as_bytes()).await.is_err()
+                    if write
+                        .write_all(format!("{resp}\n").as_bytes())
+                        .await
+                        .is_err()
                         || write.flush().await.is_err()
                     {
                         break;
@@ -191,9 +193,7 @@ async fn test_unix_socket_client_stale_daemon_32601_hint() {
     ] {
         let msg = err.to_string().to_ascii_lowercase();
         assert!(
-            msg.contains("grein daemon")
-                && msg.contains("outdated")
-                && msg.contains("restart"),
+            msg.contains("grein daemon") && msg.contains("outdated") && msg.contains("restart"),
             "{name} -32601 error must explain stale grein daemon needs restart, got: {err}"
         );
     }
@@ -293,8 +293,18 @@ done
         .next()
         .unwrap()
         .active_leaf_id;
-    let p1 = ConversationNode::new(NodeId::new(), Some(root_leaf), AuthorRole::User, "first rpc prompt".into());
-    let p2 = ConversationNode::new(NodeId::new(), Some(p1.id), AuthorRole::User, "second rpc prompt".into());
+    let p1 = ConversationNode::new(
+        NodeId::new(),
+        Some(root_leaf),
+        AuthorRole::User,
+        "first rpc prompt".into(),
+    );
+    let p2 = ConversationNode::new(
+        NodeId::new(),
+        Some(p1.id),
+        AuthorRole::User,
+        "second rpc prompt".into(),
+    );
     engine.runtime.storage.insert_node(&p1).unwrap();
     engine.runtime.storage.insert_node(&p2).unwrap();
 
@@ -616,13 +626,19 @@ async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
         .expect("fallback snapshot");
     assert!(!fallback.has_rich_log);
     assert_eq!(fallback.entries.len(), 1);
-    assert_eq!(fallback.entries[0].kind, SubagentTranscriptEntryKind::Status);
+    assert_eq!(
+        fallback.entries[0].kind,
+        SubagentTranscriptEntryKind::Status
+    );
 
     let mut raw = connect_to_daemon(&sock_path)
         .await
         .expect("connect DaemonClient");
     let raw_list = raw.session_list_subagents().await.expect("raw list");
-    assert_eq!(raw_list["result"][&main.thread_id].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        raw_list["result"][&main.thread_id].as_array().map(Vec::len),
+        Some(2)
+    );
     let raw_tx = raw
         .session_subagent_transcript(&main.thread_id, "sa-rich")
         .await

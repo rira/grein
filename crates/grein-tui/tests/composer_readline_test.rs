@@ -108,7 +108,10 @@ fn test_ctrl_a_ctrl_e_and_multiline_home_end() {
     assert!(app.handle_key_event(key(KeyCode::Home, KeyModifiers::NONE)));
     assert_eq!(app.composer.cursor_position, 23);
     assert!(app.handle_key_event(key(KeyCode::End, KeyModifiers::NONE)));
-    assert_eq!(app.composer.cursor_position, app.composer.input_buffer.len());
+    assert_eq!(
+        app.composer.cursor_position,
+        app.composer.input_buffer.len()
+    );
 }
 
 #[test]
@@ -205,13 +208,22 @@ fn test_word_navigation_char_f_d_and_yank_roundtrip() {
     app.composer.cursor_position = app.composer.input_buffer.len();
 
     assert!(app.handle_key_event(key(KeyCode::Left, KeyModifiers::ALT)));
-    assert_eq!(&app.composer.input_buffer[app.composer.cursor_position..], "four");
+    assert_eq!(
+        &app.composer.input_buffer[app.composer.cursor_position..],
+        "four"
+    );
 
     assert!(app.handle_key_event(alt('b')));
-    assert_eq!(&app.composer.input_buffer[app.composer.cursor_position..], "three four");
+    assert_eq!(
+        &app.composer.input_buffer[app.composer.cursor_position..],
+        "three four"
+    );
 
     assert!(app.handle_key_event(key(KeyCode::Left, KeyModifiers::CONTROL)));
-    assert_eq!(&app.composer.input_buffer[app.composer.cursor_position..], "two/three four");
+    assert_eq!(
+        &app.composer.input_buffer[app.composer.cursor_position..],
+        "two/three four"
+    );
 
     assert!(app.handle_key_event(alt('B')));
     assert_eq!(app.composer.cursor_position, 0);
@@ -226,7 +238,10 @@ fn test_word_navigation_char_f_d_and_yank_roundtrip() {
     assert_eq!(app.composer.cursor_position, 13);
 
     assert!(app.handle_key_event(alt('F')));
-    assert_eq!(app.composer.cursor_position, app.composer.input_buffer.len());
+    assert_eq!(
+        app.composer.cursor_position,
+        app.composer.input_buffer.len()
+    );
 
     // Right arrow and Ctrl+D on multi-byte text (Ctrl+F opens Forward Search)
     app.composer.input_buffer = "héllo".to_string();
@@ -289,7 +304,9 @@ fn test_utf8_emoji_safety_no_panic() {
     for ev in keys {
         app.handle_key_event(ev);
         assert!(
-            app.composer.input_buffer.is_char_boundary(app.composer.cursor_position),
+            app.composer
+                .input_buffer
+                .is_char_boundary(app.composer.cursor_position),
             "cursor {} is not a char boundary in {:?}",
             app.composer.cursor_position,
             app.composer.input_buffer
@@ -399,9 +416,18 @@ fn test_preservations_non_composer_isolation_and_help_modal() {
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("WRITE Mode"), "Missing WRITE Mode in help:\n{screen}");
-    assert!(screen.contains("MANAGE Mode"), "Missing MANAGE Mode in help:\n{screen}");
-    assert!(screen.contains("Ctrl+A/E/B/F/W/U/K/Y"), "Missing Readline in help:\n{screen}");
+    assert!(
+        screen.contains("WRITE Mode"),
+        "Missing WRITE Mode in help:\n{screen}"
+    );
+    assert!(
+        screen.contains("MANAGE Mode"),
+        "Missing MANAGE Mode in help:\n{screen}"
+    );
+    assert!(
+        screen.contains("Ctrl+A/E/B/F/W/U/K/Y"),
+        "Missing Readline in help:\n{screen}"
+    );
     assert!(
         screen.contains("Esc/q/? Close") || screen.contains("Esc, q, or ? to close"),
         "Help modal footer clipped:\n{screen}"

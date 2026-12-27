@@ -15,8 +15,7 @@ use grein_tui::engine_port::{
 use grein_tui::keymap::BindableAction;
 use grein_tui::render::render_mut;
 use grein_tui::runner::{
-    apply_engine_event, apply_hydrated_session, draw_frame_mut,
-    run_with_engine_events_and_services,
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events_and_services,
 };
 use grein_tui::terminal::{Osc8Backend, RawOscWriter, ScreenLinkOverlay};
 use grein_tui::TuiServices;
@@ -107,7 +106,13 @@ impl ClipboardPort for RecordingClipboard {
     }
 
     fn read_clipboard(&self) -> Result<String, String> {
-        Ok(self.copied.lock().unwrap().last().cloned().unwrap_or_default())
+        Ok(self
+            .copied
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn copy(&self, text: &str) -> Result<String, String> {
@@ -223,25 +228,89 @@ fn find_row_col(screen: &str, needle: &str) -> Option<(u16, u16)> {
 }
 
 fn sample_two_turn_spans() -> Vec<ExecutionSpan> {
-    let mut t1 = span("turn:1", "tr-1", None, SpanKind::Turn, "Turn 1", SpanPhase::Completed, 1_000, Some(2_000));
+    let mut t1 = span(
+        "turn:1",
+        "tr-1",
+        None,
+        SpanKind::Turn,
+        "Turn 1",
+        SpanPhase::Completed,
+        1_000,
+        Some(2_000),
+    );
     t1.input_tokens = Some(1_200);
     t1.output_tokens = Some(300);
 
-    let mut old_tool = span("tool:old", "tr-1", Some("turn:1"), SpanKind::Tool, "Read", SpanPhase::Completed, 1_100, Some(1_500));
+    let mut old_tool = span(
+        "tool:old",
+        "tr-1",
+        Some("turn:1"),
+        SpanKind::Tool,
+        "Read",
+        SpanPhase::Completed,
+        1_100,
+        Some(1_500),
+    );
     old_tool.summary = Some("Read Cargo.toml".to_string());
 
-    let mut t2 = span("turn:2", "tr-2", None, SpanKind::Turn, "Turn 2", SpanPhase::Completed, 10_000, Some(14_200));
+    let mut t2 = span(
+        "turn:2",
+        "tr-2",
+        None,
+        SpanKind::Turn,
+        "Turn 2",
+        SpanPhase::Completed,
+        10_000,
+        Some(14_200),
+    );
     t2.input_tokens = Some(18_400);
     t2.output_tokens = Some(2_100);
 
-    let sub = span("subagent:sa-1", "tr-2", Some("turn:2"), SpanKind::Subagent, "Backend Reviewer", SpanPhase::Completed, 10_200, Some(12_800));
-    let mut c1 = span("sa-tool-1", "tr-2", Some("subagent:sa-1"), SpanKind::Tool, "Read", SpanPhase::Completed, 10_300, Some(11_000));
-    c1.detail = Some((1..=15).map(|i| format!("detail line {i}")).collect::<Vec<_>>().join("\n"));
+    let sub = span(
+        "subagent:sa-1",
+        "tr-2",
+        Some("turn:2"),
+        SpanKind::Subagent,
+        "Backend Reviewer",
+        SpanPhase::Completed,
+        10_200,
+        Some(12_800),
+    );
+    let mut c1 = span(
+        "sa-tool-1",
+        "tr-2",
+        Some("subagent:sa-1"),
+        SpanKind::Tool,
+        "Read",
+        SpanPhase::Completed,
+        10_300,
+        Some(11_000),
+    );
+    c1.detail = Some(
+        (1..=15)
+            .map(|i| format!("detail line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     c1.file_paths = vec!["/repo/src/lib.rs".to_string()];
 
-    let mut wait = span("perm:1", "tr-2", Some("turn:2"), SpanKind::WaitPermission, "Bash", SpanPhase::Completed, 12_900, Some(13_900));
+    let mut wait = span(
+        "perm:1",
+        "tr-2",
+        Some("turn:2"),
+        SpanKind::WaitPermission,
+        "Bash",
+        SpanPhase::Completed,
+        12_900,
+        Some(13_900),
+    );
     wait.summary = Some("Allow cargo test".to_string());
-    wait.detail = Some((1..=16).map(|i| format!("full detail line {i}")).collect::<Vec<_>>().join("\n"));
+    wait.detail = Some(
+        (1..=16)
+            .map(|i| format!("full detail line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     wait.file_paths = vec!["/repo/Cargo.toml".to_string()];
     wait.exit_code = Some(0);
 
@@ -316,7 +385,10 @@ fn trace_inspector_opens_via_slash_manage_key_and_write_chord_with_four_grid_sta
     // WRITE Ctrl+Shift+T toggles TraceInspector cleanly.
     app.set_focus(FocusedPane::Composer);
     assert_eq!(
-        app.ui_prefs.keymap.chords_for(BindableAction::ToggleTrace).len(),
+        app.ui_prefs
+            .keymap
+            .chords_for(BindableAction::ToggleTrace)
+            .len(),
         1
     );
     assert!(app.handle_key_event(KeyEvent::new(
@@ -351,7 +423,16 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
     app.apply_execution_spans_loaded("t1", sample_two_turn_spans());
 
     // Live ExecutionSpanUpdated adds another tool onto tr-2 while open.
-    let mut live_tool = span("tool:live", "tr-2", Some("turn:2"), SpanKind::Tool, "CargoTest", SpanPhase::Running, 14_000, None);
+    let mut live_tool = span(
+        "tool:live",
+        "tr-2",
+        Some("turn:2"),
+        SpanKind::Tool,
+        "CargoTest",
+        SpanPhase::Running,
+        14_000,
+        None,
+    );
     live_tool.summary = Some("cargo test -p grein-core".to_string());
     apply_engine_event(
         &mut app,
@@ -377,16 +458,22 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
     // Move past expanded child, Wait, and live tool to Turn #1 header and expand it.
     app.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)); // sa-tool-1
     app.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)); // Wait: Bash
-    // Open drilldown card on Wait: Bash (16 detail lines truncated + clickable file:// link).
+                                                                            // Open drilldown card on Wait: Bash (16 detail lines truncated + clickable file:// link).
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     draw_frame_mut(&mut test_term, &mut app).unwrap();
     osc_term.draw(|f| render_mut(f, &mut app)).unwrap();
 
     let drill_screen = render_text(&test_term);
     assert!(drill_screen.contains("+4 more lines"), "{drill_screen}");
-    assert!(drill_screen.contains("file:///repo/Cargo.toml"), "{drill_screen}");
+    assert!(
+        drill_screen.contains("file:///repo/Cargo.toml"),
+        "{drill_screen}"
+    );
     let emitted = osc_term.backend().inner().stream_str();
-    assert!(!emitted.contains("\x1b]8;;file:///repo/Cargo.toml\x1b\\"), "{emitted:?}");
+    assert!(
+        !emitted.contains("\x1b]8;;file:///repo/Cargo.toml\x1b\\"),
+        "{emitted:?}"
+    );
 
     // Plain single left-click on file:// link does not auto-open (CRIT-19 default-deny).
     app.pending_actions.clear();
@@ -404,10 +491,10 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
         row,
         modifiers: KeyModifiers::NONE,
     });
-    assert!(!app.pending_actions.iter().any(|a| matches!(
-        a,
-        AppAction::OpenLink { .. }
-    )));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
 
     // 'y' copies full untruncated detail (all 16 lines) to clipboard.
     app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
@@ -428,10 +515,7 @@ fn trace_waterfall_streams_folds_drills_down_links_osc8_copies_and_jumps_to_suba
 
 #[tokio::test]
 async fn trace_runner_fetches_spans_and_exports_valid_ndjson_file() {
-    let dir = std::env::temp_dir().join(format!(
-        "grein-v017-trace-test-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("grein-v017-trace-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let export_path = dir.join("out/trace.ndjson");
     let palette_export = format!("trace export {}", export_path.display());
@@ -449,7 +533,10 @@ async fn trace_runner_fetches_spans_and_exports_valid_ndjson_file() {
                     KeyModifiers::NONE,
                 )));
             }
-            let _ = tx.send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+            let _ = tx.send(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            )));
         };
 
         send_text(&ev_tx, "/:trace");
@@ -516,7 +603,16 @@ fn single_pane_auto_follow_renders_from_top_so_clicks_align_and_navigation_stays
         },
     );
 
-    let mut spans = vec![span("turn:1", "tr-1", None, SpanKind::Turn, "Turn 1", SpanPhase::Completed, 100, Some(2_000))];
+    let mut spans = vec![span(
+        "turn:1",
+        "tr-1",
+        None,
+        SpanKind::Turn,
+        "Turn 1",
+        SpanPhase::Completed,
+        100,
+        Some(2_000),
+    )];
     for i in 0..14 {
         let mut t = span(
             &format!("tool:{i}"),
@@ -540,7 +636,10 @@ fn single_pane_auto_follow_renders_from_top_so_clicks_align_and_navigation_stays
 
     let trace = app.interaction.trace_inspector.as_ref().unwrap();
     assert!(trace.max_scroll > 0, "expected scrollable waterfall");
-    assert_eq!(trace.scroll_y, 0, "auto_follow must stay at top (scroll_y = 0)");
+    assert_eq!(
+        trace.scroll_y, 0,
+        "auto_follow must stay at top (scroll_y = 0)"
+    );
 
     // Stepping down to row 1 stays near top rather than jumping to bottom
     app.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -568,10 +667,10 @@ fn single_pane_auto_follow_renders_from_top_so_clicks_align_and_navigation_stays
         row,
         modifiers: KeyModifiers::NONE,
     });
-    assert!(!app.pending_actions.iter().any(|a| matches!(
-        a,
-        AppAction::OpenLink { .. }
-    )));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
 }
 
 #[test]

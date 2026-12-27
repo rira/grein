@@ -534,8 +534,7 @@ fn filters_mouse_events_by_protocol_mode() {
         encode_mouse_event(wheel_up, 0, 0, PtyMouseMode::Press, PtyMouseEncoding::Sgr).is_some()
     );
     assert!(
-        encode_mouse_event(wheel_down, 0, 0, PtyMouseMode::Press, PtyMouseEncoding::Sgr)
-            .is_some()
+        encode_mouse_event(wheel_down, 0, 0, PtyMouseMode::Press, PtyMouseEncoding::Sgr).is_some()
     );
     assert_eq!(
         encode_mouse_event(up, 0, 0, PtyMouseMode::Press, PtyMouseEncoding::Sgr),
@@ -551,11 +550,16 @@ fn filters_mouse_events_by_protocol_mode() {
     );
 
     assert!(
-        encode_mouse_event(up, 0, 0, PtyMouseMode::PressRelease, PtyMouseEncoding::Sgr)
-            .is_some()
+        encode_mouse_event(up, 0, 0, PtyMouseMode::PressRelease, PtyMouseEncoding::Sgr).is_some()
     );
     assert_eq!(
-        encode_mouse_event(drag, 0, 0, PtyMouseMode::PressRelease, PtyMouseEncoding::Sgr),
+        encode_mouse_event(
+            drag,
+            0,
+            0,
+            PtyMouseMode::PressRelease,
+            PtyMouseEncoding::Sgr
+        ),
         None
     );
     assert_eq!(
@@ -569,10 +573,14 @@ fn filters_mouse_events_by_protocol_mode() {
         None
     );
 
-    assert!(
-        encode_mouse_event(drag, 0, 0, PtyMouseMode::ButtonMotion, PtyMouseEncoding::Sgr)
-            .is_some()
-    );
+    assert!(encode_mouse_event(
+        drag,
+        0,
+        0,
+        PtyMouseMode::ButtonMotion,
+        PtyMouseEncoding::Sgr
+    )
+    .is_some());
     assert_eq!(
         encode_mouse_event(
             moved,
@@ -585,8 +593,7 @@ fn filters_mouse_events_by_protocol_mode() {
     );
 
     assert!(
-        encode_mouse_event(moved, 0, 0, PtyMouseMode::AnyMotion, PtyMouseEncoding::Sgr)
-            .is_some()
+        encode_mouse_event(moved, 0, 0, PtyMouseMode::AnyMotion, PtyMouseEncoding::Sgr).is_some()
     );
     assert_eq!(
         encode_mouse_event(

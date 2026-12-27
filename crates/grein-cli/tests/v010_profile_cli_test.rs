@@ -74,14 +74,8 @@ fn run_in_mem(
 
 #[test]
 fn parses_global_profile_flag_and_all_profile_subcommands() {
-    let cli = Cli::try_parse_from([
-        "grein",
-        "--profile",
-        "prod-ro",
-        "--sandbox",
-        "--menu",
-    ])
-    .expect("parse global flags with --profile");
+    let cli = Cli::try_parse_from(["grein", "--profile", "prod-ro", "--sandbox", "--menu"])
+        .expect("parse global flags with --profile");
     assert_eq!(cli.profile.as_deref(), Some("prod-ro"));
     assert!(cli.sandbox);
     assert!(cli.menu);
@@ -135,13 +129,7 @@ fn parses_global_profile_flag_and_all_profile_subcommands() {
     );
 
     let export = Cli::try_parse_from([
-        "grein",
-        "profile",
-        "export",
-        "work",
-        "-",
-        "--format",
-        "json",
+        "grein", "profile", "export", "work", "-", "--format", "json",
     ])
     .expect("parse profile export");
     assert_eq!(
@@ -160,8 +148,8 @@ fn parses_global_profile_flag_and_all_profile_subcommands() {
 fn fresh_store_has_only_default_profile_and_show_default_renders_reference_template() {
     let store = UserPrefsStore::in_memory().expect("in-memory prefs");
 
-    let list_out = run_in_mem(ProfileCommand::List { json: false }, &store, "")
-        .expect("list profiles");
+    let list_out =
+        run_in_mem(ProfileCommand::List { json: false }, &store, "").expect("list profiles");
     let lines: Vec<&str> = list_out.lines().collect();
     assert_eq!(lines.len(), 1, "only default should exist: {list_out}");
     assert!(lines[0].contains("default (default)"), "{list_out}");
@@ -240,7 +228,10 @@ fn create_list_default_and_delete_lifecycle() {
         "",
     )
     .expect("create prod-ro");
-    assert!(create_out.contains("Created profile 'prod-ro'"), "{create_out}");
+    assert!(
+        create_out.contains("Created profile 'prod-ro'"),
+        "{create_out}"
+    );
 
     let create_default_err = run_in_mem(
         ProfileCommand::Create {
@@ -255,7 +246,10 @@ fn create_list_default_and_delete_lifecycle() {
         "",
     )
     .expect_err("create default must be refused");
-    assert!(create_default_err.contains("default"), "{create_default_err}");
+    assert!(
+        create_default_err.contains("default"),
+        "{create_default_err}"
+    );
 
     let set_default_out = run_in_mem(
         ProfileCommand::Default {
@@ -275,7 +269,10 @@ fn create_list_default_and_delete_lifecycle() {
         run_in_mem(ProfileCommand::List { json: true }, &store, "").expect("list --json");
     let arr: Vec<serde_json::Value> = serde_json::from_str(&list_json).expect("json array");
     assert_eq!(arr.len(), 2);
-    let prod = arr.iter().find(|p| p["name"] == "prod-ro").expect("prod-ro");
+    let prod = arr
+        .iter()
+        .find(|p| p["name"] == "prod-ro")
+        .expect("prod-ro");
     assert_eq!(prod["is_default"], true);
     assert_eq!(prod["prompt_on_enter"], true);
     assert_eq!(prod["badge"], "PROD-RO");
@@ -405,7 +402,10 @@ args = ["--stdio"]
         "",
     )
     .expect("create from exported json");
-    assert!(cloned_out.contains("Created profile 'work-ro'"), "{cloned_out}");
+    assert!(
+        cloned_out.contains("Created profile 'work-ro'"),
+        "{cloned_out}"
+    );
 
     let cloned = store
         .get_profile("work-ro")
@@ -541,12 +541,11 @@ EOF
         .mode()
         & 0o777;
     assert_eq!(dir_mode, 0o700, "TempEditDir must have 0700 permissions");
-    let file_mode = fs::metadata(&preserved_path)
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(file_mode, 0o600, "temp profile edit file must have 0600 permissions");
+    let file_mode = fs::metadata(&preserved_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        file_mode, 0o600,
+        "temp profile edit file must have 0600 permissions"
+    );
     let _ = fs::remove_dir_all(preserved_path.parent().unwrap());
 
     let show_after_bad = grein_cmd(&xdg_root)

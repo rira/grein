@@ -62,7 +62,11 @@ fn format_slot_line(
     let marker = if selected {
         Span::styled(
             "▌ ",
-            with_bg(Style::default().fg(theme.selection_bar).add_modifier(Modifier::BOLD)),
+            with_bg(
+                Style::default()
+                    .fg(theme.selection_bar)
+                    .add_modifier(Modifier::BOLD),
+            ),
         )
     } else {
         Span::raw("  ")
@@ -70,7 +74,11 @@ fn format_slot_line(
 
     let slot_tag = format!("Slot #{} ", idx + 1);
     let dot = if available { "● " } else { "○ " };
-    let dot_color = if available { theme.success } else { theme.warning };
+    let dot_color = if available {
+        theme.success
+    } else {
+        theme.warning
+    };
 
     let mut meta_parts = Vec::new();
     if let Some(model) = slot
@@ -195,7 +203,10 @@ pub(super) fn render_race_launch_modal(
         ));
     }
     f.render_widget(
-        Paragraph::new(truncate_line_spans_to_width(Line::from(header_spans), width)),
+        Paragraph::new(truncate_line_spans_to_width(
+            Line::from(header_spans),
+            width,
+        )),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
 
@@ -208,22 +219,23 @@ pub(super) fn render_race_launch_modal(
             truncate_single_line(" Racers (2–3 parallel isolated branches):", width),
             muted,
         ));
-        f.render_widget(Paragraph::new(label), Rect::new(inner.x, cur_y, inner.width, 1));
+        f.render_widget(
+            Paragraph::new(label),
+            Rect::new(inner.x, cur_y, inner.width, 1),
+        );
         cur_y += 1;
     }
 
     let providers = &state.ui_prefs.agent_providers;
-    let max_slots_h = avail_bottom.saturating_sub(cur_y).min(modal.slots.len() as u16);
+    let max_slots_h = avail_bottom
+        .saturating_sub(cur_y)
+        .min(modal.slots.len() as u16);
     for (idx, slot) in modal.slots.iter().take(max_slots_h as usize).enumerate() {
-        let line = format_slot_line(
-            idx,
-            slot,
-            modal.focus_row == idx,
-            providers,
-            width,
-            theme,
+        let line = format_slot_line(idx, slot, modal.focus_row == idx, providers, width, theme);
+        f.render_widget(
+            Paragraph::new(line),
+            Rect::new(inner.x, cur_y, inner.width, 1),
         );
-        f.render_widget(Paragraph::new(line), Rect::new(inner.x, cur_y, inner.width, 1));
         cur_y += 1;
     }
 

@@ -41,14 +41,18 @@ fn test_gfm_table_box_borders_and_alignments() {
         rendered.join("\n")
     );
 
-    assert!(rendered[0].starts_with('┌') && rendered[0].contains('┬') && rendered[0].ends_with('┐'));
+    assert!(
+        rendered[0].starts_with('┌') && rendered[0].contains('┬') && rendered[0].ends_with('┐')
+    );
     assert!(
         rendered[2].starts_with('╞')
             && rendered[2].contains('═')
             && rendered[2].contains('╪')
             && rendered[2].ends_with('╡')
     );
-    assert!(rendered[5].starts_with('└') && rendered[5].contains('┴') && rendered[5].ends_with('┘'));
+    assert!(
+        rendered[5].starts_with('└') && rendered[5].contains('┴') && rendered[5].ends_with('┘')
+    );
 
     for (idx, line) in lines.iter().enumerate() {
         if idx == 0 || idx == 2 || idx == 5 {
@@ -115,7 +119,9 @@ fn test_gfm_table_narrow_width_wrapping_50_and_72() {
 
         let header_sep_count = rendered
             .iter()
-            .filter(|r| r.starts_with('╞') && r.contains('═') && r.contains('╪') && r.ends_with('╡'))
+            .filter(|r| {
+                r.starts_with('╞') && r.contains('═') && r.contains('╪') && r.ends_with('╡')
+            })
             .count();
         assert_eq!(
             header_sep_count,
@@ -142,11 +148,14 @@ fn test_gfm_table_narrow_width_wrapping_50_and_72() {
         assert!(full_text.contains("Isolation"));
 
         let bold_pin_present = lines.iter().any(|l| {
-            l.spans
-                .iter()
-                .any(|s| s.content.contains("pinning") && s.style.add_modifier.contains(Modifier::BOLD))
+            l.spans.iter().any(|s| {
+                s.content.contains("pinning") && s.style.add_modifier.contains(Modifier::BOLD)
+            })
         });
-        assert!(bold_pin_present, "inline bold inside wrapped cell must remain bold");
+        assert!(
+            bold_pin_present,
+            "inline bold inside wrapped cell must remain bold"
+        );
 
         let code_present = lines.iter().any(|l| {
             l.spans
@@ -286,7 +295,8 @@ fn test_snake_case_identifiers_and_inline_styles() {
         assert!(
             spans
                 .iter()
-                .any(|s| s.content.contains(ident) && !s.style.add_modifier.contains(Modifier::ITALIC)),
+                .any(|s| s.content.contains(ident)
+                    && !s.style.add_modifier.contains(Modifier::ITALIC)),
             "identifier or math '{ident}' must not be italicized: {spans:?}"
         );
     }
@@ -456,7 +466,10 @@ fn test_ratatui_test_backend_transcript_renders_aligned_box_table_without_pipe_w
             assert!(row.contains('┐'), "top border wrapped on screen row: {row}");
         }
         if row.contains('└') {
-            assert!(row.contains('┘'), "bottom border wrapped on screen row: {row}");
+            assert!(
+                row.contains('┘'),
+                "bottom border wrapped on screen row: {row}"
+            );
         }
     }
 }
@@ -584,10 +597,7 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     let md_fence = "## Assistant\n\n```rust\nlet x = 1;\n```";
     let fence_lines = render_markdown_lines(md_fence);
     let fence_texts = lines_text(&fence_lines);
-    assert_eq!(
-        fence_texts,
-        vec!["✦", "╭─ rust ─ ⧉", "let x = 1;", "╰───"]
-    );
+    assert_eq!(fence_texts, vec!["✦", "╭─ rust ─ ⧉", "let x = 1;", "╰───"]);
     assert_eq!(fence_lines[0].spans[0].style.fg, Some(Color::Cyan));
     assert!(fence_lines[0].spans[0]
         .style
@@ -610,12 +620,7 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     let literal_in_fence = "```markdown\n## Assistant\n## Agent (agy)\n```";
     assert_eq!(
         lines_text(&render_markdown_lines(literal_in_fence)),
-        vec![
-            "╭─ markdown ─ ⧉",
-            "## Assistant",
-            "## Agent (agy)",
-            "╰───"
-        ]
+        vec!["╭─ markdown ─ ⧉", "## Assistant", "## Agent (agy)", "╰───"]
     );
 }
 
@@ -672,7 +677,10 @@ fn test_assistant_accent_wrapping_and_ratatui_screen() {
             break;
         }
     }
-    assert!(found_cyan_bold_star, "expected cyan bold ✦ on screen:\n{screen}");
+    assert!(
+        found_cyan_bold_star,
+        "expected cyan bold ✦ on screen:\n{screen}"
+    );
 }
 
 #[test]
@@ -696,12 +704,18 @@ $ echo \" (exit 1)\" (exit 0)";
     );
 
     assert_eq!(lines[0].spans[0].content, "$ ls -latr ");
-    assert!(lines[0].spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(lines[0].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
     assert_eq!(lines[0].spans[1].content, "(exit 0)");
     assert_eq!(lines[0].spans[1].style.fg, Some(Color::Green));
 
     assert_eq!(lines[1].spans[0].content, "$ false ");
-    assert!(lines[1].spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(lines[1].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
     assert_eq!(lines[1].spans[1].content, "(exit 2)");
     assert_eq!(lines[1].spans[1].style.fg, Some(Color::Red));
 
@@ -736,7 +750,9 @@ fn test_ansi_fenced_block_parses_sgr_styles_persists_across_lines_and_hides_fenc
     let lines = render_markdown_lines(md);
     let texts = lines_text(&lines);
     assert!(
-        !texts.iter().any(|t| t == "```ansi" || t == "```" && t.is_empty()),
+        !texts
+            .iter()
+            .any(|t| t == "```ansi" || t == "```" && t.is_empty()),
         "ansi fences must be hidden: {texts:?}"
     );
     assert_eq!(texts[0], "$ ls -latr (exit 0)");
@@ -755,12 +771,9 @@ fn test_ansi_fenced_block_parses_sgr_styles_persists_across_lines_and_hides_fenc
     assert_eq!(lines[1].spans[0].style.fg, None);
     assert_eq!(lines[1].spans[0].style.bg, None);
 
-    assert!(lines[2]
-        .spans
-        .iter()
-        .any(|s| s.content == "dir"
-            && s.style.fg == Some(Color::Blue)
-            && s.style.add_modifier.contains(Modifier::BOLD)));
+    assert!(lines[2].spans.iter().any(|s| s.content == "dir"
+        && s.style.fg == Some(Color::Blue)
+        && s.style.add_modifier.contains(Modifier::BOLD)));
     assert!(lines[2]
         .spans
         .iter()
@@ -785,10 +798,9 @@ fn test_ansi_fenced_block_parses_sgr_styles_persists_across_lines_and_hides_fenc
         .spans
         .iter()
         .any(|s| s.content == "bright_red" && s.style.fg == Some(Color::LightRed)));
-    assert!(lines[3]
-        .spans
-        .iter()
-        .any(|s| s.content == "bg_green" && s.style.fg.is_none() && s.style.bg == Some(Color::Green)));
+    assert!(lines[3].spans.iter().any(|s| s.content == "bg_green"
+        && s.style.fg.is_none()
+        && s.style.bg == Some(Color::Green)));
     assert!(lines[3]
         .spans
         .iter()
@@ -878,7 +890,10 @@ fn test_ansi_strips_non_sgr_osc_cr_and_survives_malformed_sequences() {
 fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     let mut app = App::new();
     app.submit_composer_prompt("!ls -latr");
-    assert!(app.thread_store.active_transcript_md.contains("> $ ls -latr"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("> $ ls -latr"));
 
     let tid = app.thread_store.active_thread_id.clone();
     apply_engine_event(
@@ -893,13 +908,22 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     );
 
     assert!(
-        !app.thread_store.active_transcript_md.contains("> $ ls -latr"),
+        !app.thread_store
+            .active_transcript_md
+            .contains("> $ ls -latr"),
         "pending stub must be deduplicated: {:?}",
         app.thread_store.active_transcript_md
     );
-    assert_eq!(app.thread_store.active_transcript_md.matches("$ ls -latr").count(), 1);
+    assert_eq!(
+        app.thread_store
+            .active_transcript_md
+            .matches("$ ls -latr")
+            .count(),
+        1
+    );
     assert!(app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("$ ls -latr (exit 0)\n```ansi\n"));
 
     app.submit_composer_prompt("!false");
@@ -915,9 +939,13 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
         },
     );
     assert!(!app.thread_store.active_transcript_md.contains("> $ false"));
-    assert!(app.thread_store.active_transcript_md.contains("$ false (exit 2)\n\n"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("$ false (exit 2)\n\n"));
     assert!(!app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("$ false (exit 2)\n```ansi"));
 
     let backend = TestBackend::new(110, 24);
@@ -1010,7 +1038,11 @@ fn test_markdown_fences_unlock_extended_two_face_languages_without_plain_dim_fal
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
         let texts = lines_text(&lines);
         assert_eq!(texts[0], format!("╭─ {lang} ─ ⧉"), "header for {lang}");
-        assert_eq!(texts.last().map(String::as_str), Some("╰───"), "footer for {lang}");
+        assert_eq!(
+            texts.last().map(String::as_str),
+            Some("╰───"),
+            "footer for {lang}"
+        );
         let body = &lines[1..lines.len() - 1];
         assert!(
             !body.iter().any(|l| line_text(l).starts_with("│ ")),
@@ -1025,13 +1057,17 @@ fn test_markdown_fences_unlock_extended_two_face_languages_without_plain_dim_fal
                     || s.style.fg == Some(tokyo.accent)
             })
         });
-        assert!(has_colored_syntax, "{lang} lacked syntax-highlighted spans: {body:?}");
+        assert!(
+            has_colored_syntax,
+            "{lang} lacked syntax-highlighted spans: {body:?}"
+        );
     }
 }
 
 #[test]
 fn test_markdown_fences_follow_active_theme_palette_colors() {
-    let md = "```java\n// comment\npublic class App {\n  String s = \"ok\";\n  int val = 1;\n}\n```";
+    let md =
+        "```java\n// comment\npublic class App {\n  String s = \"ok\";\n  int val = 1;\n}\n```";
     for preset in [
         ThemePreset::TokyoNight,
         ThemePreset::CatppuccinLatte,
@@ -1084,7 +1120,11 @@ fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streami
     for (md, expected_lang, token) in [
         ("```rust,no_run\nlet x = 1;\n```", "rust", "let"),
         ("```ts:src/app.ts\nconst n = 1;\n```", "ts", "const"),
-        ("```python{hl=1}\ndef f():\n    return 1\n```", "python", "def"),
+        (
+            "```python{hl=1}\ndef f():\n    return 1\n```",
+            "python",
+            "def",
+        ),
         ("```java;meta\npublic class A {}\n```", "java", "public"),
     ] {
         let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
@@ -1135,7 +1175,11 @@ fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streami
     let stream_texts = lines_text(&stream_lines);
     assert_eq!(
         stream_texts,
-        vec!["╭─ java ─ ⧉", "public class Stream {", "  String s = \"open\";"]
+        vec![
+            "╭─ java ─ ⧉",
+            "public class Stream {",
+            "  String s = \"open\";"
+        ]
     );
     assert!(!stream_texts.iter().any(|l| l == "╰───"));
     assert!(stream_lines[1]

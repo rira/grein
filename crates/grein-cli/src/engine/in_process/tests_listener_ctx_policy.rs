@@ -248,7 +248,13 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
     let mut rx = engine.subscribe_tui_events();
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    insert_test_acp_session(&engine, &main.thread_id, "s-mode", Some("auto"), cmd_tx.clone());
+    insert_test_acp_session(
+        &engine,
+        &main.thread_id,
+        "s-mode",
+        Some("auto"),
+        cmd_tx.clone(),
+    );
     let h = spawn_session_listener(
         Arc::clone(&engine.runtime),
         tid,
@@ -260,32 +266,33 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
         cmd_rx,
     );
 
-    let send_perm = |id: u64, tool: &str, kind: &str, claude: Option<&str>, args: serde_json::Value| {
-        ev_tx
-            .send(DriverEvent::PermissionRequested {
-                request_id: json!(id),
-                session_id: "s-mode".into(),
-                tool_call_id: format!("tc-{id}"),
-                tool_name: tool.into(),
-                title: tool.into(),
-                args,
-                kind: Some(kind.into()),
-                claude_tool_name: claude.map(str::to_string),
-                options: vec![
-                    AcpPermissionOption {
-                        option_id: "allow_once".into(),
-                        name: "Allow".into(),
-                        kind: "allow_once".into(),
-                    },
-                    AcpPermissionOption {
-                        option_id: "reject_once".into(),
-                        name: "Deny".into(),
-                        kind: "reject_once".into(),
-                    },
-                ],
-            })
-            .unwrap();
-    };
+    let send_perm =
+        |id: u64, tool: &str, kind: &str, claude: Option<&str>, args: serde_json::Value| {
+            ev_tx
+                .send(DriverEvent::PermissionRequested {
+                    request_id: json!(id),
+                    session_id: "s-mode".into(),
+                    tool_call_id: format!("tc-{id}"),
+                    tool_name: tool.into(),
+                    title: tool.into(),
+                    args,
+                    kind: Some(kind.into()),
+                    claude_tool_name: claude.map(str::to_string),
+                    options: vec![
+                        AcpPermissionOption {
+                            option_id: "allow_once".into(),
+                            name: "Allow".into(),
+                            kind: "allow_once".into(),
+                        },
+                        AcpPermissionOption {
+                            option_id: "reject_once".into(),
+                            name: "Deny".into(),
+                            kind: "reject_once".into(),
+                        },
+                    ],
+                })
+                .unwrap();
+        };
     let set_mode = |m: &str| {
         engine
             .runtime
@@ -313,11 +320,26 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
         }
     };
 
-    for (idx, mode) in ["auto", "bypassPermissions", "dontAsk"].into_iter().enumerate() {
+    for (idx, mode) in ["auto", "bypassPermissions", "dontAsk"]
+        .into_iter()
+        .enumerate()
+    {
         set_mode(mode);
         let base = (idx as u64 + 1) * 10;
-        send_perm(base + 1, "Bash", "execute", Some("Bash"), json!({ "command": "ls" }));
-        send_perm(base + 2, "Bash", "execute", Some("Bash"), json!({ "command": "rm -rf /" }));
+        send_perm(
+            base + 1,
+            "Bash",
+            "execute",
+            Some("Bash"),
+            json!({ "command": "ls" }),
+        );
+        send_perm(
+            base + 2,
+            "Bash",
+            "execute",
+            Some("Bash"),
+            json!({ "command": "rm -rf /" }),
+        );
         send_perm(base + 3, "dangerous_tool", "edit", None, json!({}));
         wait_for_responses(3).await;
         assert_eq!(
@@ -334,9 +356,21 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
     for (idx, mode) in ["accept-edits", "acceptEdits"].into_iter().enumerate() {
         set_mode(mode);
         let base = (idx as u64 + 4) * 10;
-        send_perm(base + 1, "write_file", "edit", Some("Edit"), json!({ "Path": "a.rs" }));
+        send_perm(
+            base + 1,
+            "write_file",
+            "edit",
+            Some("Edit"),
+            json!({ "Path": "a.rs" }),
+        );
         send_perm(base + 2, "dangerous_tool", "edit", None, json!({}));
-        send_perm(base + 3, "Bash", "execute", Some("Bash"), json!({ "command": "cargo test" }));
+        send_perm(
+            base + 3,
+            "Bash",
+            "execute",
+            Some("Bash"),
+            json!({ "command": "cargo test" }),
+        );
         let mut prompted = false;
         tokio::time::timeout(Duration::from_secs(2), async {
             while !prompted {
@@ -348,7 +382,9 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
                         prompted = true;
                     }
                     Ok(Some(_)) => {}
-                    Ok(None) => panic!("event bus closed while waiting for Bash prompt under {mode}"),
+                    Ok(None) => {
+                        panic!("event bus closed while waiting for Bash prompt under {mode}")
+                    }
                     Err(_) => {}
                 }
             }
@@ -370,7 +406,13 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
     for (idx, mode) in ["default", "plan"].into_iter().enumerate() {
         set_mode(mode);
         let base = (idx as u64 + 6) * 10;
-        send_perm(base + 1, "write_file", "edit", Some("Edit"), json!({ "Path": "b.rs" }));
+        send_perm(
+            base + 1,
+            "write_file",
+            "edit",
+            Some("Edit"),
+            json!({ "Path": "b.rs" }),
+        );
         let mut prompted = false;
         tokio::time::timeout(Duration::from_secs(2), async {
             while !prompted {
@@ -382,7 +424,9 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
                         prompted = true;
                     }
                     Ok(Some(_)) => {}
-                    Ok(None) => panic!("event bus closed while waiting for Edit prompt under {mode}"),
+                    Ok(None) => {
+                        panic!("event bus closed while waiting for Edit prompt under {mode}")
+                    }
                     Err(_) => {}
                 }
             }
@@ -390,7 +434,10 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
         .await
         .expect("Edit must prompt under default/plan mode");
         tokio::task::yield_now().await;
-        assert!(rec_driver.take().is_empty(), "write must prompt under {mode}");
+        assert!(
+            rec_driver.take().is_empty(),
+            "write must prompt under {mode}"
+        );
         assert!(prompted, "Edit must prompt under {mode}");
     }
 
@@ -434,7 +481,13 @@ async fn merge_thread_syncs_active_listener_leaf_before_unsolicited_turn() {
 
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    insert_test_acp_session(&engine, &main.thread_id, "s-sync-leaf", None, cmd_tx.clone());
+    insert_test_acp_session(
+        &engine,
+        &main.thread_id,
+        "s-sync-leaf",
+        None,
+        cmd_tx.clone(),
+    );
 
     let h = spawn_session_listener(
         Arc::clone(&engine.runtime),
@@ -452,7 +505,11 @@ async fn merge_thread_syncs_active_listener_leaf_before_unsolicited_turn() {
         .await
         .expect("fork");
     engine
-        .merge_thread_with_summary(&branch.thread_id, Some(&main.thread_id), Some("merged work"))
+        .merge_thread_with_summary(
+            &branch.thread_id,
+            Some(&main.thread_id),
+            Some("merged work"),
+        )
         .await
         .expect("merge");
 
@@ -464,7 +521,8 @@ async fn merge_thread_syncs_active_listener_leaf_before_unsolicited_turn() {
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-sync-leaf".into(),
-            text: "unsolicited reply after merge".into(), parent_tool_use_id: None,
+            text: "unsolicited reply after merge".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     // Wait slightly, then close stream so listener finalizes the unsolicited turn.
@@ -688,7 +746,8 @@ async fn listener_drains_queued_events_before_start_solicited_and_syncs_user_lea
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-bias".into(),
-            text: "fresh reply".into(), parent_tool_use_id: None,
+            text: "fresh reply".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -750,7 +809,8 @@ async fn listener_unsolicited_after_user_node_insert_does_not_fork_onto_pre_user
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-leaf-gap".into(),
-            text: "early reply".into(), parent_tool_use_id: None,
+            text: "early reply".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx);
@@ -813,7 +873,8 @@ async fn listener_prompt_completed_unsolicited_reloads_storage_leaf() {
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-unsolicited-complete".into(),
-            text: "unsolicited reply".into(), parent_tool_use_id: None,
+            text: "unsolicited reply".into(),
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx

@@ -9,9 +9,7 @@ use grein_tui::engine_port::{
 };
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
 use grein_tui::theme::SettingsModalTab;
-use grein_tui::{
-    LaunchMenuAction, LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuState,
-};
+use grein_tui::{LaunchMenuAction, LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuState};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -633,10 +631,9 @@ fn modal_mouse_scroll_click_select_activate_and_outside_dismiss_across_all_modal
     app.pending_actions.clear();
     app.handle_mouse_event(mouse_left(sx, sy));
     assert!(app.session_picker().is_none());
-    assert!(app
-        .pending_actions
-        .iter()
-        .any(|a| matches!(a, AppAction::ResumeAgentSession { session_id, .. } if session_id == "s-2")));
+    assert!(app.pending_actions.iter().any(
+        |a| matches!(a, AppAction::ResumeAgentSession { session_id, .. } if session_id == "s-2")
+    ));
 
     // 6. QuickSwitcher mouse
     app.open_quick_switcher();
@@ -653,7 +650,10 @@ fn modal_mouse_scroll_click_select_activate_and_outside_dismiss_across_all_modal
     app.handle_key_event(key(KeyCode::Char('p')));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
     let screen = render_screen(&mut app, 100, 28);
-    assert!(screen.contains("📌") && screen.contains("#1 Left"), "{screen}");
+    assert!(
+        screen.contains("📌") && screen.contains("#1 Left"),
+        "{screen}"
+    );
     assert!(screen.contains("#2 Right"), "{screen}");
     assert!(screen.contains("Stage"), "{screen}");
     assert!(screen.contains("▌ "), "{screen}");
@@ -700,9 +700,15 @@ fn modal_mouse_scroll_click_select_activate_and_outside_dismiss_across_all_modal
     assert_eq!(lm.focus_row, 1);
     assert_eq!(lm.handle_key(ctrl('p')), LaunchMenuAction::Continue);
     assert_eq!(lm.focus_row, 0);
-    assert_eq!(lm.handle_key(key(KeyCode::PageDown)), LaunchMenuAction::Continue);
+    assert_eq!(
+        lm.handle_key(key(KeyCode::PageDown)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(lm.focus_row, lm.row_count() - 1);
-    assert_eq!(lm.handle_key(key(KeyCode::PageUp)), LaunchMenuAction::Continue);
+    assert_eq!(
+        lm.handle_key(key(KeyCode::PageUp)),
+        LaunchMenuAction::Continue
+    );
     assert_eq!(lm.focus_row, 0);
 
     let area = ratatui::layout::Rect::new(0, 0, 90, 24);

@@ -286,7 +286,8 @@ impl AgentDriver for ChecklistDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: "Checklist complete".into(), parent_tool_use_id: None,
+                    text: "Checklist complete".into(),
+                    parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -302,7 +303,8 @@ impl AgentDriver for ChecklistDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("Follow-up: {prompt}"), parent_tool_use_id: None,
+                    text: format!("Follow-up: {prompt}"),
+                    parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -379,7 +381,11 @@ async fn test_live_checklist_plan_updates_tool_progress_parallel_activity_and_hy
             _ => None,
         })
         .collect();
-    assert_eq!(plan_events.len(), 4, "expected 4 PlanUpdated events: {plan_events:?}");
+    assert_eq!(
+        plan_events.len(),
+        4,
+        "expected 4 PlanUpdated events: {plan_events:?}"
+    );
     assert_eq!(
         plan_events[0].as_slice(),
         &[
@@ -419,10 +425,22 @@ async fn test_live_checklist_plan_updates_tool_progress_parallel_activity_and_hy
         } if id == "tc-2" => Some((tool_name.clone(), *started_at_ms)),
         _ => None,
     });
-    assert_eq!(invoked_tc1.as_ref().map(|x| x.0.as_str()), Some("run_command"));
-    assert!(invoked_tc1.and_then(|x| x.1).is_some(), "tc-1 started_at_ms must be set");
-    assert_eq!(invoked_tc2.as_ref().map(|x| x.0.as_str()), Some("read_file"));
-    assert!(invoked_tc2.and_then(|x| x.1).is_some(), "tc-2 started_at_ms must be set");
+    assert_eq!(
+        invoked_tc1.as_ref().map(|x| x.0.as_str()),
+        Some("run_command")
+    );
+    assert!(
+        invoked_tc1.and_then(|x| x.1).is_some(),
+        "tc-1 started_at_ms must be set"
+    );
+    assert_eq!(
+        invoked_tc2.as_ref().map(|x| x.0.as_str()),
+        Some("read_file")
+    );
+    assert!(
+        invoked_tc2.and_then(|x| x.1).is_some(),
+        "tc-2 started_at_ms must be set"
+    );
 
     // 3. Non-terminal ToolProgress
     let progress = events.iter().find_map(|e| match e {
@@ -534,8 +552,14 @@ async fn test_live_checklist_plan_updates_tool_progress_parallel_activity_and_hy
         InitialSessionMode::Agent,
         Arc::new(LazyPrefsRepository::for_path(None)),
     );
-    let _hydrated = client_port.hydrate_session().await.expect("hydrate_session");
-    let mut port_rx = client_port.subscribe_events().await.expect("subscribe_events");
+    let _hydrated = client_port
+        .hydrate_session()
+        .await
+        .expect("hydrate_session");
+    let mut port_rx = client_port
+        .subscribe_events()
+        .await
+        .expect("subscribe_events");
     let mut hydrated_events = Vec::new();
     while let Ok(ev) = port_rx.try_recv() {
         hydrated_events.push(ev);
@@ -554,7 +578,10 @@ async fn test_live_checklist_plan_updates_tool_progress_parallel_activity_and_hy
         .send_turn_for_thread(&main.thread_id, "plain-followup-turn")
         .await
         .expect("turn 2");
-    let metas_after_turn2 = engine.agent_metadata().await.expect("agent_metadata turn 2");
+    let metas_after_turn2 = engine
+        .agent_metadata()
+        .await
+        .expect("agent_metadata turn 2");
     assert!(
         metas_after_turn2[0].plan_entries.is_empty(),
         "starting a new turn must clear session.plan_entries, got: {:?}",

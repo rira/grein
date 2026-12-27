@@ -56,9 +56,16 @@ impl RaceLaunchModalState {
     }
 
     pub fn cycle_slot_provider(&mut self, slot_idx: usize, providers: &[String], forward: bool) {
-        let Some(slot) = self.slots.get_mut(slot_idx) else { return; };
-        if providers.is_empty() { return; }
-        let next = match providers.iter().position(|p| p.eq_ignore_ascii_case(&slot.provider_id)) {
+        let Some(slot) = self.slots.get_mut(slot_idx) else {
+            return;
+        };
+        if providers.is_empty() {
+            return;
+        }
+        let next = match providers
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&slot.provider_id))
+        {
             Some(idx) if forward => (idx + 1) % providers.len(),
             Some(idx) => (idx + providers.len() - 1) % providers.len(),
             None => 0,
@@ -68,7 +75,9 @@ impl RaceLaunchModalState {
     }
 
     pub fn cycle_slot_effort(&mut self, slot_idx: usize) {
-        let Some(slot) = self.slots.get_mut(slot_idx) else { return; };
+        let Some(slot) = self.slots.get_mut(slot_idx) else {
+            return;
+        };
         let cur = EFFORT_CYCLE
             .iter()
             .position(|e| e.map(str::to_string) == slot.effort_override)
@@ -77,7 +86,9 @@ impl RaceLaunchModalState {
     }
 
     pub fn cycle_slot_model(&mut self, slot_idx: usize, models: &[String]) {
-        let Some(slot) = self.slots.get_mut(slot_idx) else { return; };
+        let Some(slot) = self.slots.get_mut(slot_idx) else {
+            return;
+        };
         if models.is_empty() {
             slot.model_override = None;
             return;
@@ -98,7 +109,10 @@ pub(crate) enum RaceCommand {
     Open,
     Close,
     Cancel,
-    Launch { providers: Option<Vec<String>>, prompt: String },
+    Launch {
+        providers: Option<Vec<String>>,
+        prompt: String,
+    },
 }
 
 pub(crate) fn parse_race_command_args(rest: &str) -> Result<RaceCommand, &'static str> {
@@ -118,17 +132,26 @@ pub(crate) fn parse_race_command_args(rest: &str) -> Result<RaceCommand, &'stati
         }
         _ => {}
     }
-    let body = if head.eq_ignore_ascii_case("new") { tail } else { trimmed };
+    let body = if head.eq_ignore_ascii_case("new") {
+        tail
+    } else {
+        trimmed
+    };
     if body.is_empty() {
-        return Ok(RaceCommand::Launch { providers: None, prompt: String::new() });
+        return Ok(RaceCommand::Launch {
+            providers: None,
+            prompt: String::new(),
+        });
     }
     if body == "--providers" {
         return Err("Usage: /:race --providers p1,p2[,p3] [prompt]");
     }
     let arg_rest = body.strip_prefix("--providers").and_then(|after| {
-        after
-            .strip_prefix('=')
-            .or_else(|| after.starts_with(char::is_whitespace).then(|| after.trim_start()))
+        after.strip_prefix('=').or_else(|| {
+            after
+                .starts_with(char::is_whitespace)
+                .then(|| after.trim_start())
+        })
     });
     let (raw_providers, prompt) = match arg_rest {
         Some(spec_and_rem) => {
@@ -149,7 +172,9 @@ pub(crate) fn parse_race_command_args(rest: &str) -> Result<RaceCommand, &'stati
                 .map(str::to_string)
                 .collect();
             if !(MIN_RACE_SLOTS..=MAX_RACE_SLOTS).contains(&list.len()) {
-                return Err("Specify 2 or 3 comma-separated providers (e.g. --providers claude,codex)");
+                return Err(
+                    "Specify 2 or 3 comma-separated providers (e.g. --providers claude,codex)",
+                );
             }
             Some(list)
         }
@@ -168,7 +193,12 @@ impl App {
             .map(|p| p.id.clone())
             .collect();
         if pool.is_empty() {
-            pool = self.ui_prefs.agent_providers.iter().map(|p| p.id.clone()).collect();
+            pool = self
+                .ui_prefs
+                .agent_providers
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
         }
         if pool.is_empty() {
             let fallback = self
@@ -225,7 +255,11 @@ impl App {
             .unwrap_or_else(|| first.clone());
         [first, second]
             .into_iter()
-            .map(|provider_id| RaceSlotDraft { provider_id, model_override: None, effort_override: None })
+            .map(|provider_id| RaceSlotDraft {
+                provider_id,
+                model_override: None,
+                effort_override: None,
+            })
             .collect()
     }
 
@@ -314,7 +348,9 @@ impl App {
                 }
             }
             RaceCommand::Cancel => {
-                let is_active = |r: &&grein_core::RaceSnapshot| matches!(r.status, RaceStatus::Running | RaceStatus::Ready);
+                let is_active = |r: &&grein_core::RaceSnapshot| {
+                    matches!(r.status, RaceStatus::Running | RaceStatus::Ready)
+                };
                 let target_id = self
                     .interaction
                     .race_scorecard
@@ -324,14 +360,16 @@ impl App {
                     .or_else(|| self.interaction.races.iter().find(is_active))
                     .map(|r| r.id);
                 if let Some(race_id) = target_id {
-                    self.pending_actions.push_back(AppAction::CancelRace { race_id });
+                    self.pending_actions
+                        .push_back(AppAction::CancelRace { race_id });
                     self.set_typed_notice(StatusNoticeKind::Info, "Cancelling race...", None);
                 } else {
                     self.set_typed_notice(StatusNoticeKind::Info, "No active race to cancel", None);
                 }
             }
             RaceCommand::Launch { providers, prompt } => {
-                let Some(prov_list) = providers.as_ref().filter(|_| !prompt.trim().is_empty()) else {
+                let Some(prov_list) = providers.as_ref().filter(|_| !prompt.trim().is_empty())
+                else {
                     let init_prompt = (!prompt.is_empty()).then_some(prompt);
                     self.open_race_launch_modal(providers, init_prompt);
                     return;
@@ -352,10 +390,23 @@ impl App {
                     Ok(resolved) => {
                         let racers = resolved
                             .into_iter()
-                            .map(|id| RacerSpec { provider_id: Some(id), model_override: None, effort_override: None, label: None })
+                            .map(|id| RacerSpec {
+                                provider_id: Some(id),
+                                model_override: None,
+                                effort_override: None,
+                                label: None,
+                            })
                             .collect();
-                        self.pending_actions.push_back(AppAction::StartRace { parent_thread_id, prompt, racers });
-                        self.set_typed_notice(StatusNoticeKind::Info, "Starting fork-and-race...", None);
+                        self.pending_actions.push_back(AppAction::StartRace {
+                            parent_thread_id,
+                            prompt,
+                            racers,
+                        });
+                        self.set_typed_notice(
+                            StatusNoticeKind::Info,
+                            "Starting fork-and-race...",
+                            None,
+                        );
                     }
                     Err(err) => self.set_error_notice(err),
                 }
@@ -371,7 +422,11 @@ impl App {
             if let Some(m) = self.modals.race_launch_mut() {
                 m.focus_row = m.slots.len();
             }
-            self.set_typed_notice(StatusNoticeKind::Warning, "Enter a prompt to launch the race", None);
+            self.set_typed_notice(
+                StatusNoticeKind::Warning,
+                "Enter a prompt to launch the race",
+                None,
+            );
             return false;
         }
         let Some(OverlayModal::RaceLaunch(modal)) = self.modals.active.take() else {
@@ -438,34 +493,56 @@ impl App {
         if focus_row < slot_count {
             match (key.code, ctrl, alt, shift) {
                 (KeyCode::Up, false, false, false) | (KeyCode::Char('k'), false, false, false) => {
-                    if let Some(m) = self.modals.race_launch_mut() { m.focus_row = m.focus_row.saturating_sub(1); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.focus_row = m.focus_row.saturating_sub(1);
+                    }
                 }
-                (KeyCode::Down, false, false, false) | (KeyCode::Char('j'), false, false, false) => {
-                    if let Some(m) = self.modals.race_launch_mut() { m.focus_row = (m.focus_row + 1).min(m.slots.len()); }
+                (KeyCode::Down, false, false, false)
+                | (KeyCode::Char('j'), false, false, false) => {
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.focus_row = (m.focus_row + 1).min(m.slots.len());
+                    }
                 }
-                (KeyCode::Left, false, false, false) | (KeyCode::Char('h'), false, false, false) => {
+                (KeyCode::Left, false, false, false)
+                | (KeyCode::Char('h'), false, false, false) => {
                     let pool = self.race_provider_pool(&parent_tid);
-                    if let Some(m) = self.modals.race_launch_mut() { m.cycle_slot_provider(focus_row, &pool, false); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.cycle_slot_provider(focus_row, &pool, false);
+                    }
                 }
-                (KeyCode::Right, false, false, false) | (KeyCode::Char('l' | ' '), false, false, false) => {
+                (KeyCode::Right, false, false, false)
+                | (KeyCode::Char('l' | ' '), false, false, false) => {
                     let pool = self.race_provider_pool(&parent_tid);
-                    if let Some(m) = self.modals.race_launch_mut() { m.cycle_slot_provider(focus_row, &pool, true); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.cycle_slot_provider(focus_row, &pool, true);
+                    }
                 }
                 (KeyCode::Char('m'), false, false, false) => {
                     let models = self.cached_model_choices_for_thread(&parent_tid);
-                    if let Some(m) = self.modals.race_launch_mut() { m.cycle_slot_model(focus_row, &models); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.cycle_slot_model(focus_row, &models);
+                    }
                 }
                 (KeyCode::Char('e'), false, false, false) => {
-                    if let Some(m) = self.modals.race_launch_mut() { m.cycle_slot_effort(focus_row); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        m.cycle_slot_effort(focus_row);
+                    }
                 }
                 (KeyCode::Char('+' | '='), false, false, _) => {
                     let pool = self.race_provider_pool(&parent_tid);
-                    let next_prov = pool.get(slot_count % pool.len()).cloned().unwrap_or_else(|| "default".to_string());
-                    if let Some(m) = self.modals.race_launch_mut() { let _ = m.add_slot(next_prov); }
+                    let next_prov = pool
+                        .get(slot_count % pool.len())
+                        .cloned()
+                        .unwrap_or_else(|| "default".to_string());
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        let _ = m.add_slot(next_prov);
+                    }
                 }
                 (KeyCode::Char('-' | '_'), false, false, _)
                 | (KeyCode::Backspace | KeyCode::Delete, false, false, false) => {
-                    if let Some(m) = self.modals.race_launch_mut() { let _ = m.remove_slot(focus_row); }
+                    if let Some(m) = self.modals.race_launch_mut() {
+                        let _ = m.remove_slot(focus_row);
+                    }
                 }
                 _ => {}
             }
@@ -474,10 +551,14 @@ impl App {
 
         match (key.code, ctrl, alt, shift) {
             (KeyCode::Up, false, false, false) | (KeyCode::Char('p' | 'P'), true, false, _) => {
-                if let Some(m) = self.modals.race_launch_mut() { m.focus_row = m.slots.len().saturating_sub(1); }
+                if let Some(m) = self.modals.race_launch_mut() {
+                    m.focus_row = m.slots.len().saturating_sub(1);
+                }
             }
             (KeyCode::Char('n' | 'N'), true, false, _) => {
-                if let Some(m) = self.modals.race_launch_mut() { m.focus_row = 0; }
+                if let Some(m) = self.modals.race_launch_mut() {
+                    m.focus_row = 0;
+                }
             }
             _ if is_paste_key(key) => {
                 let _ = self.paste_from_clipboard();

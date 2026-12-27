@@ -42,8 +42,7 @@ pub(super) fn try_dispatch_race_action(
                 };
                 match engine.start_race(req).await {
                     Ok(race) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::RaceStarted(Box::new(race)));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::RaceStarted(Box::new(race)));
                         poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
@@ -67,8 +66,7 @@ pub(super) fn try_dispatch_race_action(
                     .await
                 {
                     Ok(race) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::RaceUpdated(Box::new(race)));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::RaceUpdated(Box::new(race)));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -107,8 +105,7 @@ pub(super) fn try_dispatch_race_action(
                 };
                 match engine.resolve_race_winner(req).await {
                     Ok(result) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::RaceResolved(Box::new(result)));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::RaceResolved(Box::new(result)));
                         poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
@@ -126,8 +123,7 @@ pub(super) fn try_dispatch_race_action(
             tokio::spawn(async move {
                 match engine.cancel_race(&race_id).await {
                     Ok(race) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::RaceUpdated(Box::new(race)));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::RaceUpdated(Box::new(race)));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(

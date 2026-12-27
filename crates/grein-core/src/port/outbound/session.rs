@@ -126,7 +126,8 @@ pub trait LegacyMigrationPort: Send + Sync {
 /// Narrow outbound persistence port for execution trace spans.
 pub trait SpanRepository: Send + Sync {
     fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()>;
-    fn list_execution_spans(&self, thread_id: &str, max_turns: usize) -> Result<Vec<ExecutionSpan>>;
+    fn list_execution_spans(&self, thread_id: &str, max_turns: usize)
+        -> Result<Vec<ExecutionSpan>>;
     fn prune_execution_spans(
         &self,
         thread_id: &str,
@@ -157,7 +158,8 @@ pub trait SnapshotRepository: Send + Sync {
     fn get_snapshot(&self, snapshot_id: &SnapshotId) -> Result<Option<WorkspaceSnapshot>>;
     fn list_snapshots_for_thread(&self, thread_id: &ThreadId) -> Result<Vec<WorkspaceSnapshot>>;
     fn list_snapshots_for_workspace(&self, workspace_root: &str) -> Result<Vec<WorkspaceSnapshot>>;
-    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>>;
+    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId)
+        -> Result<Option<WorkspaceSnapshot>>;
     fn set_snapshot_pinned(&self, snapshot_id: &SnapshotId, pinned: bool) -> Result<bool>;
     fn delete_snapshot(&self, snapshot_id: &SnapshotId) -> Result<bool>;
     fn prune_snapshots_for_thread(
@@ -668,7 +670,10 @@ impl<T: SessionRepository + ?Sized> SnapshotRepository for T {
         SessionRepository::list_snapshots_for_workspace(self, workspace_root)
     }
 
-    fn latest_snapshot_for_thread(&self, thread_id: &ThreadId) -> Result<Option<WorkspaceSnapshot>> {
+    fn latest_snapshot_for_thread(
+        &self,
+        thread_id: &ThreadId,
+    ) -> Result<Option<WorkspaceSnapshot>> {
         SessionRepository::latest_snapshot_for_thread(self, thread_id)
     }
 

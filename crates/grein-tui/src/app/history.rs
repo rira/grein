@@ -102,7 +102,8 @@ impl App {
     pub fn recall_composer_history(&mut self, older: bool) -> bool {
         if older {
             let Some(recalled) = self
-                .composer.composer_history
+                .composer
+                .composer_history
                 .step_older(&self.composer.input_buffer)
                 .map(str::to_string)
             else {

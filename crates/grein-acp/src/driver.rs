@@ -48,7 +48,10 @@ impl AcpSessionOptions {
         }
 
         extra_args.insert(key.into(), value);
-        options.insert("extraArgs".to_string(), serde_json::Value::Object(extra_args));
+        options.insert(
+            "extraArgs".to_string(),
+            serde_json::Value::Object(extra_args),
+        );
         claude.insert("options".to_string(), serde_json::Value::Object(options));
         meta.insert("claudeCode".to_string(), serde_json::Value::Object(claude));
         self
@@ -620,7 +623,10 @@ impl<T: AgentDriver + ?Sized> SessionConfigurator for T {
 /// Outbound factory port for spawning and handshaking live [`AgentDriver`] instances.
 #[async_trait]
 pub trait AgentDriverFactory: Send + Sync {
-    async fn spawn(&self, config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError>;
+    async fn spawn(
+        &self,
+        config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError>;
 
     /// Spawns a driver, runs ACP `initialize`, and optionally runs `authenticate` when configured.
     /// Shuts down the driver before returning on handshake/auth failure.

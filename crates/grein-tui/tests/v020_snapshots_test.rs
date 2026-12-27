@@ -237,7 +237,10 @@ fn snapshots_and_checkpoint_commands_render_across_breakpoints_and_split_panes()
         .unwrap();
     let split_out = split_out.unwrap();
     let split_screen = buffer_text(&split_term);
-    assert!(split_screen.contains("SNAPSHOTS · TIMELINE"), "{split_screen}");
+    assert!(
+        split_screen.contains("SNAPSHOTS · TIMELINE"),
+        "{split_screen}"
+    );
     assert!(!split_screen.contains('\u{2716}'));
     let panes = split_out.split_rendered_panes.expect("split panes");
     assert!(
@@ -281,16 +284,25 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
 
     // StageViewPrefs "snapshots" opt-out blocks opening
     let mut ui = BTreeMap::new();
-    ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "snapshots".to_string());
+    ui.insert(
+        DISABLED_STAGE_VIEWS_KEY.to_string(),
+        "snapshots".to_string(),
+    );
     app.sync_stage_views_from_ui_prefs(&ui);
-    assert!(!app.interaction.stage_views.is_enabled(StageViewId::Snapshots));
+    assert!(!app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::Snapshots));
     submit_composer(&mut app, "/:snapshots");
     assert!(!app.is_snapshots_visible());
 
     // Re-enable -> opens
     ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), String::new());
     app.sync_stage_views_from_ui_prefs(&ui);
-    assert!(app.interaction.stage_views.is_enabled(StageViewId::Snapshots));
+    assert!(app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::Snapshots));
     submit_composer(&mut app, "/:snapshots");
     assert!(app.is_snapshots_visible());
 
@@ -300,7 +312,8 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
         tl.show_diff = true;
         tl.diff_loading = Some(snap_id);
     }
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
     assert!(buffer_text(&term).contains("Loading snapshot diff"));
 
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
@@ -315,8 +328,11 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
             truncated: false,
         });
     }
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
-    assert!(buffer_text(&term).contains("Identical to live workspace (no changes since this snapshot)"));
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
+    assert!(
+        buffer_text(&term).contains("Identical to live workspace (no changes since this snapshot)")
+    );
 
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
         tl.diff_preview = Some(SnapshotDiffSummary {
@@ -329,14 +345,18 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
             truncated: false,
         });
     }
-    term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+    term.draw(|f| render_with_color_support(f, &app, true))
+        .unwrap();
     let diff_screen = buffer_text(&term);
     assert!(diff_screen.contains("@@ -1,2 +1,3 @@"), "{diff_screen}");
     assert!(diff_screen.contains("+new row"), "{diff_screen}");
     assert!(diff_screen.contains("-old row"), "{diff_screen}");
 
     for (kind, expected) in [
-        (ArmedSnapshotActionKind::RewindAndFork, "Confirm Rewind & Fork"),
+        (
+            ArmedSnapshotActionKind::RewindAndFork,
+            "Confirm Rewind & Fork",
+        ),
         (
             ArmedSnapshotActionKind::RestoreFilesOnly,
             "Confirm In-Place Restore (saves safety checkpoint)?",
@@ -352,15 +372,22 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
                 kind,
             });
         }
-        term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
+        term.draw(|f| render_with_color_support(f, &app, true))
+            .unwrap();
         let armed_screen = buffer_text(&term);
         assert!(armed_screen.contains(expected), "{armed_screen}");
-        assert!(armed_screen.contains("[y] Yes / [n] Cancel"), "{armed_screen}");
+        assert!(
+            armed_screen.contains("[y] Yes / [n] Cancel"),
+            "{armed_screen}"
+        );
         assert!(!armed_screen.contains('\u{2716}'));
     }
 
     // Disabling via StageViewPrefs auto-closes visible timeline
-    ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "snapshots".to_string());
+    ui.insert(
+        DISABLED_STAGE_VIEWS_KEY.to_string(),
+        "snapshots".to_string(),
+    );
     app.sync_stage_views_from_ui_prefs(&ui);
     assert!(!app.is_snapshots_visible());
 }
@@ -433,7 +460,8 @@ fn inspect_trace_renders_checkpoint_badges_and_handles_fork_and_timeline_keys() 
     };
 
     assert_eq!(
-        app.find_snapshot_for_trace_row(&t1_str, "tr-1", None).map(|s| s.id),
+        app.find_snapshot_for_trace_row(&t1_str, "tr-1", None)
+            .map(|s| s.id),
         Some(turn_snap.id)
     );
     assert_eq!(
@@ -459,7 +487,10 @@ fn inspect_trace_renders_checkpoint_badges_and_handles_fork_and_timeline_keys() 
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let card_screen = buffer_text(&term);
     assert!(card_screen.contains("Checkpoint:"), "{card_screen}");
-    assert!(card_screen.contains("[f] fork · [s] timeline"), "{card_screen}");
+    assert!(
+        card_screen.contains("[f] fork · [s] timeline"),
+        "{card_screen}"
+    );
     assert!(!card_screen.contains('\u{2716}'));
 
     // Pressing 'f' in INSPECT · TRACE forks from attached tool snapshot (even with bare span_id)
@@ -546,14 +577,24 @@ fn split_snapshots_mouse_click_and_scroll_operate_in_stage_pane() {
     );
 
     // Scroll down in Stage pane
-    let scroll_before = app.interaction.snapshots_timeline.as_ref().unwrap().scroll_y;
+    let scroll_before = app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .scroll_y;
     assert!(app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: stage_inner.x + 2,
         row: stage_inner.y + 2,
         modifiers: KeyModifiers::NONE,
     }));
-    let scroll_after = app.interaction.snapshots_timeline.as_ref().unwrap().scroll_y;
+    let scroll_after = app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .scroll_y;
     assert!(
         scroll_after > scroll_before,
         "expected wheel scroll down in Stage pane to advance scroll_y ({scroll_before} -> {scroll_after})"
@@ -653,21 +694,68 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     submit_composer(&mut app, "/:snaps");
     assert!(app.is_snapshots_visible());
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert!(!app.interaction.snapshots_timeline.as_ref().unwrap().show_diff);
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("No snapshot selected"));
+    assert!(
+        !app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .show_diff
+    );
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("No snapshot selected")
+    );
 
-    let s0 = make_snapshot(t1, SnapshotTrigger::TurnStart, Some("s0"), None, None, None, false, 100);
-    let s1 = make_snapshot(t1, SnapshotTrigger::PreEdit, Some("s1"), None, None, None, false, 200);
-    let s2 = make_snapshot(t1, SnapshotTrigger::Manual, Some("s2"), None, None, None, false, 300);
+    let s0 = make_snapshot(
+        t1,
+        SnapshotTrigger::TurnStart,
+        Some("s0"),
+        None,
+        None,
+        None,
+        false,
+        100,
+    );
+    let s1 = make_snapshot(
+        t1,
+        SnapshotTrigger::PreEdit,
+        Some("s1"),
+        None,
+        None,
+        None,
+        false,
+        200,
+    );
+    let s2 = make_snapshot(
+        t1,
+        SnapshotTrigger::Manual,
+        Some("s2"),
+        None,
+        None,
+        None,
+        false,
+        300,
+    );
     app.apply_snapshots_loaded(&t1.to_string(), vec![s2.clone(), s1.clone(), s0.clone()]);
     app.pending_actions.clear();
 
     // Move to s1, press 'd' (VsLive request req_a), then press Tab (VsPrevious request req_b)
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id, Some(s1.id));
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
+        Some(s1.id)
+    );
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
     let req_a = match app.pending_actions.pop_front() {
-        Some(AppAction::PreviewSnapshotDiff { snapshot_id, compare_to, request_id }) => {
+        Some(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to,
+            request_id,
+        }) => {
             assert_eq!(snapshot_id, s1.id);
             assert_eq!(compare_to, None);
             request_id
@@ -675,9 +763,20 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
         other => panic!("expected PreviewSnapshotDiff req_a, got {other:?}"),
     };
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_mode, SnapshotDiffMode::VsPrevious);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_mode,
+        SnapshotDiffMode::VsPrevious
+    );
     let req_b = match app.pending_actions.pop_front() {
-        Some(AppAction::PreviewSnapshotDiff { snapshot_id, compare_to, request_id }) => {
+        Some(AppAction::PreviewSnapshotDiff {
+            snapshot_id,
+            compare_to,
+            request_id,
+        }) => {
             assert_eq!(snapshot_id, s0.id);
             assert_eq!(compare_to, Some(s1.id));
             request_id
@@ -712,13 +811,29 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
     // Matching failure records diff_error_pair; pruning s0 clears error and shifts cleanly
     app.apply_snapshot_diff_failed_for_request(s0.id, Some(s1.id), Some(req_b), "io err");
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().diff_error_pair,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_error_pair,
         Some((s0.id, Some(s1.id)))
     );
     app.pending_actions.clear();
     app.apply_snapshots_pruned(&t1.to_string(), &[s0.id]);
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_error.is_none());
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_error_pair.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .diff_error
+        .is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .diff_error_pair
+        .is_none());
 
     // Pre-restore response ignored after invalidate_snapshots_diff_after_restore
     assert!(app.handle_key_event(key(KeyCode::Tab)));
@@ -743,7 +858,13 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
         },
         Some(req_pre),
     );
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_preview.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .diff_preview
+        .is_none());
 
     // Newly loaded longer diff recomputes diff_max_scroll immediately when viewport height is cached
     app.apply_snapshots_layout(Some(2), 0, Vec::new(), Some(0), Some(0), Some(3));
@@ -754,20 +875,50 @@ fn snapshot_diff_stale_responses_empty_tab_scroll_and_error_pair_regressions() {
             files_changed: 1,
             insertions: 10,
             deletions: 0,
-            diff_text: (0..10).map(|i| format!("+line{i}")).collect::<Vec<_>>().join("\n"),
+            diff_text: (0..10)
+                .map(|i| format!("+line{i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
             truncated: false,
         },
         Some(req_post),
     );
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_max_scroll, 7);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_max_scroll,
+        7
+    );
     app.scroll_snapshots_timeline_down(5);
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y, 5);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y,
+        5
+    );
 
     // Collapsed diff box routes scroll to list instead of hidden diff buffer
     app.apply_snapshots_layout(Some(2), 0, Vec::new(), None, None, None);
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_box_collapsed);
+    assert!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_box_collapsed
+    );
     app.scroll_snapshots_timeline_down(1);
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().scroll_y, 1);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .scroll_y,
+        1
+    );
 
     // Close and reopen timeline: request_id remains globally monotonic and rejects stale responses
     app.exit_snapshots_timeline();

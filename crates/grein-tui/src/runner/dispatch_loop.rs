@@ -120,9 +120,11 @@ pub(super) fn drain_pending_actions(
         if let AppAction::SetMouseCapture(enabled) = action {
             if let Some(ref cb) = ports.mouse_capture {
                 if let Err(err) = cb(enabled) {
-                    let _ = ports.local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Mouse capture failed: {err}"
-                    )));
+                    let _ = ports
+                        .local_ev_tx
+                        .send(RunnerLocalEvent::StatusNotice(format!(
+                            "Mouse capture failed: {err}"
+                        )));
                 }
             }
             continue;
@@ -228,12 +230,13 @@ pub(super) fn drain_pending_actions(
         {
             let parent_cwd = app.effective_thread_cwd(&source_thread_id);
             let parent_workspace_root = app
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(&source_thread_id)
                 .and_then(|m| m.workspace_root.clone())
                 .or_else(|| parent_cwd.clone());
-            let skip_metadata_poll =
-                app.daemon_disconnected.is_none() && ports.engine.broadcasts_metadata_on_mutations();
+            let skip_metadata_poll = app.daemon_disconnected.is_none()
+                && ports.engine.broadcasts_metadata_on_mutations();
             super::reconnect::dispatch_fork_branch(
                 Arc::clone(&ports.engine),
                 source_thread_id,
@@ -346,7 +349,10 @@ pub(super) fn drain_pending_actions(
             } else {
                 queue_id
             };
-            if !state.in_flight_pop_queue_ids.insert(resolved_queue_id.clone()) {
+            if !state
+                .in_flight_pop_queue_ids
+                .insert(resolved_queue_id.clone())
+            {
                 continue;
             }
             dispatch_action(
@@ -424,7 +430,12 @@ pub(super) fn drain_pending_actions(
                 .as_ref()
                 .filter(|(k, _)| k == &key)
                 .map(|(_, id)| *id)
-                .or_else(|| app.interaction.subagent_latest_dispatch_ids.get(&key).copied())
+                .or_else(|| {
+                    app.interaction
+                        .subagent_latest_dispatch_ids
+                        .get(&key)
+                        .copied()
+                })
                 .unwrap_or(0);
             dispatch_fetch_subagent_transcript(
                 Arc::clone(&ports.engine),
@@ -618,9 +629,8 @@ pub(super) fn handle_prompt_enqueue_failed(
             app.restore_stashed_thread_draft(&thread_id);
         }
         if let Some((edit_tid, edit_prompt)) = deferred_edit {
-            let skip_dup = cleared_same_edit
-                && edit_tid == thread_id
-                && !app.composer.input_buffer.is_empty();
+            let skip_dup =
+                cleared_same_edit && edit_tid == thread_id && !app.composer.input_buffer.is_empty();
             if !skip_dup {
                 restore_prompt_as_draft(app, &edit_tid, edit_prompt);
             }
@@ -720,7 +730,10 @@ pub(super) fn spawn_edit_queued_prompt(
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
 ) {
     tokio::spawn(async move {
-        match engine.edit_queued_turn(&thread_id, &queue_id, &prompt).await {
+        match engine
+            .edit_queued_turn(&thread_id, &queue_id, &prompt)
+            .await
+        {
             Ok(()) => {
                 let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptEditSucceeded {
                     thread_id,

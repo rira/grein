@@ -15,7 +15,8 @@ impl App {
     }
 
     pub fn is_terminal_thread(&self, thread_id: &str) -> bool {
-        self.thread_store.thread_meta
+        self.thread_store
+            .thread_meta
             .get(thread_id)
             .is_some_and(|m| m.kind == grein_core::ThreadKind::Terminal)
     }
@@ -25,7 +26,8 @@ impl App {
     }
 
     pub fn is_group_thread(&self, thread_id: &str) -> bool {
-        self.thread_store.thread_meta
+        self.thread_store
+            .thread_meta
             .get(thread_id)
             .is_some_and(|m| m.kind == grein_core::ThreadKind::Group)
     }
@@ -38,7 +40,8 @@ impl App {
         if let Some(&code) = self.thread_store.pty_exit_codes.get(thread_id) {
             Some(code)
         } else {
-            self.thread_store.pty_screens
+            self.thread_store
+                .pty_screens
                 .get(thread_id)
                 .filter(|s| s.exited)
                 .map(|s| s.exit_code)
@@ -54,7 +57,8 @@ impl App {
             return Some(target_id.to_string());
         }
         let mut candidates: Vec<&str> = self
-            .thread_store.threads
+            .thread_store
+            .threads
             .iter()
             .filter_map(|t| {
                 let meta = self.thread_store.thread_meta.get(&t.id)?;
@@ -65,7 +69,8 @@ impl App {
             .collect();
         if candidates.is_empty() {
             let mut meta_ids: Vec<&str> = self
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .values()
                 .filter(|m| {
                     m.kind == grein_core::ThreadKind::Terminal
@@ -102,7 +107,8 @@ impl App {
     }
 
     pub fn current_terminal_dims_or_default(&self) -> (u16, u16) {
-        if self.interaction.terminal_pane_size.0 >= 1 && self.interaction.terminal_pane_size.1 >= 1 {
+        if self.interaction.terminal_pane_size.0 >= 1 && self.interaction.terminal_pane_size.1 >= 1
+        {
             return self.interaction.terminal_pane_size;
         }
         if let Some(area) = self.interaction.last_frame_area {
@@ -123,12 +129,14 @@ impl App {
     }
 
     pub(crate) fn maybe_request_pty_snapshot(&mut self, thread_id: &str) {
-        if !self.is_terminal_thread(thread_id) || self.thread_store.pty_screens.contains_key(thread_id) {
+        if !self.is_terminal_thread(thread_id)
+            || self.thread_store.pty_screens.contains_key(thread_id)
+        {
             return;
         }
-        let already_queued = self.pending_actions.iter().any(|a| {
-            matches!(a, AppAction::PtySnapshot { thread_id: tid, .. } if tid == thread_id)
-        });
+        let already_queued = self.pending_actions.iter().any(
+            |a| matches!(a, AppAction::PtySnapshot { thread_id: tid, .. } if tid == thread_id),
+        );
         if already_queued {
             return;
         }
@@ -173,8 +181,10 @@ impl App {
     }
 
     pub(crate) fn queue_autocomplete_context_fetch(&mut self, cwd: Option<String>) {
-        self.composer.autocomplete_context_generation =
-            self.composer.autocomplete_context_generation.wrapping_add(1);
+        self.composer.autocomplete_context_generation = self
+            .composer
+            .autocomplete_context_generation
+            .wrapping_add(1);
         let generation = self.composer.autocomplete_context_generation;
         self.pending_actions
             .retain(|a| !matches!(a, AppAction::FetchAutocompleteContext { .. }));
@@ -244,15 +254,20 @@ impl App {
         }
         let was_editing_queued = self.composer.editing_queued.take().is_some();
         if !was_editing_queued {
-            self.thread_store.thread_drafts
-                .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
+            self.thread_store.thread_drafts.insert(
+                self.thread_store.active_thread_id.clone(),
+                self.composer.input_buffer.clone(),
+            );
             let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
             if current_attachments.is_empty() {
-                self.thread_store.thread_pending_attachments
+                self.thread_store
+                    .thread_pending_attachments
                     .remove(&self.thread_store.active_thread_id);
             } else {
-                self.thread_store.thread_pending_attachments
-                    .insert(self.thread_store.active_thread_id.clone(), current_attachments);
+                self.thread_store.thread_pending_attachments.insert(
+                    self.thread_store.active_thread_id.clone(),
+                    current_attachments,
+                );
             }
         } else {
             self.composer.pending_attachments.clear();
@@ -265,17 +280,20 @@ impl App {
         let next_thread_id = self.thread_store.active_thread_id.clone();
         self.record_last_visited_child_for_switch(&prev_thread_id, &next_thread_id);
         let restored = self
-            .thread_store.thread_drafts
+            .thread_store
+            .thread_drafts
             .remove(&self.thread_store.active_thread_id)
             .unwrap_or_default();
         self.composer.input_buffer = restored;
         self.composer.cursor_position = self.composer.input_buffer.len();
         self.composer.pending_attachments = self
-            .thread_store.thread_pending_attachments
+            .thread_store
+            .thread_pending_attachments
             .remove(&self.thread_store.active_thread_id)
             .unwrap_or_default();
         self.thread_store.active_transcript_md = self
-            .thread_store.thread_transcripts
+            .thread_store
+            .thread_transcripts
             .get(&self.thread_store.active_thread_id)
             .cloned()
             .unwrap_or_default();
@@ -342,7 +360,8 @@ impl App {
         }
         let target_thread_id = self.resolve_merge_target(&source_thread_id);
         if target_thread_id.is_empty() {
-            self.interaction.status_notice = Some("Cannot join a root context (no parent branch)".to_string());
+            self.interaction.status_notice =
+                Some("Cannot join a root context (no parent branch)".to_string());
             return;
         }
         if self.is_group_thread(&target_thread_id) {
@@ -359,7 +378,8 @@ impl App {
     }
 
     fn thread_title_or_empty(&self, thread_id: &str) -> String {
-        self.thread_store.threads
+        self.thread_store
+            .threads
             .iter()
             .find(|t| t.id == thread_id)
             .map(|t| t.title.clone())
@@ -403,10 +423,16 @@ impl App {
         }
     }
 
-    pub(crate) fn remove_subagent_inspector_metadata(&mut self, thread_id: &str, subagent_id: &str) {
+    pub(crate) fn remove_subagent_inspector_metadata(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) {
         let key = (thread_id.to_string(), subagent_id.to_string());
         self.interaction.subagent_transcript_seqs.remove(&key);
-        self.interaction.subagent_transcript_generations.remove(&key);
+        self.interaction
+            .subagent_transcript_generations
+            .remove(&key);
         self.interaction.subagent_latest_dispatch_ids.remove(&key);
         self.interaction.subagent_pending_deltas.remove(&key);
         if self
@@ -549,7 +575,8 @@ impl App {
 
     pub(super) fn selected_tree_thread_info(&self) -> (String, String) {
         let selected_id = self
-            .thread_store.tree
+            .thread_store
+            .tree
             .selected_index()
             .and_then(|idx| self.thread_store.tree.nodes.get(idx))
             .map(|node| match node {
@@ -564,7 +591,8 @@ impl App {
             })
             .unwrap_or_else(|| self.thread_store.active_thread_id.clone());
         let title = self
-            .thread_store.tree
+            .thread_store
+            .tree
             .selected_index()
             .and_then(|idx| self.thread_store.tree.nodes.get(idx))
             .and_then(|node| match node {
@@ -578,7 +606,8 @@ impl App {
     }
 
     pub(crate) fn resolve_merge_target(&self, source_thread_id: &str) -> String {
-        self.thread_store.thread_meta
+        self.thread_store
+            .thread_meta
             .get(source_thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .unwrap_or("")
@@ -592,7 +621,14 @@ impl App {
                     .thread_statuses
                     .get(thread_id)
                     .map(String::as_str),
-                Some("streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling")
+                Some(
+                    "streaming"
+                        | "executing"
+                        | "thinking"
+                        | "connecting"
+                        | "waiting"
+                        | "cancelling"
+                )
             )
     }
 

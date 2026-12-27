@@ -145,8 +145,12 @@ impl AgentDriver for V08Driver {
         let buffered = std::mem::take(&mut *self.early_events_on_subscribe.lock().unwrap());
         for mut ev in buffered {
             match &mut ev {
-                DriverEvent::ConfigOptionUpdate { session_id: sid, .. }
-                | DriverEvent::AvailableCommandsUpdate { session_id: sid, .. } => {
+                DriverEvent::ConfigOptionUpdate {
+                    session_id: sid, ..
+                }
+                | DriverEvent::AvailableCommandsUpdate {
+                    session_id: sid, ..
+                } => {
                     *sid = session_id.to_string();
                 }
                 _ => {}
@@ -161,7 +165,8 @@ impl AgentDriver for V08Driver {
     }
 
     async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {
-        self.submit_prompt_with_images(session_id, prompt, &[]).await
+        self.submit_prompt_with_images(session_id, prompt, &[])
+            .await
     }
 
     async fn submit_prompt_with_images(
@@ -179,7 +184,8 @@ impl AgentDriver for V08Driver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ack:{prompt}"), parent_tool_use_id: None,
+                text: format!("ack:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -247,7 +253,10 @@ struct SharedDriverFactory {
 
 #[async_trait]
 impl AgentDriverFactory for SharedDriverFactory {
-    async fn spawn(&self, _config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
+    async fn spawn(
+        &self,
+        _config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
         Ok(Arc::clone(&self.driver) as Arc<dyn AgentDriver>)
     }
 }
@@ -389,7 +398,10 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
-    let opts = engine.agent_options(&main.thread_id).await.expect("agent_options");
+    let opts = engine
+        .agent_options(&main.thread_id)
+        .await
+        .expect("agent_options");
     // Give the spawned listener task a brief moment to process buffered early events.
     let mut evs = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
@@ -411,18 +423,21 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
 
     assert_eq!(opts.config_options.len(), 3);
     // Human display names in initial AgentMetaUpdated:
-    assert!(evs.iter().any(|e| matches!(
-        e,
-        TuiEngineEvent::AgentMetaUpdated {
-            thread_id,
-            model: Some(m),
-            mode: Some(md),
-            effort: Some(ef),
-        } if thread_id == &main.thread_id
-            && m == "Gemini 4 Neon"
-            && md == "Code"
-            && ef == "High"
-    )), "expected initial human display names, got: {evs:?}");
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::AgentMetaUpdated {
+                thread_id,
+                model: Some(m),
+                mode: Some(md),
+                effort: Some(ef),
+            } if thread_id == &main.thread_id
+                && m == "Gemini 4 Neon"
+                && md == "Code"
+                && ef == "High"
+        )),
+        "expected initial human display names, got: {evs:?}"
+    );
 
     // Early buffered AvailableCommandsUpdate must NOT miss get_mut(&thread_id)
     assert!(evs.iter().any(|e| matches!(
@@ -436,7 +451,10 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
     assert_eq!(metas[0].model.as_deref(), Some("Gemini 4 Flash"));
     assert_eq!(metas[0].mode.as_deref(), Some("Code"));
     assert_eq!(metas[0].effort.as_deref(), Some("High"));
-    assert!(metas[0].config_options.iter().any(|o| o.id == "thought_level"));
+    assert!(metas[0]
+        .config_options
+        .iter()
+        .any(|o| o.id == "thought_level"));
     assert!(metas[0].config_options.iter().any(|o| o.id == "mode"));
 
     // set_agent_config on thought_level emits updated effort display name
@@ -479,15 +497,18 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
     while let Ok(ev) = rx.try_recv() {
         switch_evs.push(ev);
     }
-    assert!(switch_evs.iter().any(|e| matches!(
-        e,
-        TuiEngineEvent::AgentMetaUpdated {
-            thread_id,
-            model: None,
-            mode: None,
-            effort: None,
-        } if thread_id == &main.thread_id
-    )), "switch_thread_provider must clear stale AgentMetaUpdated: {switch_evs:?}");
+    assert!(
+        switch_evs.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::AgentMetaUpdated {
+                thread_id,
+                model: None,
+                mode: None,
+                effort: None,
+            } if thread_id == &main.thread_id
+        )),
+        "switch_thread_provider must clear stale AgentMetaUpdated: {switch_evs:?}"
+    );
     assert!(switch_evs.iter().any(|e| matches!(
         e,
         TuiEngineEvent::AgentConfigUpdated { thread_id, config_options }
@@ -517,7 +538,9 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
 
     let prefs_db = temp.path().join("prefs.db");
     let prefs_store = UserPrefsStore::open(&prefs_db).expect("prefs");
-    prefs_store.set_bang_interactive_shell(true).expect("set interactive");
+    prefs_store
+        .set_bang_interactive_shell(true)
+        .expect("set interactive");
     prefs_store
         .set_bang_shell_rc(Some(&rc_file.to_string_lossy()))
         .expect("set rc");
@@ -551,7 +574,11 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
 
     // 2. Join branch into live main so pending_landmarks is queued on main.
     engine
-        .merge_thread_with_summary(&branch.thread_id, Some(&main.thread_id), Some("joined fact"))
+        .merge_thread_with_summary(
+            &branch.thread_id,
+            Some(&main.thread_id),
+            Some("joined fact"),
+        )
         .await
         .expect("merge");
 
@@ -685,10 +712,7 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
     }
 
     // Group thread rejects set_thread_cwd and reset_thread_session
-    let grp = engine
-        .create_group(Some("Grp"), None)
-        .await
-        .expect("group");
+    let grp = engine.create_group(Some("Grp"), None).await.expect("group");
     assert!(matches!(
         engine.set_thread_cwd(&grp.thread_id, ".").await,
         Err(EngineError::InvalidParams(_))
@@ -698,7 +722,9 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
         Err(EngineError::InvalidParams(_))
     ));
     assert!(matches!(
-        engine.set_thread_cwd(&main.thread_id, "does-not-exist").await,
+        engine
+            .set_thread_cwd(&main.thread_id, "does-not-exist")
+            .await,
         Err(EngineError::InvalidParams(_))
     ));
 
@@ -742,11 +768,16 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
         .get_thread_transcript(&branch.thread_id)
         .await
         .expect("branch transcript");
-    assert_eq!(branch_transcript.len(), 2, "branch turns must remain intact");
+    assert_eq!(
+        branch_transcript.len(),
+        2,
+        "branch turns must remain intact"
+    );
     let metas_after_reset = engine.thread_metadata().await.expect("thread_metadata");
     assert!(metas_after_reset
         .iter()
-        .any(|m| m.thread_id == branch.thread_id && m.parent_thread_id.as_deref() == Some(&main.thread_id)));
+        .any(|m| m.thread_id == branch.thread_id
+            && m.parent_thread_id.as_deref() == Some(&main.thread_id)));
 
     let mut reset_evs = Vec::new();
     while let Ok(ev) = rx.try_recv() {
@@ -779,7 +810,13 @@ async fn test_reset_thread_session_cwd_attachments_slash_landmarks_and_bang_opti
         .expect("fresh turn");
     {
         let guard = rec.lock().unwrap();
-        let last_append = guard.new_sessions.last().unwrap().1.as_deref().unwrap_or("");
+        let last_append = guard
+            .new_sessions
+            .last()
+            .unwrap()
+            .1
+            .as_deref()
+            .unwrap_or("");
         assert!(
             !last_append.contains("main turn one"),
             "fresh session after reset must not include cleared turns: {last_append}"
@@ -913,7 +950,10 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .expect("spawn daemon start");
     let mut guard1 = ChildGuard(Some(child1));
     wait_for_socket(&sock);
-    assert!(pid_file.exists(), "daemon must write .pid file next to socket");
+    assert!(
+        pid_file.exists(),
+        "daemon must write .pid file next to socket"
+    );
     let pid1: u32 = std::fs::read_to_string(&pid_file)
         .unwrap()
         .trim()
@@ -958,7 +998,10 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
                 }
             }
         }
-        assert!(Instant::now() < deadline, "daemon restart did not take over socket");
+        assert!(
+            Instant::now() < deadline,
+            "daemon restart did not take over socket"
+        );
         std::thread::sleep(Duration::from_millis(30));
     };
     assert_ne!(pid1, pid2);
@@ -981,7 +1024,11 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .arg(&sock)
         .output()
         .expect("daemon stop");
-    assert!(stop_out.status.success(), "stop failed: {}", String::from_utf8_lossy(&stop_out.stderr));
+    assert!(
+        stop_out.status.success(),
+        "stop failed: {}",
+        String::from_utf8_lossy(&stop_out.stderr)
+    );
     let _ = guard2.0.take().unwrap().wait();
     assert!(!sock.exists(), "socket must be removed after stop");
     assert!(!pid_file.exists(), "pid file must be removed after stop");
@@ -996,9 +1043,18 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .arg(&sock)
         .output()
         .expect("untrusted stop");
-    assert!(!untrusted_out.status.success(), "must refuse removing regular file at socket path");
-    assert!(sock.exists(), "regular file at socket path must be preserved");
-    assert!(pid_file.exists(), "pid file must be preserved when socket path is untrusted");
+    assert!(
+        !untrusted_out.status.success(),
+        "must refuse removing regular file at socket path"
+    );
+    assert!(
+        sock.exists(),
+        "regular file at socket path must be preserved"
+    );
+    assert!(
+        pid_file.exists(),
+        "pid file must be preserved when socket path is untrusted"
+    );
     std::fs::remove_file(&sock).unwrap();
 
     drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
@@ -1009,7 +1065,11 @@ fn test_daemon_start_status_stop_restart_and_stale_cleanup_cli() {
         .arg(&sock)
         .output()
         .expect("stale stop");
-    assert!(stale_out.status.success(), "stale stop failed: {}", String::from_utf8_lossy(&stale_out.stderr));
+    assert!(
+        stale_out.status.success(),
+        "stale stop failed: {}",
+        String::from_utf8_lossy(&stale_out.stderr)
+    );
     assert!(!sock.exists());
     assert!(!pid_file.exists());
 }
@@ -1030,14 +1090,20 @@ fn test_sandbox_mode_overlay_and_ephemeral_cleanup() {
     // 1. Unit-level SandboxPreferenceRepository overlay: reads real prefs, writes stay in memory only
     let overlay = SandboxPreferenceRepository::from_path(Some(&prefs_db)).expect("overlay");
     assert_eq!(overlay.theme().unwrap().as_deref(), Some("nord"));
-    assert_eq!(overlay.get("ui", "compact").unwrap().as_deref(), Some("true"));
+    assert_eq!(
+        overlay.get("ui", "compact").unwrap().as_deref(),
+        Some("true")
+    );
     overlay.set_theme("dracula").unwrap();
     overlay.set_ui_pref("compact", "false").unwrap();
     assert_eq!(overlay.theme().unwrap().as_deref(), Some("dracula"));
 
     let verify_real = UserPrefsStore::open(&prefs_db).expect("reopen real");
     assert_eq!(verify_real.theme().unwrap().as_deref(), Some("nord"));
-    assert_eq!(verify_real.get("ui", "compact").unwrap().as_deref(), Some("true"));
+    assert_eq!(
+        verify_real.get("ui", "compact").unwrap().as_deref(),
+        Some("true")
+    );
     drop(verify_real);
 
     // 2. CLI `grein --sandbox status --json`: ephemeral state/db/socket removed on exit, no persistent state created
@@ -1053,12 +1119,22 @@ fn test_sandbox_mode_overlay_and_ephemeral_cleanup() {
     let sb_state_dir = PathBuf::from(status_json["state_dir"].as_str().unwrap());
     let sb_db_path = PathBuf::from(status_json["db_path"].as_str().unwrap());
     let sb_sock_path = PathBuf::from(status_json["socket_path"].as_str().unwrap());
-    assert!(!sb_state_dir.starts_with(temp.path().join("xdg")), "must use ephemeral temp dir, got {}", sb_state_dir.display());
-    assert!(!sb_state_dir.exists(), "ephemeral sandbox state_dir must be cleaned up on exit");
+    assert!(
+        !sb_state_dir.starts_with(temp.path().join("xdg")),
+        "must use ephemeral temp dir, got {}",
+        sb_state_dir.display()
+    );
+    assert!(
+        !sb_state_dir.exists(),
+        "ephemeral sandbox state_dir must be cleaned up on exit"
+    );
     assert!(!sb_db_path.exists());
     assert!(!sb_sock_path.exists());
     assert_eq!(status_json["socket_reachable"], false);
-    assert!(!temp.path().join("xdg/state").exists(), "sandbox must not create persistent xdg state");
+    assert!(
+        !temp.path().join("xdg/state").exists(),
+        "sandbox must not create persistent xdg state"
+    );
 
     // 3. CLI `grein --sandbox settings export` reads real prefs, while `settings import` does NOT write to disk!
     let mut export_cmd = grein_bin();
@@ -1073,7 +1149,11 @@ fn test_sandbox_mode_overlay_and_ephemeral_cleanup() {
     assert_eq!(exp_json["preferences"]["theme"]["name"], "nord");
 
     let patch_file = temp.path().join("mutate.toml");
-    std::fs::write(&patch_file, "[theme]\nname = \"gruvbox\"\n[ui]\ncompact = \"false\"\n").unwrap();
+    std::fs::write(
+        &patch_file,
+        "[theme]\nname = \"gruvbox\"\n[ui]\ncompact = \"false\"\n",
+    )
+    .unwrap();
     let mut import_cmd = grein_bin();
     configure_isolated_env(&mut import_cmd, temp.path(), &prefs_db);
     let imp_out = import_cmd
@@ -1087,7 +1167,10 @@ fn test_sandbox_mode_overlay_and_ephemeral_cleanup() {
     // Real prefs DB on disk must remain untouched!
     let verify_real_after = UserPrefsStore::open(&prefs_db).expect("reopen real after import");
     assert_eq!(verify_real_after.theme().unwrap().as_deref(), Some("nord"));
-    assert_eq!(verify_real_after.get("ui", "compact").unwrap().as_deref(), Some("true"));
+    assert_eq!(
+        verify_real_after.get("ui", "compact").unwrap().as_deref(),
+        Some("true")
+    );
 }
 
 #[test]
@@ -1136,11 +1219,19 @@ fn test_sandbox_prefs_loads_from_read_only_dir_without_sidecars() {
     assert_eq!(overlay.theme().unwrap().as_deref(), Some("tokyo-night"));
     assert_eq!(overlay.get("ui", "dense").unwrap().as_deref(), Some("true"));
 
-    overlay.set_theme("catppuccin").expect("in-memory write succeeds");
+    overlay
+        .set_theme("catppuccin")
+        .expect("in-memory write succeeds");
     assert_eq!(overlay.theme().unwrap().as_deref(), Some("catppuccin"));
 
-    assert!(!ro_dir.join("grein.db-wal").exists(), "must leave zero -wal sidecars");
-    assert!(!ro_dir.join("grein.db-shm").exists(), "must leave zero -shm sidecars");
+    assert!(
+        !ro_dir.join("grein.db-wal").exists(),
+        "must leave zero -wal sidecars"
+    );
+    assert!(
+        !ro_dir.join("grein.db-shm").exists(),
+        "must leave zero -shm sidecars"
+    );
 
     let ws = temp.path().join("ws");
     std::fs::create_dir_all(&ws).expect("mkdir ws");
@@ -1255,7 +1346,10 @@ async fn test_daemon_start_rejects_live_socket_without_clobbering_pid_or_socket(
         in_proc_err.to_string().contains("already running"),
         "unexpected error: {in_proc_err}"
     );
-    assert!(sock.exists(), "socket must remain intact after in-process conflict");
+    assert!(
+        sock.exists(),
+        "socket must remain intact after in-process conflict"
+    );
     assert_eq!(
         std::fs::read_to_string(&pid_file).expect("pid file after in-process conflict"),
         original_pid
@@ -1322,7 +1416,9 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
         "legacy first agent reply".to_string(),
     );
     storage.insert_node(&first_user).expect("insert first_user");
-    storage.insert_node(&first_agent).expect("insert first_agent");
+    storage
+        .insert_node(&first_agent)
+        .expect("insert first_agent");
 
     let rec = Arc::new(Mutex::new(RecordedPrompts::default()));
     let driver = Arc::new(V08Driver::new(false, Arc::clone(&rec)));
@@ -1362,15 +1458,18 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
         after_reset.is_empty(),
         "reset must clear all turns including legacy first turn, got: {after_reset:?}"
     );
-    let metas = engine.thread_metadata().await.expect("metadata after reset");
+    let metas = engine
+        .thread_metadata()
+        .await
+        .expect("metadata after reset");
     assert_eq!(metas.len(), 3);
-    assert!(metas
-        .iter()
-        .any(|m| m.thread_id == shell.thread_id && m.parent_thread_id.as_deref() == Some(&main.thread_id)));
+    assert!(metas.iter().any(|m| m.thread_id == shell.thread_id
+        && m.parent_thread_id.as_deref() == Some(&main.thread_id)));
 
     // Also verify legacy root thread + forked agent branch (FKs & branch turns preserved!)
     let temp2 = tempfile::tempdir().expect("tempdir2");
-    let storage2 = Arc::new(SqliteStorage::open(temp2.path().join("legacy_fork.db")).expect("sqlite2"));
+    let storage2 =
+        Arc::new(SqliteStorage::open(temp2.path().join("legacy_fork.db")).expect("sqlite2"));
     let u2 = ConversationNode::new(
         NodeId::new(),
         None::<NodeId>,
@@ -1418,26 +1517,31 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
         .get_thread_transcript(&branch2.thread_id)
         .await
         .expect("branch2 transcript");
-    assert_eq!(branch2_turns.len(), 2, "forked branch turns must remain intact");
+    assert_eq!(
+        branch2_turns.len(),
+        2,
+        "forked branch turns must remain intact"
+    );
     let metas2 = engine2.thread_metadata().await.expect("metas2");
-    assert!(metas2
-        .iter()
-        .any(|m| m.thread_id == branch2.thread_id && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
+    assert!(metas2.iter().any(|m| m.thread_id == branch2.thread_id
+        && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
 
     // Resetting the forked branch itself must preserve its parent_thread_id and clear only branch-local turns
     engine2
         .reset_thread_session(&branch2.thread_id)
         .await
         .expect("reset branch2");
-    assert!(
-        engine2
-            .get_thread_transcript(&branch2.thread_id)
-            .await
-            .expect("branch2 after reset")
-            .is_empty()
-    );
-    let metas2_after_branch_reset = engine2.thread_metadata().await.expect("metas2 after branch reset");
+    assert!(engine2
+        .get_thread_transcript(&branch2.thread_id)
+        .await
+        .expect("branch2 after reset")
+        .is_empty());
+    let metas2_after_branch_reset = engine2
+        .thread_metadata()
+        .await
+        .expect("metas2 after branch reset");
     assert!(metas2_after_branch_reset
         .iter()
-        .any(|m| m.thread_id == branch2.thread_id && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
+        .any(|m| m.thread_id == branch2.thread_id
+            && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
 }

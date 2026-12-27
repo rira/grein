@@ -23,7 +23,9 @@ async fn claude_observer_mark_terminal_drains_final_bytes_even_when_rich_log_alr
         .join("agent-drain01.jsonl");
     write_jsonl(
         &agent_file,
-        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Drain me"}})],
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Drain me"}}),
+        ],
     );
 
     let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
@@ -181,7 +183,9 @@ async fn claude_observer_reconcile_parent_idle_respects_disk_mtime_in_mt_runtime
         .join("agent-m8.jsonl");
     write_jsonl(
         &agent_file,
-        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Active on disk"}})],
+        &[
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Active on disk"}}),
+        ],
     );
 
     let observer = ClaudeSubagentObserver::with_timings(
@@ -261,7 +265,10 @@ async fn claude_observer_detects_end_turn_and_result_terminal_states_and_quiet_f
     let cwd = "/tmp/repo-term";
     let encoded = encode_claude_project_dir(cwd);
     let session_id = "sess-term";
-    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+    let subagents_dir = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents");
 
     let file_end = subagents_dir.join("agent-end1.jsonl");
     write_jsonl(
@@ -391,7 +398,10 @@ async fn claude_observer_prune_evict_and_dismiss_clean_up_entries_and_maps() {
     let cwd = "/tmp/repo-clean";
     let encoded = encode_claude_project_dir(cwd);
     let session_id = "sess-clean";
-    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+    let subagents_dir = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents");
 
     write_jsonl(
         &subagents_dir.join("agent-c1.jsonl"),
@@ -435,17 +445,26 @@ async fn claude_observer_prune_evict_and_dismiss_clean_up_entries_and_maps() {
     observer.mark_terminal("t-c", "sa-done2", SubagentStatus::Completed, None);
     std::thread::sleep(Duration::from_millis(25));
 
-    let evicted_stale =
-        observer.evict_expired_terminal_subagents(Duration::from_secs(60), Duration::from_millis(10));
-    assert_eq!(evicted_stale, vec![("t-c".to_string(), "sa-stale".to_string())]);
+    let evicted_stale = observer
+        .evict_expired_terminal_subagents(Duration::from_secs(60), Duration::from_millis(10));
+    assert_eq!(
+        evicted_stale,
+        vec![("t-c".to_string(), "sa-stale".to_string())]
+    );
     assert_eq!(observer.debug_map_counts(), (0, 0));
 
     let pruned = observer.prune_terminal_subagents("t-c");
     assert_eq!(pruned, vec!["sa-done2".to_string()]);
-    assert_eq!(observer.subagent_status("t-c", "sa-run"), Some(SubagentStatus::Running));
+    assert_eq!(
+        observer.subagent_status("t-c", "sa-run"),
+        Some(SubagentStatus::Running)
+    );
 
     observer.mark_terminal("t-c", "sa-run", SubagentStatus::Completed, None);
-    assert_eq!(observer.dismiss_terminal_subagents("t-c"), vec!["sa-run".to_string()]);
+    assert_eq!(
+        observer.dismiss_terminal_subagents("t-c"),
+        vec!["sa-run".to_string()]
+    );
     assert!(observer.list_subagents("t-c").is_empty());
     observer.shutdown();
 }

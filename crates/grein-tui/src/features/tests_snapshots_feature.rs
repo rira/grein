@@ -102,7 +102,10 @@ fn descriptor_has_expected_metadata_commands_and_zero_collisions() {
         .iter()
         .any(|c| c.name == "checkpoint"));
     for kb in SNAPSHOTS_DESCRIPTOR.keybinds {
-        assert_eq!(kb.scope, KeyScope::FeatureView(FeatureId::TimeTravelSnapshots));
+        assert_eq!(
+            kb.scope,
+            KeyScope::FeatureView(FeatureId::TimeTravelSnapshots)
+        );
     }
     assert!(verify_descriptor_collisions(&[&SNAPSHOTS_DESCRIPTOR]).is_ok());
 
@@ -223,22 +226,22 @@ fn pin_checkpoint_and_arm_confirm_workflow() {
     feature.open(tid.to_string(), "Main", None);
 
     let pin_out = feature.on_key(key(KeyCode::Char('p')), &view);
-    assert!(pin_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::SetSnapshotPinned {
+    assert!(pin_out
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::SetSnapshotPinned {
             thread_id: tid.to_string(),
             snapshot_id: s1.id,
             pinned: true,
-        }
-    )));
+        })));
 
     let save_out = feature.on_key(key(KeyCode::Char('s')), &view);
-    assert!(save_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::CreateSnapshot {
+    assert!(save_out
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::CreateSnapshot {
             thread_id: tid.to_string(),
             label: None,
             pinned: true,
-        }
-    )));
+        })));
 
     // Arm fork with 'f' -> confirm with 'y'
     let arm_fork = feature.on_key(key(KeyCode::Char('f')), &view);
@@ -281,12 +284,12 @@ fn pin_checkpoint_and_arm_confirm_workflow() {
     // Arm restore files only ('r') -> confirm with 'y'
     feature.on_key(key(KeyCode::Char('r')), &view);
     let confirm_restore_files = feature.on_key(key(KeyCode::Char('y')), &view);
-    assert!(confirm_restore_files.effects.contains(&HostEffect::QueueAction(
-        AppAction::RestoreSnapshot {
+    assert!(confirm_restore_files
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::RestoreSnapshot {
             snapshot_id: s1.id,
             restore_conversation: false,
-        }
-    )));
+        })));
 
     // Arm restore with conversation ('R') -> non-'y' key disarms cleanly
     feature.on_key(shift_key(KeyCode::Char('R')), &view);
@@ -308,12 +311,12 @@ fn pin_checkpoint_and_arm_confirm_workflow() {
     // Arm 'R' -> confirm with 'y'
     feature.on_key(shift_key(KeyCode::Char('R')), &view);
     let confirm_restore_conv = feature.on_key(key(KeyCode::Char('y')), &view);
-    assert!(confirm_restore_conv.effects.contains(&HostEffect::QueueAction(
-        AppAction::RestoreSnapshot {
+    assert!(confirm_restore_conv
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::RestoreSnapshot {
             snapshot_id: s1.id,
             restore_conversation: true,
-        }
-    )));
+        })));
 }
 
 #[test]
@@ -443,7 +446,10 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
 
     let snaps = feature.snapshots().to_vec();
     let open_out = toggle_diff(feature.state_mut().unwrap(), &snaps);
-    assert_eq!(feature.state().unwrap().selected_snapshot_id, Some(s_new.id));
+    assert_eq!(
+        feature.state().unwrap().selected_snapshot_id,
+        Some(s_new.id)
+    );
     assert!(open_out.iter().any(|e| matches!(
         e,
         HostEffect::QueueAction(AppAction::PreviewSnapshotDiff {
@@ -478,7 +484,10 @@ fn tab_toggles_diff_mode_persists_selection_and_clamps_to_rendered_diff_max_scro
 
     // Tab toggles to VsPrevious and requests (s_old, Some(s_new))
     let tab_prev = feature.on_key(key(KeyCode::Tab), &view);
-    assert_eq!(feature.state().unwrap().diff_mode, SnapshotDiffMode::VsPrevious);
+    assert_eq!(
+        feature.state().unwrap().diff_mode,
+        SnapshotDiffMode::VsPrevious
+    );
     assert!(feature.state().unwrap().show_diff);
     assert!(tab_prev.effects.iter().any(|e| matches!(
         e,

@@ -78,7 +78,9 @@ fn build_run_args_always_emits_no_new_privileges() {
     let (_prog, args) = rt
         .build_stdio_command(&base_run_spec())
         .expect("build_stdio_command");
-    assert!(args.iter().any(|a| a == "--security-opt=no-new-privileges:true"));
+    assert!(args
+        .iter()
+        .any(|a| a == "--security-opt=no-new-privileges:true"));
 }
 
 #[test]
@@ -321,8 +323,7 @@ fn mount_source_benign_symlink_emits_canonical_target_in_run_args() {
     let temp = tempfile::TempDir::new().expect("tempdir");
     let real_dir = temp.path().join("real-workspace");
     std::fs::create_dir(&real_dir).expect("create real-workspace");
-    let canonical_target =
-        std::fs::canonicalize(&real_dir).expect("canonicalize real-workspace");
+    let canonical_target = std::fs::canonicalize(&real_dir).expect("canonicalize real-workspace");
     let link_path = temp.path().join("ws-link");
     symlink(&real_dir, &link_path).expect("symlink real-workspace");
 
@@ -346,7 +347,14 @@ fn mount_source_benign_symlink_emits_canonical_target_in_run_args() {
 #[test]
 fn validate_workdir_requires_leading_slash_and_rejects_control_chars() {
     let rt = PodmanCliRuntime::with_runner("podman", ScriptedRunner::new(vec![]));
-    for bad_wd in ["workspace", "./workspace", "-w", "/ws\tdir", "/ws\x1bdir", "/ws\0dir"] {
+    for bad_wd in [
+        "workspace",
+        "./workspace",
+        "-w",
+        "/ws\tdir",
+        "/ws\x1bdir",
+        "/ws\0dir",
+    ] {
         let mut spec = base_run_spec();
         spec.workdir = Some(bad_wd.to_string());
         assert!(

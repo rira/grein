@@ -49,10 +49,7 @@ fn nested_multiplexer_precedence_beats_outer_terminal_emulators() {
         .with_term_program("ghostty")
         .with_ghostty_resources_dir("/usr/share/ghostty")
         .with_colorterm("truecolor");
-    assert_eq!(
-        default_adapter(&tmux_in_ghostty).kind(),
-        TerminalKind::Tmux
-    );
+    assert_eq!(default_adapter(&tmux_in_ghostty).kind(), TerminalKind::Tmux);
 
     // zellij inside iTerm2 -> Zellij wins (score 85 > 70)
     let zellij_in_iterm = TerminalEnv::default()
@@ -197,7 +194,10 @@ fn apple_terminal_never_probes_kkp_and_always_emits_setup_hint() {
             .map(|h| h.message)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(joined.contains("grein terminal setup apple-terminal"), "{joined}");
+        assert!(
+            joined.contains("grein terminal setup apple-terminal"),
+            "{joined}"
+        );
         assert!(joined.contains("Apple_Terminal"), "{joined}");
         assert!(joined.contains("Shift+Arrows"), "{joined}");
         assert!(joined.contains("Ctrl+G"), "{joined}");
@@ -265,7 +265,10 @@ fn keyboard_policies_enter_leave_symmetry_and_hints_across_all_providers() {
         (Arc::new(ITerm2Provider), "grein terminal setup iterm2"),
         (Arc::new(GhosttyProvider), "grein terminal setup ghostty"),
         (Arc::new(KittyProvider), "grein terminal setup kitty"),
-        (Arc::new(AlacrittyProvider), "grein terminal setup alacritty"),
+        (
+            Arc::new(AlacrittyProvider),
+            "grein terminal setup alacritty",
+        ),
     ];
     let env = TerminalEnv::default();
     let opts_on = TerminalSessionOptions::default();
@@ -431,7 +434,8 @@ fn color_caps_and_osc52_backend_delegate_to_provider_registry() {
     ));
 
     let tmux_sink = Arc::new(Mutex::new(Vec::new()));
-    let tmux_backend = Osc52Backend::with_adapter_and_sink(Arc::new(TmuxProvider), Arc::clone(&tmux_sink));
+    let tmux_backend =
+        Osc52Backend::with_adapter_and_sink(Arc::new(TmuxProvider), Arc::clone(&tmux_sink));
     tmux_backend.write("abc").unwrap();
     assert_eq!(
         *tmux_sink.lock().unwrap(),
@@ -464,7 +468,10 @@ fn key_inspector_formats_header_and_raw_bytes_including_empty_sequences() {
     );
     assert!(header.contains("adapter=tmux"), "{header}");
     assert!(header.contains("color=TrueColor"), "{header}");
-    assert!(header.contains("keyboard_protocol=ModifyOtherKeys"), "{header}");
+    assert!(
+        header.contains("keyboard_protocol=ModifyOtherKeys"),
+        "{header}"
+    );
 
     let opts = KeyInspectorOptions {
         enhance_keyboard: true,
@@ -497,7 +504,10 @@ fn key_inspector_formats_header_and_raw_bytes_including_empty_sequences() {
         raw_bytes: Vec::new(),
     };
     let formatted_empty = format_decoded_input(&empty_raw, &keymap, true);
-    assert!(formatted_empty.contains("Resize(120, 40)"), "{formatted_empty}");
+    assert!(
+        formatted_empty.contains("Resize(120, 40)"),
+        "{formatted_empty}"
+    );
     assert!(
         formatted_empty.contains("raw=[hex=<none> escaped=\"\"]"),
         "{formatted_empty}"

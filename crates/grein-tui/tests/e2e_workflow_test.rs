@@ -10,7 +10,8 @@ use grein_tui::engine_port::{
 };
 use grein_tui::layout::{compute_layout_with_chrome, subagent_strip_height};
 use grein_tui::runner::{
-    apply_engine_event, apply_hydrated_session, draw_frame_mut, handle_event, run_with_engine_events,
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, handle_event,
+    run_with_engine_events,
 };
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
@@ -46,9 +47,9 @@ impl MockLiveEngine {
                 id: trunk_id.to_string(),
                 title: title.to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
             thread_meta: vec![ThreadMeta {
                 thread_id: trunk_id.to_string(),
@@ -60,10 +61,10 @@ impl MockLiveEngine {
                 git_branch: None,
                 git_remote: None,
                 git_dirty: 0,
-                                  custom_name: None,
-                                  agent_provider: None,
-                                  workspace_root: None,
-                                  ..ThreadMeta::default()
+                custom_name: None,
+                agent_provider: None,
+                workspace_root: None,
+                ..ThreadMeta::default()
             }],
             active_thread_id: trunk_id.to_string(),
             turn_completed_notify: Arc::new(Notify::new()),
@@ -238,9 +239,9 @@ impl TuiEnginePort for MockLiveEngine {
             id: id.clone(),
             title: resolved_title,
             turns: Vec::new(),
-                               custom_name: None,
-                               agent_provider: None,
-                               ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         });
         guard.thread_meta.push(ThreadMeta {
             thread_id: id.clone(),
@@ -252,10 +253,10 @@ impl TuiEnginePort for MockLiveEngine {
             git_branch: None,
             git_remote: None,
             git_dirty: 0,
-                                   custom_name: None,
-                                   agent_provider: None,
-                                   workspace_root: None,
-                                   ..ThreadMeta::default()
+            custom_name: None,
+            agent_provider: None,
+            workspace_root: None,
+            ..ThreadMeta::default()
         });
         guard.active_thread_id = id.clone();
         Ok(id)
@@ -274,9 +275,9 @@ impl TuiEnginePort for MockLiveEngine {
             id: id.clone(),
             title: resolved_title,
             turns: Vec::new(),
-                         custom_name: None,
-                         agent_provider: None,
-                         ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         };
         guard.threads.push(thread.clone());
         guard.thread_meta.push(ThreadMeta {
@@ -289,10 +290,10 @@ impl TuiEnginePort for MockLiveEngine {
             git_branch: None,
             git_remote: None,
             git_dirty: 0,
-                                   custom_name: None,
-                                   agent_provider: None,
-                                   workspace_root: None,
-                                   ..ThreadMeta::default()
+            custom_name: None,
+            agent_provider: None,
+            workspace_root: None,
+            ..ThreadMeta::default()
         });
         guard.active_thread_id = id;
         Ok(thread)
@@ -317,7 +318,11 @@ impl TuiEnginePort for MockLiveEngine {
     ) -> io::Result<()> {
         let tx = {
             let mut guard = self.state.lock().unwrap();
-            if let Some(meta) = guard.thread_meta.iter_mut().find(|m| m.thread_id == source_id) {
+            if let Some(meta) = guard
+                .thread_meta
+                .iter_mut()
+                .find(|m| m.thread_id == source_id)
+            {
                 meta.merged = true;
             }
             guard.event_tx.clone()
@@ -436,8 +441,7 @@ fn send_text(tx: &mpsc::UnboundedSender<Event>, text: &str) {
 }
 
 fn send_key(tx: &mpsc::UnboundedSender<Event>, code: KeyCode, modifiers: KeyModifiers) {
-    tx.send(Event::Key(KeyEvent::new(code, modifiers)))
-        .unwrap();
+    tx.send(Event::Key(KeyEvent::new(code, modifiers))).unwrap();
 }
 
 fn render_to_string(terminal: &Terminal<TestBackend>) -> String {
@@ -739,8 +743,17 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             billed_tokens: None,
         },
     );
-    assert!(app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
-    assert_eq!(app.thread_store.active_transcript_md.matches("## Assistant").count(), 1);
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("Tokens concatenate smoothly"));
+    assert_eq!(
+        app.thread_store
+            .active_transcript_md
+            .matches("## Assistant")
+            .count(),
+        1
+    );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let streamed_screen = render_to_string(&terminal);
     assert!(streamed_screen.contains("✦ Tokens concatenate smoothly"));
@@ -761,12 +774,16 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             command: "echo hi".to_string(),
         })
     );
-    engine.run_shell_command("t-trunk", "echo hi").await.unwrap();
+    engine
+        .run_shell_command("t-trunk", "echo hi")
+        .await
+        .unwrap();
     while let Ok(ev) = rx.try_recv() {
         apply_engine_event(&mut app, ev);
     }
     assert!(app
-        .thread_store.active_transcript_md
+        .thread_store
+        .active_transcript_md
         .contains("$ echo hi (exit 0)\n```ansi\nhi\n```"));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_to_string(&terminal).contains("$ echo hi (exit 0)"));
@@ -790,7 +807,10 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         })
     );
     let b1 = engine.fork_branch("t-trunk", None).await.unwrap();
-    apply_engine_event(&mut app, TuiEngineEvent::ThreadCreated { thread: b1.clone() });
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadCreated { thread: b1.clone() },
+    );
     assert_eq!(app.active_thread_id(), b1.id);
     handle_event(
         &mut app,
@@ -814,7 +834,10 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         })
     );
     let b2 = engine.fork_branch(&b1.id, Some("bugfix")).await.unwrap();
-    apply_engine_event(&mut app, TuiEngineEvent::ThreadCreated { thread: b2.clone() });
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadCreated { thread: b2.clone() },
+    );
     assert_eq!(app.active_thread_id(), b2.id);
 
     // Stream content exclusively into bugfix branch
@@ -832,8 +855,14 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             billed_tokens: None,
         },
     );
-    assert!(app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
-    assert!(!app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("BUGFIX_ISOLATED"));
+    assert!(!app
+        .thread_store
+        .active_transcript_md
+        .contains("Tokens concatenate smoothly"));
 
     // Switch back to Trunk via Ctrl+G (Composer -> Tree) + Up navigation + Enter
     handle_event(
@@ -866,8 +895,14 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(app.active_thread_id(), "t-trunk");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert!(app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
-    assert!(!app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("Tokens concatenate smoothly"));
+    assert!(!app
+        .thread_store
+        .active_transcript_md
+        .contains("BUGFIX_ISOLATED"));
 
     // Switch back to bugfix branch via Ctrl+G -> Tree Enter and confirm isolation in both directions
     handle_event(
@@ -896,8 +931,14 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     )
     .unwrap();
     assert_eq!(app.active_thread_id(), b2.id);
-    assert!(app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
-    assert!(!app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("BUGFIX_ISOLATED"));
+    assert!(!app
+        .thread_store
+        .active_transcript_md
+        .contains("Tokens concatenate smoothly"));
 
     // 5. PermissionRequested popup renders visibly -> 'y' approves, 'n' denies
     apply_engine_event(
@@ -973,7 +1014,10 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         },
     );
     assert_eq!(
-        app.thread_store.thread_statuses.get(&b2.id).map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get(&b2.id)
+            .map(String::as_str),
         Some("streaming")
     );
     handle_event(
@@ -1156,7 +1200,10 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
         !tree_text.contains("ᛉ Auth Child") && !tree_text.contains("ᛉ JWT Grandchild"),
         "idle sub-branches must omit ᛉ:\n{tree_text}"
     );
-    assert!(!tree_text.contains('⚓'), "Tree must not contain ⚓:\n{tree_text}");
+    assert!(
+        !tree_text.contains('⚓'),
+        "Tree must not contain ⚓:\n{tree_text}"
+    );
     assert!(
         !tree_text.contains("User:"),
         "Tree must not contain User: rows:\n{tree_text}"
@@ -1204,9 +1251,9 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
                 id: format!("t-{i}"),
                 title: format!("Branch-{i:02}"),
                 turns: Vec::new(),
-                         custom_name: None,
-                         agent_provider: None,
-                         ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             })
             .collect();
         let meta = (0..14)
@@ -1220,10 +1267,10 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
                 git_branch: None,
                 git_remote: None,
                 git_dirty: 0,
-                         custom_name: None,
-                         agent_provider: None,
-                         workspace_root: None,
-                         ..ThreadMeta::default()
+                custom_name: None,
+                agent_provider: None,
+                workspace_root: None,
+                ..ThreadMeta::default()
             })
             .collect();
         (threads, meta)
@@ -1471,7 +1518,10 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
 
     send_text(&key_tx_a, "explain dag");
     send_key(&key_tx_a, KeyCode::Enter, KeyModifiers::NONE);
-    wait_for("root turn completed", || engine.completed_turns_count() >= 1).await;
+    wait_for("root turn completed", || {
+        engine.completed_turns_count() >= 1
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     send_text(&key_tx_a, "/:grein experiment");
@@ -1481,7 +1531,10 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
 
     send_text(&key_tx_a, "branch idea");
     send_key(&key_tx_a, KeyCode::Enter, KeyModifiers::NONE);
-    wait_for("branch turn completed", || engine.completed_turns_count() >= 2).await;
+    wait_for("branch turn completed", || {
+        engine.completed_turns_count() >= 2
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     send_key(&key_tx_a, KeyCode::Char('g'), KeyModifiers::CONTROL);
@@ -1495,8 +1548,7 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
     let layout = rendered_layout(&terminal_branch, Rect::new(0, 0, 140, 28), 0);
     let branch_transcript = render_rect_to_string(&terminal_branch, layout.transcript_area);
     assert!(
-        branch_transcript
-            .contains("> ↳ Forked from Main Trunk (2 ancestor turns in LLM context)"),
+        branch_transcript.contains("> ↳ Forked from Main Trunk (2 ancestor turns in LLM context)"),
         "expected fork banner on branched transcript:\n{branch_transcript}"
     );
     assert!(branch_transcript.contains("branch idea"));
@@ -1687,9 +1739,9 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
                 id: "t-1".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -1841,10 +1893,7 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
     send_text(&key_tx, "why?");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("mid-sentence '?' turn submitted", || {
-        engine
-            .recorded_turns()
-            .iter()
-            .any(|(_, p)| p == "why?")
+        engine.recorded_turns().iter().any(|(_, p)| p == "why?")
     })
     .await;
 
@@ -1926,9 +1975,9 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
                     id: "t-root".to_string(),
                     title: "Main".to_string(),
                     turns: Vec::new(),
-                                  custom_name: None,
-                                  agent_provider: None,
-                                  ..HydratedThread::default()
+                    custom_name: None,
+                    agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -1954,10 +2003,10 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
                 git_branch: None,
                 git_remote: None,
                 git_dirty: 0,
-                        custom_name: None,
-                        agent_provider: None,
-                        workspace_root: None,
-                        ..ThreadMeta::default()
+                custom_name: None,
+                agent_provider: None,
+                workspace_root: None,
+                ..ThreadMeta::default()
             }])
         }
         async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
@@ -1995,11 +2044,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
     });
 
     wait_for("startup metadata called", || {
-        engine
-            .call_log
-            .lock()
-            .unwrap()
-            .contains(&"thread_metadata")
+        engine.call_log.lock().unwrap().contains(&"thread_metadata")
     })
     .await;
 
@@ -2009,7 +2054,10 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
         let sub_idx = log.iter().position(|&c| c == "subscribe_events").unwrap();
         let hyd_idx = log.iter().position(|&c| c == "hydrate_session").unwrap();
         let meta_idx = log.iter().position(|&c| c == "thread_metadata").unwrap();
-        assert!(sub_idx < hyd_idx && hyd_idx < meta_idx, "call order: {log:?}");
+        assert!(
+            sub_idx < hyd_idx && hyd_idx < meta_idx,
+            "call order: {log:?}"
+        );
     }
 
     // Fork a branch while second thread_metadata() call is still blocked on Notify
@@ -2421,8 +2469,14 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
     let mut help_term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut help_term, &mut help_app).unwrap();
     let help_screen = render_to_string(&help_term);
-    assert!(help_screen.contains("WRITE Mode (Terminal & Composer)"), "{help_screen}");
-    assert!(help_screen.contains("MANAGE Mode (Sidebar)"), "{help_screen}");
+    assert!(
+        help_screen.contains("WRITE Mode (Terminal & Composer)"),
+        "{help_screen}"
+    );
+    assert!(
+        help_screen.contains("MANAGE Mode (Sidebar)"),
+        "{help_screen}"
+    );
     assert!(help_screen.contains("Tab"), "{help_screen}");
     assert!(help_screen.contains("Ctrl+F/B, Ctrl+U/D"), "{help_screen}");
     assert!(help_screen.contains("/:theme"), "{help_screen}");

@@ -570,10 +570,11 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
         .or_else(|| non_empty_str(params.get("kind")));
     let claude_tool_name =
         extract_claude_tool_name(params, tool_call.unwrap_or(&serde_json::Value::Null));
-    let options: Vec<AcpPermissionOption> = parse_json_vec::<AcpPermissionOption>(params.get("options"))
-        .into_iter()
-        .filter(|opt| !opt.option_id.trim().is_empty())
-        .collect();
+    let options: Vec<AcpPermissionOption> =
+        parse_json_vec::<AcpPermissionOption>(params.get("options"))
+            .into_iter()
+            .filter(|opt| !opt.option_id.trim().is_empty())
+            .collect();
 
     Some((
         session_id.clone(),

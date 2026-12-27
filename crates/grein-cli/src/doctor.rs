@@ -392,7 +392,12 @@ fn check_preferences_db(prefs_path: Option<&Path>, probe: &DbProbe) -> DoctorChe
 fn check_container_runtime(runtime: &dyn ContainerRuntimePort) -> DoctorCheck {
     let status = runtime.check_availability();
     if status.available {
-        let detail = match status.version.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let detail = match status
+            .version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(version) => format!("{} available ({version})", status.runtime_name),
             None => format!("{} available", status.runtime_name),
         };
@@ -691,7 +696,9 @@ mod tests {
         use std::os::unix::net::UnixListener;
 
         let temp = tempfile::tempdir().expect("tempdir");
-        let state_dir = temp.path().join("xdg-state/workspaces/demo-0123456789abcdef");
+        let state_dir = temp
+            .path()
+            .join("xdg-state/workspaces/demo-0123456789abcdef");
         let db_path = state_dir.join("session.db");
         let runtime_dir = temp.path().join("xdg-run");
         std::fs::create_dir_all(&state_dir).expect("mkdir state_dir");
@@ -715,7 +722,9 @@ mod tests {
         assert_eq!(ws_missing.status, CheckStatus::Ok);
         assert!(ws_missing.detail.contains(&state_dir.display().to_string()));
         assert!(ws_missing.detail.contains(&db_path.display().to_string()));
-        assert!(ws_missing.detail.contains(&socket_path.display().to_string()));
+        assert!(ws_missing
+            .detail
+            .contains(&socket_path.display().to_string()));
         assert!(ws_missing.detail.contains("reachable=true"));
 
         SqliteStorage::open(&db_path).expect("create valid session.db");
@@ -747,7 +756,10 @@ mod tests {
 
         let deps = DoctorDeps::from_env();
         assert_eq!(deps.state_dir, grein_core::paths::global_state_dir());
-        assert_eq!(deps.default_db_path, grein_core::paths::global_session_db_path());
+        assert_eq!(
+            deps.default_db_path,
+            grein_core::paths::global_session_db_path()
+        );
         assert_eq!(
             deps.default_socket_path,
             grein_core::paths::global_daemon_socket_path()

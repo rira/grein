@@ -180,7 +180,9 @@ async fn edit_queued_prompt_local_pending_rekeys_and_rolls_back_on_transient_fai
     let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
 
     app.submit_composer_prompt("original");
-    let lid = app.thread_store.thread_queued_turns["t1"][0].queue_id.clone();
+    let lid = app.thread_store.thread_queued_turns["t1"][0]
+        .queue_id
+        .clone();
     assert!(app.begin_edit_queued_prompt("t1", &lid));
     app.submit_composer_prompt("edited");
     crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
@@ -202,7 +204,10 @@ async fn edit_queued_prompt_local_pending_rekeys_and_rolls_back_on_transient_fai
         .expect("QueuedPromptEditFailed channel open");
     process_runner_local_event(&mut app, failed_ev, &mut e_rx, &mut state);
 
-    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "original");
+    assert_eq!(
+        app.thread_store.thread_queued_turns["t1"][0].content,
+        "original"
+    );
     assert_eq!(app.composer.input_buffer, "edited");
     assert!(app.composer.pending_edit_originals.is_empty());
 }
@@ -235,11 +240,20 @@ fn edit_queued_prompt_failure_while_editing_another_item_stashes_to_thread_draft
 
     assert_eq!(app.composer.input_buffer, "second");
     assert_eq!(
-        app.composer.editing_queued.as_ref().map(|e| e.queue_id.as_str()),
+        app.composer
+            .editing_queued
+            .as_ref()
+            .map(|e| e.queue_id.as_str()),
         Some("q-2")
     );
-    assert_eq!(app.thread_store.thread_drafts.get("t1").map(String::as_str), Some("edit1"));
-    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "first");
+    assert_eq!(
+        app.thread_store.thread_drafts.get("t1").map(String::as_str),
+        Some("edit1")
+    );
+    assert_eq!(
+        app.thread_store.thread_queued_turns["t1"][0].content,
+        "first"
+    );
 
     assert!(app.handle_key_event(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Esc,
@@ -353,7 +367,10 @@ fn queued_prompt_popped_while_editing_another_item_stashes_without_corrupting_ed
 
     assert_eq!(app.composer.input_buffer, "second");
     assert_eq!(
-        app.composer.editing_queued.as_ref().map(|e| e.queue_id.as_str()),
+        app.composer
+            .editing_queued
+            .as_ref()
+            .map(|e| e.queue_id.as_str()),
         Some("q-2")
     );
     assert_eq!(
@@ -399,7 +416,9 @@ fn stale_editing_queued_transition_restores_stashed_thread_draft() {
 fn deferred_edit_and_deferred_pop_rolls_back_optimistic_local_pending_item() {
     let mut app = build_queue_test_app("t1");
     app.submit_composer_prompt("v1");
-    let lid = app.thread_store.thread_queued_turns["t1"][0].queue_id.clone();
+    let lid = app.thread_store.thread_queued_turns["t1"][0]
+        .queue_id
+        .clone();
     assert!(app.begin_edit_queued_prompt("t1", &lid));
     app.submit_composer_prompt("v2");
     assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "v2");

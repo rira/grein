@@ -185,8 +185,10 @@ impl App {
             return;
         }
         let title = self.display_title_for(&tid, &tid);
-        self.modals
-            .set_thread_delete(PendingThreadDelete { thread_id: tid, title });
+        self.modals.set_thread_delete(PendingThreadDelete {
+            thread_id: tid,
+            title,
+        });
     }
 
     pub(super) fn execute_clear_command(&mut self, from_palette: bool) {
@@ -246,13 +248,14 @@ impl App {
     }
 
     pub(crate) fn perform_clear_session(&mut self, target_id: String) {
-
         if target_id == self.thread_store.active_thread_id {
             self.clear_pane_selection();
             self.thread_store.active_transcript_md.clear();
             self.composer.pending_attachments.clear();
         }
-        self.thread_store.thread_pending_attachments.remove(&target_id);
+        self.thread_store
+            .thread_pending_attachments
+            .remove(&target_id);
         self.thread_store.thread_transcripts.remove(&target_id);
         self.thread_store.thread_blocks.remove(&target_id);
         self.thread_store.thread_blocks_synced_md.remove(&target_id);
@@ -263,7 +266,9 @@ impl App {
         self.thread_store.thread_thoughts.remove(&target_id);
         self.thread_store.thread_active_tool.remove(&target_id);
         self.thread_store.thread_active_tools.remove(&target_id);
-        self.thread_store.streaming_assistant_threads.remove(&target_id);
+        self.thread_store
+            .streaming_assistant_threads
+            .remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
         self.thread_store.thread_queued_turns.remove(&target_id);
         let _ = self.ui_prefs.stream_reveal.flush_thread(&target_id);
@@ -296,14 +301,20 @@ impl App {
         self.thread_store.thread_agent_meta.remove(&target_id);
         self.thread_store.thread_config_options.remove(&target_id);
         self.thread_store.thread_commands.remove(&target_id);
-        self.thread_store.thread_statuses
+        self.thread_store
+            .thread_statuses
             .insert(target_id.clone(), "idle".to_string());
         self.transcript_viewport_mut(&target_id).scroll_to_bottom();
 
         if target_id == self.thread_store.active_thread_id {
             self.sync_anchors();
         } else {
-            if let Some(thread) = self.thread_store.threads.iter_mut().find(|t| t.id == target_id) {
+            if let Some(thread) = self
+                .thread_store
+                .threads
+                .iter_mut()
+                .find(|t| t.id == target_id)
+            {
                 thread.anchors.clear();
             }
             crate::app::tree_order::rebuild_tree_nodes(self);
@@ -329,7 +340,8 @@ impl App {
         }
         let Some(raw_path) = parse_term_cwd(rest) else {
             if let Some(cur) = self
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(&target_id)
                 .and_then(|m| m.cwd.as_deref())
                 .map(str::trim)
@@ -387,7 +399,8 @@ mod tests {
         assert!(attached.should_quit());
         assert_eq!(attached.exit_reason, TuiExitReason::Reload);
 
-        let mut attached_server = App::with_services(TuiServices::default().with_attached_to_daemon(true));
+        let mut attached_server =
+            App::with_services(TuiServices::default().with_attached_to_daemon(true));
         attached_server.execute_sidebar_command(":reload --server");
         assert!(attached_server.should_quit());
         assert_eq!(attached_server.exit_reason, TuiExitReason::ReloadServer);

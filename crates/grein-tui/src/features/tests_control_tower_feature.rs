@@ -4,8 +4,8 @@ use ratatui::layout::Rect;
 use ratatui::Terminal;
 
 use crate::app::tower_rows::{
-    TowerFilter, TowerHitRow, TowerPendingPermissionPreview, TowerPhaseTone, TowerRow,
-    TowerScope, TowerSnapshot,
+    TowerFilter, TowerHitRow, TowerPendingPermissionPreview, TowerPhaseTone, TowerRow, TowerScope,
+    TowerSnapshot,
 };
 use crate::app::AppAction;
 use crate::engine_port::PermissionDecisionScope;
@@ -221,11 +221,11 @@ fn filter_cycling_navigation_scroll_and_jump() {
     )));
 
     let cancel = feature.on_key(key(KeyCode::Char('x')), &view);
-    assert!(cancel.effects.contains(&HostEffect::QueueAction(
-        AppAction::CancelTurn {
+    assert!(cancel
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::CancelTurn {
             thread_id: "t-active".to_string()
-        }
-    )));
+        })));
 
     feature.set_thread_cwd("t-active", "/tmp/wt-active");
     let open_trace = feature.on_key(key(KeyCode::Char('t')), &view);
@@ -281,7 +281,13 @@ fn protected_approval_grace_two_step_arm_confirm_disarm_and_vanish_rebind() {
     let keymap = Keymap::default();
     let view = host_view(&theme, &keymap, false);
 
-    let mut prod = make_row("t-prod", "Prod", TowerPhaseTone::Attention, 0, "approve: bash");
+    let mut prod = make_row(
+        "t-prod",
+        "Prod",
+        TowerPhaseTone::Attention,
+        0,
+        "approve: bash",
+    );
     prod.profile_badge = Some("PROD".to_string());
     prod.profile_prompt_on_enter = true;
     prod.pending_permission = Some(TowerPendingPermissionPreview {
@@ -291,7 +297,13 @@ fn protected_approval_grace_two_step_arm_confirm_disarm_and_vanish_rebind() {
         option_count: 3,
     });
 
-    let mut next = make_row("t-next", "Next", TowerPhaseTone::Attention, 0, "approve: bash");
+    let mut next = make_row(
+        "t-next",
+        "Next",
+        TowerPhaseTone::Attention,
+        0,
+        "approve: bash",
+    );
     next.pending_permission = Some(TowerPendingPermissionPreview {
         request_id: "req-next".to_string(),
         tool_name: Some("bash".to_string()),
@@ -512,7 +524,13 @@ fn filter_tower_snapshot_recent_hides_quiet_idle_rows_and_tracks_count() {
     quiet.is_recent = false;
     let recent_idle = make_row("t-recent", "Recent", TowerPhaseTone::Idle, 4, "idle");
     let active = make_row("t-active", "Active", TowerPhaseTone::Active, 2, "streaming");
-    let mut stale_queued = make_row("t-queued", "Queued", TowerPhaseTone::Queued, 3, "queued (1)");
+    let mut stale_queued = make_row(
+        "t-queued",
+        "Queued",
+        TowerPhaseTone::Queued,
+        3,
+        "queued (1)",
+    );
     stale_queued.is_recent = false;
     stale_queued.queued_turns = 1;
 

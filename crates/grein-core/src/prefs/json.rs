@@ -179,7 +179,9 @@ fn parse_json_theme_root(
             .get(THEME_NAMESPACE)
             .cloned()
             .ok_or_else(|| {
-                CoreError::Validation("settings JSON does not contain a 'theme' section".to_string())
+                CoreError::Validation(
+                    "settings JSON does not contain a 'theme' section".to_string(),
+                )
             })?;
         return Ok(SettingsPatch {
             version: full.version,

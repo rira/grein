@@ -47,7 +47,9 @@ fn test_code_syntax_highlighter_isp_contract_and_two_face_languages() {
     assert_eq!(custom_lines[0].spans[0].style.fg, Some(Color::Cyan));
 
     let hl: &dyn CodeSyntaxHighlighter = default_highlighter();
-    for tag in ["rust", "nix", "ts", "tsx", "toml", "bash", "json", "yaml", "diff"] {
+    for tag in [
+        "rust", "nix", "ts", "tsx", "toml", "bash", "json", "yaml", "diff",
+    ] {
         assert!(hl.supports_language(tag), "expected support for {tag}");
     }
     for plain in ["", "text", "markdown"] {
@@ -60,20 +62,35 @@ fn test_code_syntax_highlighter_isp_contract_and_two_face_languages() {
         Color::DarkGray,
     );
     assert_eq!(nix.len(), 2);
-    assert!(nix[1].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(Color::Magenta)));
-    assert!(nix[1].spans.iter().any(|s| s.content == "with" && s.style.fg == Some(Color::Magenta)));
-    assert!(nix[1].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(Color::Green)));
+    assert!(nix[1]
+        .spans
+        .iter()
+        .any(|s| s.content == "let" && s.style.fg == Some(Color::Magenta)));
+    assert!(nix[1]
+        .spans
+        .iter()
+        .any(|s| s.content == "with" && s.style.fg == Some(Color::Magenta)));
+    assert!(nix[1]
+        .spans
+        .iter()
+        .any(|s| s.content == "\"ok\"" && s.style.fg == Some(Color::Green)));
 
     let latte = ThemePalette::from_preset(crate::theme::ThemePreset::CatppuccinLatte);
     let latte_syn = SyntaxPalette::from_theme(&latte);
-    let themed_nix = hl.highlight_block_with_palette(
-        "nix",
-        "let x = \"ok\"; in x # note",
-        &latte_syn,
-    );
-    assert!(themed_nix[0].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(latte_syn.keyword)));
-    assert!(themed_nix[0].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(latte_syn.string)));
-    assert!(themed_nix[0].spans.iter().any(|s| s.content == "# note" && s.style.fg == Some(latte_syn.comment)));
+    let themed_nix =
+        hl.highlight_block_with_palette("nix", "let x = \"ok\"; in x # note", &latte_syn);
+    assert!(themed_nix[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "let" && s.style.fg == Some(latte_syn.keyword)));
+    assert!(themed_nix[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "\"ok\"" && s.style.fg == Some(latte_syn.string)));
+    assert!(themed_nix[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "# note" && s.style.fg == Some(latte_syn.comment)));
 
     let themed_diff = hl.highlight_block_with_palette(
         "diff",
@@ -82,7 +99,10 @@ fn test_code_syntax_highlighter_isp_contract_and_two_face_languages() {
     );
     assert_eq!(themed_diff[0].spans[0].style.fg, Some(latte_syn.diff_meta));
     assert_eq!(themed_diff[1].spans[0].style.fg, Some(latte_syn.diff_hunk));
-    assert_eq!(themed_diff[2].spans[0].style.fg, Some(latte_syn.diff_remove));
+    assert_eq!(
+        themed_diff[2].spans[0].style.fg,
+        Some(latte_syn.diff_remove)
+    );
     assert_eq!(themed_diff[3].spans[0].style.fg, Some(latte_syn.diff_add));
 }
 
@@ -163,7 +183,16 @@ fn test_info_string_normalization_and_aliases() {
         assert!(hl.supports_language(tag), "expected support for {tag}");
     }
 
-    for plain in ["", "   ", "text", "txt", "plain", "markdown", "md", "text,no_run"] {
+    for plain in [
+        "",
+        "   ",
+        "text",
+        "txt",
+        "plain",
+        "markdown",
+        "md",
+        "text,no_run",
+    ] {
         assert!(!hl.supports_language(plain), "expected plain for {plain:?}");
     }
 
@@ -184,7 +213,11 @@ fn test_richer_scopes_functions_operators_and_storage_keywords() {
         "def check(a, b):\n    return a and b or not (a in b)",
         &syn,
     );
-    let check_span = py[0].spans.iter().find(|s| s.content == "check").expect("check fn");
+    let check_span = py[0]
+        .spans
+        .iter()
+        .find(|s| s.content == "check")
+        .expect("check fn");
     assert_eq!(check_span.style.fg, Some(syn.function));
     for word_op in ["and", "or", "not", "in"] {
         let sp = py[1]
@@ -208,21 +241,48 @@ fn test_richer_scopes_functions_operators_and_storage_keywords() {
         "package demo\nfun greet() { val x = 1 + 2 }",
         &syn,
     );
-    assert!(kt[0].spans.iter().any(|s| s.content == "package" && s.style.fg == Some(syn.keyword)));
-    assert!(kt[1].spans.iter().any(|s| s.content == "fun" && s.style.fg == Some(syn.keyword)));
-    assert!(kt[1].spans.iter().any(|s| s.content == "val" && s.style.fg == Some(syn.keyword)));
+    assert!(kt[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "package" && s.style.fg == Some(syn.keyword)));
+    assert!(kt[1]
+        .spans
+        .iter()
+        .any(|s| s.content == "fun" && s.style.fg == Some(syn.keyword)));
+    assert!(kt[1]
+        .spans
+        .iter()
+        .any(|s| s.content == "val" && s.style.fg == Some(syn.keyword)));
 
     let rust = hl.highlight_block_with_palette(
         "rust",
         "fn add(a: i32, b: i32) -> i32 { let mut c = a + b; if c == 0 && a != b { c } else { 1 } }",
         &syn,
     );
-    assert!(rust[0].spans.iter().any(|s| s.content == "add" && s.style.fg == Some(syn.function)));
-    assert!(rust[0].spans.iter().any(|s| s.content == "+" && s.style.fg == Some(syn.operator)));
-    assert!(rust[0].spans.iter().any(|s| s.content == "==" && s.style.fg == Some(syn.operator)));
-    assert!(rust[0].spans.iter().any(|s| s.content == "&&" && s.style.fg == Some(syn.operator)));
-    assert!(rust[0].spans.iter().any(|s| s.content == "!=" && s.style.fg == Some(syn.operator)));
-    assert!(rust[0].spans.iter().any(|s| s.content == "mut" && s.style.fg == Some(syn.keyword)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "add" && s.style.fg == Some(syn.function)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "+" && s.style.fg == Some(syn.operator)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "==" && s.style.fg == Some(syn.operator)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "&&" && s.style.fg == Some(syn.operator)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "!=" && s.style.fg == Some(syn.operator)));
+    assert!(rust[0]
+        .spans
+        .iter()
+        .any(|s| s.content == "mut" && s.style.fg == Some(syn.keyword)));
 }
 
 #[test]
@@ -254,8 +314,9 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
     };
     {
         let cap = syntect_adapter::BLOCK_CACHE_CAPACITY;
-        let mut local_cache =
-            lru::LruCache::new(std::num::NonZeroUsize::new(cap).unwrap_or(std::num::NonZeroUsize::MIN));
+        let mut local_cache = lru::LruCache::new(
+            std::num::NonZeroUsize::new(cap).unwrap_or(std::num::NonZeroUsize::MIN),
+        );
         for i in 0..(cap + 2) {
             local_cache.put(key_base(i), Arc::new(Vec::<Vec<(String, Style)>>::new()));
         }
@@ -276,7 +337,9 @@ fn test_block_lru_cache_hits_evicts_and_skips_oversized() {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         assert!(
-            cache.iter().all(|(k, _)| !k.code.contains(unique_stream_tag)),
+            cache
+                .iter()
+                .all(|(k, _)| !k.code.contains(unique_stream_tag)),
             "streaming fence highlighting must not pollute BLOCK_CACHE"
         );
     }
@@ -304,7 +367,8 @@ fn test_streaming_fence_matches_full_highlight_token_by_token() {
             let streaming = hl.highlight_streaming_block_with_palette(lang, &acc, &syn);
             let full = hl.highlight_block_with_palette(lang, &acc, &syn);
             assert_eq!(
-                streaming, full,
+                streaming,
+                full,
                 "streaming mismatch for {lang} at prefix len {}: {acc:?}",
                 acc.len()
             );
@@ -347,8 +411,14 @@ fn test_default_palette_and_22_language_highlighting() {
         ("html", "<section id=\"main\">ok</section>"),
         ("css", "body { color: #112233; margin: 4px; }"),
         ("dockerfile", "FROM rust:1.80\nRUN cargo build --release"),
-        ("hcl", "resource \"aws_s3_bucket\" \"b\" {\n  acl = \"private\"\n}"),
-        ("zig", "const std = @import(\"std\");\npub fn main() void {}"),
+        (
+            "hcl",
+            "resource \"aws_s3_bucket\" \"b\" {\n  acl = \"private\"\n}",
+        ),
+        (
+            "zig",
+            "const std = @import(\"std\");\npub fn main() void {}",
+        ),
         ("swift", "protocol Named { var name: String { get } }"),
         ("csharp", "namespace App;\npublic record Item(int Id);"),
         ("php", "<?php\nfunction greet($n) { return \"hi\"; }"),
@@ -358,7 +428,10 @@ fn test_default_palette_and_22_language_highlighting() {
         ("rust", "pub fn f() -> usize { 42 }"),
         ("ts", "export const n: number = 1 + 2;"),
         ("sql", "SELECT id FROM users WHERE active = true;"),
-        ("bash", "export FOO=\"bar\"\nif [ -n \"$FOO\" ]; then echo 1; fi"),
+        (
+            "bash",
+            "export FOO=\"bar\"\nif [ -n \"$FOO\" ]; then echo 1; fi",
+        ),
         ("yaml", "name: grein\nenabled: true\nport: 8080"),
         ("toml", "[package]\nname = \"grein\"\nport = 8080"),
         ("json", "{\"name\": \"grein\", \"count\": 3}"),
@@ -372,7 +445,10 @@ fn test_default_palette_and_22_language_highlighting() {
             .iter()
             .flat_map(|l| l.spans.iter())
             .any(|s| s.style.fg.is_some() && s.style.fg != Some(Color::Reset));
-        assert!(has_styled, "expected highlighted spans for {lang}: {lines:?}");
+        assert!(
+            has_styled,
+            "expected highlighted spans for {lang}: {lines:?}"
+        );
     }
 }
 
@@ -420,7 +496,11 @@ fn test_pass1_fixes_attribute_distinctness_imports_arrows_escapes_and_empty_line
         py[0].spans
     );
 
-    let c_code = hl.highlight_block_with_palette("c", "#include <stdio.h>\n#define X 1 \\\n\nint y = 2;", &syn);
+    let c_code = hl.highlight_block_with_palette(
+        "c",
+        "#include <stdio.h>\n#define X 1 \\\n\nint y = 2;",
+        &syn,
+    );
     assert!(
         c_code[0]
             .spans

@@ -125,7 +125,10 @@ fn discovers_skills_workflows_commands_with_provider_filtering_and_precedence() 
             .description
             .as_str()
     };
-    assert_eq!(find("shared-skill"), "[skill] Shared repo skill description");
+    assert_eq!(
+        find("shared-skill"),
+        "[skill] Shared repo skill description"
+    );
     assert_eq!(find("two-tier"), "[skill] Repo override skill");
     assert_eq!(find("deploy-app"), "[skill] User deploy skill");
     assert_eq!(find("builtin-only"), "[skill] Builtin only skill");
@@ -294,7 +297,10 @@ done
     let mut rx = engine.subscribe_tui_events();
     let main = engine.ensure_main_thread().await.expect("main");
 
-    let opts = engine.agent_options(&main.thread_id).await.expect("options");
+    let opts = engine
+        .agent_options(&main.thread_id)
+        .await
+        .expect("options");
     let rev = opts
         .available_commands
         .iter()
@@ -310,7 +316,9 @@ done
     while let Ok(ev) = rx.try_recv() {
         if let EngineStreamEvent::AgentCommandsUpdated { commands, .. } = ev {
             if commands.iter().any(|c| c.name == "my-local-skill")
-                && commands.iter().any(|c| c.name == "review" && c.description == "ACP review")
+                && commands
+                    .iter()
+                    .any(|c| c.name == "review" && c.description == "ACP review")
             {
                 saw_merged_event = true;
             }
@@ -360,15 +368,15 @@ done
     )));
     let engine2 = InProcessEngine::with_dependencies(deps2).expect("engine2");
     let main2 = engine2.ensure_main_thread().await.expect("main2");
-    let opts2 = engine2.agent_options(&main2.thread_id).await.expect("options2");
+    let opts2 = engine2
+        .agent_options(&main2.thread_id)
+        .await
+        .expect("options2");
     assert!(opts2
         .available_commands
         .iter()
         .any(|c| c.name == "my-local-skill"));
-    assert!(opts2
-        .available_commands
-        .iter()
-        .any(|c| c.name == "review"));
+    assert!(opts2.available_commands.iter().any(|c| c.name == "review"));
 }
 
 #[test]

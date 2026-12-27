@@ -7,7 +7,9 @@ use grein_tui::engine_port::{
 };
 use tokio::sync::mpsc;
 
-use super::tui_to_engine::{is_unsupported_engine_error, to_io, EngineClientPort, InitialSessionMode};
+use super::tui_to_engine::{
+    is_unsupported_engine_error, to_io, EngineClientPort, InitialSessionMode,
+};
 use super::turn_error_dedup::TurnErrorDedup;
 use crate::engine::{truncate_chars_with_ellipsis, GreinEngine, ThreadSummary};
 
@@ -38,9 +40,7 @@ pub(super) fn spawn_event_bridge(
                 TuiEngineEvent::DaemonReconnected => {
                     saw_disconnected = false;
                 }
-                TuiEngineEvent::Error { message }
-                    if turn_dedup.intercept_stream_error(message) =>
-                {
+                TuiEngineEvent::Error { message } if turn_dedup.intercept_stream_error(message) => {
                     continue;
                 }
                 _ => {}
@@ -60,7 +60,10 @@ pub(super) fn spawn_event_bridge(
 }
 
 impl<E: GreinEngine> EngineClientPort<E> {
-    pub(super) async fn load_hydrated_turns(&self, thread_id: &str) -> io::Result<Vec<HydratedTurn>> {
+    pub(super) async fn load_hydrated_turns(
+        &self,
+        thread_id: &str,
+    ) -> io::Result<Vec<HydratedTurn>> {
         let entries = self
             .client
             .get_thread_transcript(thread_id)
@@ -255,7 +258,11 @@ impl<E: GreinEngine> EngineClientPort<E> {
         })
     }
 
-    pub(super) async fn fork_thread_impl(&self, thread_id: &str, anchor_id: &str) -> io::Result<String> {
+    pub(super) async fn fork_thread_impl(
+        &self,
+        thread_id: &str,
+        anchor_id: &str,
+    ) -> io::Result<String> {
         let trimmed_anchor = anchor_id.trim();
         let (source, title) = if trimmed_anchor.is_empty() {
             (Some(thread_id), None)

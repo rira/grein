@@ -4,7 +4,9 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
-use crate::model::{AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus};
+use crate::model::{
+    AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
+};
 
 use super::nodes::insert_node_with_conn;
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};

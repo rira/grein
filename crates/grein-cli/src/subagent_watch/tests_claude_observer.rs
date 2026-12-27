@@ -257,11 +257,9 @@ async fn claude_observer_tails_agent_jsonl_dedups_prompt_and_streams_incremental
                 replace,
                 entries,
                 ..
-            } if subagent_id == "toolu-parent-1" => Some((
-                *seq,
-                *replace,
-                entries.iter().map(|i| i.kind).collect(),
-            )),
+            } if subagent_id == "toolu-parent-1" => {
+                Some((*seq, *replace, entries.iter().map(|i| i.kind).collect()))
+            }
             _ => None,
         })
         .collect();
@@ -269,7 +267,9 @@ async fn claude_observer_tails_agent_jsonl_dedups_prompt_and_streams_incremental
     assert_eq!(tx_events[1].0, 6);
     assert!(!tx_events[1].1, "incremental append uses replace=false");
     assert!(tx_events[1].2.contains(&SubagentTranscriptEntryKind::Error));
-    assert!(tx_events[1].2.contains(&SubagentTranscriptEntryKind::Message));
+    assert!(tx_events[1]
+        .2
+        .contains(&SubagentTranscriptEntryKind::Message));
 
     let fetched = observer
         .subagent_transcript("t-claude", "toolu-parent-1")
@@ -336,7 +336,10 @@ async fn claude_observer_correlates_concurrent_agents_by_hint_and_prompt_with_cw
         .subagent_transcript("t-m", "sa-api")
         .await
         .expect("api transcript");
-    assert_eq!(api_tx.entries[0].detail.as_deref(), Some("Review API routes"));
+    assert_eq!(
+        api_tx.entries[0].detail.as_deref(),
+        Some("Review API routes")
+    );
 
     observer.shutdown();
 }
@@ -431,7 +434,10 @@ fn watcher_reconcile_parent_idle_works_on_multithread_tokio_runtime() {
     let temp = tempfile::tempdir().expect("tempdir");
     let brain = temp.path().join("brain");
     let child_log = brain.join("c-mt/.system_generated/logs/transcript.jsonl");
-    write_jsonl(&child_log, &[json!({"step_index": 1, "thinking": "working"})]);
+    write_jsonl(
+        &child_log,
+        &[json!({"step_index": 1, "thinking": "working"})],
+    );
 
     let watcher = SubagentWatcher::with_quiet_threshold(
         brain,
@@ -464,19 +470,25 @@ fn watcher_reconcile_parent_idle_works_on_multithread_tokio_runtime() {
 }
 
 #[tokio::test]
-async fn claude_observer_rejects_stale_files_defers_ambiguous_prompt_and_excludes_mismatched_fallback() {
+async fn claude_observer_rejects_stale_files_defers_ambiguous_prompt_and_excludes_mismatched_fallback(
+) {
     let temp = tempfile::tempdir().expect("tempdir");
     let projects_root = temp.path().join("projects");
     let cwd = "/tmp/repo-h1";
     let encoded = encode_claude_project_dir(cwd);
     let session_id = "sess-h1";
-    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+    let subagents_dir = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents");
 
     // 1. Stale file (mtime 10s before started_at_ms) must NOT link to Running candidate with no prompt
     let stale_file = subagents_dir.join("agent-stale01.jsonl");
     write_jsonl(
         &stale_file,
-        &[json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "old"}]}})],
+        &[
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "old"}]}}),
+        ],
     );
     let past_mt = SystemTime::now() - Duration::from_secs(10);
     fs::OpenOptions::new()
@@ -499,7 +511,9 @@ async fn claude_observer_rejects_stale_files_defers_ambiguous_prompt_and_exclude
     let deferred_file = subagents_dir.join("agent-defer01.jsonl");
     write_jsonl(
         &deferred_file,
-        &[json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "thinking first"}]}})],
+        &[
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "thinking first"}]}}),
+        ],
     );
     observer.note_subagent_prompt("t-h1", "sa-fresh", "Target prompt");
     observer.poll_once();

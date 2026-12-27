@@ -160,7 +160,10 @@ mod tests {
             assert!(slow_rx.try_recv().is_ok());
         }
         assert!(
-            matches!(slow_rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)),
+            matches!(
+                slow_rx.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            ),
             "slow consumer must be evicted on overflow"
         );
     }

@@ -81,9 +81,10 @@ pub(crate) fn run_command_with_timeout(
         ..ProcessRunOptions::default()
     };
     let output = process_runner::run_command(cmd, &options).map_err(|err| match err {
-        ProcessError::Timeout(limit) => {
-            GitError::CommandFailed(format!("git command timed out after {}ms", limit.as_millis()))
-        }
+        ProcessError::Timeout(limit) => GitError::CommandFailed(format!(
+            "git command timed out after {}ms",
+            limit.as_millis()
+        )),
         other => GitError::CommandFailed(other.to_string()),
     })?;
 
@@ -420,7 +421,12 @@ mod tests {
 
         run_git(
             repo.path(),
-            &["remote", "add", "origin", "git@github.com:grein-org/grein.git"],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:grein-org/grein.git",
+            ],
         );
         assert_eq!(
             inspect_git_remote_org_repo(repo.path()).as_deref(),

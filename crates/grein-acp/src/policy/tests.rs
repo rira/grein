@@ -105,11 +105,14 @@ fn untrusted_title_never_allows_but_still_denies_even_for_non_command_tools() {
         .with_kind("execute")
         .with_title("git status -s");
     assert_eq!(title_only_safe.command_line(), None);
-    assert_eq!(title_only_safe.command_line_for_deny(), Some("git status -s"));
+    assert_eq!(
+        title_only_safe.command_line_for_deny(),
+        Some("git status -s")
+    );
     assert_eq!(gate.evaluate(&title_only_safe), PolicyDecision::PromptUser);
 
-    let title_deny = ToolInvocationRequest::new("custom_tool", serde_json::json!({}))
-        .with_title("rm -rf /");
+    let title_deny =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({})).with_title("rm -rf /");
     assert_eq!(gate.evaluate(&title_deny), PolicyDecision::Deny);
 
     let param_deny_non_cmd = ToolInvocationRequest::new(
@@ -161,7 +164,10 @@ fn scoped_deny_thread_and_session_and_thread_precedence_over_session() {
 
     let edit_req = ToolInvocationRequest::new("edit_file", serde_json::json!({"Path": "a.rs"}));
     gate.record_decision(&s1, &t1, &edit_req, PermissionDecision::DenyThread);
-    assert_eq!(gate.evaluate_scoped(&s1, &t1, &edit_req), PolicyDecision::Deny);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &edit_req),
+        PolicyDecision::Deny
+    );
     assert_eq!(
         gate.evaluate_scoped(&s1, &t2, &edit_req),
         PolicyDecision::PromptUser
@@ -249,8 +255,8 @@ fn policy_config_decoder_port_works_without_toml_types() {
         }
     }
 
-    let policy =
-        SecurityPolicy::from_configs_with_decoder(&StubDecoder, Some("read"), None).expect("decode");
+    let policy = SecurityPolicy::from_configs_with_decoder(&StubDecoder, Some("read"), None)
+        .expect("decode");
     assert!(policy.allow_read_tools());
     assert_eq!(policy.allow_commands(), &["cargo check"]);
 }
@@ -277,20 +283,19 @@ fn is_write_or_edit_tool_recognizes_write_kinds_and_aliases() {
     let write_file = ToolInvocationRequest::new("write_file", serde_json::json!({}));
     assert!(write_file.is_write_or_edit_tool());
 
-    let edit_kind = ToolInvocationRequest::new("custom_tool", serde_json::json!({}))
-        .with_kind("edit");
+    let edit_kind =
+        ToolInvocationRequest::new("custom_tool", serde_json::json!({})).with_kind("edit");
     assert!(edit_kind.is_write_or_edit_tool());
 
-    let claude_edit = ToolInvocationRequest::new("mcp", serde_json::json!({}))
-        .with_claude_tool_name("MultiEdit");
+    let claude_edit =
+        ToolInvocationRequest::new("mcp", serde_json::json!({})).with_claude_tool_name("MultiEdit");
     assert!(claude_edit.is_write_or_edit_tool());
 
     let bash_cmd = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "ls" }))
         .with_kind("execute");
     assert!(!bash_cmd.is_write_or_edit_tool());
 
-    let read_tool = ToolInvocationRequest::new("Read", serde_json::json!({}))
-        .with_kind("read");
+    let read_tool = ToolInvocationRequest::new("Read", serde_json::json!({})).with_kind("read");
     assert!(!read_tool.is_write_or_edit_tool());
 }
 
@@ -330,7 +335,12 @@ fn escaped_quote_pipe_splitting_bypass_is_blocked_and_not_collapsed() {
     let scoped_gate = PolicyGate::new(SecurityPolicy::ask_all());
     let s1 = SessionId::new("s1");
     let t1 = ThreadId::new("t1");
-    scoped_gate.record_decision(&s1, &t1, &cmd_req("echo hello"), PermissionDecision::AlwaysSession);
+    scoped_gate.record_decision(
+        &s1,
+        &t1,
+        &cmd_req("echo hello"),
+        PermissionDecision::AlwaysSession,
+    );
     assert_eq!(
         scoped_gate.evaluate_scoped(&s1, &t1, &cmd_req(payload)),
         PolicyDecision::PromptUser,
@@ -461,7 +471,12 @@ fn scoped_approval_prevents_subcommand_path_and_pre_flag_escalation() {
         ("docker -H tcp://evil:2375 ps", "docker ps"),
     ] {
         let s = SessionId::new(format!("sess-{approved}"));
-        gate.record_decision(&s, &t1, &cmd_req(approved), PermissionDecision::AlwaysSession);
+        gate.record_decision(
+            &s,
+            &t1,
+            &cmd_req(approved),
+            PermissionDecision::AlwaysSession,
+        );
         assert_eq!(
             gate.evaluate_scoped(&s, &t1, &cmd_req(escalated)),
             PolicyDecision::PromptUser,
@@ -512,9 +527,21 @@ fn env_assignment_and_negation_do_not_collapse_scoped_request_key() {
     let t2 = ThreadId::new("t2");
 
     for (safe_cmd, dangerous_cmd, decision) in [
-        ("FOO=1 ls", "FOO=1 rm -rf /", PermissionDecision::AlwaysSession),
-        ("FOO=1 ls", "FOO=1 rm -rf /", PermissionDecision::AlwaysThread),
-        ("BAR=a BAZ=b ls", "BAR=a rm -rf /", PermissionDecision::AlwaysSession),
+        (
+            "FOO=1 ls",
+            "FOO=1 rm -rf /",
+            PermissionDecision::AlwaysSession,
+        ),
+        (
+            "FOO=1 ls",
+            "FOO=1 rm -rf /",
+            PermissionDecision::AlwaysThread,
+        ),
+        (
+            "BAR=a BAZ=b ls",
+            "BAR=a rm -rf /",
+            PermissionDecision::AlwaysSession,
+        ),
         ("! ls", "! rm -rf /", PermissionDecision::AlwaysSession),
         ("! ls", "! rm -rf /", PermissionDecision::AlwaysThread),
     ] {
@@ -527,7 +554,10 @@ fn env_assignment_and_negation_do_not_collapse_scoped_request_key() {
         };
         let sess = SessionId::new(format!("{}-{safe_cmd}-{decision:?}", s1));
         gate.record_decision(&sess, thread, &safe_req, decision);
-        assert_eq!(gate.evaluate_scoped(&sess, thread, &safe_req), PolicyDecision::Allow);
+        assert_eq!(
+            gate.evaluate_scoped(&sess, thread, &safe_req),
+            PolicyDecision::Allow
+        );
         assert_eq!(
             gate.evaluate_scoped(&sess, thread, &dangerous_req),
             PolicyDecision::PromptUser,
@@ -733,10 +763,7 @@ fn env_left_to_right_bundles_and_nested_split_string_are_unwrapped() {
         );
     }
 
-    for allowed in [
-        r#"env -S '-S "echo ok"'"#,
-        r#"env -uS echo ok"#,
-    ] {
+    for allowed in [r#"env -S '-S "echo ok"'"#, r#"env -uS echo ok"#] {
         assert_eq!(
             gate.evaluate(&cmd_req(allowed)),
             PolicyDecision::Allow,

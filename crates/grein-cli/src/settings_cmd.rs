@@ -180,7 +180,9 @@ pub fn handle_settings_with(
     }
 }
 
-pub fn handle_settings(args: &SettingsArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn handle_settings(
+    args: &SettingsArgs,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let deps = match &args.command {
         SettingsCommand::Export(_) => SettingsDeps::from_read_only_env()?,
         SettingsCommand::Import(_) => SettingsDeps::from_env()?,
@@ -260,7 +262,10 @@ mod tests {
             SettingsFormat::Json
         );
         assert_eq!(
-            resolve_export_format(Some(OutputFormatArg::Toml), Some(Path::new("settings.json"))),
+            resolve_export_format(
+                Some(OutputFormatArg::Toml),
+                Some(Path::new("settings.json"))
+            ),
             SettingsFormat::Toml
         );
         assert_eq!(

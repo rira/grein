@@ -129,7 +129,8 @@ fn turn_queue_dtos_and_events_serde_roundtrip_and_compat() {
     assert!(legacy_hydrated.queued_turns.is_empty());
     assert!(!legacy_hydrated.queue_paused);
     assert_eq!(legacy_hydrated.active_user_node_id, None);
-    let legacy_json = serde_json::to_string(&legacy_hydrated).expect("encode legacy HydratedThread");
+    let legacy_json =
+        serde_json::to_string(&legacy_hydrated).expect("encode legacy HydratedThread");
     assert!(!legacy_json.contains("active_user_node_id"));
 
     let summary = QueuedTurnSummary {

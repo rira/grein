@@ -38,9 +38,9 @@ fn format_enhancement_status(
         KeyboardProtocolPolicy::KittyDisambiguate => {
             "policy=KittyDisambiguate, active=true (DISAMBIGUATE_ESCAPE_CODES)".to_string()
         }
-        KeyboardProtocolPolicy::BoundedProbeKitty { timeout_ms } => format!(
-            "policy=BoundedProbeKitty({timeout_ms}ms), active={keyboard_enhanced}"
-        ),
+        KeyboardProtocolPolicy::BoundedProbeKitty { timeout_ms } => {
+            format!("policy=BoundedProbeKitty({timeout_ms}ms), active={keyboard_enhanced}")
+        }
     }
 }
 
@@ -87,8 +87,8 @@ enum ExitStep {
 
 impl PendingExitKey {
     fn step(&mut self, key: KeyEvent) -> ExitStep {
-        let is_ctrl_c = key.modifiers == KeyModifiers::CONTROL
-            && matches!(key.code, KeyCode::Char('c' | 'C'));
+        let is_ctrl_c =
+            key.modifiers == KeyModifiers::CONTROL && matches!(key.code, KeyCode::Char('c' | 'C'));
         let is_plain_q = key.modifiers.is_empty() && matches!(key.code, KeyCode::Char('q'));
 
         match (*self, is_ctrl_c, is_plain_q) {
@@ -375,10 +375,8 @@ mod tests {
     fn format_inspected_key_event_reports_shift_up_ctrl_g_and_alt_z() {
         let keymap = Keymap::default();
 
-        let shift_up = format_inspected_key_event(
-            KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT),
-            &keymap,
-        );
+        let shift_up =
+            format_inspected_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT), &keymap);
         assert!(shift_up.contains("code=Up"), "{shift_up}");
         assert!(shift_up.contains("modifiers=SHIFT"), "{shift_up}");
         assert!(shift_up.contains("kind=Press"), "{shift_up}");
@@ -405,7 +403,10 @@ mod tests {
             ),
             &keymap,
         );
-        assert!(ctrl_shift_p.contains("Ctrl+Shift+P (ctrl+shift+p)"), "{ctrl_shift_p}");
+        assert!(
+            ctrl_shift_p.contains("Ctrl+Shift+P (ctrl+shift+p)"),
+            "{ctrl_shift_p}"
+        );
         assert!(ctrl_shift_p.contains("command_palette"), "{ctrl_shift_p}");
 
         let ctrl_g = format_inspected_key_event(
@@ -432,10 +433,8 @@ mod tests {
             );
         }
 
-        let super_up = format_inspected_key_event(
-            KeyEvent::new(KeyCode::Up, KeyModifiers::SUPER),
-            &keymap,
-        );
+        let super_up =
+            format_inspected_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::SUPER), &keymap);
         assert!(
             super_up.contains("ignored (unsupported modifier: SUPER)"),
             "{super_up}"

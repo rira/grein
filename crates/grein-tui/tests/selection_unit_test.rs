@@ -110,10 +110,7 @@ fn test_extract_lines_selection_single_multi_and_trailing_spaces() {
         extract_lines_selection(&lines, &meta, (0, 1), (0, 4)),
         "ello"
     );
-    assert_eq!(
-        extract_lines_selection(&lines, &meta, (0, 2), (0, 2)),
-        "l"
-    );
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 2), (0, 2)), "l");
     assert_eq!(
         extract_lines_selection(&lines, &meta, (0, 0), (0, 5)),
         "hello "
@@ -122,10 +119,7 @@ fn test_extract_lines_selection_single_multi_and_trailing_spaces() {
         extract_lines_selection(&lines, &meta, (0, 6), (0, 99)),
         "world"
     );
-    assert_eq!(
-        extract_lines_selection(&lines, &meta, (0, 12), (0, 20)),
-        ""
-    );
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 12), (0, 20)), "");
     assert_eq!(
         extract_lines_selection(&lines, &meta, (0, 6), (3, 2)),
         "world\nsecond line\n\nlas"
@@ -146,10 +140,7 @@ fn test_extract_lines_selection_wide_emojis_and_combining_marks() {
     let meta = vec![LineMeta::default(); lines.len()];
 
     // "a" [0], "🦀" [1..=2], "b" [3], "日" [4..=5], "本" [6..=7], "語" [8..=9]
-    assert_eq!(
-        extract_lines_selection(&lines, &meta, (0, 1), (0, 2)),
-        "🦀"
-    );
+    assert_eq!(extract_lines_selection(&lines, &meta, (0, 1), (0, 2)), "🦀");
     // Starting on second half of emoji snaps cleanly to include the whole glyph.
     assert_eq!(
         extract_lines_selection(&lines, &meta, (0, 2), (0, 3)),
@@ -169,10 +160,7 @@ fn test_extract_lines_selection_wide_emojis_and_combining_marks() {
         extract_lines_selection(&lines, &meta, (1, 0), (1, 0)),
         "e\u{0301}"
     );
-    assert_eq!(
-        extract_lines_selection(&lines, &meta, (1, 1), (1, 1)),
-        "x"
-    );
+    assert_eq!(extract_lines_selection(&lines, &meta, (1, 1), (1, 1)), "x");
 }
 
 #[test]
@@ -395,7 +383,11 @@ fn test_word_bounds_at_uuid_paths_branches_and_trailing_dot() {
     ] {
         let start = line.find(token).unwrap();
         let end = start + token.len() - 1;
-        assert_eq!(word_bounds_at(line, start + 2), Some((start, end)), "{token}");
+        assert_eq!(
+            word_bounds_at(line, start + 2),
+            Some((start, end)),
+            "{token}"
+        );
     }
     let status_dot = line.find("status.json.").unwrap();
     assert_eq!(

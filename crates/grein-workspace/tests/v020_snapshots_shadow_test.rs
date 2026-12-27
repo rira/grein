@@ -156,7 +156,10 @@ async fn rejects_invalid_snapshot_ids_on_both_drivers() {
             "git driver must reject {bad_id:?}"
         );
         assert!(
-            shadow_driver.capture_snapshot(&plain, bad_id).await.is_err(),
+            shadow_driver
+                .capture_snapshot(&plain, bad_id)
+                .await
+                .is_err(),
             "shadow driver must reject {bad_id:?}"
         );
     }
@@ -184,7 +187,11 @@ async fn routing_resolves_pre_git_shadow_handles_after_git_init_and_rejects_mixe
         .await
         .expect("capture shadow snapshot");
     assert!(!pre_git_snap.handle.backend_is_git);
-    let snap_dir = pre_git_snap.handle.shadow_path.clone().expect("shadow path");
+    let snap_dir = pre_git_snap
+        .handle
+        .shadow_path
+        .clone()
+        .expect("shadow path");
 
     run_git_ok(&ws, &["init"]);
     run_git_ok(&ws, &["config", "user.name", "Test User"]);

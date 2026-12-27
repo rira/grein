@@ -178,7 +178,10 @@ fn alt_globals_and_alt_digits_no_longer_intercept_by_default() {
     // WRITE Composer: Alt+Z/K/J/H/L and Alt+1..9 do not trigger zoom, scroll, sibling switch, or root jump
     app.set_focus(FocusedPane::Composer);
     for ch in ['z', 'k', 'j', 'h', 'l'] {
-        assert!(!app.handle_key_event(alt(ch)), "Alt+{ch} must not intercept in Composer");
+        assert!(
+            !app.handle_key_event(alt(ch)),
+            "Alt+{ch} must not intercept in Composer"
+        );
     }
     for digit in '1'..='9' {
         assert!(
@@ -201,7 +204,9 @@ fn alt_globals_and_alt_digits_no_longer_intercept_by_default() {
 
     // WRITE Terminal: Alt+Z/K/J/H/L and Alt+1..9 pass through to PtyWrite rather than intercepting
     app.switch_thread("t1");
-    app.thread_store.pty_screens.insert("t1".to_string(), PtyScreenSnapshot::default());
+    app.thread_store
+        .pty_screens
+        .insert("t1".to_string(), PtyScreenSnapshot::default());
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('z')));
     assert!(!app.ui_prefs.sidebar_hidden);
@@ -249,11 +254,26 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
         key(KeyCode::Char('y')),
     ] {
         assert!(app.handle_key_event(ev));
-        assert!(app.pending_actions.is_empty(), "retired {ev:?} queued action");
-        assert!(app.agent_picker().is_none(), "retired {ev:?} opened agent_picker");
-        assert!(app.profile_picker().is_none(), "retired {ev:?} opened profile_picker");
-        assert_eq!(app.interaction.status_notice, None, "retired {ev:?} set status_notice");
-        assert_eq!(app.interaction.last_copied_text, None, "retired {ev:?} copied text");
+        assert!(
+            app.pending_actions.is_empty(),
+            "retired {ev:?} queued action"
+        );
+        assert!(
+            app.agent_picker().is_none(),
+            "retired {ev:?} opened agent_picker"
+        );
+        assert!(
+            app.profile_picker().is_none(),
+            "retired {ev:?} opened profile_picker"
+        );
+        assert_eq!(
+            app.interaction.status_notice, None,
+            "retired {ev:?} set status_notice"
+        );
+        assert_eq!(
+            app.interaction.last_copied_text, None,
+            "retired {ev:?} copied text"
+        );
     }
 
     // Retired Worktrees keys: S, w, y; and 'p' opens Command Palette instead of pruning
@@ -261,9 +281,16 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.pending_actions.clear();
     app.worktree_panel.worktree_selected_idx = 1;
-    for ev in [shift_char('S'), key(KeyCode::Char('w')), key(KeyCode::Char('y'))] {
+    for ev in [
+        shift_char('S'),
+        key(KeyCode::Char('w')),
+        key(KeyCode::Char('y')),
+    ] {
         assert!(app.handle_key_event(ev));
-        assert!(app.pending_actions.is_empty(), "retired WT {ev:?} queued action");
+        assert!(
+            app.pending_actions.is_empty(),
+            "retired WT {ev:?} queued action"
+        );
         assert_eq!(app.interaction.last_copied_text, None);
     }
 
@@ -334,7 +361,10 @@ fn ctrl_shift_p_and_ctrl_g_p_open_command_palette_from_write_and_manage() {
     assert!(app.is_palette_active());
     app.handle_key_event(key(KeyCode::Esc));
 
-    app.ui_prefs.keymap.bind(BindableAction::CommandPalette, "none").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::CommandPalette, "none")
+        .unwrap();
     app.switch_thread("c1");
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(ctrl_shift_p()));
@@ -378,7 +408,8 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
         default_app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let help_screen = render_screen(&mut default_app, 110, 30);
         assert_eq!(
-            default_app.modals.help().map_or(0, |h| h.max_scroll), 0,
+            default_app.modals.help().map_or(0, |h| h.max_scroll),
+            0,
             "Help modal must fit 110x30 for {preset:?}:\n{help_screen}"
         );
         assert!(help_screen.contains("Ctrl+Shift+P"), "{help_screen}");
@@ -391,7 +422,9 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     }
 
     // Group Overview renders updated quick keys without [a] or [c]
-    if default_app.is_help_active() { default_app.modals.active = None; }
+    if default_app.is_help_active() {
+        default_app.modals.active = None;
+    }
     default_app.switch_thread("g1");
     default_app.set_focus(FocusedPane::Tree);
     let group_screen = render_screen(&mut default_app, 120, 26);

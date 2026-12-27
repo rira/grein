@@ -314,9 +314,7 @@ impl WorktreeSession {
                 continue;
             }
 
-            let candidate_path_str = candidate_dir
-                .to_str()
-                .ok_or(WorkspaceError::InvalidPath)?;
+            let candidate_path_str = candidate_dir.to_str().ok_or(WorkspaceError::InvalidPath)?;
 
             let output = Self::git_output(
                 self.repo.root(),
@@ -372,7 +370,10 @@ impl WorktreeSession {
     }
 
     pub fn merge_to_primary(&self) -> Result<MergeResult, WorkspaceError> {
-        let output = Self::git_output(self.repo.root(), &["merge", "--", self.branch_name.as_str()])?;
+        let output = Self::git_output(
+            self.repo.root(),
+            &["merge", "--", self.branch_name.as_str()],
+        )?;
 
         if output.status.success() {
             return Ok(MergeResult::Success);

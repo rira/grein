@@ -132,7 +132,13 @@ fn tool_call_upsert_default_collapsed_grouping_and_width_truncation() {
         Some("Read Cargo.toml".into()),
         Some(2_500),
     );
-    t.complete_tool_call(Some("tc-2"), "read_file", "[package]\nname = \"grein\"", false, Some(4_000));
+    t.complete_tool_call(
+        Some("tc-2"),
+        "read_file",
+        "[package]\nname = \"grein\"",
+        false,
+        Some(4_000),
+    );
 
     let grouped_lines = t.render_lines(90);
     let grouped_texts = lines_text(&grouped_lines);
@@ -190,9 +196,17 @@ fn tool_call_upsert_default_collapsed_grouping_and_width_truncation() {
         Some("Write config".into()),
         Some(5_000),
     );
-    t.complete_tool_call(Some("tc-err"), "write_file", "permission denied", true, Some(5_200));
+    t.complete_tool_call(
+        Some("tc-err"),
+        "write_file",
+        "permission denied",
+        true,
+        Some(5_200),
+    );
     let with_err_texts = lines_text(&t.render_lines(90));
-    assert!(with_err_texts.iter().any(|l| l.contains("▶ ✓ 2 tool calls")));
+    assert!(with_err_texts
+        .iter()
+        .any(|l| l.contains("▶ ✓ 2 tool calls")));
     assert!(with_err_texts
         .iter()
         .any(|l| l.contains("▼ ✗ write_file (Write config)")));
@@ -248,7 +262,9 @@ fn engine_tool_events_do_not_dump_raw_stdout_into_active_transcript_md_and_prese
     );
 
     assert!(
-        !app.thread_store.active_transcript_md.contains("RAW_STDOUT_SECRET_LINE_1"),
+        !app.thread_store
+            .active_transcript_md
+            .contains("RAW_STDOUT_SECRET_LINE_1"),
         "raw tool stdout must not be dumped into active_transcript_md: {}",
         app.thread_store.active_transcript_md
     );
@@ -308,7 +324,8 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     // /context command displays stats
     app.submit_composer_prompt("/:context");
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("42k") && s.contains("200k") && s.contains("21%")));
 
@@ -368,7 +385,8 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     draw_frame_mut(&mut medium_term, &mut app).unwrap();
     let medium_screen = render_screen(&medium_term);
     assert!(
-        medium_screen.contains("· 1 active subagent") || medium_screen.contains("1 active subagent"),
+        medium_screen.contains("· 1 active subagent")
+            || medium_screen.contains("1 active subagent"),
         "expected subagent count prioritized on medium terminal:\n{medium_screen}"
     );
 
@@ -412,7 +430,10 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
     let default_lines: Vec<&str> = default_screen.lines().collect();
     let composer_footer = default_lines[default_lines.len() - 2];
     let last_line = default_lines[default_lines.len() - 1];
-    assert!(!composer_footer.contains("agent · default"), "{composer_footer}");
+    assert!(
+        !composer_footer.contains("agent · default"),
+        "{composer_footer}"
+    );
     assert!(!composer_footer.contains("· ·"), "{composer_footer}");
     assert!(composer_footer.contains("✓ idle"), "{composer_footer}");
     assert!(last_line.contains("0 subagents"), "{last_line}");

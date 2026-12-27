@@ -28,8 +28,6 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check formatting
-        # Non-blocking until the standalone workspace-wide `style: cargo fmt --all` PR lands.
-        continue-on-error: true
         run: cargo fmt --all -- --check
 
       - name: Run Clippy

@@ -410,7 +410,10 @@ mod tests {
             .await
             .expect("idle reader must exit promptly on tx.closed()")
             .expect("read");
-        assert_eq!(eof, 0, "expected client socket halves to drop on tx.closed()");
+        assert_eq!(
+            eof, 0,
+            "expected client socket halves to drop on tx.closed()"
+        );
     }
 
     #[tokio::test]
@@ -445,7 +448,10 @@ mod tests {
             .await
             .expect("initial disconnect")
             .expect("first event");
-        assert!(matches!(first, EngineStreamEvent::DaemonDisconnected { .. }));
+        assert!(matches!(
+            first,
+            EngineStreamEvent::DaemonDisconnected { .. }
+        ));
 
         let second = tokio::time::timeout(Duration::from_millis(500), rx.recv())
             .await

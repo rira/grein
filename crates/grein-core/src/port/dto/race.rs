@@ -91,7 +91,10 @@ impl RacerStatus {
     }
 
     pub const fn is_active(&self) -> bool {
-        matches!(self, Self::Pending | Self::Running | Self::WaitingPermission)
+        matches!(
+            self,
+            Self::Pending | Self::Running | Self::WaitingPermission
+        )
     }
 
     pub const fn is_finished(&self) -> bool {
@@ -321,10 +324,16 @@ mod tests {
             assert_eq!(status.as_str(), wire);
             assert_eq!(status.to_string(), wire);
             assert_eq!(status.is_terminal(), terminal);
-            assert_eq!(wire.parse::<RaceStatus>().expect("parse race status"), status);
+            assert_eq!(
+                wire.parse::<RaceStatus>().expect("parse race status"),
+                status
+            );
             let json = serde_json::to_string(&status).expect("serialize");
             assert_eq!(json, format!("\"{wire}\""));
-            assert_eq!(serde_json::from_str::<RaceStatus>(&json).expect("decode"), status);
+            assert_eq!(
+                serde_json::from_str::<RaceStatus>(&json).expect("decode"),
+                status
+            );
         }
 
         for (status, wire, active) in [
@@ -343,10 +352,16 @@ mod tests {
             assert_eq!(status.to_string(), wire);
             assert_eq!(status.is_active(), active);
             assert_eq!(status.is_finished(), !active);
-            assert_eq!(wire.parse::<RacerStatus>().expect("parse racer status"), status);
+            assert_eq!(
+                wire.parse::<RacerStatus>().expect("parse racer status"),
+                status
+            );
             let json = serde_json::to_string(&status).expect("serialize");
             assert_eq!(json, format!("\"{wire}\""));
-            assert_eq!(serde_json::from_str::<RacerStatus>(&json).expect("decode"), status);
+            assert_eq!(
+                serde_json::from_str::<RacerStatus>(&json).expect("decode"),
+                status
+            );
         }
 
         for (mode, wire) in [
@@ -357,8 +372,14 @@ mod tests {
         ] {
             assert_eq!(mode.as_str(), wire);
             assert_eq!(mode.to_string(), wire);
-            assert_eq!(RaceResolutionMode::from_str_lossy(&format!(" {} ", wire.to_uppercase())), Some(mode));
-            assert_eq!(wire.parse::<RaceResolutionMode>().expect("parse mode"), mode);
+            assert_eq!(
+                RaceResolutionMode::from_str_lossy(&format!(" {} ", wire.to_uppercase())),
+                Some(mode)
+            );
+            assert_eq!(
+                wire.parse::<RaceResolutionMode>().expect("parse mode"),
+                mode
+            );
         }
         assert_eq!(RaceResolutionMode::from_str_lossy("unknown"), None);
     }
@@ -417,7 +438,8 @@ mod tests {
             race: Box::new(race.clone()),
         };
         let encoded = serde_json::to_string(&event).expect("encode RaceUpdated");
-        let decoded: EngineStreamEvent = serde_json::from_str(&encoded).expect("decode RaceUpdated");
+        let decoded: EngineStreamEvent =
+            serde_json::from_str(&encoded).expect("decode RaceUpdated");
         assert_eq!(decoded, event);
     }
 }

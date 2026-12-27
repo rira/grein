@@ -189,11 +189,8 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         &self,
         thread_id: &str,
     ) -> Result<Vec<TranscriptEntry>, EngineError> {
-        self.call_dedicated_typed(
-            "session.get_transcript",
-            json!({"thread_id": thread_id}),
-        )
-        .await
+        self.call_dedicated_typed("session.get_transcript", json!({"thread_id": thread_id}))
+            .await
     }
 
     async fn merge_thread(&self, thread_id: &str) -> Result<ThreadSummary, EngineError> {
@@ -303,9 +300,7 @@ impl ProfileUseCasePort for UnixSocketEngineClient {
 
 #[async_trait]
 impl ServerInfoPort for UnixSocketEngineClient {
-    async fn server_info(
-        &self,
-    ) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {
+    async fn server_info(&self) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {
         self.fetch_server_info().await.map(Some)
     }
 }

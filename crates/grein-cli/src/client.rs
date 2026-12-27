@@ -77,8 +77,7 @@ impl DaemonClient {
     }
 
     pub async fn session_ensure_main_thread(&mut self) -> Result<Value, std::io::Error> {
-        self.json_rpc("session.ensure_main_thread", json!({}))
-            .await
+        self.json_rpc("session.ensure_main_thread", json!({})).await
     }
 
     pub async fn session_send_turn(
@@ -216,7 +215,10 @@ impl DaemonClient {
         self.json_rpc("session.thread_metadata", json!({})).await
     }
 
-    pub async fn session_delete_thread(&mut self, thread_id: &str) -> Result<Value, std::io::Error> {
+    pub async fn session_delete_thread(
+        &mut self,
+        thread_id: &str,
+    ) -> Result<Value, std::io::Error> {
         self.json_rpc("session.delete_thread", json!({"thread_id": thread_id}))
             .await
     }
@@ -400,9 +402,7 @@ impl DaemonClient {
     }
 
     async fn send_command(&mut self, cmd: &str) -> Result<String, std::io::Error> {
-        self.writer
-            .write_all(format!("{cmd}\n").as_bytes())
-            .await?;
+        self.writer.write_all(format!("{cmd}\n").as_bytes()).await?;
         self.writer.flush().await?;
 
         let mut line = String::new();

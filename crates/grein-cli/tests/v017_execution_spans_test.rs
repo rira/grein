@@ -438,9 +438,7 @@ async fn captures_turn_tool_permission_subagent_spans_and_streams_updates() {
                         .await
                         .expect("resolve permission");
                 }
-                EngineStreamEvent::TurnCompleted { thread_id, .. }
-                    if thread_id == tid_for_perm =>
-                {
+                EngineStreamEvent::TurnCompleted { thread_id, .. } if thread_id == tid_for_perm => {
                     break;
                 }
                 _ => {}
@@ -454,7 +452,10 @@ async fn captures_turn_tool_permission_subagent_spans_and_streams_updates() {
         .await
         .expect("send_turn");
     let span_event_count = stream_task.await.expect("stream task");
-    assert!(span_event_count >= 5, "expected streamed ExecutionSpanUpdated events");
+    assert!(
+        span_event_count >= 5,
+        "expected streamed ExecutionSpanUpdated events"
+    );
 
     let spans = engine
         .list_execution_spans(&main.thread_id)
@@ -472,7 +473,10 @@ async fn captures_turn_tool_permission_subagent_spans_and_streams_updates() {
         .iter()
         .find(|s| s.span_id == "tool:tc-edit")
         .expect("edit tool span");
-    assert_eq!(edit_tool.parent_span_id.as_deref(), Some(turn.span_id.as_str()));
+    assert_eq!(
+        edit_tool.parent_span_id.as_deref(),
+        Some(turn.span_id.as_str())
+    );
     assert_eq!(edit_tool.file_paths, vec!["src/main.rs".to_string()]);
     assert_eq!(edit_tool.phase, SpanPhase::Completed);
     assert_eq!(edit_tool.detail.as_deref(), Some("updated src/main.rs"));
@@ -498,7 +502,8 @@ async fn captures_turn_tool_permission_subagent_spans_and_streams_updates() {
     assert!(
         spans
             .iter()
-            .any(|s| s.kind == SpanKind::Tool && s.parent_span_id.as_deref() == Some("subagent:sa-1")),
+            .any(|s| s.kind == SpanKind::Tool
+                && s.parent_span_id.as_deref() == Some("subagent:sa-1")),
         "expected child tool span nested under subagent:sa-1: {spans:?}"
     );
 
@@ -516,9 +521,8 @@ async fn cancel_turn_auto_closes_open_tool_and_permission_spans() {
 
     let eng_turn = Arc::clone(&engine);
     let tid = main.thread_id.clone();
-    let turn_handle = tokio::spawn(async move {
-        eng_turn.send_turn_for_thread(&tid, "run forever").await
-    });
+    let turn_handle =
+        tokio::spawn(async move { eng_turn.send_turn_for_thread(&tid, "run forever").await });
 
     timeout(Duration::from_secs(5), async {
         while let Some(ev) = rx.recv().await {
@@ -530,7 +534,10 @@ async fn cancel_turn_auto_closes_open_tool_and_permission_spans() {
     .await
     .expect("listener processed PermissionRequested");
 
-    engine.cancel_turn(&main.thread_id).await.expect("cancel_turn");
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn");
     turn_handle
         .await
         .expect("join turn")
@@ -546,15 +553,21 @@ async fn cancel_turn_auto_closes_open_tool_and_permission_spans() {
         .expect("turn span");
     assert_eq!(turn.phase, SpanPhase::Cancelled);
     assert!(
-        spans.iter().any(|s| s.kind == SpanKind::Phase && s.name == "Cancelling"),
+        spans
+            .iter()
+            .any(|s| s.kind == SpanKind::Phase && s.name == "Cancelling"),
         "expected Cancelling phase span: {spans:?}"
     );
     assert!(
-        spans.iter().any(|s| s.span_id == "tool:tc-hung" && s.phase.is_terminal()),
+        spans
+            .iter()
+            .any(|s| s.span_id == "tool:tc-hung" && s.phase.is_terminal()),
         "open tool span must auto-close on cancel"
     );
     assert!(
-        spans.iter().any(|s| s.kind == SpanKind::WaitPermission && s.phase.is_terminal()),
+        spans
+            .iter()
+            .any(|s| s.kind == SpanKind::WaitPermission && s.phase.is_terminal()),
         "open permission span must auto-close on cancel"
     );
     assert!(spans.iter().all(|s| s.phase.is_terminal()));

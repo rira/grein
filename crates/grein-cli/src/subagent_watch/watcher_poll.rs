@@ -106,11 +106,7 @@ pub(super) struct WatcherShared {
 
 impl WatcherShared {
     pub(super) fn emit_event(&self, event: EngineStreamEvent) {
-        let emitter = self
-            .emit
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let emitter = self.emit.lock().unwrap_or_else(|p| p.into_inner()).clone();
         (emitter)(event);
     }
 
@@ -238,7 +234,9 @@ impl WatcherShared {
             }
             let prev_offset = parent_offsets.get(&t_path).copied().unwrap_or(0);
             let (new_offset, lines) = read_complete_lines_from(&t_path, prev_offset);
-            if lines.is_empty() && new_offset == prev_offset && !parent_offsets.contains_key(&t_path)
+            if lines.is_empty()
+                && new_offset == prev_offset
+                && !parent_offsets.contains_key(&t_path)
             {
                 continue;
             }
@@ -321,9 +319,8 @@ impl WatcherShared {
                             .any(|d| d.conversation_id == discovered.conversation_id)
                     {
                         if discovered.role.is_none() || discovered.agent_type.is_none() {
-                            if let Some((p_role, p_type)) =
-                                (!cursor.pending_invocations.is_empty())
-                                    .then(|| cursor.pending_invocations.remove(0))
+                            if let Some((p_role, p_type)) = (!cursor.pending_invocations.is_empty())
+                                .then(|| cursor.pending_invocations.remove(0))
                             {
                                 if discovered.role.is_none() {
                                     discovered.role = p_role;
@@ -340,7 +337,8 @@ impl WatcherShared {
                     }
                 }
 
-                let mut remaining_discoveries = Vec::with_capacity(cursor.pending_discoveries.len());
+                let mut remaining_discoveries =
+                    Vec::with_capacity(cursor.pending_discoveries.len());
                 for discovered in cursor.pending_discoveries.drain(..) {
                     if guard.seen_child_ids.contains(&discovered.conversation_id) {
                         continue;
@@ -354,7 +352,9 @@ impl WatcherShared {
                         Some(&guard.thread_to_session),
                     ) {
                         guard.seen_child_ids.insert(cid.clone());
-                        guard.child_to_subagent.insert(cid.clone(), matched_key.clone());
+                        guard
+                            .child_to_subagent
+                            .insert(cid.clone(), matched_key.clone());
                         if let Some(entry) = guard.entries.get_mut(&matched_key) {
                             entry.child_conversation_id = Some(cid.clone());
                             if cursor.owner_thread_id.is_none() {
@@ -554,13 +554,7 @@ pub(super) fn evict_watcher_expired_locked(
         .entries
         .iter()
         .filter(|(_, e)| {
-            is_terminal_expired(
-                &e.snapshot,
-                e.completed_at_ms,
-                now_ms,
-                done_ttl,
-                stale_ttl,
-            )
+            is_terminal_expired(&e.snapshot, e.completed_at_ms, now_ms, done_ttl, stale_ttl)
         })
         .map(|(k, _)| k.clone())
         .collect();
@@ -612,8 +606,15 @@ fn apply_child_deltas(
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .collect();
         let conflict = guard.entries.get(&delta.sub_key).is_some_and(|e| {
-            let bound_sid = guard.thread_to_session.get(&e.thread_id).map(String::as_str);
-            child_conflicts_with_owner(&extract_transcript_correlation(&vals), &e.thread_id, bound_sid)
+            let bound_sid = guard
+                .thread_to_session
+                .get(&e.thread_id)
+                .map(String::as_str);
+            child_conflicts_with_owner(
+                &extract_transcript_correlation(&vals),
+                &e.thread_id,
+                bound_sid,
+            )
         });
         if conflict {
             continue;

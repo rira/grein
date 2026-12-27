@@ -178,21 +178,49 @@ fn split_renders_per_pane_subagents_even_when_focus_is_on_manage_group_shell_or_
 
     // 1. Focus is on a2 -> BOTH a1 (pinned unfocused) AND a2 (focused) render their own subagent strips!
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let a1_hit = app.split.hit_for_slot(app.split.slot_for_thread("a1").unwrap()).unwrap().clone();
-    let a2_hit = app.split.hit_for_slot(app.split.slot_for_thread("a2").unwrap()).unwrap().clone();
+    let a1_hit = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a1").unwrap())
+        .unwrap()
+        .clone();
+    let a2_hit = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a2").unwrap())
+        .unwrap()
+        .clone();
     let a1_text = render_rect(&term, a1_hit.outer_rect);
     let a2_text = render_rect(&term, a2_hit.outer_rect);
-    assert!(a1_text.contains("AlphaWorker"), "pinned a1 must render AlphaWorker:\n{a1_text}");
-    assert!(!a1_text.contains("BetaWorker"), "a1 must not show a2's subagent:\n{a1_text}");
-    assert!(a2_text.contains("BetaWorker"), "stage a2 must render BetaWorker:\n{a2_text}");
-    assert!(!a2_text.contains("AlphaWorker"), "a2 must not show a1's subagent:\n{a2_text}");
+    assert!(
+        a1_text.contains("AlphaWorker"),
+        "pinned a1 must render AlphaWorker:\n{a1_text}"
+    );
+    assert!(
+        !a1_text.contains("BetaWorker"),
+        "a1 must not show a2's subagent:\n{a1_text}"
+    );
+    assert!(
+        a2_text.contains("BetaWorker"),
+        "stage a2 must render BetaWorker:\n{a2_text}"
+    );
+    assert!(
+        !a2_text.contains("AlphaWorker"),
+        "a2 must not show a1's subagent:\n{a2_text}"
+    );
 
     // 2. Focus is on Shell s1 -> both a1 and a2 still render their subagents!
     assert!(app.focus_split_slot(app.split.slot_for_thread("s1").unwrap()));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let a1_hit_shell = app.split.hit_for_slot(app.split.slot_for_thread("a1").unwrap()).unwrap().clone();
-    let a2_hit_shell = app.split.hit_for_slot(app.split.slot_for_thread("a2").unwrap()).unwrap().clone();
+    let a1_hit_shell = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a1").unwrap())
+        .unwrap()
+        .clone();
+    let a2_hit_shell = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a2").unwrap())
+        .unwrap()
+        .clone();
     let a1_text_shell = render_rect(&term, a1_hit_shell.outer_rect);
     let a2_text_shell = render_rect(&term, a2_hit_shell.outer_rect);
     assert!(a1_text_shell.contains("AlphaWorker"), "{a1_text_shell}");
@@ -202,7 +230,11 @@ fn split_renders_per_pane_subagents_even_when_focus_is_on_manage_group_shell_or_
     app.request_activate_thread("g1", false);
     app.set_focus(FocusedPane::Tree);
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let a1_hit_group = app.split.hit_for_slot(app.split.slot_for_thread("a1").unwrap()).unwrap().clone();
+    let a1_hit_group = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a1").unwrap())
+        .unwrap()
+        .clone();
     let a1_text_group = render_rect(&term, a1_hit_group.outer_rect);
     assert!(
         a1_text_group.contains("AlphaWorker"),
@@ -224,7 +256,11 @@ fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6
     let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
 
-    let a3_hit = app.split.hit_for_slot(app.split.slot_for_thread("a3").unwrap()).unwrap().clone();
+    let a3_hit = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a3").unwrap())
+        .unwrap()
+        .clone();
     let a3_text = render_rect(&term, a3_hit.outer_rect);
     // At height <= 6, full 3-row Subagents strip cannot fit, so compact inline badge must remain visible!
     assert!(
@@ -240,7 +276,11 @@ fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6
     // Extremely tight height 10 -> right stacked panes have height < 6 with composer owned
     let mut tiny_term = Terminal::new(TestBackend::new(120, 10)).unwrap();
     draw_frame_mut(&mut tiny_term, &mut app).unwrap();
-    let a3_tiny = app.split.hit_for_slot(app.split.slot_for_thread("a3").unwrap()).unwrap().clone();
+    let a3_tiny = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("a3").unwrap())
+        .unwrap()
+        .clone();
     assert!(a3_tiny.composer_inner.is_none());
     assert!(a3_tiny.content_inner.is_some_and(|r| r.height >= 1));
     let a3_tiny_text = render_rect(&tiny_term, a3_tiny.outer_rect);
@@ -253,14 +293,20 @@ fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6
     let a3_strip_off = render_rect(&term, a3_hit.outer_rect);
     assert!(a3_strip_off.contains("1 sub"), "{a3_strip_off}");
     let status_strip_off = render_rect(&term, Rect::new(0, 11, 120, 1));
-    assert!(status_strip_off.contains("2 active subagents"), "{status_strip_off}");
+    assert!(
+        status_strip_off.contains("2 active subagents"),
+        "{status_strip_off}"
+    );
 
     app.ui_prefs.chrome_visibility.show_footer_subagents = false;
     draw_frame_mut(&mut term, &mut app).unwrap();
     let a3_footer_off = render_rect(&term, a3_hit.outer_rect);
     assert!(!a3_footer_off.contains("1 sub"), "{a3_footer_off}");
     let status_footer_off = render_rect(&term, Rect::new(0, 11, 120, 1));
-    assert!(!status_footer_off.contains("subagent"), "{status_footer_off}");
+    assert!(
+        !status_footer_off.contains("subagent"),
+        "{status_footer_off}"
+    );
 }
 
 #[test]
@@ -421,5 +467,8 @@ fn split_focus_sync_respects_deferred_activation_unpin_without_stage_and_tree_ex
     assert_eq!(app2.focused_pane(), FocusedPane::Tree);
     assert!(app2.handle_key_event(ctrl('g')));
     assert_eq!(app2.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app2.split.focused_thread_id(), Some(app2.active_thread_id()));
+    assert_eq!(
+        app2.split.focused_thread_id(),
+        Some(app2.active_thread_id())
+    );
 }

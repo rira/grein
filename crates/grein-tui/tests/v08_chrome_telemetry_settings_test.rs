@@ -123,22 +123,34 @@ fn compact_default_footer_hints_and_detailed_toggle() {
     assert!(!last_line.contains("Alt+Z sidebar"), "{last_line}");
 
     // Custom manage key propagates into compact hint
-    app.ui_prefs.keymap.bind(BindableAction::EnterManageMode, "f6").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::EnterManageMode, "f6")
+        .unwrap();
     let custom_compact = render_screen(&mut app, 130, 24);
     assert!(
-        custom_compact.lines().last().unwrap().contains("F6 manage · /:help"),
+        custom_compact
+            .lines()
+            .last()
+            .unwrap()
+            .contains("F6 manage · /:help"),
         "{custom_compact}"
     );
     app.ui_prefs.keymap.unbind(BindableAction::EnterManageMode);
 
     // Busy agent
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-agent".to_string(), "streaming".to_string());
     let busy_compact = render_screen(&mut app, 130, 24);
     let busy_line = busy_compact.lines().last().unwrap();
-    assert!(busy_line.contains("Esc cancel · Ctrl+G manage"), "{busy_line}");
+    assert!(
+        busy_line.contains("Esc cancel · Ctrl+G manage"),
+        "{busy_line}"
+    );
     assert!(!busy_line.contains("Alt+Z sidebar"), "{busy_line}");
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-agent".to_string(), "idle".to_string());
 
     // Live and exited shell
@@ -227,7 +239,11 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
 
     let mut terminal = Terminal::new(TestBackend::new(160, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    let comp_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+    let comp_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner");
     let y = comp_inner.y + comp_inner.height;
     let screen = buffer_to_string(&terminal);
     let screen_lines: Vec<&str> = screen.lines().collect();
@@ -238,7 +254,10 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     assert!(last_line.contains("1 active subagent"), "{last_line}");
     assert!(footer_line.contains("⎇ feat/v08"), "{footer_line}");
     assert!(footer_line.contains("agy"), "{footer_line}");
-    assert!(footer_line.contains("Plan · Gemini 4 Neon · high"), "{footer_line}");
+    assert!(
+        footer_line.contains("Plan · Gemini 4 Neon · high"),
+        "{footer_line}"
+    );
     assert!(footer_line.contains("ctx 12k/100k (12%)"), "{footer_line}");
 
     // Verify mode=accent_secondary, model=text, effort=muted colors on Composer bottom border
@@ -266,13 +285,20 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     );
     let suppressed = render_screen(&mut app, 160, 26);
     let sup_y = {
-        let ci = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+        let ci = app
+            .interaction
+            .pane_rects
+            .composer_inner
+            .expect("composer_inner");
         (ci.y + ci.height) as usize
     };
     let sup_line = suppressed.lines().nth(sup_y).unwrap();
     assert!(!sup_line.contains(" · agent · "), "{sup_line}");
     assert!(!sup_line.contains("default ·"), "{sup_line}");
-    assert!(sup_line.contains("medium · ⠋ 1 subagent · 0s"), "{sup_line}");
+    assert!(
+        sup_line.contains("medium · ⠋ 1 subagent · 0s"),
+        "{sup_line}"
+    );
 
     // Clearing stale meta with (None, None, None) removes entry completely
     apply_engine_event(
@@ -287,7 +313,11 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     assert!(!app.thread_store.thread_agent_meta.contains_key("t-agent"));
     let cleared = render_screen(&mut app, 160, 26);
     let cleared_y = {
-        let ci = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+        let ci = app
+            .interaction
+            .pane_rects
+            .composer_inner
+            .expect("composer_inner");
         (ci.y + ci.height) as usize
     };
     assert!(
@@ -323,7 +353,11 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     };
     let hidden_all = render_screen(&mut app, 160, 26);
     let hidden_y = {
-        let ci = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+        let ci = app
+            .interaction
+            .pane_rects
+            .composer_inner
+            .expect("composer_inner");
         (ci.y + ci.height) as usize
     };
     let hidden_lines: Vec<&str> = hidden_all.lines().collect();
@@ -350,7 +384,11 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     app.ui_prefs.chrome_visibility.hide_zero_subagents = true;
     let zero_sa_hidden = render_screen(&mut app, 160, 26);
     assert!(
-        !zero_sa_hidden.lines().last().unwrap().contains("0 subagents"),
+        !zero_sa_hidden
+            .lines()
+            .last()
+            .unwrap()
+            .contains("0 subagents"),
         "{zero_sa_hidden}"
     );
 }
@@ -408,7 +446,10 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
     let short_top = render_screen(&mut app, 80, 14);
     assert!(short_top.contains("Keymap profile"), "{short_top}");
     assert!(short_top.contains("Auto"), "{short_top}");
-    assert!(short_top.contains("[ ] Interactive shell for ! commands"), "{short_top}");
+    assert!(
+        short_top.contains("[ ] Interactive shell for ! commands"),
+        "{short_top}"
+    );
 
     // Navigate to Keymap profile (row 5 in Dynamic mode) and cycle Auto -> macOS -> Linux -> Auto
     for _ in 0..5 {
@@ -436,7 +477,10 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
 
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert_eq!(app.ui_prefs.keymap_profile, None);
-    assert_eq!(app.ui_prefs.keymap.preset, resolve_provider(None).preset_kind());
+    assert_eq!(
+        app.ui_prefs.keymap.preset,
+        resolve_provider(None).preset_kind()
+    );
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveKeymapProfile { profile: None })
@@ -577,7 +621,10 @@ async fn runner_loads_and_persists_chrome_keymap_bang_shell_and_commands_complet
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     let screen = buffer_to_string(&term);
-    assert!(screen.contains("SANDBOX"), "SANDBOX pill missing:\n{screen}");
+    assert!(
+        screen.contains("SANDBOX"),
+        "SANDBOX pill missing:\n{screen}"
+    );
     assert_eq!(store.keymap_profile().unwrap().as_deref(), Some("linux"));
     assert!(!store.bang_interactive_shell().unwrap());
     assert!(store.chrome_visibility().unwrap().compact_hints);
@@ -618,7 +665,8 @@ fn agent_commands_updated_syncs_composer_completion_immediately() {
         },
     );
     let completion = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .expect("AgentCommandsUpdated must sync_composer_completion");
     assert!(completion.matches.iter().any(|m| m.full_text == "/review"));
@@ -631,9 +679,15 @@ fn settings_keymap_profile_switch_preserves_custom_bind_overrides() {
     app.submit_composer_prompt("/:bind toggle_zoom none");
     app.submit_composer_prompt("/:bind enter_manage_mode ctrl+space");
     assert_eq!(app.ui_prefs.keymap.display_for(BindableAction::Help), "F5");
-    assert!(app.ui_prefs.keymap.chords_for(BindableAction::ToggleZoom).is_empty());
+    assert!(app
+        .ui_prefs
+        .keymap
+        .chords_for(BindableAction::ToggleZoom)
+        .is_empty());
     assert_eq!(
-        app.ui_prefs.keymap.display_for(BindableAction::EnterManageMode),
+        app.ui_prefs
+            .keymap
+            .display_for(BindableAction::EnterManageMode),
         "Ctrl+Space"
     );
 
@@ -651,9 +705,15 @@ fn settings_keymap_profile_switch_preserves_custom_bind_overrides() {
         app.handle_key_event(key(KeyCode::Char(' ')));
         assert_eq!(app.ui_prefs.keymap.preset, expected_preset);
         assert_eq!(app.ui_prefs.keymap.display_for(BindableAction::Help), "F5");
-        assert!(app.ui_prefs.keymap.chords_for(BindableAction::ToggleZoom).is_empty());
+        assert!(app
+            .ui_prefs
+            .keymap
+            .chords_for(BindableAction::ToggleZoom)
+            .is_empty());
         assert_eq!(
-            app.ui_prefs.keymap.display_for(BindableAction::EnterManageMode),
+            app.ui_prefs
+                .keymap
+                .display_for(BindableAction::EnterManageMode),
             "Ctrl+Space"
         );
     }
@@ -664,7 +724,11 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
     let mut app = App::new();
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let screen = render_screen(&mut app, 110, 30);
-    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "help modal must fit 110x30:\n{screen}");
+    assert_eq!(
+        app.modals.help().map_or(0, |h| h.max_scroll),
+        0,
+        "help modal must fit 110x30:\n{screen}"
+    );
     for expected in [
         "/:<cmd>",
         "/:theme",
@@ -695,11 +759,23 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
         "Footer/Header",
         "--sandbox",
     ] {
-        assert!(screen.contains(expected), "Help modal missing {expected:?}:\n{screen}");
+        assert!(
+            screen.contains(expected),
+            "Help modal missing {expected:?}:\n{screen}"
+        );
     }
-    assert!(!screen.contains("/clear"), "Help modal should use /:clear only:\n{screen}");
-    assert!(!screen.contains(" /btw"), "Help modal should use /:btw only:\n{screen}");
-    assert!(!screen.contains(" /ask"), "Help modal should use /:ask only:\n{screen}");
+    assert!(
+        !screen.contains("/clear"),
+        "Help modal should use /:clear only:\n{screen}"
+    );
+    assert!(
+        !screen.contains(" /btw"),
+        "Help modal should use /:btw only:\n{screen}"
+    );
+    assert!(
+        !screen.contains(" /ask"),
+        "Help modal should use /:ask only:\n{screen}"
+    );
     let _ = BTreeMap::<String, String>::new();
     let _ = PtyScreenSnapshot::default();
 }
@@ -738,7 +814,10 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
     draw_frame_mut(&mut term, &mut app).unwrap();
     let screen1 = buffer_to_string(&term);
     let last1 = screen1.lines().last().unwrap();
-    assert!(!screen1.contains("Agent(research:"), "strip must stay hidden:\n{screen1}");
+    assert!(
+        !screen1.contains("Agent(research:"),
+        "strip must stay hidden:\n{screen1}"
+    );
     assert!(last1.contains("1 active subagent"), "{last1}");
     let col1 = last1[..last1.find("1 active subagent").unwrap()]
         .chars()
@@ -793,9 +872,7 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
     let screen0 = buffer_to_string(&term);
     let last0 = screen0.lines().last().unwrap();
     assert!(last0.contains("0 subagents"), "{last0}");
-    let col0 = last0[..last0.find("0 subagents").unwrap()]
-        .chars()
-        .count() as u16;
+    let col0 = last0[..last0.find("0 subagents").unwrap()].chars().count() as u16;
     assert_eq!(
         term.backend().buffer()[(col0, 23)].fg,
         app.ui_prefs.theme_palette.muted
@@ -804,7 +881,10 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
     // hide_zero_subagents hides "0 subagents" when only completed/failed exist
     app.ui_prefs.chrome_visibility.hide_zero_subagents = true;
     let hidden_zero = render_screen(&mut app, 140, 24);
-    assert!(!hidden_zero.lines().last().unwrap().contains("subagent"), "{hidden_zero}");
+    assert!(
+        !hidden_zero.lines().last().unwrap().contains("subagent"),
+        "{hidden_zero}"
+    );
 
     // Turning off show_footer_subagents hides even when Running subagents exist
     app.ui_prefs.chrome_visibility.hide_zero_subagents = false;
@@ -826,5 +906,8 @@ fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished(
         },
     );
     let hidden_footer = render_screen(&mut app, 140, 24);
-    assert!(!hidden_footer.lines().last().unwrap().contains("subagent"), "{hidden_footer}");
+    assert!(
+        !hidden_footer.lines().last().unwrap().contains("subagent"),
+        "{hidden_footer}"
+    );
 }

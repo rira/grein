@@ -158,10 +158,7 @@ fn pick_attribute_color(theme: &ThemePalette) -> Color {
         })
         .or_else(|| {
             candidates.iter().copied().find(|&c| {
-                c != theme.panel_bg
-                    && c != Color::Reset
-                    && c != theme.accent
-                    && c != theme.warning
+                c != theme.panel_bg && c != Color::Reset && c != theme.accent && c != theme.warning
             })
         })
         .or_else(|| {
@@ -288,9 +285,7 @@ impl Lang {
 }
 
 pub(super) fn kw_style(color: Color) -> Style {
-    Style::default()
-        .fg(color)
-        .add_modifier(Modifier::BOLD)
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
 }
 
 pub(super) fn type_style(color: Color) -> Style {
@@ -368,11 +363,7 @@ pub fn highlight_code_lines_with_palette(
     default_highlighter().highlight_block_with_palette(lang, code, palette)
 }
 
-pub fn highlight_code_line(
-    lang: &str,
-    line: &str,
-    in_block_comment: &mut bool,
-) -> Line<'static> {
+pub fn highlight_code_line(lang: &str, line: &str, in_block_comment: &mut bool) -> Line<'static> {
     highlight_code_line_with_comment_color(
         Lang::from_fence_tag(lang),
         line,

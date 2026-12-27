@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 
 use super::super::ports::{
     AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
-    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::super::types::{
     AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
@@ -507,9 +507,7 @@ impl TerminalPtyUseCasePort for InProcessEngine {
         rows: u16,
         cols: u16,
     ) -> Result<PtyScreenSnapshot, EngineError> {
-        self.pty_service
-            .pty_snapshot(thread_id, rows, cols)
-            .await
+        self.pty_service.pty_snapshot(thread_id, rows, cols).await
     }
 
     async fn pty_scroll(

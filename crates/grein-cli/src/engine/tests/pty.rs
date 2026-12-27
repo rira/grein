@@ -12,8 +12,7 @@ async fn test_create_terminal_emits_metadata_updated_before_thread_created() {
     let db_path = temp.path().join("term_order.db");
 
     let engine =
-        InProcessEngine::open_with_config(&db_path, canonical_dir.clone(), None)
-            .expect("open");
+        InProcessEngine::open_with_config(&db_path, canonical_dir.clone(), None).expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
@@ -116,9 +115,11 @@ fn test_resolve_terminal_cwd_tilde_edge_cases() {
     ));
     // ~otheruser is not expanded to $HOME.
     assert!(matches!(
-        engine
-            .runtime
-            .resolve_terminal_cwd_with_home(Some("~otheruser/sub"), None, Some(&home_str)),
+        engine.runtime.resolve_terminal_cwd_with_home(
+            Some("~otheruser/sub"),
+            None,
+            Some(&home_str)
+        ),
         Err(EngineError::InvalidParams(_))
     ));
 }
@@ -129,9 +130,8 @@ async fn test_pending_pty_sizes_clamping_and_delete_cleanup() {
     let db_path = temp.path().join("pending_clamp.db");
 
     let term_id = {
-        let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("open");
+        let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
             .create_terminal(None, Some("Clamp Term"), None, 24, 80)
@@ -140,9 +140,8 @@ async fn test_pending_pty_sizes_clamping_and_delete_cleanup() {
         term.thread_id
     };
 
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen");
     reopened
         .pty_resize(&term_id, 2, 5)
         .await
@@ -159,7 +158,10 @@ async fn test_pending_pty_sizes_clamping_and_delete_cleanup() {
     );
 
     // Zero resize leaves pending size untouched.
-    reopened.pty_resize(&term_id, 0, 80).await.expect("zero resize");
+    reopened
+        .pty_resize(&term_id, 0, 80)
+        .await
+        .expect("zero resize");
     assert_eq!(
         reopened
             .runtime
@@ -391,7 +393,10 @@ mod pty_perf_unit_tests {
                 extra += 1;
             }
         }
-        assert_eq!(extra, 0, "burst within 16ms cooldown must coalesce into 1 flush");
+        assert_eq!(
+            extra, 0,
+            "burst within 16ms cooldown must coalesce into 1 flush"
+        );
     }
 
     #[tokio::test]

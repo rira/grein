@@ -2,9 +2,7 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use grein_cli::bootstrap::open_engine_with_config;
-use grein_cli::engine::{
-    DaemonEngine, EngineError, TerminalPtyUseCasePort, ThreadUseCasePort,
-};
+use grein_cli::engine::{DaemonEngine, EngineError, TerminalPtyUseCasePort, ThreadUseCasePort};
 use grein_tui::engine_port::PtyScreenSnapshot;
 
 struct HomeEnvGuard {
@@ -71,8 +69,7 @@ async fn test_create_terminal_expands_leading_tilde_cwd() {
     let _home_guard = HomeEnvGuard::set(&canonical_home);
 
     let db_path = temp.path().join("tilde.db");
-    let engine = open_engine_with_config(&db_path, canonical_workspace, None)
-        .expect("open engine");
+    let engine = open_engine_with_config(&db_path, canonical_workspace, None).expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
 
     let home_term = engine

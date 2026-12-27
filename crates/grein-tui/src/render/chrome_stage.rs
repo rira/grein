@@ -67,8 +67,8 @@ fn format_write_status_hints(
             .first()
             .map(|c| format_chord_os_aware(c, km.preset))
     };
-    let manage_key = first_chord(BindableAction::EnterManageMode)
-        .unwrap_or_else(|| "Ctrl+G".to_string());
+    let manage_key =
+        first_chord(BindableAction::EnterManageMode).unwrap_or_else(|| "Ctrl+G".to_string());
     let help_segment = match first_chord(BindableAction::Help) {
         Some(h) => format!("{h} help"),
         None => "/:help".to_string(),
@@ -164,12 +164,8 @@ fn format_write_status_hints(
 
 pub(super) fn active_selection_hint(preset: KeymapPreset) -> &'static str {
     match preset {
-        KeymapPreset::MacOs => {
-            "Selection active · Cmd+C / Right-click copy · Esc clear"
-        }
-        KeymapPreset::Standard => {
-            "Selection active · Ctrl+Shift+C / Right-click copy · Esc clear"
-        }
+        KeymapPreset::MacOs => "Selection active · Cmd+C / Right-click copy · Esc clear",
+        KeymapPreset::Standard => "Selection active · Ctrl+Shift+C / Right-click copy · Esc clear",
     }
 }
 
@@ -223,9 +219,17 @@ pub(super) fn resolve_status_mode_pill(
             ),
         }
     } else if inspecting_subagent {
-        (" INSPECT · SUBAGENT ", theme.pill_manage_bg, theme.pill_manage_fg)
+        (
+            " INSPECT · SUBAGENT ",
+            theme.pill_manage_bg,
+            theme.pill_manage_fg,
+        )
     } else if inspecting_trace {
-        (" INSPECT · TRACE ", theme.pill_manage_bg, theme.pill_manage_fg)
+        (
+            " INSPECT · TRACE ",
+            theme.pill_manage_bg,
+            theme.pill_manage_fg,
+        )
     } else if let Some(view) = active_stage_view {
         (
             view.descriptor().badge,
@@ -265,18 +269,22 @@ pub(super) fn build_split_telemetry_segment(
             crate::split::SplitLayout::FourGrid => "split 2×2",
         }
     };
-    let slot_focus_tag = (!tree_focused).then(|| {
-        match state.split.slot_target(state.split.focused_pane.index()) {
-            Some(crate::split::SlotTarget::Stage) => "Stage".to_string(),
-            Some(crate::split::SlotTarget::Pinned(tid)) => match state.split.pin_index(&tid) {
-                Some(idx) => format!("#{}", idx + 1),
+    let slot_focus_tag =
+        (!tree_focused).then(
+            || match state.split.slot_target(state.split.focused_pane.index()) {
+                Some(crate::split::SlotTarget::Stage) => "Stage".to_string(),
+                Some(crate::split::SlotTarget::Pinned(tid)) => match state.split.pin_index(&tid) {
+                    Some(idx) => format!("#{}", idx + 1),
+                    None => state.split.focused_pane.short_label().to_string(),
+                },
                 None => state.split.focused_pane.short_label().to_string(),
             },
-            None => state.split.focused_pane.short_label().to_string(),
-        }
-    });
+        );
     let (text, compact) = match slot_focus_tag {
-        Some(tag) => (format!("{split_badge} · {tag}"), Some(split_badge.to_string())),
+        Some(tag) => (
+            format!("{split_badge} · {tag}"),
+            Some(split_badge.to_string()),
+        ),
         None => (split_badge.to_string(), None),
     };
     RightTelemetrySegment {

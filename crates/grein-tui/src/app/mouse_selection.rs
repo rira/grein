@@ -14,12 +14,8 @@ use super::types::{App, AppAction};
 const DOUBLE_CLICK_WINDOW_MS: u64 = 400;
 
 pub(super) fn clamp_pos_to_content(inner: Rect, scroll_y: usize, pos: Position) -> (usize, usize) {
-    let clamped_col = pos
-        .x
-        .clamp(inner.left(), inner.right().saturating_sub(1));
-    let clamped_row = pos
-        .y
-        .clamp(inner.top(), inner.bottom().saturating_sub(1));
+    let clamped_col = pos.x.clamp(inner.left(), inner.right().saturating_sub(1));
+    let clamped_row = pos.y.clamp(inner.top(), inner.bottom().saturating_sub(1));
     let local_col = usize::from(clamped_col - inner.x);
     let local_row = usize::from(clamped_row - inner.y);
     (scroll_y + local_row, local_col)
@@ -56,12 +52,11 @@ pub(super) fn next_click_count(
 }
 
 impl App {
-    pub(super) fn try_forward_pty_mouse(
-        &mut self,
-        inner: Rect,
-        mouse: MouseEvent,
-    ) -> Option<bool> {
-        let snap = self.thread_store.pty_screens.get(&self.thread_store.active_thread_id)?;
+    pub(super) fn try_forward_pty_mouse(&mut self, inner: Rect, mouse: MouseEvent) -> Option<bool> {
+        let snap = self
+            .thread_store
+            .pty_screens
+            .get(&self.thread_store.active_thread_id)?;
         if snap.mouse_protocol_mode == PtyMouseMode::None || snap.scrollback_offset != 0 {
             return None;
         }
@@ -98,9 +93,11 @@ impl App {
         let Some(pane) = self.interaction.pane_selection.as_ref().map(|s| s.pane) else {
             return;
         };
-        let cell_cols = self.interaction.pane_selection.as_ref().and_then(|sel| {
-            resolve_table_cell_cols_for_pane(pane, meta, sel.anchor, focus)
-        });
+        let cell_cols = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|sel| resolve_table_cell_cols_for_pane(pane, meta, sel.anchor, focus));
         if let Some(ref mut sel) = self.interaction.pane_selection {
             if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || focus != sel.anchor {
                 sel.drag_moved = true;
@@ -164,7 +161,8 @@ impl App {
 
         if pane == SelectionPane::Terminal {
             self.interaction.frozen_pty_snapshot = self
-                .thread_store.pty_screens
+                .thread_store
+                .pty_screens
                 .get(display_thread_id)
                 .cloned()
                 .map(|s| (display_thread_id.to_string(), s));
@@ -173,8 +171,22 @@ impl App {
         }
 
         match click_count {
-            2 => self.select_word_in_content(pane, display_thread_id, content_row, local_col, lines, meta),
-            3 => self.select_line_in_content(pane, display_thread_id, content_row, local_col, lines, meta),
+            2 => self.select_word_in_content(
+                pane,
+                display_thread_id,
+                content_row,
+                local_col,
+                lines,
+                meta,
+            ),
+            3 => self.select_line_in_content(
+                pane,
+                display_thread_id,
+                content_row,
+                local_col,
+                lines,
+                meta,
+            ),
             _ => {
                 self.interaction.pane_selection = Some(PaneSelection {
                     pane,

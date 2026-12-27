@@ -44,8 +44,14 @@ async fn spoofed_metadata_outside_snapshots_dir_is_rejected_by_all_methods() {
         shadow_path: Some(outside_snap.clone()),
     };
 
-    assert!(isolator.restore_snapshot_in_place(&ws_canon, &spoofed).await.is_err());
-    assert_eq!(fs::read_to_string(ws_canon.join("doc.txt")).unwrap(), "original\n");
+    assert!(isolator
+        .restore_snapshot_in_place(&ws_canon, &spoofed)
+        .await
+        .is_err());
+    assert_eq!(
+        fs::read_to_string(ws_canon.join("doc.txt")).unwrap(),
+        "original\n"
+    );
     assert!(!ws_canon.join("secret.txt").exists());
 
     assert!(isolator
@@ -105,7 +111,10 @@ async fn symlink_inside_snapshots_dir_is_rejected_and_delete_unlinks_only_symlin
         shadow_path: Some(link_path.clone()),
     };
 
-    assert!(isolator.restore_snapshot_in_place(&ws_canon, &link_handle).await.is_err());
+    assert!(isolator
+        .restore_snapshot_in_place(&ws_canon, &link_handle)
+        .await
+        .is_err());
     assert!(isolator
         .fork_worktree_from_snapshot(&ws_canon, &link_handle, "fork-sym", "ignored")
         .await

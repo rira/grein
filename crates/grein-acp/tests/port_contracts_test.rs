@@ -105,10 +105,7 @@ done
         .expect("spawn_initialized succeeds");
     assert!(driver.is_running());
 
-    let session = driver
-        .new_session(&cwd, None)
-        .await
-        .expect("new_session");
+    let session = driver.new_session(&cwd, None).await.expect("new_session");
     assert_eq!(session.session_id, "sess-factory-1");
 
     let mut rx = driver
@@ -154,7 +151,8 @@ done
 async fn stdio_agent_driver_factory_propagates_spawn_and_auth_errors() {
     let factory: Arc<dyn AgentDriverFactory> = Arc::new(StdioAgentDriverFactory::new());
 
-    let missing_cfg = AcpSpawnConfig::new("/nonexistent/grein-acp-binary-xyz", Vec::<String>::new());
+    let missing_cfg =
+        AcpSpawnConfig::new("/nonexistent/grein-acp-binary-xyz", Vec::<String>::new());
     let spawn_err = match factory.spawn(&missing_cfg).await {
         Ok(_) => panic!("missing binary must fail"),
         Err(err) => err,
@@ -289,6 +287,9 @@ fn permission_policy_port_trait_object_evaluates_and_records_scoped_decisions() 
 }
 
 #[allow(dead_code)]
-fn assert_driver_object_safety(_driver: Arc<dyn AgentDriver>, _factory: Arc<dyn AgentDriverFactory>) {
+fn assert_driver_object_safety(
+    _driver: Arc<dyn AgentDriver>,
+    _factory: Arc<dyn AgentDriverFactory>,
+) {
     let _cwd = Path::new(".");
 }

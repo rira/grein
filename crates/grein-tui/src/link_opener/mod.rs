@@ -62,7 +62,9 @@ fn starts_with_ascii_ignore_case(haystack: &str, prefix: &str) -> bool {
 fn prepare_http_or_https(trimmed: &str, scheme: &str) -> io::Result<ValidatedLinkTarget> {
     let rest = &trimmed[scheme.len()..];
     if rest.is_empty() || rest.chars().any(char::is_whitespace) {
-        return Err(invalid_input("HTTP(S) URL must not be empty or contain whitespace"));
+        return Err(invalid_input(
+            "HTTP(S) URL must not be empty or contain whitespace",
+        ));
     }
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
@@ -78,7 +80,9 @@ fn prepare_http_or_https(trimmed: &str, scheme: &str) -> io::Result<ValidatedLin
 fn prepare_mailto(trimmed: &str) -> io::Result<ValidatedLinkTarget> {
     let rest = &trimmed["mailto:".len()..];
     if rest.is_empty() || rest.chars().any(char::is_whitespace) {
-        return Err(invalid_input("mailto URL must not be empty or contain whitespace"));
+        return Err(invalid_input(
+            "mailto URL must not be empty or contain whitespace",
+        ));
     }
     Ok(ValidatedLinkTarget::Url(format!("mailto:{rest}")))
 }

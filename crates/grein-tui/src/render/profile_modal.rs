@@ -9,7 +9,12 @@ use ratatui::Frame;
 use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block, theme_text_style};
 
 pub(crate) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Color {
-    match tone.map(str::trim).unwrap_or("info").to_ascii_lowercase().as_str() {
+    match tone
+        .map(str::trim)
+        .unwrap_or("info")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "error" => theme.error,
         "warning" => theme.warning,
         "accent" => theme.user_accent,
@@ -49,7 +54,10 @@ pub(super) fn status_bar_profile_badge(
         return None;
     }
     let (badge, tone, _) = state.profile_display_meta(active_id, &profile);
-    Some((format!(" {badge} "), badge_tone_color(tone.as_deref(), theme)))
+    Some((
+        format!(" {badge} "),
+        badge_tone_color(tone.as_deref(), theme),
+    ))
 }
 
 pub(super) fn render_profile_enter_confirm_modal(
@@ -76,10 +84,7 @@ pub(super) fn render_profile_enter_confirm_modal(
                     .fg(badge_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                "?",
-                theme_text_style(theme).add_modifier(Modifier::BOLD),
-            ),
+            Span::styled("?", theme_text_style(theme).add_modifier(Modifier::BOLD)),
         ]),
         Line::from(Span::styled(
             format!(
@@ -102,7 +107,9 @@ pub(super) fn render_profile_enter_confirm_modal(
     f.render_widget(Clear, popup_area);
     let block = rounded_popup_block(theme, " Confirm Profile Switch ", badge_color);
     f.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         popup_area,
     );
 }
@@ -182,7 +189,11 @@ pub(super) fn render_profile_picker_modal(
                 } else {
                     prof.backend.as_str()
                 };
-                let guard = if prof.prompt_on_enter { " · guard" } else { "" };
+                let guard = if prof.prompt_on_enter {
+                    " · guard"
+                } else {
+                    ""
+                };
                 let open_tag = if state.find_existing_root_for_profile(&prof.name).is_some() {
                     " · open"
                 } else {
@@ -195,7 +206,9 @@ pub(super) fn render_profile_picker_modal(
                     + prof.name.chars().count()
                     + suffix.chars().count();
                 let right_w = right_meta.chars().count() + 1;
-                let gap = (inner.width as usize).saturating_sub(used_w + right_w).max(1);
+                let gap = (inner.width as usize)
+                    .saturating_sub(used_w + right_w)
+                    .max(1);
 
                 if is_selected {
                     let bg = theme.selection_bg;

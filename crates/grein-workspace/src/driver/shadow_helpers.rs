@@ -61,22 +61,39 @@ pub(super) fn resolve_contained_snapshot_path_inner(
     }
     let canon_anc = |path: &Path| -> Option<PathBuf> {
         let (mut cur, mut tail) = (path, Vec::new());
-        loop { match fs::canonicalize(cur) {
-            Ok(mut c) => { c.extend(tail.into_iter().rev()); return Some(c); }
-            Err(e) if e.kind() == io::ErrorKind::NotFound
-                && !fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) => {
-                let (p, n) = (cur.parent()?, cur.file_name()?);
-                if p == cur { return None; }
-                tail.push(n); cur = p;
+        loop {
+            match fs::canonicalize(cur) {
+                Ok(mut c) => {
+                    c.extend(tail.into_iter().rev());
+                    return Some(c);
+                }
+                Err(e)
+                    if e.kind() == io::ErrorKind::NotFound
+                        && !fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) =>
+                {
+                    let (p, n) = (cur.parent()?, cur.file_name()?);
+                    if p == cur {
+                        return None;
+                    }
+                    tail.push(n);
+                    cur = p;
+                }
+                Err(_) => return None,
             }
-            Err(_) => return None,
-        }}
+        }
     };
     let parent_canon = match fs::canonicalize(snap_parent) {
         Ok(canon) => canon,
-        Err(err) if allow_missing_expected_parent && err.kind() == io::ErrorKind::NotFound
-            && canon_anc(snap_parent).zip(canon_anc(&expected_dir)).is_some_and(|(a, b)| a == b)
-            && matches!(fs::symlink_metadata(snap_parent), Err(m) if m.kind() == io::ErrorKind::NotFound) => return Ok(None),
+        Err(err)
+            if allow_missing_expected_parent
+                && err.kind() == io::ErrorKind::NotFound
+                && canon_anc(snap_parent)
+                    .zip(canon_anc(&expected_dir))
+                    .is_some_and(|(a, b)| a == b)
+                && matches!(fs::symlink_metadata(snap_parent), Err(m) if m.kind() == io::ErrorKind::NotFound) =>
+        {
+            return Ok(None)
+        }
         Err(_) => return Err(WorkspaceError::InvalidPath),
     };
     let expected_canon = fs::canonicalize(&expected_dir).unwrap_or(expected_dir);

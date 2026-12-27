@@ -191,11 +191,7 @@ fn test_bounded_scratchpad_limit_guardrail() {
 fn test_blackboard_notes_markdown_ordering_and_from_entries() {
     let entries = vec![
         BlackboardEntry::new("db", "SQLite WAL", BlackboardEntryKind::Decision),
-        BlackboardEntry::new(
-            "src/lib.rs",
-            "src/lib.rs",
-            BlackboardEntryKind::ActiveFile,
-        ),
+        BlackboardEntry::new("src/lib.rs", "src/lib.rs", BlackboardEntryKind::ActiveFile),
         BlackboardEntry::new(
             "migration_tip",
             "Run PRAGMA table_info first",
@@ -285,7 +281,9 @@ fn test_build_acp_system_prompt_append_sections_and_utf8_truncation() {
 
     let full = payload.build_acp_system_prompt_append(true, 0);
     assert!(!full.contains("# Shared Blackboard Working Memory"));
-    assert!(full.contains("# Branch History\n[user]\nBranch question\n\n[tool_result]\nBranch result"));
+    assert!(
+        full.contains("# Branch History\n[user]\nBranch question\n\n[tool_result]\nBranch result")
+    );
 
     // UTF-8 safe truncation preserving base and branch context
     let mut utf8_payload = ContextPayload::new("Base prompt.");
@@ -365,7 +363,10 @@ fn test_build_acp_system_prompt_append_sections_and_utf8_truncation() {
     assert!(!branch_trimmed.contains("Very long trunk context"));
 
     // Empty payload produces empty string.
-    assert_eq!(ContextPayload::default().build_acp_system_prompt_append(true, 100), "");
+    assert_eq!(
+        ContextPayload::default().build_acp_system_prompt_append(true, 100),
+        ""
+    );
 }
 
 #[test]
@@ -421,7 +422,8 @@ fn test_build_acp_system_prompt_append_preserves_decision_landmarks_across_trunc
     storage.insert_node(&branch_turn)?;
     storage.update_thread_leaf(child_tid, branch_turn.id)?;
 
-    let payload = ContextCompiler::new("System base.").compile_thread_context(&storage, child_tid)?;
+    let payload =
+        ContextCompiler::new("System base.").compile_thread_context(&storage, child_tid)?;
     assert_eq!(payload.decision_landmarks.len(), 1);
 
     let full = payload.build_acp_system_prompt_append(true, 0);

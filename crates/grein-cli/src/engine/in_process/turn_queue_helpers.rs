@@ -15,7 +15,10 @@ use super::turn_queue::{
 use super::StartupCancelGuard;
 
 impl AgentTurnService {
-    pub(super) fn canonical_agent_thread_id(&self, thread_id: &str) -> Result<(ThreadId, String), EngineError> {
+    pub(super) fn canonical_agent_thread_id(
+        &self,
+        thread_id: &str,
+    ) -> Result<(ThreadId, String), EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
         let thread = self
@@ -84,7 +87,10 @@ impl AgentTurnService {
                 let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await else {
                     break;
                 };
-                match runtime.turn_queues.pop_next_runnable(&thread_id, worker_gen) {
+                match runtime
+                    .turn_queues
+                    .pop_next_runnable(&thread_id, worker_gen)
+                {
                     PopOutcome::WaitSteer(mut rx) => {
                         drop(guard);
                         if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
@@ -121,9 +127,11 @@ impl AgentTurnService {
                 }
             }
         });
-        self.runtime
-            .turn_queues
-            .register_worker_abort(&tid_for_reg, worker_gen, handle.abort_handle());
+        self.runtime.turn_queues.register_worker_abort(
+            &tid_for_reg,
+            worker_gen,
+            handle.abort_handle(),
+        );
     }
 
     async fn execute_queued_turn_with_guard(

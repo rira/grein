@@ -81,12 +81,8 @@ fn test_attachment_chips_formatting_and_rendering() {
     let mut terminal = Terminal::new(backend).unwrap();
     terminal
         .draw(|f| {
-            let rows = render_composer_attachment_chips(
-                f,
-                Rect::new(0, 0, 60, 3),
-                &attachments,
-                &theme,
-            );
+            let rows =
+                render_composer_attachment_chips(f, Rect::new(0, 0, 60, 3), &attachments, &theme);
             assert_eq!(rows, 1);
         })
         .unwrap();
@@ -104,7 +100,10 @@ fn test_attachment_chips_formatting_and_rendering() {
     // Narrow area clips cleanly with +1 overflow badge without panic
     let narrow = build_attachment_chips_line(&attachments, 25, &theme).unwrap();
     let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
-    assert!(narrow_text.contains("[img 1 · PNG · 12KB]"), "{narrow_text}");
+    assert!(
+        narrow_text.contains("[img 1 · PNG · 12KB]"),
+        "{narrow_text}"
+    );
     assert!(narrow_text.contains("+1"), "{narrow_text}");
 }
 
@@ -130,7 +129,9 @@ fn test_style_composer_markdown_and_stops_invariance() {
     assert_eq!(chip_styles[chip_idx].bg, Some(Color::Rgb(0x29, 0x2e, 0x42)));
 
     let both_start = sample.find("both").unwrap();
-    assert!(styles[both_start].add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
+    assert!(styles[both_start]
+        .add_modifier
+        .contains(Modifier::BOLD | Modifier::ITALIC));
     assert_eq!(styles[both_start - 1].fg, Some(theme.muted));
 
     let bold_start = sample.find("bold").unwrap();
@@ -140,7 +141,9 @@ fn test_style_composer_markdown_and_stops_invariance() {
     assert!(styles[ital_start].add_modifier.contains(Modifier::ITALIC));
 
     let strike_start = sample.find("strike").unwrap();
-    assert!(styles[strike_start].add_modifier.contains(Modifier::CROSSED_OUT));
+    assert!(styles[strike_start]
+        .add_modifier
+        .contains(Modifier::CROSSED_OUT));
 
     let comment_start = sample.find("// comment").unwrap();
     assert_eq!(styles[comment_start].fg, Some(theme.code_comment));
@@ -330,7 +333,11 @@ fn test_composer_markdown_theme_palettes_info_suffixes_and_unclosed_fences() {
         assert_eq!(styles[str_idx].fg, Some(theme.success), "{preset:?}");
 
         let def_idx = md.find("def").unwrap();
-        assert_eq!(styles[def_idx].fg, Some(theme.accent_secondary), "{preset:?}");
+        assert_eq!(
+            styles[def_idx].fg,
+            Some(theme.accent_secondary),
+            "{preset:?}"
+        );
 
         let ansi_idx = md.find("red").unwrap();
         assert_eq!(styles[ansi_idx].fg, Some(theme.inline_code), "{preset:?}");
@@ -344,12 +351,17 @@ fn test_composer_markdown_theme_palettes_info_suffixes_and_unclosed_fences() {
         );
 
         let live_kw_idx = md.find("public").unwrap();
-        assert_eq!(styles[live_kw_idx].fg, Some(theme.accent_secondary), "{preset:?}");
+        assert_eq!(
+            styles[live_kw_idx].fg,
+            Some(theme.accent_secondary),
+            "{preset:?}"
+        );
     }
 
     let unclosed = "```java\npublic class Stream {}";
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    let layout = layout_composer_visual_rows_styled(unclosed, unclosed.len(), Some(80), Some(&theme));
+    let layout =
+        layout_composer_visual_rows_styled(unclosed, unclosed.len(), Some(80), Some(&theme));
     let rendered: Vec<String> = layout
         .lines
         .iter()
@@ -458,12 +470,34 @@ fn test_composer_leading_command_highlighting_and_invariance() {
         let styles = style_composer_markdown(multi, &preset_theme);
         assert_eq!(styles.len(), multi.len(), "{preset:?}");
         assert_eq!(styles[0].fg, Some(preset_theme.accent), "{preset:?}");
-        assert!(styles[0].add_modifier.contains(Modifier::BOLD), "{preset:?}");
-        assert_eq!(styles[plan_end].fg, Some(preset_theme.user_text), "{preset:?}");
-        assert_eq!(styles[outline_idx].fg, Some(preset_theme.user_text), "{preset:?}");
-        assert_eq!(styles[let_idx].fg, Some(preset_theme.accent_secondary), "{preset:?}");
-        assert_eq!(styles[trailing_idx].fg, Some(preset_theme.user_text), "{preset:?}");
-        assert!(!styles[trailing_idx].add_modifier.contains(Modifier::BOLD), "{preset:?}");
+        assert!(
+            styles[0].add_modifier.contains(Modifier::BOLD),
+            "{preset:?}"
+        );
+        assert_eq!(
+            styles[plan_end].fg,
+            Some(preset_theme.user_text),
+            "{preset:?}"
+        );
+        assert_eq!(
+            styles[outline_idx].fg,
+            Some(preset_theme.user_text),
+            "{preset:?}"
+        );
+        assert_eq!(
+            styles[let_idx].fg,
+            Some(preset_theme.accent_secondary),
+            "{preset:?}"
+        );
+        assert_eq!(
+            styles[trailing_idx].fg,
+            Some(preset_theme.user_text),
+            "{preset:?}"
+        );
+        assert!(
+            !styles[trailing_idx].add_modifier.contains(Modifier::BOLD),
+            "{preset:?}"
+        );
 
         for width in [None, Some(8), Some(18), Some(80)] {
             for pos in [0, 3, multi.len() / 2, multi.len()] {
@@ -502,7 +536,11 @@ fn busy_composer_top_border_cjk_emoji_preview_never_collides_with_busy_hint() {
         .thread_blocks
         .entry("t1".to_string())
         .or_default()
-        .push_user_with_status("你好世界你好世界🚀🔥✨🎉", Some("u1".into()), UserTurnStatus::Active);
+        .push_user_with_status(
+            "你好世界你好世界🚀🔥✨🎉",
+            Some("u1".into()),
+            UserTurnStatus::Active,
+        );
 
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
     let mut term = Terminal::new(TestBackend::new(66, 5)).unwrap();
@@ -570,7 +608,15 @@ fn empty_composer_placeholder_respects_width_tiers_and_hides_when_typed() {
                 Some(usize::from(text_w)),
                 Some(&theme),
             );
-            render_composer_pane(f, Rect::new(0, 0, width, 3), app, &theme, "t1", true, layout);
+            render_composer_pane(
+                f,
+                Rect::new(0, 0, width, 3),
+                app,
+                &theme,
+                "t1",
+                true,
+                layout,
+            );
         })
         .unwrap();
         let buf = term.backend().buffer();
