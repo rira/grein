@@ -459,12 +459,17 @@ async fn await_bounded_output(task: Option<JoinHandle<String>>) -> String {
         return String::new();
     };
     let mut guard = AbortHandleOnDrop(Some(handle.abort_handle()));
-    let text = match tokio::time::timeout(STDERR_WAIT_TIMEOUT, handle).await {
-        Ok(Ok(text)) => text,
-        Ok(Err(_)) | Err(_) => String::new(),
-    };
-    guard.0 = None;
-    text
+    match tokio::time::timeout(STDERR_WAIT_TIMEOUT, handle).await {
+        Ok(Ok(text)) => {
+            guard.0 = None;
+            text
+        }
+        Ok(Err(_)) => {
+            guard.0 = None;
+            String::new()
+        }
+        Err(_) => String::new(),
+    }
 }
 
 #[cfg(unix)]
