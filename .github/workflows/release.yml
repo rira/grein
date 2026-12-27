@@ -117,7 +117,7 @@ jobs:
 
       - name: Run Linux workspace test suite
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        timeout-minutes: 20
+        timeout-minutes: 10
         run: cargo test --workspace --locked
 
       - name: Run macOS workspace test suite
@@ -147,7 +147,7 @@ jobs:
             echo "Unexpected --version output: $VERSION_OUTPUT" >&2
             exit 1
           fi
-          if [ "${IS_RELEASE_TAG:-}" = "true" ] && ! printf '%s\n' "$VERSION_OUTPUT" | grep -qF "$VERSION"; then
+          if [ "${IS_RELEASE_TAG:-}" = "true" ] && ! printf '%s\n' "$VERSION_OUTPUT" | grep -qF -- "$VERSION"; then
             echo "Expected --version output '$VERSION_OUTPUT' to contain '$VERSION'" >&2
             exit 1
           fi
@@ -204,11 +204,34 @@ jobs:
         if: matrix.extra_target != ''
         env:
           TARGET: ${{ matrix.extra_target }}
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target || '' }}
         run: |
           BIN_PATH="target/${TARGET}/release/grein"
           if [ "${RUNNER_OS}" = "macOS" ]; then
             strip -x "$BIN_PATH"
             codesign --force --sign - "$BIN_PATH"
+            codesign --verify --strict "$BIN_PATH"
+            ARCHS="$(lipo -archs "$BIN_PATH")"
+            case "$TARGET" in
+              aarch64-apple-darwin) EXPECTED_ARCH="arm64" ;;
+              x86_64-apple-darwin) EXPECTED_ARCH="x86_64" ;;
+              *) echo "Unexpected macOS target: $TARGET" >&2; exit 1 ;;
+            esac
+            if [ "$ARCHS" != "$EXPECTED_ARCH" ]; then
+              echo "Expected Mach-O arch '$EXPECTED_ARCH' for $TARGET, got '$ARCHS'" >&2
+              exit 1
+            fi
+            if [ -n "${DEPLOYMENT_TARGET:-}" ]; then
+              MINOS="$(otool -l "$BIN_PATH" | awk '/cmd LC_BUILD_VERSION/{f=1} f && $1=="minos"{print $2; exit}')"
+              if [ -z "$MINOS" ]; then
+                echo "Failed to read Mach-O minos from $BIN_PATH" >&2
+                exit 1
+              fi
+              if [ "$(printf '%s\n%s\n' "$MINOS" "$DEPLOYMENT_TARGET" | sort -V | tail -n1)" != "$DEPLOYMENT_TARGET" ]; then
+                echo "Mach-O minos '$MINOS' exceeds deployment target '$DEPLOYMENT_TARGET'" >&2
+                exit 1
+              fi
+            fi
           else
             strip "$BIN_PATH"
           fi

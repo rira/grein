@@ -135,6 +135,18 @@ fn test_release_workflow_hardening_and_tap_formula() {
         content.contains("Smoke-test native binary version"),
         "release.yml must smoke-test native binary --version"
     );
+    let smoke_start = content
+        .find("Smoke-test native binary version")
+        .expect("release.yml must have Smoke-test native binary version step");
+    let smoke_end = content[smoke_start..]
+        .find("Package release archive and checksum")
+        .map(|offset| smoke_start + offset)
+        .unwrap_or(content.len());
+    let smoke_step = &content[smoke_start..smoke_end];
+    assert!(
+        !smoke_step.lines().any(|l| l.trim_start().starts_with("if:")),
+        "Smoke-test native binary version must run unconditionally on all primary matrix targets, got:\n{smoke_step}"
+    );
 
     assert!(
         content.contains("codesign --force --sign - \"$BIN_PATH\""),
@@ -210,6 +222,11 @@ fn test_release_workflow_hardening_and_tap_formula() {
         "release.yml must syntax-check generated tap/Formula/grein.rb with ruby -c"
     );
 
+    assert_eq!(
+        content.matches("runner: macos-").count(),
+        1,
+        "release.yml must use a single macOS runner to avoid simultaneous runner contention"
+    );
     assert_eq!(
         content.matches("runner: macos-15-intel").count(),
         1,
