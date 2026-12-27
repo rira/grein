@@ -189,6 +189,22 @@ fn touch_activity_for_event_at_advances_all_progress_variants() {
             thread_id: "t-1".to_string(),
             status: "waiting".to_string(),
         },
+        EngineStreamEvent::ThreadStatusChanged {
+            thread_id: "t-1".to_string(),
+            status: "streaming".to_string(),
+        },
+        EngineStreamEvent::ThreadStatusChanged {
+            thread_id: "t-1".to_string(),
+            status: "executing".to_string(),
+        },
+        EngineStreamEvent::ThreadStatusChanged {
+            thread_id: "t-1".to_string(),
+            status: "thinking".to_string(),
+        },
+        EngineStreamEvent::ThreadStatusChanged {
+            thread_id: "t-1".to_string(),
+            status: "connecting".to_string(),
+        },
     ];
 
     let mut ts = 10_000u64;

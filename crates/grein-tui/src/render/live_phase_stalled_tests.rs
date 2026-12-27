@@ -299,7 +299,7 @@ fn permission_resolution_resets_acp_activity_for_active_and_tower_paths() {
     let mut perm2 = PendingPermission::simple("p-tower", "Run?");
     perm2.thread_id = Some("t-1".into());
     app.push_permission(perm2);
-    app.resolve_permission_by_request_id("p-tower", TowerPermissionMode::AllowOnce);
+    assert!(app.resolve_permission_by_request_id("p-tower", TowerPermissionMode::AllowOnce));
     let refreshed_tower = app
         .thread_store
         .thread_last_acp_activity_ms
@@ -307,8 +307,51 @@ fn permission_resolution_resets_acp_activity_for_active_and_tower_paths() {
         .copied()
         .unwrap_or(0);
     assert!(refreshed_tower > old_ms);
-    assert!(!matches!(
-        resolve_live_thread_phase(&app, "t-1"),
-        LiveThreadPhase::Stalled { .. }
-    ));
+    let tower_phase = resolve_live_thread_phase(&app, "t-1");
+    assert!(tower_phase.is_busy() && !matches!(tower_phase, LiveThreadPhase::Stalled { .. }));
+
+    app.thread_store
+        .thread_last_acp_activity_ms
+        .insert("t-1".into(), old_ms);
+    let mut perm3 = PendingPermission::simple("p-tower-deny", "Run?");
+    perm3.thread_id = Some("t-1".into());
+    app.push_permission(perm3);
+    assert!(app.resolve_permission_by_request_id("p-tower-deny", TowerPermissionMode::Deny));
+    let refreshed_deny = app
+        .thread_store
+        .thread_last_acp_activity_ms
+        .get("t-1")
+        .copied()
+        .unwrap_or(0);
+    assert!(refreshed_deny > old_ms);
+    let deny_phase = resolve_live_thread_phase(&app, "t-1");
+    assert!(deny_phase.is_busy() && !matches!(deny_phase, LiveThreadPhase::Stalled { .. }));
+}
+
+#[test]
+fn plan_strip_height_reserves_header_row_for_stalled_turn_with_plan() {
+    let mut app = seed_agent_app("t-1");
+    let old_ms =
+        crate::status::now_epoch_ms().saturating_sub(DEFAULT_TURN_STALL_THRESHOLD_MS + 60_000);
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".into(), "waiting".into());
+    app.thread_store
+        .thread_turn_started_ms
+        .insert("t-1".into(), old_ms);
+    app.thread_store
+        .thread_last_acp_activity_ms
+        .insert("t-1".into(), old_ms);
+    app.thread_store.thread_plans.insert(
+        "t-1".into(),
+        vec![PlanEntry {
+            content: "Step 1".into(),
+            status: PlanEntryStatus::InProgress,
+            priority: None,
+        }],
+    );
+    app.thread_store
+        .thread_plan_collapsed
+        .insert("t-1".into(), true);
+    assert_eq!(crate::render::checklist::plan_strip_height(&app, false), 2);
 }

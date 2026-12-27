@@ -694,17 +694,22 @@ fn apply_resumed_thread_preserves_active_activity_timestamps() {
     let mut app = App::default();
     let now_ms = crate::status::now_epoch_ms();
     let twenty_min_ago = now_ms.saturating_sub(20 * 60 * 1000);
+    let started = twenty_min_ago.saturating_sub(60_000);
     crate::runner::engine_events::apply_resumed_thread(
         &mut app,
         HydratedThread {
             id: "t-1".to_string(),
             title: "Resumed Stalled".to_string(),
             active_user_node_id: Some("u-1".to_string()),
-            turn_started_at_ms: Some(twenty_min_ago - 60_000),
+            turn_started_at_ms: Some(started),
             last_activity_at_ms: Some(twenty_min_ago),
             ..HydratedThread::default()
         },
         None,
+    );
+    assert_eq!(
+        app.thread_store.thread_turn_started_ms.get("t-1"),
+        Some(&started)
     );
     assert_eq!(
         app.thread_store.thread_last_acp_activity_ms.get("t-1"),

@@ -547,8 +547,8 @@ pub(in crate::runner) fn apply_resumed_thread(
         }
         if let Some(last) = thread
             .last_activity_at_ms
-            .or(thread.turn_started_at_ms)
             .filter(|&ms| ms > 0)
+            .or_else(|| thread.turn_started_at_ms.filter(|&ms| ms > 0))
         {
             app.thread_store
                 .thread_last_acp_activity_ms
