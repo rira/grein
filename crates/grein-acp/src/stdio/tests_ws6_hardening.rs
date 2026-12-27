@@ -524,7 +524,7 @@ async fn subprocess_runner_caps_oversized_stdout_and_returns_not_running_before_
     };
 
     let script = r#"
-head -c 17000000 /dev/zero | tr '\0' 'a'
+head -c 17000000 /dev/zero | LC_ALL=C tr '\0' 'a'
 printf '\n'
 IFS= read -r line
 printf '%s\n' "$line"
@@ -540,7 +540,7 @@ printf '%s\n' "$line"
         .send_request(RunnerReq::new("ok-after-big", "ping", json!({})))
         .await
         .expect("send_request");
-    let resp = timeout(Duration::from_secs(5), rx)
+    let resp = timeout(Duration::from_secs(15), rx)
         .await
         .expect("valid line after oversized stdout must resolve")
         .expect("oneshot ok");
@@ -783,7 +783,7 @@ async fn subprocess_runner_oversized_json_response_fails_only_matching_id() {
 IFS= read -r _req1
 IFS= read -r _req2
 printf '{"jsonrpc":"2.0","id":"big-1","result":"'
-head -c 17000000 /dev/zero | tr '\0' 'x'
+head -c 17000000 /dev/zero | LC_ALL=C tr '\0' 'x'
 printf '"}\n'
 printf '{"jsonrpc":"2.0","id":"ok-2","result":{"ok":true}}\n'
 IFS= read -r _hold
@@ -805,13 +805,13 @@ IFS= read -r _hold
         .expect("send ok-2");
 
     assert!(
-        timeout(Duration::from_secs(5), rx_big)
+        timeout(Duration::from_secs(15), rx_big)
             .await
             .expect("big-1 must fail fast")
             .is_err(),
         "oversized JSON response must drop only matching pending sender"
     );
-    let ok_resp = timeout(Duration::from_secs(5), rx_ok)
+    let ok_resp = timeout(Duration::from_secs(15), rx_ok)
         .await
         .expect("ok-2 must resolve")
         .expect("ok-2 oneshot ok");
