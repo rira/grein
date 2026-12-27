@@ -106,19 +106,13 @@ impl ListenerContext {
             .await;
         let merged = crate::skills_discovery::merge_available_commands(acp_cmds, discovered);
         let mut updated = false;
-        let mut notify = None;
         if let Ok(mut state) = self.runtime.lock() {
             if let Some(entry) = state.active_acp_sessions.get_mut(&self.thread_id) {
                 if entry.session_id == self.session_id {
                     entry.available_commands = merged.clone();
-                    entry.commands_settled = true;
-                    notify = Some(std::sync::Arc::clone(&entry.commands_notify));
                     updated = true;
                 }
             }
-        }
-        if let Some(notify) = notify {
-            notify.notify_waiters();
         }
         if updated {
             self.runtime
@@ -126,6 +120,17 @@ impl ListenerContext {
                     thread_id: self.thread_id.clone(),
                     commands: merged,
                 });
+            let notify = self.runtime.lock().ok().and_then(|mut state| {
+                let entry = state.active_acp_sessions.get_mut(&self.thread_id)?;
+                if entry.session_id != self.session_id {
+                    return None;
+                }
+                entry.commands_settled = true;
+                Some(std::sync::Arc::clone(&entry.commands_notify))
+            });
+            if let Some(notify) = notify {
+                notify.notify_waiters();
+            }
         }
     }
 

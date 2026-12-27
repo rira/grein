@@ -381,7 +381,13 @@ async fn prompt_completed_cancel_stop_reasons_emit_turn_cancelled_and_idle() {
 
 #[tokio::test]
 async fn tool_call_update_cancelled_and_aborted_statuses_are_terminal() {
-    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let engine = InProcessEngine::open_with_config(
+        &temp.path().join("s.db"),
+        temp.path().to_path_buf(),
+        None,
+    )
+    .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
     let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
@@ -432,7 +438,7 @@ async fn tool_call_update_cancelled_and_aborted_statuses_are_terminal() {
             })
             .unwrap();
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut events = Vec::new();
     loop {
         while let Ok(ev) = rx.try_recv() {
@@ -649,7 +655,7 @@ async fn cancel_turn_during_startup_initialize_aborts_cleanly_and_pauses_queue()
     let mut saw_cancelled = false;
     let mut saw_idle = false;
     let mut saw_paused = false;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline && !(saw_cancelled && saw_idle && saw_paused) {
         if let Ok(Some(ev)) = timeout(Duration::from_millis(100), rx.recv()).await {
             match ev {

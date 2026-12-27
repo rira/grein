@@ -544,8 +544,8 @@ async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty()
         .expect("clipboard read started")
         .expect("started_tx open");
 
-    // Wait past 50ms paste_deadline, then switch to Shell t1 (WRITE · SHELL)
-    tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+    // Wait past 500ms paste_deadline, then switch to Shell t1 (WRITE · SHELL)
+    tokio::time::sleep(std::time::Duration::from_millis(650)).await;
     ev_tx
         .send(crossterm::event::Event::Key(key(
             KeyCode::Char('g'),
@@ -564,17 +564,44 @@ async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty()
             KeyModifiers::NONE,
         )))
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    // Send a harmless probe keystroke and confirm Shell t1 is actively receiving PTY input
+    // before releasing the delayed clipboard payload.
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Char('x'),
+            KeyModifiers::NONE,
+        )))
+        .unwrap();
+    let switch_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut switched = false;
+    while tokio::time::Instant::now() < switch_deadline {
+        if pty_writes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(tid, bytes)| tid == "t1" && bytes.contains(&b'x'))
+        {
+            switched = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    assert!(
+        switched,
+        "expected focus to switch to Shell t1 and deliver probe byte before releasing delayed paste"
+    );
 
     // Now release the delayed clipboard payload; must NOT inject into t1's live PTY
     release_tx.send("rm -rf /\n".to_string()).unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
     drop(ev_tx);
     handle.await.unwrap();
 
     let writes = pty_writes.lock().unwrap();
     assert!(
-        writes.is_empty(),
+        !writes
+            .iter()
+            .any(|(_, bytes)| { bytes.windows(b"rm -rf".len()).any(|w| w == b"rm -rf") }),
         "delayed async paste must not inject into newly switched WRITE SHELL PTY: {writes:?}"
     );
 }

@@ -84,21 +84,16 @@ done
 
     // Wait until unsolicited wakeup completes & subagent is marked Completed (retained, not auto-removed).
     let mut evs = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while tokio::time::Instant::now() < deadline {
-        match timeout(Duration::from_millis(200), rx.recv()).await {
-            Ok(Some(ev)) => {
-                let completed = matches!(
-                    ev,
-                    TuiEngineEvent::SubagentUpdated { ref subagent, .. }
-                        if subagent.id == "sa-1" && subagent.status == SubagentStatus::Completed
-                );
-                evs.push(ev);
-                if completed {
-                    break;
-                }
-            }
-            _ => break,
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        let completed = matches!(
+            ev,
+            TuiEngineEvent::SubagentUpdated { ref subagent, .. }
+                if subagent.id == "sa-1" && subagent.status == SubagentStatus::Completed
+        );
+        evs.push(ev);
+        if completed {
+            break;
         }
     }
 
@@ -159,21 +154,17 @@ done
         .expect("turn 2");
 
     let mut saw_quiet_completed = false;
-    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < deadline2 {
-        match timeout(Duration::from_millis(250), rx.recv()).await {
-            Ok(Some(TuiEngineEvent::TurnCompleted { .. })) => {
-                let t = engine
-                    .get_thread_transcript(&main.thread_id)
-                    .await
-                    .expect("t2");
-                if t.last().is_some_and(|m| m.content == "Wakeup quiet") {
-                    saw_quiet_completed = true;
-                    break;
-                }
+    let deadline2 = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline2, rx.recv()).await {
+        if matches!(ev, TuiEngineEvent::TurnCompleted { .. }) {
+            let t = engine
+                .get_thread_transcript(&main.thread_id)
+                .await
+                .expect("t2");
+            if t.last().is_some_and(|m| m.content == "Wakeup quiet") {
+                saw_quiet_completed = true;
+                break;
             }
-            Ok(Some(_)) => {}
-            _ => break,
         }
     }
     assert!(
@@ -187,7 +178,8 @@ done
         .await
         .expect("turn 3");
     let mut fail_evs = Vec::new();
-    while let Ok(Some(ev)) = timeout(Duration::from_millis(200), rx.recv()).await {
+    let deadline3 = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline3, rx.recv()).await {
         let failed = matches!(
             ev,
             TuiEngineEvent::SubagentUpdated { ref subagent, .. }

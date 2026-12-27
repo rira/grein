@@ -493,11 +493,23 @@ fn test_scrollback_navigation_and_write_snaps_back_concurrent_stress() {
 
 #[test]
 fn test_write_bytes_and_try_write_bytes_preserve_scrollback_on_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
     let dir = tempfile::tempdir().expect("tempdir");
     let signal = UpdateSignal::new();
-    let session =
-        InteractivePtySession::spawn(dir.path(), 10, 80, Some("/bin/sh"), signal.callback())
-            .expect("spawn pty session");
+    let test_tid = std::thread::current().id();
+    let caller_updates = Arc::new(AtomicUsize::new(0));
+    let caller_updates_cb = Arc::clone(&caller_updates);
+    let signal_cb = signal.callback();
+    let on_update = Arc::new(move || {
+        if std::thread::current().id() == test_tid {
+            caller_updates_cb.fetch_add(1, Ordering::SeqCst);
+        }
+        signal_cb();
+    });
+    let session = InteractivePtySession::spawn(dir.path(), 10, 80, Some("/bin/sh"), on_update)
+        .expect("spawn pty session");
 
     session
         .write_bytes(
@@ -511,12 +523,14 @@ fn test_write_bytes_and_try_write_bytes_preserve_scrollback_on_error() {
     });
 
     session.write_bytes(b"exit 0\n").expect("exit shell");
-    signal.wait_for(&session, Duration::from_secs(5), |s| s.exited);
+    signal.wait_for(&session, Duration::from_secs(5), |s| {
+        s.exited && s.exit_code == Some(0)
+    });
     assert!(session.is_exited());
 
     let offset = session.scroll_by(10);
     assert!(offset > 0, "expected non-zero scrollback offset");
-    let updates_before = *signal.counter.lock().expect("counter lock");
+    let updates_before = caller_updates.load(Ordering::SeqCst);
 
     let try_err = session
         .try_write_bytes(b"a")
@@ -530,7 +544,7 @@ fn test_write_bytes_and_try_write_bytes_preserve_scrollback_on_error() {
     assert_eq!(write_err.kind(), std::io::ErrorKind::BrokenPipe);
     assert_eq!(session.snapshot().scrollback_offset, offset);
     assert_eq!(
-        *signal.counter.lock().expect("counter lock"),
+        caller_updates.load(Ordering::SeqCst),
         updates_before,
         "failed writes must not emit on_update"
     );

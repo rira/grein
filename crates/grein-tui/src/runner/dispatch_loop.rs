@@ -203,7 +203,7 @@ pub(super) fn drain_pending_actions(
                 ));
             state.paste_deadline = Some((
                 paste_token,
-                tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+                tokio::time::Instant::now() + std::time::Duration::from_millis(500),
             ));
             continue;
         }

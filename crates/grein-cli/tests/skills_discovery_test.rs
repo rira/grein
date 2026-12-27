@@ -268,7 +268,7 @@ while IFS= read -r line; do
             ;;
         *'"method":"session/new"'*)
             printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-delayed"}}\n' "$id"
-            (sleep 0.03; printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-delayed","update":{"sessionUpdate":"available_commands_update","available_commands":[{"name":"review","description":"ACP review"}]}}}\n') &
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-delayed","update":{"sessionUpdate":"available_commands_update","available_commands":[{"name":"review","description":"ACP review"}]}}}\n'
             ;;
     esac
 done
@@ -313,7 +313,8 @@ done
         .any(|c| c.name == "my-local-skill"));
 
     let mut saw_merged_event = false;
-    while let Ok(ev) = rx.try_recv() {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await {
         if let EngineStreamEvent::AgentCommandsUpdated { commands, .. } = ev {
             if commands.iter().any(|c| c.name == "my-local-skill")
                 && commands
@@ -321,6 +322,7 @@ done
                     .any(|c| c.name == "review" && c.description == "ACP review")
             {
                 saw_merged_event = true;
+                break;
             }
         }
     }

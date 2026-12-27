@@ -177,6 +177,7 @@ while IFS= read -r line; do
                 *) sid="sess-3" ;;
             esac
             if printf '%s' "$line" | grep -q "trigger-cancel"; then
+                printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ready-for-cancel"}}}}\n' "$sid"
                 while IFS= read -r next_line; do
                     printf '%s\n' "$next_line" >> "$GREIN_CAPTURE"
                     if printf '%s' "$next_line" | grep -q '"method":"session/cancel"'; then
@@ -338,10 +339,21 @@ done
     assert_eq!(preserved.title, "Auto Named Branch");
 
     // Cancel test on Main
+    let mut cancel_rx = engine.subscribe_tui_events();
     let engine_cancel = Arc::clone(&engine);
     let main_id = main.thread_id.clone();
     let cancel_handle = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        let ready = timeout(Duration::from_secs(5), async {
+            while let Some(ev) = cancel_rx.recv().await {
+                if matches!(ev, TuiEngineEvent::ThoughtChunk { ref content, .. } if content == "ready-for-cancel") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("ready-for-cancel timeout");
+        assert!(ready, "expected ready-for-cancel event before cancel");
         engine_cancel
             .cancel_turn(&main_id)
             .await

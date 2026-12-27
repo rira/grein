@@ -87,7 +87,7 @@ impl AgentTurnService {
                 })
             };
             if has_live_session {
-                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1000);
                 self.wait_for_available_commands(thread_id, deadline)
                     .await?;
                 return self.runtime.agent_options_snapshot(thread_id);
@@ -167,7 +167,7 @@ impl AgentTurnService {
             )
             .await?;
 
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1000);
         self.wait_for_available_commands(thread_id, deadline)
             .await?;
 
