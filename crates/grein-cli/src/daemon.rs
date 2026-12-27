@@ -389,7 +389,7 @@ async fn write_frame_with_timeout<W: AsyncWriteExt + Unpin>(
 #[cfg(unix)]
 fn bind_socket_with_private_permissions(
     socket_path: &Path,
-) -> std::io::Result<std::os::unix::net::UnixListener> {
+) -> std::io::Result<(std::os::unix::net::UnixListener, (u64, u64))> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let parent = socket_path
         .parent()
@@ -451,9 +451,22 @@ fn bind_socket_with_private_permissions(
             ));
         }
         let listener = std::os::unix::net::UnixListener::bind(socket_path)?;
-        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
-        return Ok(listener);
+        let identity = socket_file_identity(socket_path).ok_or_else(|| {
+            std::io::Error::other(format!(
+                "failed to inspect bound socket identity for {}",
+                socket_path.display()
+            ))
+        })?;
+        if let Err(err) =
+            std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
+                .and_then(|()| listener.set_nonblocking(true))
+        {
+            if socket_file_identity(socket_path) == Some(identity) {
+                let _ = std::fs::remove_file(socket_path);
+            }
+            return Err(err);
+        }
+        return Ok((listener, identity));
     }
     let staging_dir = tempfile::Builder::new()
         .prefix(".gs")
@@ -463,14 +476,25 @@ fn bind_socket_with_private_permissions(
     let staged_sock = staging_dir.path().join("s");
     let listener = std::os::unix::net::UnixListener::bind(&staged_sock)?;
     std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
-    std::fs::rename(&staged_sock, socket_path)?;
+    let identity = socket_file_identity(&staged_sock).ok_or_else(|| {
+        std::io::Error::other(format!(
+            "failed to inspect staged socket identity for {}",
+            staged_sock.display()
+        ))
+    })?;
     listener.set_nonblocking(true)?;
-    Ok(listener)
+    std::fs::rename(&staged_sock, socket_path)?;
+    Ok((listener, identity))
 }
 
 #[cfg(not(unix))]
-fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<UnixListener> {
-    UnixListener::bind(socket_path)
+fn bind_socket_with_private_permissions(
+    _socket_path: &Path,
+) -> std::io::Result<(UnixListener, (u64, u64))> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "daemon unix sockets are only supported on Unix",
+    ))
 }
 
 fn socket_file_identity(socket_path: &Path) -> Option<(u64, u64)> {
@@ -511,6 +535,7 @@ where
     #[derive(Default)]
     struct StartupState {
         cancelled: bool,
+        pid_written: bool,
         identity: Option<(u64, u64)>,
     }
     fn remove_pid_if_owned(path: &Path, pid: u32) {
@@ -539,11 +564,14 @@ where
             if !self.armed {
                 return;
             }
-            let identity = {
+            let (pid_written, identity) = {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.cancelled = true;
-                st.identity.take()
+                (st.pid_written, st.identity.take())
             };
+            if !pid_written && identity.is_none() {
+                return;
+            }
             let (sock, pid_path, pid, lock) = (
                 self.sock_path.clone(),
                 self.pid_path.clone(),
@@ -554,7 +582,9 @@ where
                 handle.spawn_blocking(move || {
                     let _hold = lock;
                     remove_socket_if_matches(&sock, identity);
-                    remove_pid_if_owned(&pid_path, pid);
+                    if pid_written {
+                        remove_pid_if_owned(&pid_path, pid);
+                    }
                 });
             }
         }
@@ -578,7 +608,7 @@ where
         Arc::clone(&state),
         spawn_lock.clone(),
     );
-    let (std_listener, identity) = tokio::task::spawn_blocking(move || {
+    let startup_res = tokio::task::spawn_blocking(move || {
         let _hold = lock_task;
         let is_cancelled = || {
             state_task
@@ -600,6 +630,10 @@ where
             ));
         }
         write_pid_file(&pid_task, current_pid)?;
+        state_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pid_written = true;
         if is_cancelled() {
             remove_pid_if_owned(&pid_task, current_pid);
             return Err(std::io::Error::new(
@@ -607,20 +641,12 @@ where
                 "daemon startup cancelled before socket bind",
             ));
         }
-        let listener = match bind_socket_with_private_permissions(&sock_task) {
-            Ok(l) => l,
+        let (listener, identity) = match bind_socket_with_private_permissions(&sock_task) {
+            Ok(pair) => pair,
             Err(err) => {
                 remove_pid_if_owned(&pid_task, current_pid);
                 return Err(err);
             }
-        };
-        let Some(identity) = socket_file_identity(&sock_task) else {
-            let _ = std::fs::remove_file(&sock_task);
-            remove_pid_if_owned(&pid_task, current_pid);
-            return Err(std::io::Error::other(format!(
-                "failed to inspect bound socket identity for {}",
-                sock_task.display()
-            )));
         };
         let cancelled_after_bind = {
             let mut st = state_task.lock().unwrap_or_else(|e| e.into_inner());
@@ -641,8 +667,20 @@ where
         }
         Ok::<_, std::io::Error>((listener, identity))
     })
-    .await
-    .map_err(|e| std::io::Error::other(format!("daemon startup task failed: {e}")))??;
+    .await;
+
+    let (std_listener, identity) = match startup_res {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(err)) => {
+            startup_guard.armed = false;
+            drop(startup_guard);
+            drop(spawn_lock);
+            return Err(err.into());
+        }
+        Err(err) => {
+            return Err(std::io::Error::other(format!("daemon startup task failed: {err}")).into());
+        }
+    };
 
     *bound_identity = Some(identity);
     #[cfg(unix)]
@@ -872,112 +910,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn write_pid_file_sets_0600_and_overwrites_safely_without_pre_truncating() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = tempfile::tempdir().expect("tempdir");
-        let pid_path = temp.path().join("daemon.pid");
-        std::fs::write(&pid_path, "99999999\n").expect("seed pid");
-        std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o644))
-            .expect("chmod 644");
-
-        write_pid_file(&pid_path, 42).expect("write pid");
-        assert_eq!(std::fs::read_to_string(&pid_path).unwrap(), "42\n");
-        let mode = std::fs::symlink_metadata(&pid_path)
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn shared_sticky_temp_dir_detected_for_tmp_and_private_dir_rejected() {
-        let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
-        assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
-
-        let temp = tempfile::tempdir().expect("tempdir");
-        let private_meta = std::fs::metadata(temp.path()).expect("tempdir meta");
-        assert!(!is_shared_sticky_temp_dir(temp.path(), &private_meta));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn bind_socket_succeeds_atomically_via_short_staging_dir_even_for_long_filename_in_tmp() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = tempfile::Builder::new()
-            .prefix("gs-")
-            .tempdir_in("/tmp")
-            .expect("tempdir");
-        let sock_path = temp.path().join("daemon.sock");
-        let _listener =
-            bind_socket_with_private_permissions(&sock_path).expect("bind socket via staging dir");
-        let mode = std::fs::symlink_metadata(&sock_path)
-            .expect("sock meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn bind_socket_refuses_long_path_in_sticky_shared_dir() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = tempfile::Builder::new()
-            .prefix("gs-")
-            .tempdir_in("/tmp")
-            .expect("tempdir");
-        let sticky_dir = temp.path().join("a".repeat(95));
-        std::fs::create_dir(&sticky_dir).expect("mkdir sticky");
-        std::fs::set_permissions(&sticky_dir, std::fs::Permissions::from_mode(0o1777))
-            .expect("chmod 1777");
-        let sock_path = sticky_dir.join("daemon.sock");
-        assert!(sock_path.as_os_str().len() > 100);
-
-        let err = bind_socket_with_private_permissions(&sock_path)
-            .expect_err("long socket path in sticky dir must fail closed");
-        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-
-        let sticky_meta = std::fs::metadata(&sticky_dir).expect("sticky meta");
-        assert!(!is_shared_sticky_temp_dir(&sticky_dir, &sticky_meta));
-        let tmp_meta = std::fs::metadata("/tmp").expect("/tmp meta");
-        assert!(is_shared_sticky_temp_dir(Path::new("/tmp"), &tmp_meta));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn bind_socket_refuses_symlinked_non_temp_parent() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let real_parent = temp.path().join("real-dir");
-        std::fs::create_dir(&real_parent).expect("mkdir real parent");
-        let link_parent = temp.path().join("link-dir");
-        std::os::unix::fs::symlink(&real_parent, &link_parent).expect("symlink parent");
-        let sock_path = link_parent.join("daemon.sock");
-
-        let err = bind_socket_with_private_permissions(&sock_path)
-            .expect_err("symlinked non-temp parent must be rejected");
-        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(err.to_string().contains("symlinked parent directory"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn bind_socket_refuses_non_directory_parent() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let file_parent = temp.path().join("not-a-dir");
-        std::fs::write(&file_parent, "file").expect("write file");
-        let sock_path = file_parent.join("daemon.sock");
-
-        let err = bind_socket_with_private_permissions(&sock_path)
-            .expect_err("non-directory parent must be rejected");
-        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-    }
-}
+#[path = "daemon_tests.rs"]
+mod tests;
