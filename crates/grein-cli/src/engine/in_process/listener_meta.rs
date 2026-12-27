@@ -1,15 +1,16 @@
 use std::path::Path;
 
 use grein_acp::{AcpConfigOption as AcpRawConfigOption, AcpSlashCommand, AcpUsage, ToolInvocationRequest};
-use grein_core::model::ThreadId;
+use grein_core::model::{ThreadId, ThreadStatus};
 use grein_core::port::dto::{AgentConfigOption, AgentSlashCommand, EngineStreamEvent};
 
 use super::super::types::{
     acp_config_option_to_core, extract_model_mode_effort_from_options, is_mode_option,
-    is_model_option, merge_updated_config_options,
+    is_model_option, merge_updated_config_options, EngineError,
 };
 use super::listener::ListenerContext;
-use super::EngineRuntime;
+use super::listener_unsolicited::TurnPhase;
+use super::{EngineRuntime, SessionListenerCmd};
 
 impl ListenerContext {
     pub(super) fn apply_config_options_update(&self, config_options: Vec<AcpRawConfigOption>) {
@@ -189,6 +190,246 @@ impl ListenerContext {
 
     pub(super) fn apply_model_update(&self, model_id: &str) {
         self.apply_single_meta_update(model_id, is_model_option, false);
+    }
+
+    fn abort_solicited_with_reason(
+        &mut self,
+        ack_tx: tokio::sync::oneshot::Sender<bool>,
+        reason: &str,
+    ) {
+        let already_emitted = matches!(
+            self.phase,
+            TurnPhase::Idle {
+                last_solicited_error_emitted: true,
+                ..
+            } | TurnPhase::Idle {
+                last_solicited_completed_emitted: true,
+                ..
+            }
+        );
+        self.awaiting_permission = false;
+        self.user_chunk_buf.clear();
+        self.unsolicited_tracker.reset();
+        if !already_emitted {
+            self.tool_tracker.fail_active_subagents(
+                &self.runtime,
+                self.subagent_observer.as_ref(),
+                &self.thread_id,
+                reason,
+                false,
+            );
+        }
+        self.phase = TurnPhase::idle();
+        let _ = ack_tx.send(already_emitted);
+    }
+
+    fn finish_permission_wait(&mut self, session_id: &str, restore_waiting_status: bool) {
+        if self.awaiting_permission
+            && self.session_id == session_id
+            && !self.runtime.has_pending_permission_for(&self.thread_id)
+            && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
+        {
+            self.awaiting_permission = false;
+            if restore_waiting_status {
+                let is_perm_required = self
+                    .runtime
+                    .storage
+                    .get_thread(&self.tid)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.status == ThreadStatus::PermissionRequired);
+                if is_perm_required {
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "waiting".to_string(),
+                    });
+                }
+            }
+            self.arm_unsolicited_quiet();
+        }
+    }
+
+    pub(super) fn handle_cmd(&mut self, cmd: SessionListenerCmd) {
+        match cmd {
+            SessionListenerCmd::PrepareSolicited { reply_tx } => {
+                if let TurnPhase::Unsolicited {
+                    accumulated_text,
+                    streaming_emitted,
+                    wakeup_active,
+                    ..
+                } = &self.phase
+                {
+                    if !accumulated_text.trim().is_empty() || *streaming_emitted || *wakeup_active {
+                        self.finalize_unsolicited();
+                    } else {
+                        self.unsolicited_tracker.reset();
+                        self.phase = TurnPhase::idle();
+                    }
+                }
+                if let Ok(Some(t)) = self.runtime.storage.get_thread(&self.tid) {
+                    self.current_leaf_id = t.active_leaf_id;
+                }
+                let _ = reply_tx.send(self.current_leaf_id);
+            }
+            SessionListenerCmd::StartSolicited {
+                user_node_id,
+                done_tx,
+                ack_tx,
+            } => {
+                self.solicited_turn_seq += 1;
+                self.current_leaf_id = user_node_id;
+                self.awaiting_permission = false;
+                self.user_chunk_buf.clear();
+                self.unsolicited_tracker.reset();
+                self.runtime.prune_terminal_subagents(&self.thread_id);
+                self.tool_tracker.on_start_solicited(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                );
+                self.phase = TurnPhase::Solicited {
+                    done_tx: Some(done_tx),
+                    accumulated_text: String::new(),
+                    streaming_emitted: false,
+                };
+                let _ = ack_tx.send(());
+            }
+            SessionListenerCmd::AbortSolicited { ack_tx } => {
+                self.abort_solicited_with_reason(ack_tx, "turn aborted");
+            }
+            SessionListenerCmd::CancelSolicited { ack_tx } => {
+                self.abort_solicited_with_reason(ack_tx, "cancelled");
+            }
+            SessionListenerCmd::CancelUnsolicited => {
+                self.cancel_unsolicited_if_active();
+            }
+            SessionListenerCmd::RestoreWaitingAfterPermission { session_id } => {
+                self.finish_permission_wait(&session_id, true);
+            }
+            SessionListenerCmd::RearmUnsolicitedAfterPermission { session_id } => {
+                let is_unsolicited = matches!(self.phase, TurnPhase::Unsolicited { .. });
+                self.finish_permission_wait(&session_id, is_unsolicited);
+            }
+            SessionListenerCmd::SyncLeaf(leaf_id) => {
+                self.current_leaf_id = leaf_id;
+            }
+        }
+    }
+
+    pub(super) fn handle_stream_closed(&mut self) {
+        self.awaiting_permission = false;
+        self.user_chunk_buf.clear();
+        self.unsolicited_tracker.reset();
+        if let Ok(mut state) = self.runtime.lock() {
+            EngineRuntime::prune_pending_permissions_locked(
+                &mut state,
+                None,
+                Some(&self.session_id),
+            );
+            if let Some(entry) = state.active_acp_sessions.get(&self.thread_id) {
+                if entry.session_id == self.session_id {
+                    entry.commands_notify.notify_waiters();
+                }
+            }
+        }
+        match std::mem::replace(&mut self.phase, TurnPhase::idle()) {
+            TurnPhase::Solicited { mut done_tx, .. } => {
+                let msg = "ACP stream closed before PromptCompleted".to_string();
+                self.runtime
+                    .mark_thread_error(self.tid, &self.thread_id, &msg);
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    &msg,
+                    true,
+                );
+                if let Some(tx) = done_tx.take() {
+                    let _ = tx.send(Err(EngineError::Transport(msg)));
+                }
+            }
+            TurnPhase::Unsolicited {
+                accumulated_text,
+                streaming_emitted,
+                wakeup_active,
+                ..
+            } if !accumulated_text.trim().is_empty() || streaming_emitted || wakeup_active => {
+                self.finalize_unsolicited_text(accumulated_text);
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    "ACP stream closed",
+                    true,
+                );
+            }
+            TurnPhase::Unsolicited { .. } | TurnPhase::Idle { .. } => {
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    "ACP stream closed",
+                    true,
+                );
+            }
+        }
+        self.runtime.reconcile_parent_idle(&self.thread_id, true);
+        self.runtime.span_collector.on_stream_closed(&self.thread_id);
+    }
+
+    pub(super) fn push_stream_text(&mut self, text: String) {
+        self.awaiting_permission = false;
+        self.record_unsolicited_wakeup();
+        match &mut self.phase {
+            TurnPhase::Solicited {
+                accumulated_text,
+                streaming_emitted,
+                ..
+            } => {
+                if !*streaming_emitted {
+                    *streaming_emitted = true;
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "streaming".to_string(),
+                    });
+                }
+                accumulated_text.push_str(&text);
+            }
+            TurnPhase::Unsolicited {
+                accumulated_text,
+                streaming_emitted,
+                quiet_deadline,
+                ..
+            } => {
+                if !*streaming_emitted {
+                    *streaming_emitted = true;
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "streaming".to_string(),
+                    });
+                }
+                let timeout = self.runtime.quiet_timeout();
+                *quiet_deadline = Some(tokio::time::Instant::now() + timeout);
+                accumulated_text.push_str(&text);
+            }
+            TurnPhase::Idle { .. } => {}
+        }
+        self.runtime.emit_tui(EngineStreamEvent::StreamChunk {
+            thread_id: self.thread_id.clone(),
+            content: text,
+        });
     }
 }
 

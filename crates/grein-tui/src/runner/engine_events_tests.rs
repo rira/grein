@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::AppAction;
+use crate::engine_port::ThreadMeta;
 
 #[test]
 fn engine_events_handle_daemon_disconnected_and_reconnected() {

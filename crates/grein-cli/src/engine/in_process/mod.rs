@@ -45,6 +45,7 @@ use crate::subagent_watch::{
 mod acp_session;
 mod agent_config;
 mod agent_session_service;
+mod agent_turn_helpers;
 mod agent_turn_service;
 mod claude_chrome;
 mod diff_stat_refresh;
@@ -68,6 +69,7 @@ mod registries;
 mod session_replay;
 mod shell_service;
 mod side_question_service;
+mod snapshot_helpers;
 mod snapshot_service;
 mod span_collector;
 mod subagent_ops;
@@ -79,6 +81,8 @@ mod tests_crash_recovery;
 #[cfg(test)]
 mod tests_hang_hardening;
 #[cfg(test)]
+mod tests_hang_hardening_part2;
+#[cfg(test)]
 mod tests_hang_remediation;
 #[cfg(test)]
 mod tests_permission_and_listener_fixes;
@@ -86,6 +90,8 @@ mod tests_permission_and_listener_fixes;
 mod tests_startup_cancel_fixes;
 #[cfg(test)]
 mod tests_listener;
+#[cfg(test)]
+mod tests_listener_part2;
 #[cfg(test)]
 mod tests_phase_cancel;
 #[cfg(test)]
@@ -101,6 +107,8 @@ mod tests_span_collector;
 #[cfg(test)]
 mod tests_subagent_guards;
 #[cfg(test)]
+mod tests_subagent_guards_part2;
+#[cfg(test)]
 mod tests_subagent_lifecycle;
 #[cfg(test)]
 mod tests_workspace_roots;
@@ -110,6 +118,7 @@ mod thread_metadata;
 mod thread_ops;
 mod thread_service;
 mod turn_queue;
+mod turn_queue_helpers;
 mod workspace_roots;
 mod worktree_service;
 
