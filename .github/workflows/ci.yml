@@ -63,11 +63,11 @@ jobs:
           cache-on-failure: true
 
       - name: Run workspace test suite (Linux)
-        if: matrix.os != 'macos-15-intel'
+        if: runner.os != 'macOS'
         run: cargo test --workspace --locked --no-fail-fast
 
       - name: Run workspace test suite (macOS)
-        if: matrix.os == 'macos-15-intel'
+        if: runner.os == 'macOS'
         env:
           RUST_TEST_THREADS: "2"
         run: cargo test --workspace --locked --no-fail-fast

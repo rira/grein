@@ -117,10 +117,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # On refs/tags/v* GitHub Actions scopes caches to the tag ref (and main),
+      # so this accelerates same-tag retries; include deployment_target to bust
+      # bundled libsqlite3-sys C objects if MACOSX_DEPLOYMENT_TARGET changes.
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: "release-${{ matrix.target }}"
+          shared-key: "release-${{ matrix.target }}-${{ matrix.deployment_target || 'default' }}"
           cache-on-failure: true
 
       - name: Run Linux workspace test suite

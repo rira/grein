@@ -90,14 +90,24 @@ fn test_ci_workflow_hygiene() {
             && content.contains("shared-key: \"ci-test\""),
         "ci.yml must use distinct shared-key values for fmt-and-clippy and test"
     );
+    let linux_step_start = content
+        .find("Run workspace test suite (Linux)")
+        .expect("ci.yml must have Run workspace test suite (Linux) step");
+    let macos_step_start = content
+        .find("Run workspace test suite (macOS)")
+        .expect("ci.yml must have Run workspace test suite (macOS) step");
+    let nix_job_start = content.find("\n  nix:").unwrap_or(content.len());
+    let linux_step = &content[linux_step_start..macos_step_start];
+    let macos_step = &content[macos_step_start..nix_job_start];
     assert!(
-        content.contains("matrix.os == 'macos-15-intel'")
-            && content.contains("RUST_TEST_THREADS: \"2\""),
-        "ci.yml must set RUST_TEST_THREADS: \"2\" on macos-15-intel"
+        linux_step.contains("if: runner.os != 'macOS'")
+            && !linux_step.contains("RUST_TEST_THREADS"),
+        "ci.yml must preserve default parallelism on Linux, got:\n{linux_step}"
     );
     assert!(
-        content.contains("matrix.os != 'macos-15-intel'"),
-        "ci.yml must preserve default parallelism on ubuntu-24.04"
+        macos_step.contains("if: runner.os == 'macOS'")
+            && macos_step.contains("RUST_TEST_THREADS: \"2\""),
+        "ci.yml must set RUST_TEST_THREADS: \"2\" on macOS, got:\n{macos_step}"
     );
 }
 
@@ -255,10 +265,21 @@ fn test_release_workflow_hardening_and_tap_formula() {
         1,
         "release.yml must use Swatinem/rust-cache in the build job"
     );
+    let cache_start = content
+        .find("Cache Rust build artifacts")
+        .expect("release.yml must have Cache Rust build artifacts step");
+    let cache_end = content[cache_start..]
+        .find("Run Linux workspace test suite")
+        .map(|o| cache_start + o)
+        .unwrap_or(content.len());
+    let cache_step = &content[cache_start..cache_end];
     assert!(
-        content.contains("shared-key: \"release-${{ matrix.target }}\"")
-            && content.contains("cache-on-failure: true"),
-        "release.yml rust-cache must set shared-key per target and cache-on-failure: true"
+        cache_step.contains("Swatinem/rust-cache@")
+            && cache_step.contains(
+                "shared-key: \"release-${{ matrix.target }}-${{ matrix.deployment_target || 'default' }}\""
+            )
+            && cache_step.contains("cache-on-failure: true"),
+        "release.yml rust-cache must include deployment_target in shared-key and enable cache-on-failure, got:\n{cache_step}"
     );
     assert_eq!(
         content.matches("runner: macos-").count(),
@@ -274,17 +295,24 @@ fn test_release_workflow_hardening_and_tap_formula() {
         !content.contains("extra_target"),
         "release.yml must not bundle aarch64-apple-darwin via extra_target"
     );
-    let x86_macos_start = content
-        .find("- target: x86_64-apple-darwin")
-        .expect("release.yml must define x86_64-apple-darwin matrix entry");
-    let arm_macos_start = content
-        .find("- target: aarch64-apple-darwin")
-        .expect("release.yml must define aarch64-apple-darwin matrix entry");
-    let linux_start = content
-        .find("- target: x86_64-unknown-linux-gnu")
-        .expect("release.yml must define x86_64-unknown-linux-gnu matrix entry");
-    let x86_macos_entry = &content[x86_macos_start..arm_macos_start];
-    let arm_macos_entry = &content[arm_macos_start..linux_start];
+    let matrix_entry = |target: &str| {
+        let needle = format!("- target: {target}");
+        let start = content
+            .find(&needle)
+            .unwrap_or_else(|| panic!("release.yml must define {target} matrix entry"));
+        let rest = &content[start + needle.len()..];
+        let next_entry = rest.find("\n          - target:");
+        let steps_start = rest.find("\n    steps:");
+        let end = match (next_entry, steps_start) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => rest.len(),
+        };
+        &content[start..start + needle.len() + end]
+    };
+    let x86_macos_entry = matrix_entry("x86_64-apple-darwin");
+    let arm_macos_entry = matrix_entry("aarch64-apple-darwin");
     assert!(
         x86_macos_entry.contains("runner: macos-15-intel")
             && x86_macos_entry.contains("deployment_target: \"13.0\"")
