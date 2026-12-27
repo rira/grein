@@ -688,3 +688,30 @@ fn reconnect_runtime_snapshot_preserves_acp_activity_monotonically() {
         Some(&1_200_000)
     );
 }
+
+#[test]
+fn apply_resumed_thread_preserves_active_activity_timestamps() {
+    let mut app = App::default();
+    let now_ms = crate::status::now_epoch_ms();
+    let twenty_min_ago = now_ms.saturating_sub(20 * 60 * 1000);
+    crate::runner::engine_events::apply_resumed_thread(
+        &mut app,
+        HydratedThread {
+            id: "t-1".to_string(),
+            title: "Resumed Stalled".to_string(),
+            active_user_node_id: Some("u-1".to_string()),
+            turn_started_at_ms: Some(twenty_min_ago - 60_000),
+            last_activity_at_ms: Some(twenty_min_ago),
+            ..HydratedThread::default()
+        },
+        None,
+    );
+    assert_eq!(
+        app.thread_store.thread_last_acp_activity_ms.get("t-1"),
+        Some(&twenty_min_ago)
+    );
+    assert_eq!(
+        crate::render::live_phase::resolve_live_thread_phase_at(&app, "t-1", now_ms),
+        crate::render::live_phase::LiveThreadPhase::Stalled { silent_s: 1200 }
+    );
+}

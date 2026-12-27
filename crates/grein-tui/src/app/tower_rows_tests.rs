@@ -470,7 +470,7 @@ fn stalled_ranks_between_permission_and_error_and_stays_in_attention_and_recent(
     );
     assert_eq!(
         (all.rows[1].phase_tone, all.rows[1].phase_label.as_str()),
-        (TowerPhaseTone::Attention, "⚠ stalled · silent 15m")
+        (TowerPhaseTone::Attention, "⚠ stalled 15m")
     );
     assert_eq!(all.attention_count, 3);
     let attn = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::Attention);

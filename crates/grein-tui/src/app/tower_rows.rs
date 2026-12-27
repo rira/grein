@@ -242,7 +242,7 @@ fn resolve_urgency_and_phase(
     }
 
     if let Some(phase @ LiveThreadPhase::Stalled { .. }) = live_phase {
-        return (1, phase.telemetry_label(), TowerPhaseTone::Attention);
+        return (1, phase.compact_label(), TowerPhaseTone::Attention);
     }
 
     if matches!(live_phase, Some(LiveThreadPhase::Error)) || raw_status == Some("error") {

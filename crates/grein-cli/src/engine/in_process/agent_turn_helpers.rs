@@ -187,6 +187,9 @@ impl AgentTurnService {
             .respond_permission(record.json_rpc_id, Some(&option_id))
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
+        self.runtime
+            .in_flight_turns
+            .touch_activity(&record.thread_id);
         self.runtime.span_collector.on_permission_resolved(
             &record.thread_id,
             &decision.request_id,

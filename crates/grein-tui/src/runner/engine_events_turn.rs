@@ -34,34 +34,15 @@ fn sync_anchors_or_background_tree(app: &mut App, thread_id: &str) {
 }
 
 pub(super) fn record_acp_activity_for_event(app: &mut App, event: &TuiEngineEvent) {
-    let tid = match event {
-        TuiEngineEvent::UserTurnStarted { thread_id, .. }
-        | TuiEngineEvent::StreamChunk { thread_id, .. }
-        | TuiEngineEvent::ThoughtChunk { thread_id, .. }
-        | TuiEngineEvent::ToolInvoked { thread_id, .. }
-        | TuiEngineEvent::ToolProgress { thread_id, .. }
-        | TuiEngineEvent::ToolResult { thread_id, .. }
-        | TuiEngineEvent::ToolActivityUpdated { thread_id, .. }
-        | TuiEngineEvent::PlanUpdated { thread_id, .. }
-        | TuiEngineEvent::SubagentUpdated { thread_id, .. }
-        | TuiEngineEvent::SubagentTranscriptUpdated { thread_id, .. }
-        | TuiEngineEvent::ExecutionSpanUpdated { thread_id, .. } => thread_id.as_str(),
-        TuiEngineEvent::PermissionRequested {
-            thread_id: Some(tid),
-            ..
-        } => tid.as_str(),
-        TuiEngineEvent::ThreadStatusChanged { thread_id, status }
-            if matches!(
-                status.as_str(),
-                "waiting" | "streaming" | "executing" | "thinking" | "connecting"
-            ) =>
-        {
-            thread_id.as_str()
-        }
-        _ => return,
+    record_acp_activity_for_event_at(app, event, now_epoch_ms());
+}
+
+pub(super) fn record_acp_activity_for_event_at(app: &mut App, event: &TuiEngineEvent, now_ms: u64) {
+    let Some(tid) = event.activity_thread_id() else {
+        return;
     };
-    app.thread_store.touch_acp_activity_at(tid, now_epoch_ms());
-    app.touch_thread_activity(tid);
+    app.thread_store.touch_acp_activity_at(tid, now_ms);
+    app.touch_thread_activity_at(tid, now_ms);
 }
 
 pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {

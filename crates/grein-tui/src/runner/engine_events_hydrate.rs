@@ -539,6 +539,22 @@ pub(in crate::runner) fn apply_resumed_thread(
     app.thread_store.thread_active_tools.remove(&tid);
     app.thread_store.thread_turn_started_ms.remove(&tid);
     app.thread_store.thread_last_acp_activity_ms.remove(&tid);
+    if hydration_thread_is_active(&thread) {
+        if let Some(started) = thread.turn_started_at_ms.filter(|&ms| ms > 0) {
+            app.thread_store
+                .thread_turn_started_ms
+                .insert(tid.clone(), started);
+        }
+        if let Some(last) = thread
+            .last_activity_at_ms
+            .or(thread.turn_started_at_ms)
+            .filter(|&ms| ms > 0)
+        {
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .insert(tid.clone(), last);
+        }
+    }
     app.thread_store.cancelling_threads.remove(&tid);
     app.clear_thread_subagents_state(&tid);
     app.dopamine.turn_metrics.clear_thread(&tid);

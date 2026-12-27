@@ -518,19 +518,21 @@ pub(crate) fn resolve_live_thread_phase_at(
     let active_phase =
         resolve_active_busy_phase(app, thread_id, raw_status, turn_started_ms, now_ms);
     if let Some(phase) = active_phase {
-        let last_active_ms = app
-            .thread_store
-            .thread_last_acp_activity_ms
-            .get(thread_id)
-            .copied()
-            .filter(|&ms| ms > 0)
-            .or_else(|| turn_started_ms.filter(|&ms| ms > 0));
-        if let Some(last_ms) = last_active_ms {
-            let silent_ms = now_ms.saturating_sub(last_ms);
-            if silent_ms >= DEFAULT_TURN_STALL_THRESHOLD_MS {
-                return LiveThreadPhase::Stalled {
-                    silent_s: silent_ms / 1000,
-                };
+        if !matches!(phase, LiveThreadPhase::RunningTools { .. }) {
+            let last_active_ms = app
+                .thread_store
+                .thread_last_acp_activity_ms
+                .get(thread_id)
+                .copied()
+                .filter(|&ms| ms > 0)
+                .or_else(|| turn_started_ms.filter(|&ms| ms > 0));
+            if let Some(last_ms) = last_active_ms {
+                let silent_ms = now_ms.saturating_sub(last_ms);
+                if silent_ms >= DEFAULT_TURN_STALL_THRESHOLD_MS {
+                    return LiveThreadPhase::Stalled {
+                        silent_s: silent_ms / 1000,
+                    };
+                }
             }
         }
         return phase;

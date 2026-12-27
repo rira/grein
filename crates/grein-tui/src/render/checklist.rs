@@ -9,7 +9,7 @@ use crate::engine_port::{PlanEntry, PlanEntryStatus};
 use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
 
-use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
+use super::chrome::{display_width, format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
 use super::layout::theme_text_style;
 use super::live_phase::{format_elapsed_secs, resolve_live_thread_phase, LiveThreadPhase};
 
@@ -326,10 +326,15 @@ fn build_live_phase_strip_line(
             Some(Line::from(spans))
         }
         LiveThreadPhase::Stalled { silent_s } => {
-            let label = format!(
-                "stalled · silent {}",
-                super::live_phase::format_silent_duration(*silent_s)
-            );
+            let dur = super::live_phase::format_silent_duration(*silent_s);
+            let full = format!("stalled · silent {dur}");
+            let compact = format!("stalled {dur}");
+            let budget = max_width.saturating_sub(2);
+            let label = if budget >= display_width(&full) {
+                full
+            } else {
+                truncate_single_line(&compact, budget)
+            };
             Some(Line::from(vec![
                 Span::styled(
                     "⚠ ",
@@ -563,7 +568,7 @@ pub(super) fn render_plan_strip_with_theme(
             | LiveThreadPhase::PermissionRequired { .. }
             | LiveThreadPhase::Stalled { .. }
     );
-    if plan.is_empty() && high_priority_phase {
+    if high_priority_phase {
         if let Some(phase_line) =
             build_live_phase_strip_line(&phase, spin, state.tick_count, max_width, theme)
         {
