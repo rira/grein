@@ -349,7 +349,9 @@ impl App {
             self.pending_actions
                 .push_back(AppAction::ResolvePermissionDecision(payload));
             if let Some(ref tid) = resolved.thread_id {
-                self.touch_thread_activity(tid);
+                let now_ms = crate::status::now_epoch_ms();
+                self.thread_store.touch_acp_activity_at(tid, now_ms);
+                self.touch_thread_activity_at(tid, now_ms);
                 if !self.thread_has_pending_permission(tid) {
                     self.clear_unread_badge(tid);
                 }
@@ -387,7 +389,9 @@ impl App {
         self.pending_actions
             .push_back(AppAction::ResolvePermissionDecision(payload));
         if let Some(ref tid) = resolved.thread_id {
-            self.touch_thread_activity(tid);
+            let now_ms = crate::status::now_epoch_ms();
+            self.thread_store.touch_acp_activity_at(tid, now_ms);
+            self.touch_thread_activity_at(tid, now_ms);
             if !self.modals.has_permission_for_thread(tid)
                 && self.dopamine.unread_badges.get(tid).copied() == Some(UnreadBadge::Attention)
             {

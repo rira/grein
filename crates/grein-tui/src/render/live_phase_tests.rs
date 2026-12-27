@@ -850,3 +850,7 @@ fn split_footer_running_subagents_does_not_duplicate_subagent_count() {
         "split footer must not end with duplicate '2 sub' segment during RunningSubagents: {text}"
     );
 }
+
+#[cfg(test)]
+#[path = "live_phase_stalled_tests.rs"]
+mod stalled_tests;

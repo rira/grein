@@ -253,25 +253,44 @@ async fn test_rpc_and_socket_autocomplete_create_root_cwd_and_dedicated_dispatch
     let canonical_alt = std::fs::canonicalize(&alt_dir).expect("canonical alt");
     let canonical_alt_str = canonical_alt.to_string_lossy().to_string();
 
-    let slow_script = r#"#!/bin/sh
+    let started_file = temp.path().join("slow_prompt_started");
+    let release_file = temp.path().join("slow_prompt_release");
+    struct ReleaseOnDrop(std::path::PathBuf);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, b"ok");
+        }
+    }
+    let _release_guard = ReleaseOnDrop(release_file.clone());
+    let sq = |p: &std::path::Path| p.to_string_lossy().replace('\'', "'\\''");
+    let slow_script = format!(
+        r#"#!/bin/sh
 while IFS= read -r line; do
-    rest=${line#*\"id\":}; id=${rest%%,*}; id=${id%%\}*}
+    rest=${{line#*\"id\":}}; id=${{rest%%,*}}; id=${{id%%\}}*}}
     case "$line" in
         *'"method":"initialize"'*)
-            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"slow","version":"1.0"},"authMethods":[],"agentCapabilities":{}}}\n' "$id"
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentInfo":{{"name":"slow","version":"1.0"}},"authMethods":[],"agentCapabilities":{{}}}}}}\n' "$id"
             ;;
         *'"method":"session/new"'*)
-            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-slow"}}\n' "$id"
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sess-slow"}}}}\n' "$id"
             ;;
         *'"method":"session/prompt"'*)
-            sleep 0.4
-            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-slow","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"slow ok"}}}}\n'
-            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            : > '{started}'
+            i=0
+            while [ ! -f '{release}' ] && [ "$i" -lt 600 ]; do
+                sleep 0.05
+                i=$((i + 1))
+            done
+            printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"sess-slow","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"slow ok"}}}}}}}}\n'
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
             ;;
     esac
 done
-"#;
-    let script_path = write_executable_script(temp.path(), "slow_acp.sh", slow_script);
+"#,
+        started = sq(&started_file),
+        release = sq(&release_file),
+    );
+    let script_path = write_executable_script(temp.path(), "slow_acp.sh", &slow_script);
     let cfg = AcpBackendConfig {
         command: script_path.to_string_lossy().into_owned(),
         args: Vec::new(),
@@ -416,15 +435,23 @@ done
             .send_turn_for_thread(&turn_tid, "hold shared lock")
             .await
     });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    let start_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !started_file.exists()
+        && !turn_handle.is_finished()
+        && tokio::time::Instant::now() < start_deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        started_file.exists(),
+        "slow prompt did not start within 5s (finished={})",
+        turn_handle.is_finished()
+    );
 
-    let sock_prompts = timeout(
-        Duration::from_millis(200),
-        client.list_recent_user_prompts(200),
-    )
-    .await
-    .expect("dedicated list_recent_user_prompts must not block behind in-flight turn")
-    .expect("list_recent_user_prompts");
+    let sock_prompts = timeout(Duration::from_secs(5), client.list_recent_user_prompts(200))
+        .await
+        .expect("dedicated list_recent_user_prompts must not block behind in-flight turn")
+        .expect("list_recent_user_prompts");
     assert!(
         sock_prompts == vec!["hold shared lock", "second rpc prompt", "first rpc prompt"]
             || sock_prompts == vec!["second rpc prompt", "first rpc prompt"],
@@ -432,7 +459,7 @@ done
     );
 
     let sock_files = timeout(
-        Duration::from_millis(200),
+        Duration::from_secs(5),
         client.list_workspace_files(Some(&canonical_alt_str)),
     )
     .await
@@ -441,13 +468,19 @@ done
     assert_eq!(sock_files, vec!["beta.rs"]);
 
     let sock_root = timeout(
-        Duration::from_millis(200),
+        Duration::from_secs(5),
         client.create_root_thread_in_cwd(Some("Socket Cwd Root"), Some(&canonical_alt_str)),
     )
     .await
     .expect("dedicated create_root_thread_in_cwd must not block behind in-flight turn")
     .expect("create_root_thread_in_cwd");
     assert_eq!(sock_root.custom_name.as_deref(), Some("Socket Cwd Root"));
+
+    assert!(
+        !turn_handle.is_finished(),
+        "dedicated RPCs must complete while the slow turn is still in flight"
+    );
+    std::fs::write(&release_file, b"ok").expect("release slow prompt");
 
     turn_handle.await.expect("join").expect("slow turn");
 

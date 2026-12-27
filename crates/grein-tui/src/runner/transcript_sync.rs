@@ -478,9 +478,11 @@ impl App {
                 self.interaction.status_notice = None;
                 self.thread_store.thread_active_tool.remove(&active_id);
                 self.thread_store.thread_active_tools.remove(&active_id);
+                let now_ms = now_epoch_ms();
                 self.thread_store
                     .thread_turn_started_ms
-                    .insert(active_id.clone(), now_epoch_ms());
+                    .insert(active_id.clone(), now_ms);
+                self.thread_store.touch_acp_activity_at(&active_id, now_ms);
                 self.thread_store
                     .thread_statuses
                     .insert(active_id.clone(), "executing".to_string());
@@ -629,9 +631,11 @@ impl App {
         self.dopamine
             .turn_metrics
             .record_turn_start_ctx(&active_id, start_ctx);
+        let now_ms = now_epoch_ms();
         self.thread_store
             .thread_turn_started_ms
-            .insert(active_id.clone(), now_epoch_ms());
+            .insert(active_id.clone(), now_ms);
+        self.thread_store.touch_acp_activity_at(&active_id, now_ms);
         self.thread_store
             .thread_statuses
             .insert(active_id.clone(), "streaming".to_string());

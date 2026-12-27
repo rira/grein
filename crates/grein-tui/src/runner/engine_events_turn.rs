@@ -33,6 +33,18 @@ fn sync_anchors_or_background_tree(app: &mut App, thread_id: &str) {
     }
 }
 
+pub(super) fn record_acp_activity_for_event(app: &mut App, event: &TuiEngineEvent) {
+    record_acp_activity_for_event_at(app, event, now_epoch_ms());
+}
+
+pub(super) fn record_acp_activity_for_event_at(app: &mut App, event: &TuiEngineEvent, now_ms: u64) {
+    let Some(tid) = event.activity_thread_id() else {
+        return;
+    };
+    app.thread_store.touch_acp_activity_at(tid, now_ms);
+    app.touch_thread_activity_at(tid, now_ms);
+}
+
 pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
     match event {
         TuiEngineEvent::TurnCompleted {
@@ -94,6 +106,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 _ => None,
             };
             let started_ms = app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .remove(&thread_id);
             let is_background = thread_id != app.thread_store.active_thread_id;
             let elapsed_ms_opt = started_ms
                 .filter(|&s| s > 0)
@@ -186,6 +201,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             let (tool_count, _start_ctx_opt, has_assistant_or_tools) =
                 app.dopamine.turn_metrics.finish_turn(&thread_id);
             let started_ms = app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .remove(&thread_id);
             let elapsed_ms = started_ms
                 .filter(|&s| s > 0)
                 .map_or(0, |start| now_epoch_ms().saturating_sub(start));
@@ -288,6 +306,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_store.thread_active_tool.remove(&thread_id);
                 app.thread_store.thread_active_tools.remove(&thread_id);
                 app.thread_store.thread_turn_started_ms.remove(&thread_id);
+                app.thread_store
+                    .thread_last_acp_activity_ms
+                    .remove(&thread_id);
                 app.thread_store.thread_thoughts.remove(&thread_id);
                 app.dopamine.turn_metrics.clear_thread(&thread_id);
                 if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
@@ -410,6 +431,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .remove(&thread_id);
             let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
             app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
             app.purge_permissions_for_thread(&thread_id);
@@ -447,6 +471,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tool.remove(&active);
             app.thread_store.thread_active_tools.remove(&active);
             app.thread_store.thread_turn_started_ms.remove(&active);
+            app.thread_store.thread_last_acp_activity_ms.remove(&active);
             app.thread_store.cancelling_threads.remove(&active);
             app.dopamine.turn_metrics.clear_thread(&active);
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&active) {

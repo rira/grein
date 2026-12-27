@@ -602,3 +602,121 @@ fn apply_hydrated_session_clears_authoritative_meta_ids_and_rebuilds_thread_inde
     assert_eq!(app.thread_store.thread_index.get("h1"), Some(&0));
     assert_eq!(app.thread_store.thread_index.get("h2"), Some(&1));
 }
+
+#[test]
+fn hydrated_active_thread_with_stale_last_activity_resolves_to_stalled() {
+    use crate::render::live_phase::{
+        resolve_live_thread_phase_at, LiveThreadPhase, DEFAULT_TURN_STALL_THRESHOLD_MS,
+    };
+    use crate::runner::engine_events::apply_hydrated_session;
+
+    let now_ms = 5_000_000u64;
+    let twenty_min_ago = now_ms - 20 * 60 * 1000;
+    let mut app = App::default();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t-stale".to_string(),
+            threads: vec![HydratedThread {
+                id: "t-stale".to_string(),
+                title: "Stale Turn".to_string(),
+                active_user_node_id: Some("u-stale".to_string()),
+                turn_started_at_ms: Some(twenty_min_ago - 60_000),
+                last_activity_at_ms: Some(twenty_min_ago),
+                ..HydratedThread::default()
+            }],
+        },
+    );
+
+    const {
+        assert!(DEFAULT_TURN_STALL_THRESHOLD_MS <= 20 * 60 * 1000);
+    }
+    assert_eq!(
+        app.thread_store.thread_last_acp_activity_ms.get("t-stale"),
+        Some(&twenty_min_ago)
+    );
+    assert_eq!(
+        resolve_live_thread_phase_at(&app, "t-stale", now_ms),
+        LiveThreadPhase::Stalled { silent_s: 1200 }
+    );
+}
+
+#[test]
+fn reconnect_runtime_snapshot_preserves_acp_activity_monotonically() {
+    let mut app = App::default();
+    app.thread_store.active_thread_id = "t-active".to_string();
+    app.thread_store
+        .thread_statuses
+        .insert("t-active".to_string(), "waiting".to_string());
+    app.thread_store
+        .thread_last_acp_activity_ms
+        .insert("t-active".to_string(), 900_000);
+
+    let session = HydratedSession {
+        active_thread_id: "t-active".to_string(),
+        threads: vec![HydratedThread {
+            id: "t-active".to_string(),
+            title: "Active".to_string(),
+            active_user_node_id: Some("u-active".to_string()),
+            turn_started_at_ms: Some(100_000),
+            last_activity_at_ms: Some(500_000),
+            ..HydratedThread::default()
+        }],
+    };
+
+    apply_reconnected_session(&mut app, &session, Vec::new());
+    assert_eq!(
+        app.thread_store.thread_last_acp_activity_ms.get("t-active"),
+        Some(&900_000)
+    );
+
+    let newer_session = HydratedSession {
+        active_thread_id: "t-active".to_string(),
+        threads: vec![HydratedThread {
+            id: "t-active".to_string(),
+            title: "Active".to_string(),
+            active_user_node_id: Some("u-active".to_string()),
+            turn_started_at_ms: Some(100_000),
+            last_activity_at_ms: Some(1_200_000),
+            ..HydratedThread::default()
+        }],
+    };
+
+    apply_reconnected_session(&mut app, &newer_session, Vec::new());
+    assert_eq!(
+        app.thread_store.thread_last_acp_activity_ms.get("t-active"),
+        Some(&1_200_000)
+    );
+}
+
+#[test]
+fn apply_resumed_thread_preserves_active_activity_timestamps() {
+    let mut app = App::default();
+    let now_ms = crate::status::now_epoch_ms();
+    let twenty_min_ago = now_ms.saturating_sub(20 * 60 * 1000);
+    let started = twenty_min_ago.saturating_sub(60_000);
+    crate::runner::engine_events::apply_resumed_thread(
+        &mut app,
+        HydratedThread {
+            id: "t-1".to_string(),
+            title: "Resumed Stalled".to_string(),
+            active_user_node_id: Some("u-1".to_string()),
+            turn_started_at_ms: Some(started),
+            last_activity_at_ms: Some(twenty_min_ago),
+            ..HydratedThread::default()
+        },
+        None,
+    );
+    assert_eq!(
+        app.thread_store.thread_turn_started_ms.get("t-1"),
+        Some(&started)
+    );
+    assert_eq!(
+        app.thread_store.thread_last_acp_activity_ms.get("t-1"),
+        Some(&twenty_min_ago)
+    );
+    assert_eq!(
+        crate::render::live_phase::resolve_live_thread_phase_at(&app, "t-1", now_ms),
+        crate::render::live_phase::LiveThreadPhase::Stalled { silent_s: 1200 }
+    );
+}

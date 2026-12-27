@@ -10,7 +10,8 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, Thread};
 use grein_core::port::dto::{
-    AgentConfigOption, AgentSlashCommand, ContextUsage, PlanEntry, SubagentSnapshot,
+    AgentConfigOption, AgentSlashCommand, ContextUsage, EngineStreamEvent, PlanEntry,
+    SubagentSnapshot,
 };
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::profiles::{IsolationBackend, ProfileConfig, ProfilePolicyConfig};
@@ -18,7 +19,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
-use super::super::types::EngineError;
+use super::super::types::{now_epoch_ms, EngineError};
 use super::providers::{build_provider_registry, AcpProviderRuntime, DRIVER_SHUTDOWN_TIMEOUT};
 use super::{EngineDependencies, EventBus};
 use crate::subagent_watch::SubagentObserverPort;
@@ -229,6 +230,8 @@ pub(super) struct InFlightTurnHandle {
     pub(super) seq: u64,
     pub(super) force_abort_tx: watch::Sender<bool>,
     pub(super) done_watch: watch::Receiver<bool>,
+    pub(super) started_at_ms: u64,
+    pub(super) last_activity_at_ms: Arc<AtomicU64>,
 }
 
 pub(super) struct InFlightTurnRegistry {
@@ -263,6 +266,16 @@ impl InFlightTurnRegistry {
         force_abort_tx: watch::Sender<bool>,
         done_watch: watch::Receiver<bool>,
     ) -> u64 {
+        self.register_at(thread_id, force_abort_tx, done_watch, now_epoch_ms())
+    }
+
+    pub(super) fn register_at(
+        &self,
+        thread_id: &str,
+        force_abort_tx: watch::Sender<bool>,
+        done_watch: watch::Receiver<bool>,
+        now_ms: u64,
+    ) -> u64 {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut guard) = self.turns.lock() {
             guard.insert(
@@ -271,10 +284,56 @@ impl InFlightTurnRegistry {
                     seq,
                     force_abort_tx,
                     done_watch,
+                    started_at_ms: now_ms,
+                    last_activity_at_ms: Arc::new(AtomicU64::new(now_ms)),
                 },
             );
         }
         seq
+    }
+
+    pub(super) fn touch_activity(&self, thread_id: &str) {
+        self.touch_activity_at(thread_id, now_epoch_ms());
+    }
+
+    pub(super) fn touch_activity_at(&self, thread_id: &str, now_ms: u64) {
+        if let Ok(guard) = self.turns.lock() {
+            if let Some(handle) = guard.get(thread_id) {
+                handle
+                    .last_activity_at_ms
+                    .fetch_max(now_ms, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn touch_activity_for_event(&self, event: &EngineStreamEvent) {
+        self.touch_activity_for_event_at(event, now_epoch_ms());
+    }
+
+    pub(super) fn touch_activity_for_event_at(&self, event: &EngineStreamEvent, now_ms: u64) {
+        if let Some(thread_id) = event.activity_thread_id() {
+            self.touch_activity_at(thread_id, now_ms);
+        }
+    }
+
+    pub(super) fn all_activity_timestamps(&self) -> HashMap<String, (u64, u64)> {
+        self.turns
+            .lock()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .map(|(tid, handle)| {
+                        (
+                            tid.clone(),
+                            (
+                                handle.started_at_ms,
+                                handle.last_activity_at_ms.load(Ordering::Relaxed),
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn get(&self, thread_id: &str) -> Option<InFlightTurnHandle> {
@@ -737,3 +796,7 @@ impl DriverRegistry {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "registries_tests.rs"]
+mod tests;

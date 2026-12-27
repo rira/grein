@@ -81,6 +81,10 @@ pub struct ThreadQueueSnapshot {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_user_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at_ms: Option<u64>,
 }
 /// A hydrated thread with its trunk transcript.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +104,10 @@ pub struct HydratedThread {
     pub queue_paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_user_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at_ms: Option<u64>,
 }
 
 /// Full session snapshot used to seed the TUI.

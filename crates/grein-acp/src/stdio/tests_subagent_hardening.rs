@@ -496,7 +496,7 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*)
             printf '{"jsonrpc":"2.0","id":%s,"result":{"blob":"' "$id"
-            head -c 17000000 /dev/zero | tr '\0' 'x'
+            head -c 17000000 /dev/zero | LC_ALL=C tr '\0' 'x'
             printf '"}}\n'
             ;;
         *'"method":"session/new"'*)
@@ -510,7 +510,7 @@ done
         .expect("spawn");
     let driver = AcpStdioDriver::new(runner);
 
-    let err = timeout(Duration::from_secs(5), driver.initialize())
+    let err = timeout(Duration::from_secs(15), driver.initialize())
         .await
         .expect("oversized response must not hang initialize()")
         .expect_err("oversized response must fail initialize()");
@@ -521,7 +521,7 @@ done
     );
 
     let sess = timeout(
-        Duration::from_secs(2),
+        Duration::from_secs(5),
         driver.new_session(std::path::Path::new("/tmp"), None),
     )
     .await
@@ -539,7 +539,7 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*)
             printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'
-            head -c 17000000 /dev/zero | tr '\0' 'n'
+            head -c 17000000 /dev/zero | LC_ALL=C tr '\0' 'n'
             printf '"}}}}\n'
             printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id"
             ;;
@@ -551,7 +551,7 @@ done
             .await
             .expect("spawn notif script");
     let notif_driver = AcpStdioDriver::new(notif_runner);
-    let init = timeout(Duration::from_secs(5), notif_driver.initialize())
+    let init = timeout(Duration::from_secs(15), notif_driver.initialize())
         .await
         .expect("initialize must not hang after oversized notification")
         .expect("oversized notification must not fail initialize()");

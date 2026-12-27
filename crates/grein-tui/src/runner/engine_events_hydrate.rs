@@ -43,6 +43,7 @@ pub(in crate::runner) struct ReconnectRuntimeSnapshot {
     thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
     thread_active_tool: HashMap<String, Option<String>>,
     thread_turn_started_ms: HashMap<String, u64>,
+    thread_last_acp_activity_ms: HashMap<String, u64>,
     streaming_assistant_threads: BTreeSet<String>,
     thread_thoughts: BTreeMap<String, String>,
     cancelling_threads: HashMap<String, String>,
@@ -116,6 +117,7 @@ impl ReconnectRuntimeSnapshot {
             thread_active_tools: app.thread_store.thread_active_tools.clone(),
             thread_active_tool: app.thread_store.thread_active_tool.clone(),
             thread_turn_started_ms: app.thread_store.thread_turn_started_ms.clone(),
+            thread_last_acp_activity_ms: app.thread_store.thread_last_acp_activity_ms.clone(),
             streaming_assistant_threads: app.thread_store.streaming_assistant_threads.clone(),
             thread_thoughts: app.thread_store.thread_thoughts.clone(),
             cancelling_threads: app.thread_store.cancelling_threads.clone(),
@@ -162,6 +164,7 @@ impl ReconnectRuntimeSnapshot {
                     app.thread_store.thread_active_tool.remove(tid);
                     app.thread_store.thread_active_tools.remove(tid);
                     app.thread_store.thread_turn_started_ms.remove(tid);
+                    app.thread_store.thread_last_acp_activity_ms.remove(tid);
                     app.thread_store.thread_thoughts.remove(tid);
                     app.clear_stale_cancelling_for_status(tid, "idle");
                     if let Some(blocks) = app.thread_store.thread_blocks.get_mut(tid) {
@@ -202,6 +205,15 @@ impl ReconnectRuntimeSnapshot {
                 app.thread_store
                     .thread_turn_started_ms
                     .insert(tid.to_string(), started_ms);
+            }
+            if let Some(last_ms) = self.thread_last_acp_activity_ms.remove(tid) {
+                if last_ms > 0 {
+                    app.thread_store
+                        .thread_last_acp_activity_ms
+                        .entry(tid.to_string())
+                        .and_modify(|cur| *cur = (*cur).max(last_ms))
+                        .or_insert(last_ms);
+                }
             }
             if self.streaming_assistant_threads.contains(tid)
                 && session
@@ -292,6 +304,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_plan_collapsed.clear();
     app.thread_store.thread_active_tools.clear();
     app.thread_store.thread_turn_started_ms.clear();
+    app.thread_store.thread_last_acp_activity_ms.clear();
     app.thread_store.thread_queued_turns.clear();
     app.thread_store.thread_queue_paused.clear();
     app.thread_store.cancelling_threads.clear();
@@ -392,6 +405,22 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
             app.thread_store.thread_queue_paused.insert(t.id.clone());
         }
         let hydrated_status = hydration_thread_status_str(t);
+        if hydration_thread_is_active(t) {
+            if let Some(started) = t.turn_started_at_ms.filter(|&ms| ms > 0) {
+                app.thread_store
+                    .thread_turn_started_ms
+                    .insert(t.id.clone(), started);
+            }
+            if let Some(last) = t
+                .last_activity_at_ms
+                .or(t.turn_started_at_ms)
+                .filter(|&ms| ms > 0)
+            {
+                app.thread_store
+                    .thread_last_acp_activity_ms
+                    .insert(t.id.clone(), last);
+            }
+        }
         if hydrated_status != "idle" {
             app.thread_store
                 .thread_statuses
@@ -509,6 +538,23 @@ pub(in crate::runner) fn apply_resumed_thread(
     app.thread_store.thread_active_tool.remove(&tid);
     app.thread_store.thread_active_tools.remove(&tid);
     app.thread_store.thread_turn_started_ms.remove(&tid);
+    app.thread_store.thread_last_acp_activity_ms.remove(&tid);
+    if hydration_thread_is_active(&thread) {
+        if let Some(started) = thread.turn_started_at_ms.filter(|&ms| ms > 0) {
+            app.thread_store
+                .thread_turn_started_ms
+                .insert(tid.clone(), started);
+        }
+        if let Some(last) = thread
+            .last_activity_at_ms
+            .filter(|&ms| ms > 0)
+            .or_else(|| thread.turn_started_at_ms.filter(|&ms| ms > 0))
+        {
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .insert(tid.clone(), last);
+        }
+    }
     app.thread_store.cancelling_threads.remove(&tid);
     app.clear_thread_subagents_state(&tid);
     app.dopamine.turn_metrics.clear_thread(&tid);

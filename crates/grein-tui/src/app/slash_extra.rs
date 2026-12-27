@@ -270,6 +270,9 @@ impl App {
             .streaming_assistant_threads
             .remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
+        self.thread_store
+            .thread_last_acp_activity_ms
+            .remove(&target_id);
         self.thread_store.thread_queued_turns.remove(&target_id);
         let _ = self.ui_prefs.stream_reveal.flush_thread(&target_id);
         self.composer

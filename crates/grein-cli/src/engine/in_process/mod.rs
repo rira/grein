@@ -303,6 +303,7 @@ pub(in crate::engine) struct EngineRuntime {
 
 impl EngineRuntime {
     pub(super) fn emit_tui(&self, event: EngineStreamEvent) {
+        self.in_flight_turns.touch_activity_for_event(&event);
         self.event_bus.emit(event);
     }
 

@@ -291,6 +291,24 @@ impl AgentTurnService {
     }
 
     pub(super) async fn list_turn_queues(&self) -> Result<Vec<ThreadQueueSnapshot>, EngineError> {
-        Ok(self.runtime.turn_queues.snapshot_all())
+        let mut snapshots = self.runtime.turn_queues.snapshot_all();
+        let mut activity = self.runtime.in_flight_turns.all_activity_timestamps();
+        for snap in &mut snapshots {
+            if let Some((started, last)) = activity.remove(&snap.thread_id) {
+                snap.turn_started_at_ms = Some(started);
+                snap.last_activity_at_ms = Some(last);
+            }
+        }
+        for (thread_id, (started, last)) in activity {
+            snapshots.push(ThreadQueueSnapshot {
+                thread_id,
+                queued_turns: Vec::new(),
+                paused: false,
+                active_user_node_id: None,
+                turn_started_at_ms: Some(started),
+                last_activity_at_ms: Some(last),
+            });
+        }
+        Ok(snapshots)
     }
 }

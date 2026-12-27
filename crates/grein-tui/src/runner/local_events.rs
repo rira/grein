@@ -218,6 +218,9 @@ pub(super) fn process_streamed_engine_event(
         if let Some(ref qid) = queue_id {
             prune_queue_id_mapping(dispatch_state, &thread_id, qid);
         }
+        app.thread_store
+            .touch_acp_activity_at(&thread_id, crate::status::now_epoch_ms());
+        app.touch_thread_activity(&thread_id);
         let matched = take_matching_pending_local_turn(
             dispatch_state,
             &thread_id,
@@ -257,6 +260,9 @@ pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, m
     app.thread_store.thread_active_tools.remove(&target_thread);
     app.thread_store
         .thread_turn_started_ms
+        .remove(&target_thread);
+    app.thread_store
+        .thread_last_acp_activity_ms
         .remove(&target_thread);
     app.thread_store
         .thread_statuses
@@ -784,6 +790,9 @@ pub(super) fn process_runner_local_event(
                         .thread_statuses
                         .insert(thread_id.clone(), "idle".to_string());
                     app.thread_store.thread_turn_started_ms.remove(&thread_id);
+                    app.thread_store
+                        .thread_last_acp_activity_ms
+                        .remove(&thread_id);
                 }
             }
         }

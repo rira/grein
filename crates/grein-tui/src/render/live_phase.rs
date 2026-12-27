@@ -8,11 +8,16 @@ use crate::transcript::TranscriptBlock;
 
 use super::chrome::{tail_single_line, truncate_single_line};
 
+pub const DEFAULT_TURN_STALL_THRESHOLD_MS: u64 = 10 * 60 * 1000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveThreadPhase {
     Cancelling,
     PermissionRequired {
         tool_name: Option<String>,
+    },
+    Stalled {
+        silent_s: u64,
     },
     RunningTools {
         primary_name: String,
@@ -52,6 +57,9 @@ impl From<&grein_core::LiveThreadPhase> for LiveThreadPhase {
                     tool_name: tool_name.clone(),
                 }
             }
+            grein_core::LiveThreadPhase::Stalled { silent_s } => Self::Stalled {
+                silent_s: *silent_s,
+            },
             grein_core::LiveThreadPhase::RunningTools {
                 primary_name,
                 summary,
@@ -105,6 +113,9 @@ impl LiveThreadPhase {
                 Some(tool) => format!("⚠ approve: {}", truncate_single_line(tool, 20)),
                 None => "⚠ permission".to_string(),
             },
+            Self::Stalled { silent_s } => {
+                format!("⚠ stalled · silent {}", format_silent_duration(*silent_s))
+            }
             Self::RunningTools {
                 primary_name,
                 summary,
@@ -167,6 +178,9 @@ impl LiveThreadPhase {
         match self {
             Self::Cancelling => "cancel".to_string(),
             Self::PermissionRequired { .. } => "⚠ permission".to_string(),
+            Self::Stalled { silent_s } => {
+                format!("⚠ stalled {}", format_silent_duration(*silent_s))
+            }
             Self::RunningTools { extra_count, .. } => {
                 if *extra_count > 0 {
                     format!("tool (+{extra_count})")
@@ -191,7 +205,7 @@ impl LiveThreadPhase {
     ) -> Option<(&'static str, Color)> {
         match self {
             Self::Cancelling => Some(("⊘", theme.warning)),
-            Self::PermissionRequired { .. } => Some(("⚠", theme.warning)),
+            Self::PermissionRequired { .. } | Self::Stalled { .. } => Some(("⚠", theme.warning)),
             Self::RunningTools { .. } => Some(("⚙", theme.accent)),
             Self::Thinking { .. }
             | Self::RunningSubagents { .. }
@@ -219,6 +233,11 @@ impl LiveThreadPhase {
                 theme.warning,
                 Some("⚠ permission".to_string()),
             ),
+            Self::Stalled { .. } => (
+                self.telemetry_label(),
+                theme.warning,
+                Some(self.compact_label()),
+            ),
             Self::RunningTools { .. }
             | Self::Thinking { .. }
             | Self::RunningSubagents { .. }
@@ -244,6 +263,7 @@ impl LiveThreadPhase {
                 };
                 Some((text, theme.warning, true))
             }
+            Self::Stalled { .. } => Some((self.telemetry_label(), theme.warning, true)),
             Self::RunningTools {
                 primary_name,
                 extra_count,
@@ -289,6 +309,10 @@ impl LiveThreadPhase {
         match self {
             Self::Cancelling => Some((" · cancel".to_string(), theme.warning)),
             Self::PermissionRequired { .. } => Some((" · approve".to_string(), theme.warning)),
+            Self::Stalled { silent_s } => Some((
+                format!(" · stalled {}", format_silent_duration(*silent_s)),
+                theme.warning,
+            )),
             Self::RunningTools {
                 primary_name,
                 extra_count,
@@ -321,6 +345,9 @@ impl LiveThreadPhase {
                 Some(t) => format!("approve: {}", truncate_single_line(t, 20)),
                 None => "permission".to_string(),
             },
+            Self::Stalled { silent_s } => {
+                format!("stalled · silent {}", format_silent_duration(*silent_s))
+            }
             _ => self.telemetry_label(),
         }
     }
@@ -339,6 +366,11 @@ impl LiveThreadPhase {
                 };
                 Some((text, theme.warning, true))
             }
+            Self::Stalled { silent_s } => Some((
+                format!(" ⚠ stalled {}", format_silent_duration(*silent_s)),
+                theme.warning,
+                true,
+            )),
             Self::RunningTools {
                 primary_name,
                 extra_count,
@@ -369,6 +401,16 @@ impl LiveThreadPhase {
                 None => None,
             },
         }
+    }
+}
+
+pub fn format_silent_duration(silent_s: u64) -> String {
+    if silent_s < 60 {
+        format!("{silent_s}s")
+    } else if silent_s < 3600 {
+        format!("{}m", silent_s / 60)
+    } else {
+        format!("{}h {}m", silent_s / 3600, (silent_s % 3600) / 60)
     }
 }
 
@@ -473,6 +515,44 @@ pub(crate) fn resolve_live_thread_phase_at(
         };
     }
 
+    let active_phase =
+        resolve_active_busy_phase(app, thread_id, raw_status, turn_started_ms, now_ms);
+    if let Some(phase) = active_phase {
+        if !matches!(phase, LiveThreadPhase::RunningTools { .. }) {
+            let last_active_ms = app
+                .thread_store
+                .thread_last_acp_activity_ms
+                .get(thread_id)
+                .copied()
+                .filter(|&ms| ms > 0)
+                .or_else(|| turn_started_ms.filter(|&ms| ms > 0));
+            if let Some(last_ms) = last_active_ms {
+                let silent_ms = now_ms.saturating_sub(last_ms);
+                if silent_ms >= DEFAULT_TURN_STALL_THRESHOLD_MS {
+                    return LiveThreadPhase::Stalled {
+                        silent_s: silent_ms / 1000,
+                    };
+                }
+            }
+        }
+        return phase;
+    }
+
+    // 9. Error / Idle
+    if raw_status == "error" {
+        LiveThreadPhase::Error
+    } else {
+        LiveThreadPhase::Idle
+    }
+}
+
+fn resolve_active_busy_phase(
+    app: &App,
+    thread_id: &str,
+    raw_status: &str,
+    turn_started_ms: Option<u64>,
+    now_ms: u64,
+) -> Option<LiveThreadPhase> {
     // 3. RunningTools (from thread_active_tools or fallback thread_active_tool)
     if let Some(tools) = app
         .thread_store
@@ -506,13 +586,13 @@ pub(crate) fn resolve_live_thread_phase_at(
             } else {
                 turn_started_ms
             };
-            return LiveThreadPhase::RunningTools {
+            return Some(LiveThreadPhase::RunningTools {
                 primary_name,
                 summary,
                 extra_count: tools.len().saturating_sub(1),
                 live_status,
                 elapsed_s: elapsed_secs_from(started, now_ms),
-            };
+            });
         }
     }
     if let Some(tool_name) = app
@@ -523,13 +603,13 @@ pub(crate) fn resolve_live_thread_phase_at(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return LiveThreadPhase::RunningTools {
+        return Some(LiveThreadPhase::RunningTools {
             primary_name: tool_name.to_string(),
             summary: None,
             extra_count: 0,
             live_status: active_tool_live_status(app, thread_id, None, tool_name),
             elapsed_s: elapsed_secs_from(turn_started_ms, now_ms),
-        };
+        });
     }
 
     // 4. Thinking
@@ -542,10 +622,10 @@ pub(crate) fn resolve_live_thread_phase_at(
         .map(|t| tail_single_line(t, 24))
         .filter(|s| !s.is_empty());
     if thought_snippet.is_some() || raw_status == "thinking" {
-        return LiveThreadPhase::Thinking {
+        return Some(LiveThreadPhase::Thinking {
             snippet: thought_snippet,
             elapsed_s: elapsed_secs_from(turn_started_ms, now_ms),
-        };
+        });
     }
 
     // 5. RunningSubagents
@@ -574,11 +654,11 @@ pub(crate) fn resolve_live_thread_phase_at(
             }
         }
         if count > 0 {
-            return LiveThreadPhase::RunningSubagents {
+            return Some(LiveThreadPhase::RunningSubagents {
                 count,
                 primary_activity,
                 elapsed_s: elapsed_secs_from(earliest_start.or(turn_started_ms), now_ms),
-            };
+            });
         }
     }
 
@@ -588,31 +668,26 @@ pub(crate) fn resolve_live_thread_phase_at(
         .streaming_assistant_threads
         .contains(thread_id)
     {
-        return LiveThreadPhase::Responding {
+        return Some(LiveThreadPhase::Responding {
             elapsed_s: elapsed_secs_from(turn_started_ms, now_ms),
-        };
+        });
     }
 
     // 7. Connecting
     if raw_status == "connecting" {
-        return LiveThreadPhase::Connecting {
+        return Some(LiveThreadPhase::Connecting {
             elapsed_s: elapsed_secs_from(turn_started_ms, now_ms),
-        };
+        });
     }
 
     // 8. WaitingForModel
     if matches!(raw_status, "waiting" | "streaming" | "executing") {
-        return LiveThreadPhase::WaitingForModel {
+        return Some(LiveThreadPhase::WaitingForModel {
             elapsed_s: elapsed_secs_from(turn_started_ms, now_ms),
-        };
+        });
     }
 
-    // 9. Error / Idle
-    if raw_status == "error" {
-        LiveThreadPhase::Error
-    } else {
-        LiveThreadPhase::Idle
-    }
+    None
 }
 
 pub fn plan_progress_label(app: &App, thread_id: &str) -> Option<(String, String, bool)> {

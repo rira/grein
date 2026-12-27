@@ -9,7 +9,7 @@ use crate::engine_port::{PlanEntry, PlanEntryStatus};
 use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
 
-use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
+use super::chrome::{display_width, format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
 use super::layout::theme_text_style;
 use super::live_phase::{format_elapsed_secs, resolve_live_thread_phase, LiveThreadPhase};
 
@@ -71,6 +71,15 @@ fn shimmer_text_spans(
     spans
 }
 
+fn is_high_priority_phase(phase: &LiveThreadPhase) -> bool {
+    matches!(
+        phase,
+        LiveThreadPhase::Cancelling
+            | LiveThreadPhase::PermissionRequired { .. }
+            | LiveThreadPhase::Stalled { .. }
+    )
+}
+
 pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     if composer_hidden {
         return 0;
@@ -96,7 +105,7 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     if plan.is_empty() {
         return 1;
     }
-    let tool_rows = u16::from(!tools.is_empty());
+    let header_rows = u16::from(!tools.is_empty() || is_high_priority_phase(&phase));
     let summary_rows = 1u16;
     let collapsed = state
         .thread_store
@@ -111,7 +120,7 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
         let overflow = u16::from(plan.len() > MAX_VISIBLE_PLAN_STEPS);
         visible + overflow
     };
-    tool_rows + summary_rows + tree_rows
+    header_rows + summary_rows + tree_rows
 }
 
 fn build_active_tool_line(
@@ -325,6 +334,31 @@ fn build_live_phase_strip_line(
             spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
             Some(Line::from(spans))
         }
+        LiveThreadPhase::Stalled { silent_s } => {
+            let dur = super::live_phase::format_silent_duration(*silent_s);
+            let full = format!("stalled · silent {dur}");
+            let compact = format!("stalled {dur}");
+            let budget = max_width.saturating_sub(2);
+            let label = if budget >= display_width(&full) {
+                full
+            } else {
+                truncate_single_line(&compact, budget)
+            };
+            Some(Line::from(vec![
+                Span::styled(
+                    "⚠ ",
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    label,
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]))
+        }
         LiveThreadPhase::Error | LiveThreadPhase::Idle => None,
     }
 }
@@ -340,6 +374,7 @@ fn build_plan_summary_line(
     turn_started_ms: Option<u64>,
     now_ms: u64,
     max_width: usize,
+    is_stalled: bool,
     theme: &ThemePalette,
 ) -> Line<'static> {
     let done = plan
@@ -354,8 +389,10 @@ fn build_plan_summary_line(
         )
     });
     let has_failed = plan.iter().any(|e| e.status == PlanEntryStatus::Failed);
-    let is_live = has_active || !tools.is_empty() || active_thought.is_some();
-    let (icon, icon_color) = if is_live {
+    let is_live = !is_stalled && (has_active || !tools.is_empty() || active_thought.is_some());
+    let (icon, icon_color) = if is_stalled {
+        ("⚠", theme.warning)
+    } else if is_live {
         (spin, theme.accent)
     } else if has_failed {
         ("✗", theme.error)
@@ -537,11 +574,8 @@ pub(super) fn render_plan_strip_with_theme(
         .copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
-    let high_priority_phase = matches!(
-        phase,
-        LiveThreadPhase::Cancelling | LiveThreadPhase::PermissionRequired { .. }
-    );
-    if plan.is_empty() && high_priority_phase {
+    let high_priority_phase = is_high_priority_phase(&phase);
+    if high_priority_phase {
         if let Some(phase_line) =
             build_live_phase_strip_line(&phase, spin, state.tick_count, max_width, theme)
         {
@@ -588,6 +622,7 @@ pub(super) fn render_plan_strip_with_theme(
             turn_started_ms,
             now_ms,
             max_width,
+            matches!(phase, LiveThreadPhase::Stalled { .. }),
             theme,
         ));
         if !collapsed {

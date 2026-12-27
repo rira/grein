@@ -60,6 +60,10 @@ pub enum LiveThreadPhase {
         #[serde(default)]
         elapsed_s: u64,
     },
+    Stalled {
+        #[serde(default)]
+        silent_s: u64,
+    },
     Error,
     Idle,
 }
@@ -298,6 +302,38 @@ pub enum EngineStreamEvent {
     Error {
         message: String,
     },
+}
+
+impl EngineStreamEvent {
+    /// Returns the thread ID when this event represents live ACP turn activity.
+    pub fn activity_thread_id(&self) -> Option<&str> {
+        match self {
+            Self::UserTurnStarted { thread_id, .. }
+            | Self::StreamChunk { thread_id, .. }
+            | Self::ThoughtChunk { thread_id, .. }
+            | Self::ToolInvoked { thread_id, .. }
+            | Self::ToolProgress { thread_id, .. }
+            | Self::ToolResult { thread_id, .. }
+            | Self::ToolActivityUpdated { thread_id, .. }
+            | Self::PlanUpdated { thread_id, .. }
+            | Self::SubagentUpdated { thread_id, .. }
+            | Self::SubagentTranscriptUpdated { thread_id, .. }
+            | Self::ExecutionSpanUpdated { thread_id, .. }
+            | Self::PermissionRequested {
+                thread_id: Some(thread_id),
+                ..
+            } => Some(thread_id.as_str()),
+            Self::ThreadStatusChanged { thread_id, status }
+                if matches!(
+                    status.as_str(),
+                    "waiting" | "streaming" | "executing" | "thinking" | "connecting"
+                ) =>
+            {
+                Some(thread_id.as_str())
+            }
+            _ => None,
+        }
+    }
 }
 
 pub type TuiEngineEvent = EngineStreamEvent;
