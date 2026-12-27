@@ -12,6 +12,7 @@ use super::{
     build_engine_for_db_with_options, run_standalone_tui_session_with_prefs, BootstrapConfig,
 };
 use crate::engine::{GreinEngine, ThreadUseCasePort, UnixSocketEngineClient};
+use crate::remote::{RemoteTarget, RemoteTransportPort};
 
 pub(crate) async fn check_server_version_mismatch(
     client: &UnixSocketEngineClient,
@@ -85,6 +86,231 @@ pub(crate) async fn run_attached_tui_session(
         .with_preference_repo(tui_prefs);
     let reason = grein_tui::run_with_engine_and_services_exit(port, services).await?;
     Ok(reason)
+}
+
+pub async fn run_remote_session_with_transport(
+    target: &RemoteTarget,
+    transport: &dyn RemoteTransportPort,
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_remote_session_with_transport_and_runner(
+        target,
+        transport,
+        config,
+        prefs,
+        |port, services| async move {
+            grein_tui::run_with_engine_and_services_exit(port, services)
+                .await
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)
+        },
+    )
+    .await
+}
+
+pub async fn run_remote_session_with_transport_and_runner<F, Fut>(
+    target: &RemoteTarget,
+    transport: &dyn RemoteTransportPort,
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+    mut runner: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnMut(Arc<EngineClientPort<Arc<UnixSocketEngineClient>>>, grein_tui::TuiServices) -> Fut,
+    Fut: std::future::Future<
+        Output = Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>,
+    >,
+{
+    let mut signals = RemoteTerminationSignals::install()?;
+    let mut tunnel: Option<Box<dyn crate::remote::RemoteTunnelHandle>> = None;
+
+    let result = async {
+        let Some(first_tunnel) = signals.select(transport.open_tunnel(target)).await? else {
+            return Ok(());
+        };
+        tunnel = Some(first_tunnel);
+
+        while let Some(active) = tunnel.as_mut() {
+            let local_sock = active.local_socket_path().to_path_buf();
+            let tui_res = signals
+                .select(run_remote_tui_session_with_runner(
+                    &local_sock,
+                    target,
+                    config,
+                    Arc::clone(&prefs),
+                    active.as_mut(),
+                    &mut runner,
+                ))
+                .await?;
+            match tui_res {
+                None | Some(TuiExitReason::Quit) | Some(TuiExitReason::ReloadServer) => break,
+                Some(TuiExitReason::Reload) => {
+                    let alive = tunnel.as_mut().is_some_and(|t| t.is_alive());
+                    if !alive {
+                        if let Some(mut old) = tunnel.take() {
+                            old.shutdown().await;
+                        }
+                        let Some(next_tunnel) =
+                            signals.select(transport.open_tunnel(target)).await?
+                        else {
+                            break;
+                        };
+                        tunnel = Some(next_tunnel);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Some(mut active) = tunnel.take() {
+        active.shutdown().await;
+    }
+    result
+}
+
+#[cfg(unix)]
+struct RemoteTerminationSignals {
+    sigterm: tokio::signal::unix::Signal,
+    sighup: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl RemoteTerminationSignals {
+    fn install() -> std::io::Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Ok(Self {
+            sigterm: signal(SignalKind::terminate())?,
+            sighup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    async fn select<Fut, T, E>(&mut self, fut: Fut) -> Result<Option<T>, E>
+    where
+        Fut: std::future::Future<Output = Result<T, E>>,
+    {
+        tokio::select! {
+            res = fut => res.map(Some),
+            _ = self.sigterm.recv() => Ok(None),
+            _ = self.sighup.recv() => Ok(None),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct RemoteTerminationSignals;
+
+#[cfg(not(unix))]
+impl RemoteTerminationSignals {
+    fn install() -> std::io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn select<Fut, T, E>(&mut self, fut: Fut) -> Result<Option<T>, E>
+    where
+        Fut: std::future::Future<Output = Result<T, E>>,
+    {
+        fut.await.map(Some)
+    }
+}
+
+async fn connect_remote_socket_with_retry(
+    socket_path: &Path,
+    tunnel: &mut dyn crate::remote::RemoteTunnelHandle,
+) -> Result<UnixSocketEngineClient, Box<dyn std::error::Error + Send + Sync>> {
+    const MAX_ATTEMPTS: usize = 20;
+    let mut attempt = 0;
+    loop {
+        match tokio::net::UnixStream::connect(socket_path).await {
+            Ok(stream) => {
+                return UnixSocketEngineClient::from_verified_stream(
+                    socket_path.to_path_buf(),
+                    stream,
+                )
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Err(io_err) => {
+                let retryable = matches!(
+                    io_err.kind(),
+                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                );
+                attempt += 1;
+                if !retryable || !tunnel.is_alive() || attempt >= MAX_ATTEMPTS {
+                    return Err(Box::new(io_err));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+async fn run_remote_tui_session_with_runner<F, Fut>(
+    socket_path: &Path,
+    target: &RemoteTarget,
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+    tunnel: &mut dyn crate::remote::RemoteTunnelHandle,
+    runner: &mut F,
+) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnMut(Arc<EngineClientPort<Arc<UnixSocketEngineClient>>>, grein_tui::TuiServices) -> Fut,
+    Fut: std::future::Future<
+        Output = Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>,
+    >,
+{
+    let remote_host = target.host();
+    let connect_err_msg = |err: &dyn std::fmt::Display| {
+        if let Some(remote_sock) = target.remote_socket() {
+            format!(
+                "Failed to connect to remote daemon socket '{}' on {remote_host}: {err}. Ensure the daemon is running with: grein daemon start",
+                remote_sock.display()
+            )
+        } else {
+            format!(
+                "Failed to connect to remote daemon on {remote_host}: {err}. Ensure the daemon is running with: grein daemon start"
+            )
+        }
+    };
+
+    let transport = Arc::new(
+        connect_remote_socket_with_retry(socket_path, tunnel)
+            .await
+            .map_err(|err| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    connect_err_msg(&err),
+                )) as Box<dyn std::error::Error + Send + Sync>
+            })?,
+    );
+    let server_info = transport.fetch_server_info().await.map_err(|err| {
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            connect_err_msg(&err),
+        )) as Box<dyn std::error::Error + Send + Sync>
+    })?;
+    let mismatch = version_mismatch_from_version(&server_info.version);
+    let tui_prefs = Arc::clone(&prefs);
+    let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
+        transport,
+        config.initial_mode,
+        prefs,
+    ));
+    let services = grein_tui::TuiServices::default()
+        .with_terminal(grein_tui::terminal::providers::default_adapter(
+            &grein_tui::terminal::TerminalEnv::from_env(),
+        ))
+        .with_sandbox_mode(false)
+        .with_attached_to_daemon(true)
+        .with_remote_host(Some(remote_host.to_string()))
+        .with_server_version_mismatch(mismatch)
+        .with_preference_repo(tui_prefs);
+    runner(port, services).await
+}
+
+fn version_mismatch_from_version(server_version: &str) -> Option<(String, String)> {
+    let client = env!("CARGO_PKG_VERSION");
+    (server_version != client).then(|| (client.to_string(), server_version.to_string()))
 }
 
 pub(super) fn resolve_daemon_paths(

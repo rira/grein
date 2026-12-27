@@ -15,7 +15,7 @@ use super::chrome_stage::{
     resolve_status_left_hint, resolve_status_mode_pill, right_segments_width,
     RightTelemetrySegment,
 };
-use super::layout::{rounded_block, theme_text_style};
+use super::layout::{contrast_fg_for_bg, rounded_block, theme_text_style};
 
 pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -425,6 +425,21 @@ pub(super) fn render_status_bar_with_theme(
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
         left_len += display_width(" SANDBOX ") + 1;
     }
+    if let Some(host) = state.remote_host() {
+        let short_host = truncate_single_line(host, 24);
+        if !short_host.is_empty() {
+            let pill = format!(" REMOTE {short_host} ");
+            left_len += display_width(&pill) + 1;
+            spans.push(Span::styled(
+                pill,
+                Style::default()
+                    .fg(contrast_fg_for_bg(theme.accent, theme))
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
+        }
+    }
     if let Some((pill, color)) = super::profile_modal::status_bar_profile_badge(state, theme) {
         left_len += display_width(&pill) + 1;
         spans.push(Span::styled(
@@ -650,4 +665,63 @@ pub(super) fn render_status_bar_with_theme(
     let widget = Paragraph::new(Line::from(spans)).style(Style::default().bg(bar_bg));
     f.render_widget(widget, area);
     search_cursor_pos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, TuiServices};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn render_status_line(app: &App, width: u16) -> String {
+        let backend = TestBackend::new(width, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let search = TranscriptSearchState::default();
+        let theme = app.ui_prefs.theme_palette.clone();
+        terminal
+            .draw(|f| {
+                let _ = render_status_bar_with_theme(f, f.area(), app, 0, &search, &theme);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..buf.area.width)
+            .map(|x| buf[(x, 0)].symbol())
+            .collect::<String>()
+    }
+
+    #[test]
+    fn status_bar_hides_remote_badge_when_none() {
+        let none_app = App::new();
+        assert!(!render_status_line(&none_app, 120).contains("REMOTE"));
+    }
+
+    #[test]
+    fn status_bar_renders_remote_badge_for_host() {
+        let devbox_app =
+            App::with_services(TuiServices::default().with_remote_host(Some("devbox".into())));
+        assert!(render_status_line(&devbox_app, 120).contains(" REMOTE devbox "));
+    }
+
+    #[test]
+    fn status_bar_reads_remote_host_from_services_directly() {
+        let services_only = App {
+            services: TuiServices::default().with_remote_host(Some("fallback".into())),
+            ..App::default()
+        };
+        assert!(render_status_line(&services_only, 120).contains(" REMOTE fallback "));
+    }
+
+    #[test]
+    fn status_bar_truncates_long_remote_hostname() {
+        let long_host = "very-long-remote-build-hostname-that-exceeds-cap.internal";
+        let long_app =
+            App::with_services(TuiServices::default().with_remote_host(Some(long_host.into())));
+        let rendered_long = render_status_line(&long_app, 120);
+        let expected_host = truncate_single_line(long_host, 24);
+        assert_eq!(display_width(&expected_host), 24);
+        assert!(expected_host.ends_with('…'));
+        assert!(rendered_long.contains(&format!(" REMOTE {expected_host} ")));
+        assert!(!rendered_long.contains(long_host));
+    }
 }

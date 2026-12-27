@@ -140,6 +140,14 @@ impl App {
             );
             return;
         }
+        if reason == TuiExitReason::ReloadServer {
+            if let Some(host) = self.remote_host() {
+                self.set_error_notice(format!(
+                    "Cannot restart remote daemon from client; run 'grein daemon restart' on {host}"
+                ));
+                return;
+            }
+        }
         self.exit_reason = reason;
         self.should_quit = true;
     }
@@ -407,6 +415,33 @@ mod tests {
         attached_server.execute_sidebar_command(":reload --server");
         assert!(attached_server.should_quit());
         assert_eq!(attached_server.exit_reason, TuiExitReason::ReloadServer);
+    }
+
+    #[test]
+    fn reload_server_is_blocked_for_remote_host() {
+        let remote_services = TuiServices::default()
+            .with_attached_to_daemon(true)
+            .with_remote_host(Some(" devbox ".into()));
+        let mut app = App::with_services(remote_services);
+        assert_eq!(app.remote_host(), Some("devbox"));
+        app.execute_sidebar_command(":reload --server");
+        assert!(!app.should_quit());
+        assert_eq!(app.exit_reason, TuiExitReason::Quit);
+        assert_eq!(
+            app.interaction.status_notice.as_deref(),
+            Some("Cannot restart remote daemon from client; run 'grein daemon restart' on devbox")
+        );
+    }
+
+    #[test]
+    fn client_reload_remains_allowed_for_remote_host() {
+        let remote_services = TuiServices::default()
+            .with_attached_to_daemon(true)
+            .with_remote_host(Some(" devbox ".into()));
+        let mut app = App::with_services(remote_services);
+        assert!(app.execute_slash_command("/reload", false));
+        assert!(app.should_quit());
+        assert_eq!(app.exit_reason, TuiExitReason::Reload);
     }
 
     #[test]

@@ -162,6 +162,10 @@ impl App {
         Self::with_services(TuiServices::default())
     }
 
+    pub fn remote_host(&self) -> Option<&str> {
+        self.services.remote_host.as_deref()
+    }
+
     pub fn with_services(services: TuiServices) -> Self {
         let sandbox_mode = services.sandbox_mode;
         let attached_to_daemon = services.attached_to_daemon;
@@ -177,9 +181,16 @@ impl App {
 
     pub fn apply_startup_service_notices(&mut self) {
         if let Some((ref client_ver, ref server_ver)) = self.services.server_version_mismatch {
-            self.interaction.status_notice = Some(format!(
-                "Server v{server_ver} differs from client v{client_ver} — /:reload --server to restart"
-            ));
+            let msg = if let Some(host) = self.remote_host() {
+                format!(
+                    "Server v{server_ver} on {host} differs from client v{client_ver} — run 'grein daemon restart' on {host}"
+                )
+            } else {
+                format!(
+                    "Server v{server_ver} differs from client v{client_ver} — /:reload --server to restart"
+                )
+            };
+            self.interaction.status_notice = Some(msg);
         }
     }
 

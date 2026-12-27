@@ -9,8 +9,13 @@ pub mod quota;
 pub mod registry;
 mod session_runner;
 
+pub use session_runner::{
+    run_remote_session_with_transport, run_remote_session_with_transport_and_runner,
+};
+
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -36,6 +41,8 @@ use crate::engine::{
     WorkspaceRoutingFactory,
 };
 use crate::headless::HeadlessDeps;
+use crate::remote::ssh_provider::SshSocketForwardProvider;
+use crate::remote::RemoteTarget;
 use crate::sandbox_prefs::{SandboxPreferenceRepository, SandboxTempDir};
 use crate::settings_cmd::SettingsDeps;
 use crate::subagent_watch::{NoopSubagentObserver, SubagentObserverPort};
@@ -673,7 +680,56 @@ where
     res
 }
 
+pub fn validate_remote_cli_args(cli: &Cli) -> Result<Option<RemoteTarget>, String> {
+    let Some(host) = cli.remote.as_deref() else {
+        return Ok(None);
+    };
+    if cli.sandbox {
+        return Err("--remote cannot be combined with --sandbox".to_string());
+    }
+    if cli.menu {
+        return Err(
+            "--remote attaches directly to an existing remote daemon and cannot be combined with --menu"
+                .to_string(),
+        );
+    }
+    if cli.profile.is_some() {
+        return Err(
+            "--remote attaches to an existing remote daemon and cannot be combined with --profile"
+                .to_string(),
+        );
+    }
+    if cli.command.is_some() {
+        return Err(
+            "--remote currently supports interactive TUI attach only (omit subcommands)"
+                .to_string(),
+        );
+    }
+    RemoteTarget::parse(host, cli.remote_socket.clone())
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(target) = validate_remote_cli_args(&cli)
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?
+    {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "--remote requires an interactive terminal (stdin and stdout must be TTYs)",
+            )
+            .into());
+        }
+        let config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
+        let prefs = build_prefs_repository(&config)?;
+        let provider = SshSocketForwardProvider::new();
+        return session_runner::run_remote_session_with_transport(
+            &target, &provider, &config, prefs,
+        )
+        .await;
+    }
+
     let Some(plan) = launch_menu::resolve_launch_plan(&cli)? else {
         return Ok(());
     };
