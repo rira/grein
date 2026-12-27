@@ -22,15 +22,15 @@ jobs:
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-            extra_target: x86_64-apple-darwin
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            extra_target: aarch64-apple-darwin
+            targets: x86_64-apple-darwin,aarch64-apple-darwin
             deployment_target: "13.0"
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
@@ -117,12 +117,12 @@ jobs:
 
       - name: Run Linux workspace test suite
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: cargo test --workspace --locked
 
-      - name: Run Apple Silicon macOS workspace test suite
-        if: matrix.target == 'aarch64-apple-darwin'
-        timeout-minutes: 15
+      - name: Run macOS workspace test suite
+        if: matrix.target == 'x86_64-apple-darwin'
+        timeout-minutes: 30
         run: cargo test --workspace --locked
 
       - name: Build release binary
@@ -136,7 +136,6 @@ jobs:
           cargo build --release --locked --package grein-cli --target "$TARGET"
 
       - name: Smoke-test native binary version
-        if: matrix.target != 'x86_64-apple-darwin'
         env:
           TARGET: ${{ matrix.target }}
           IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
