@@ -6,7 +6,9 @@ mod table;
 mod table_meta;
 mod wrap;
 
-pub use ansi::{default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer};
+pub use ansi::{
+    default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer,
+};
 pub use inline::parse_inline_spans;
 pub use links::{is_allowed_link_url, sanitize_link_url};
 pub use table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
@@ -100,7 +102,13 @@ pub(crate) fn render_markdown_tagged_with_options(
     allow_role_markers: bool,
 ) -> Vec<WrappableLine> {
     let text_base = crate::render::theme_text_style(theme);
-    render_markdown_internal(markdown, Some(max_width), theme, text_base, allow_role_markers)
+    render_markdown_internal(
+        markdown,
+        Some(max_width),
+        theme,
+        text_base,
+        allow_role_markers,
+    )
 }
 
 pub(crate) fn render_user_markdown_tagged_with_width_and_theme(
@@ -177,7 +185,10 @@ pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
     if first != '`' && first != '~' {
         return None;
     }
-    let fence_len = trimmed_start.bytes().take_while(|&b| b == first as u8).count();
+    let fence_len = trimmed_start
+        .bytes()
+        .take_while(|&b| b == first as u8)
+        .count();
     if fence_len < 3 {
         return None;
     }
@@ -190,7 +201,10 @@ pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
 }
 
 pub(crate) fn is_closing_fence_for(trimmed: &str, fence_char: char, min_len: usize) -> bool {
-    let count = trimmed.bytes().take_while(|&b| b == fence_char as u8).count();
+    let count = trimmed
+        .bytes()
+        .take_while(|&b| b == fence_char as u8)
+        .count();
     count >= min_len && trimmed[count..].trim().is_empty()
 }
 
@@ -355,7 +369,10 @@ mod tests {
     #[test]
     fn test_parse_opening_fence_normalizes_info_string_delimiters() {
         assert_eq!(parse_opening_fence("```"), Some(('`', 3, String::new())));
-        assert_eq!(parse_opening_fence("```rust"), Some(('`', 3, "rust".into())));
+        assert_eq!(
+            parse_opening_fence("```rust"),
+            Some(('`', 3, "rust".into()))
+        );
         assert_eq!(
             parse_opening_fence("  ```rust,no_run"),
             Some(('`', 3, "rust".into()))
@@ -372,7 +389,10 @@ mod tests {
             parse_opening_fence("````java;meta extra"),
             Some(('`', 4, "java".into()))
         );
-        assert_eq!(parse_opening_fence("```ansi"), Some(('`', 3, "ansi".into())));
+        assert_eq!(
+            parse_opening_fence("```ansi"),
+            Some(('`', 3, "ansi".into()))
+        );
         assert_eq!(parse_opening_fence("```rust `bad`"), None);
     }
 

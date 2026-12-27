@@ -523,8 +523,8 @@ mod tests {
         assert_eq!(parsed_parens.source_topic, "Auth (OAuth2) - v2");
         assert_eq!(parsed_parens.diff_stats, Some((3, 0)));
 
-        let parsed_parens_no_stats =
-            DecisionLandmark::parse(&topic_parens.to_turn_content()).expect("parse parens no stats");
+        let parsed_parens_no_stats = DecisionLandmark::parse(&topic_parens.to_turn_content())
+            .expect("parse parens no stats");
         assert_eq!(parsed_parens_no_stats.source_topic, "Auth (OAuth2) - v2");
         assert_eq!(parsed_parens_no_stats.diff_stats, None);
 

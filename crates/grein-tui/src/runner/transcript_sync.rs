@@ -1,18 +1,18 @@
-use grein_core::model::{AuthorRole, ThreadId};
 use crate::split::SplitState;
+use grein_core::model::{AuthorRole, ThreadId};
 
 pub use crate::status::now_epoch_ms;
 
-use crate::state::COMMAND_SPECS;
 use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{AnchorItem, App, AppAction, ThreadItem};
 use crate::engine_port::{AgentSlashCommand, HydratedTurn, QueuedTurnSummary};
+use crate::state::COMMAND_SPECS;
 use crate::transcript::{ThreadTranscript, TranscriptBlock, UserTurnStatus};
 
 use super::tree_order::rebuild_tree_nodes;
 
-pub use crate::app::sync_thread_blocks_md;
 pub(super) use crate::app::ensure_paragraph_break;
+pub use crate::app::sync_thread_blocks_md;
 pub use crate::transcript::collect_turns;
 pub(super) use crate::transcript::{
     strip_user_marker, AGENT_HEADER, ASSISTANT_HEADER, USER_EMPTY_MARKER, USER_PREFIX,
@@ -130,7 +130,6 @@ pub(super) fn strip_trailing_shell_stub(buf: &mut String, command: &str) {
     }
 }
 
-
 pub(super) fn parse_anchors_for_transcript(transcript: &str) -> Vec<AnchorItem> {
     grein_core::anchor::parse_anchors(transcript)
         .into_iter()
@@ -157,11 +156,14 @@ where
 {
     if thread_id == app.thread_store.active_thread_id {
         f(&mut app.thread_store.active_transcript_md);
-        app.thread_store.thread_transcripts
-            .insert(thread_id.to_string(), app.thread_store.active_transcript_md.clone());
+        app.thread_store.thread_transcripts.insert(
+            thread_id.to_string(),
+            app.thread_store.active_transcript_md.clone(),
+        );
     } else {
         let entry = app
-            .thread_store.thread_transcripts
+            .thread_store
+            .thread_transcripts
             .entry(thread_id.to_string())
             .or_default();
         f(entry);
@@ -307,7 +309,8 @@ impl App {
         } else {
             thread_id.to_string()
         };
-        self.thread_store.thread_blocks
+        self.thread_store
+            .thread_blocks
             .entry(resolved_id.clone())
             .or_default()
             .push_join_note(note);
@@ -316,8 +319,11 @@ impl App {
     }
 
     fn record_autocomplete_recent_prompt(&mut self, entry: &str) {
-        self.composer.autocomplete_recent_prompts.retain(|p| p != entry);
-        self.composer.autocomplete_recent_prompts
+        self.composer
+            .autocomplete_recent_prompts
+            .retain(|p| p != entry);
+        self.composer
+            .autocomplete_recent_prompts
             .insert(0, entry.to_string());
         if self.composer.autocomplete_recent_prompts.len() > 200 {
             self.composer.autocomplete_recent_prompts.truncate(200);
@@ -457,11 +463,13 @@ impl App {
                 let shell_entry = format!("!{command}");
                 self.record_autocomplete_recent_prompt(&shell_entry);
                 ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
-                self.thread_store.active_transcript_md
+                self.thread_store
+                    .active_transcript_md
                     .push_str(&format!("> $ {command}\n\n"));
                 self.sync_anchors();
                 let active_id = self.thread_store.active_thread_id.clone();
-                self.thread_store.thread_blocks
+                self.thread_store
+                    .thread_blocks
                     .entry(active_id.clone())
                     .or_default()
                     .push_shell_pending(command);
@@ -470,9 +478,11 @@ impl App {
                 self.interaction.status_notice = None;
                 self.thread_store.thread_active_tool.remove(&active_id);
                 self.thread_store.thread_active_tools.remove(&active_id);
-                self.thread_store.thread_turn_started_ms
+                self.thread_store
+                    .thread_turn_started_ms
                     .insert(active_id.clone(), now_epoch_ms());
-                self.thread_store.thread_statuses
+                self.thread_store
+                    .thread_statuses
                     .insert(active_id.clone(), "executing".to_string());
                 self.pending_actions.push_back(AppAction::RunShell {
                     thread_id: active_id,
@@ -525,9 +535,7 @@ impl App {
                 self.composer.input_buffer = prompt;
                 self.composer.cursor_position = self.composer.input_buffer.len();
             }
-            self.set_error_notice(
-                "Cannot send message while disconnected from background server",
-            );
+            self.set_error_notice("Cannot send message while disconnected from background server");
             return;
         }
 
@@ -566,11 +574,13 @@ impl App {
         let display_prompt = format_user_display_prompt(trimmed, attachments.len());
 
         ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
-        self.thread_store.active_transcript_md
+        self.thread_store
+            .active_transcript_md
             .push_str(&render_node(&AuthorRole::User, &display_prompt));
         self.sync_anchors();
         let active_id = self.thread_store.active_thread_id.clone();
-        self.thread_store.thread_blocks
+        self.thread_store
+            .thread_blocks
             .entry(active_id.clone())
             .or_default()
             .push_user_with_status(&display_prompt, None, UserTurnStatus::Active);
@@ -612,15 +622,18 @@ impl App {
         self.thread_store.thread_active_tools.remove(&active_id);
         self.dopamine.turn_metrics.clear_thread(&active_id);
         let start_ctx = self
-            .thread_store.thread_context_usage
+            .thread_store
+            .thread_context_usage
             .get(&active_id)
             .map_or(0, |u| u.used_tokens);
         self.dopamine
             .turn_metrics
             .record_turn_start_ctx(&active_id, start_ctx);
-        self.thread_store.thread_turn_started_ms
+        self.thread_store
+            .thread_turn_started_ms
             .insert(active_id.clone(), now_epoch_ms());
-        self.thread_store.thread_statuses
+        self.thread_store
+            .thread_statuses
             .insert(active_id.clone(), "streaming".to_string());
         if attachments.is_empty() {
             self.pending_actions.push_back(AppAction::SendPrompt {
@@ -667,9 +680,7 @@ impl App {
                 self.composer.input_buffer = prompt;
                 self.composer.cursor_position = self.composer.input_buffer.len();
             }
-            self.set_error_notice(
-                "Cannot steer while disconnected from background server",
-            );
+            self.set_error_notice("Cannot steer while disconnected from background server");
             return;
         }
         let was_editing_queued = self
@@ -702,19 +713,28 @@ impl App {
         let clean = response.trim_end_matches('\n');
         let has_open_agent_turn = has_open_agent_turn(&self.thread_store.active_transcript_md);
         if has_open_agent_turn {
-            let trimmed_len = self.thread_store.active_transcript_md.trim_end_matches('\n').len();
+            let trimmed_len = self
+                .thread_store
+                .active_transcript_md
+                .trim_end_matches('\n')
+                .len();
             self.thread_store.active_transcript_md.truncate(trimmed_len);
             self.thread_store.active_transcript_md.push('\n');
             self.thread_store.active_transcript_md.push_str(clean);
             self.thread_store.active_transcript_md.push_str("\n\n");
         } else {
             ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
-            self.thread_store.active_transcript_md
+            self.thread_store
+                .active_transcript_md
                 .push_str(&render_node(&AuthorRole::Assistant, clean));
         }
         self.sync_anchors();
         let active_id = self.thread_store.active_thread_id.clone();
-        let blocks = self.thread_store.thread_blocks.entry(active_id.clone()).or_default();
+        let blocks = self
+            .thread_store
+            .thread_blocks
+            .entry(active_id.clone())
+            .or_default();
         if has_open_agent_turn {
             if let Some(TranscriptBlock::AssistantMarkdown { content }) = blocks.blocks.last_mut() {
                 if !content.is_empty() && !clean.is_empty() {
@@ -745,7 +765,9 @@ impl App {
                 })
                 .unwrap_or_else(|| "Active Session".to_string());
             let old_id = self.thread_store.active_thread_id.clone();
-            let new_id = if self.thread_store.active_thread_id.is_empty() || self.thread_store.active_thread_id == "trunk" {
+            let new_id = if self.thread_store.active_thread_id.is_empty()
+                || self.thread_store.active_thread_id == "trunk"
+            {
                 let id = ThreadId::now_v7().to_string();
                 self.thread_store.active_thread_id = id.clone();
                 id
@@ -754,14 +776,20 @@ impl App {
             };
             if old_id != new_id {
                 if let Some(prev_blocks) = self.thread_store.thread_blocks.remove(&old_id) {
-                    self.thread_store.thread_blocks.insert(new_id.clone(), prev_blocks);
+                    self.thread_store
+                        .thread_blocks
+                        .insert(new_id.clone(), prev_blocks);
                 }
-                if let Some(prev_synced) = self.thread_store.thread_blocks_synced_md.remove(&old_id) {
-                    self.thread_store.thread_blocks_synced_md
+                if let Some(prev_synced) = self.thread_store.thread_blocks_synced_md.remove(&old_id)
+                {
+                    self.thread_store
+                        .thread_blocks_synced_md
                         .insert(new_id.clone(), prev_synced);
                 }
                 if let Some(prev_vp) = self.thread_store.thread_viewports.remove(&old_id) {
-                    self.thread_store.thread_viewports.insert(new_id.clone(), prev_vp);
+                    self.thread_store
+                        .thread_viewports
+                        .insert(new_id.clone(), prev_vp);
                 }
                 self.thread_store.thread_transcripts.remove(&old_id);
             }
@@ -780,7 +808,8 @@ impl App {
 
         let anchor_items = parse_anchors_for_transcript(&self.thread_store.active_transcript_md);
         if let Some(thread) = self
-            .thread_store.threads
+            .thread_store
+            .threads
             .iter_mut()
             .find(|t| t.id == self.thread_store.active_thread_id)
         {

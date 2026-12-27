@@ -186,7 +186,8 @@ impl TuiEnginePort for FailingMockEngine {
 
     async fn merge_thread(&self, source_id: &str, target_id: &str) -> io::Result<()> {
         let mut g = self.state.lock().unwrap();
-        g.calls.push(format!("merge_thread:{source_id}:{target_id}"));
+        g.calls
+            .push(format!("merge_thread:{source_id}:{target_id}"));
         Ok(())
     }
 
@@ -295,7 +296,8 @@ impl TuiEnginePort for FailingMockEngine {
     ) -> io::Result<HydratedThread> {
         let fail_cwd = {
             let mut g = self.state.lock().unwrap();
-            g.calls.push(format!("create_root_in_cwd:{title:?}:{cwd:?}"));
+            g.calls
+                .push(format!("create_root_in_cwd:{title:?}:{cwd:?}"));
             g.fail_create_root_in_cwd
         };
         if fail_cwd {
@@ -376,7 +378,8 @@ impl TuiEnginePort for FailingMockEngine {
 
     async fn pty_write(&self, thread_id: &str, bytes: Vec<u8>) -> io::Result<()> {
         let mut g = self.state.lock().unwrap();
-        g.calls.push(format!("pty_write:{thread_id}:{}", bytes.len()));
+        g.calls
+            .push(format!("pty_write:{thread_id}:{}", bytes.len()));
         if g.fail_pty_write {
             return Err(io::Error::other("pty_write boom"));
         }
@@ -385,7 +388,8 @@ impl TuiEnginePort for FailingMockEngine {
 
     async fn pty_resize(&self, thread_id: &str, rows: u16, cols: u16) -> io::Result<()> {
         let mut g = self.state.lock().unwrap();
-        g.calls.push(format!("pty_resize:{thread_id}:{rows}x{cols}"));
+        g.calls
+            .push(format!("pty_resize:{thread_id}:{rows}x{cols}"));
         g.pty_resizes.push((thread_id.to_string(), rows, cols));
         if g.fail_pty_resize {
             return Err(io::Error::other("pty_resize boom"));
@@ -426,7 +430,8 @@ impl TuiEnginePort for FailingMockEngine {
         cols: u16,
     ) -> io::Result<PtyScreenSnapshot> {
         let mut g = self.state.lock().unwrap();
-        g.calls.push(format!("pty_restart:{thread_id}:{rows}x{cols}"));
+        g.calls
+            .push(format!("pty_restart:{thread_id}:{rows}x{cols}"));
         if g.fail_pty_restart {
             return Err(io::Error::other("pty_restart boom"));
         }
@@ -659,7 +664,10 @@ fn spawn_runner(
 }
 
 async fn wait_subscribed(engine: &FailingMockEngine) {
-    wait_for("subscribed", || engine.state.lock().unwrap().event_tx.is_some()).await;
+    wait_for("subscribed", || {
+        engine.state.lock().unwrap().event_tx.is_some()
+    })
+    .await;
 }
 
 async fn settle_and_finish(
@@ -683,7 +691,10 @@ async fn test_startup_load_preferences_and_metadata_failures_set_status_notices(
     engine.state.lock().unwrap().fail_load_preferences = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    wait_for("load_preferences called", || engine.has_call("load_preferences")).await;
+    wait_for("load_preferences called", || {
+        engine.has_call("load_preferences")
+    })
+    .await;
 
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
@@ -716,7 +727,10 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
     wait_subscribed(&engine).await;
 
     submit_line(&key_tx, "hello fail");
-    wait_for("send_turn called", || engine.has_call("send_turn:t-1:hello fail")).await;
+    wait_for("send_turn called", || {
+        engine.has_call("send_turn:t-1:hello fail")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: send_turn boom"), "{screen}");
 
@@ -726,7 +740,10 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "!ls -la");
-    wait_for("run_shell called", || engine.has_call("run_shell:t-1:ls -la")).await;
+    wait_for("run_shell called", || {
+        engine.has_call("run_shell:t-1:ls -la")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: shell boom"), "{screen}");
 
@@ -759,7 +776,8 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
         g.worktrees.push(WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "alpha".to_string(),
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/wt-1".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/wt-1"
+                .to_string(),
             branch: Some("feat/wt-1".to_string()),
             head_short: Some("abc1234".to_string()),
             is_primary: false,
@@ -841,7 +859,10 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
     let abort_engine = make_merge_engine(true);
     let (key_tx_a, handle_a) = spawn_runner(&abort_engine, 160, 30);
     wait_subscribed(&abort_engine).await;
-    wait_for("metadata loaded", || abort_engine.has_call("thread_metadata")).await;
+    wait_for("metadata loaded", || {
+        abort_engine.has_call("thread_metadata")
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     submit_line(&key_tx_a, "/:join abort only");
     wait_for("merge attempt", || {
@@ -919,7 +940,10 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "slow prompt");
-    wait_for("send_turn started", || engine.has_call("send_turn:t-1:slow prompt")).await;
+    wait_for("send_turn started", || {
+        engine.has_call("send_turn:t-1:slow prompt")
+    })
+    .await;
     send_key(&key_tx, key(KeyCode::Esc));
     wait_for("cancel_turn called", || engine.has_call("cancel_turn:t-1")).await;
     notify.notify_waiters();
@@ -984,7 +1008,10 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "/:delete t-2");
     send_key(&key_tx, key(KeyCode::Char('y')));
-    wait_for("delete_thread called", || engine.has_call("delete_thread:t-2")).await;
+    wait_for("delete_thread called", || {
+        engine.has_call("delete_thread:t-2")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: delete boom"), "{screen}");
     assert!(screen.contains("KeepMe"), "{screen}");
@@ -1017,7 +1044,10 @@ async fn test_agent_options_failures_query_resolution_and_empty_config_applied_f
         let (key_tx, handle) = spawn_runner(&engine, 160, 30);
         wait_subscribed(&engine).await;
         submit_line(&key_tx, cmd);
-        wait_for("agent_options called", || engine.has_call("agent_options:t-1")).await;
+        wait_for("agent_options called", || {
+            engine.has_call("agent_options:t-1")
+        })
+        .await;
         let screen = settle_and_finish(key_tx, handle).await;
         assert!(
             screen.contains(expected_notice),
@@ -1157,7 +1187,10 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "/:term");
-    wait_for("create_terminal called", || engine.has_call("create_terminal:")).await;
+    wait_for("create_terminal called", || {
+        engine.has_call("create_terminal:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Create terminal failed: create_terminal boom"),
@@ -1181,7 +1214,10 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     }
     let (key_tx, handle) = spawn_runner(&engine, 120, 26);
     wait_subscribed(&engine).await;
-    wait_for("pty_snapshot called", || engine.has_call("pty_snapshot:t-term:")).await;
+    wait_for("pty_snapshot called", || {
+        engine.has_call("pty_snapshot:t-term:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Terminal snapshot failed: pty_snapshot boom"),
@@ -1197,7 +1233,10 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     }
     let (key_tx, handle) = spawn_runner(&engine, 120, 26);
     wait_subscribed(&engine).await;
-    wait_for("pty_resize called", || engine.has_call("pty_resize:t-term:")).await;
+    wait_for("pty_resize called", || {
+        engine.has_call("pty_resize:t-term:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Terminal resize failed: pty_resize boom"),
@@ -1213,7 +1252,10 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     }
     let (key_tx, handle) = spawn_runner(&engine, 120, 26);
     wait_subscribed(&engine).await;
-    wait_for("pty_snapshot done", || engine.has_call("pty_snapshot:t-term:")).await;
+    wait_for("pty_snapshot done", || {
+        engine.has_call("pty_snapshot:t-term:")
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     send_key(&key_tx, key(KeyCode::Char('a')));
     wait_for("pty_write called", || engine.has_call("pty_write:t-term:")).await;
@@ -1232,15 +1274,24 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     }
     let (key_tx, handle) = spawn_runner(&engine, 120, 26);
     wait_subscribed(&engine).await;
-    wait_for("pty_snapshot done", || engine.has_call("pty_snapshot:t-term:")).await;
+    wait_for("pty_snapshot done", || {
+        engine.has_call("pty_snapshot:t-term:")
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     // Bind scroll_up to alt+k via MANAGE palette, return to Terminal, then trigger PtyScroll
-    send_key(&key_tx, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    send_key(
+        &key_tx,
+        KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
+    );
     send_key(&key_tx, key(KeyCode::Char(':')));
     submit_line(&key_tx, "bind scroll_up alt+k");
     send_key(&key_tx, key(KeyCode::Esc));
     send_key(&key_tx, alt('k'));
-    wait_for("pty_scroll called", || engine.has_call("pty_scroll:t-term:")).await;
+    wait_for("pty_scroll called", || {
+        engine.has_call("pty_scroll:t-term:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Terminal scroll failed: pty_scroll boom"),
@@ -1257,10 +1308,16 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     }
     let (key_tx, handle) = spawn_runner(&engine, 120, 26);
     wait_subscribed(&engine).await;
-    wait_for("pty_snapshot done", || engine.has_call("pty_snapshot:t-term:")).await;
+    wait_for("pty_snapshot done", || {
+        engine.has_call("pty_snapshot:t-term:")
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     send_key(&key_tx, key(KeyCode::Enter));
-    wait_for("pty_restart called", || engine.has_call("pty_restart:t-term:")).await;
+    wait_for("pty_restart called", || {
+        engine.has_call("pty_restart:t-term:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Terminal restart failed: pty_restart boom"),
@@ -1318,11 +1375,17 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     wait_subscribed(&engine).await;
     send_key(&key_tx, ctrl('g'));
     send_key(&key_tx, key(KeyCode::Tab));
-    wait_for("first list_worktrees", || engine.call_count("list_worktrees") >= 1).await;
+    wait_for("first list_worktrees", || {
+        engine.call_count("list_worktrees") >= 1
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     engine.state.lock().unwrap().fail_list_worktrees = false;
     send_key(&key_tx, key(KeyCode::Char('r')));
-    wait_for("retry list_worktrees", || engine.call_count("list_worktrees") >= 2).await;
+    wait_for("retry list_worktrees", || {
+        engine.call_count("list_worktrees") >= 2
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     send_key(&key_tx, key(KeyCode::Down));
     wait_for("worktree_diff_preview called", || {
@@ -1397,7 +1460,10 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     send_key(&key_tx, key(KeyCode::Char('d')));
     tokio::time::sleep(Duration::from_millis(20)).await;
     send_key(&key_tx, key(KeyCode::Char('y')));
-    wait_for("remove_worktree called", || engine.has_call("remove_worktree:")).await;
+    wait_for("remove_worktree called", || {
+        engine.has_call("remove_worktree:")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Delete worktree failed: remove_worktree boom"),
@@ -1414,7 +1480,10 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "/:prune");
-    wait_for("prune_worktrees called", || engine.has_call("prune_worktrees")).await;
+    wait_for("prune_worktrees called", || {
+        engine.has_call("prune_worktrees")
+    })
+    .await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
         screen.contains("Prune worktrees failed: prune_worktrees boom"),
@@ -1491,7 +1560,11 @@ async fn test_fetch_autocomplete_context_failures_degrade_gracefully() {
 #[tokio::test]
 async fn test_preference_save_and_remove_failures_surface_status_notices() {
     let cases = [
-        ("/:theme dracula", "save_theme:dracula", "Save theme failed: save_theme boom"),
+        (
+            "/:theme dracula",
+            "save_theme:dracula",
+            "Save theme failed: save_theme boom",
+        ),
         (
             "/:bind help F1",
             "save_keybinding:help:f1",
@@ -1536,7 +1609,10 @@ async fn test_event_resize_updates_frame_area_and_queues_pty_resize_for_terminal
     let mut agent_app = App::new();
     apply_hydrated_session(&mut agent_app, &single_thread_session("t-agent", "Agent"));
     assert!(!handle_event(&mut agent_app, Event::Resize(130, 38)).unwrap());
-    assert_eq!(agent_app.interaction.last_frame_area, Some(Rect::new(0, 0, 130, 38)));
+    assert_eq!(
+        agent_app.interaction.last_frame_area,
+        Some(Rect::new(0, 0, 130, 38))
+    );
     assert!(
         agent_app.pending_actions.is_empty(),
         "Resize on non-terminal thread must not queue PtyResize"
@@ -1557,8 +1633,14 @@ async fn test_event_resize_updates_frame_area_and_queues_pty_resize_for_terminal
     term_app.pending_actions.clear();
 
     assert!(!handle_event(&mut term_app, Event::Resize(140, 42)).unwrap());
-    assert_eq!(term_app.interaction.last_frame_area, Some(Rect::new(0, 0, 140, 42)));
-    assert!(term_app.interaction.terminal_pane_size.0 >= 1 && term_app.interaction.terminal_pane_size.1 >= 1);
+    assert_eq!(
+        term_app.interaction.last_frame_area,
+        Some(Rect::new(0, 0, 140, 42))
+    );
+    assert!(
+        term_app.interaction.terminal_pane_size.0 >= 1
+            && term_app.interaction.terminal_pane_size.1 >= 1
+    );
     let first_resize = term_app.pending_actions.pop_front();
     assert!(matches!(
         first_resize,
@@ -1635,19 +1717,21 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             ],
         },
     );
-    app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
-        thread_id: "t-1".to_string(),
-        config_id: "model".to_string(),
-        title: "Model".to_string(),
-        current_value: "a".to_string(),
-        options: vec![AgentConfigChoice {
-            value: "a".to_string(),
-            name: "A".to_string(),
-            description: None,
-        }],
-        selected_index: 0,
-        set_default: false,
-    }));
+    app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(
+        ConfigPickerModal {
+            thread_id: "t-1".to_string(),
+            config_id: "model".to_string(),
+            title: "Model".to_string(),
+            current_value: "a".to_string(),
+            options: vec![AgentConfigChoice {
+                value: "a".to_string(),
+                name: "A".to_string(),
+                description: None,
+            }],
+            selected_index: 0,
+            set_default: false,
+        },
+    ));
 
     // Deleting unrelated thread keeps modal open
     apply_engine_event(
@@ -1672,31 +1756,33 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
     // 2. AgentConfigUpdated live-refreshes open ConfigPickerModal and clamps selected_index
     let mut modal_app = App::new();
     apply_hydrated_session(&mut modal_app, &single_thread_session("t-1", "One"));
-    modal_app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
-        thread_id: "t-1".to_string(),
-        config_id: "model".to_string(),
-        title: "Model".to_string(),
-        current_value: "m1".to_string(),
-        options: vec![
-            AgentConfigChoice {
-                value: "m1".to_string(),
-                name: "M1".to_string(),
-                description: None,
-            },
-            AgentConfigChoice {
-                value: "m2".to_string(),
-                name: "M2".to_string(),
-                description: None,
-            },
-            AgentConfigChoice {
-                value: "m3".to_string(),
-                name: "M3".to_string(),
-                description: None,
-            },
-        ],
-        selected_index: 2,
-        set_default: false,
-    }));
+    modal_app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(
+        ConfigPickerModal {
+            thread_id: "t-1".to_string(),
+            config_id: "model".to_string(),
+            title: "Model".to_string(),
+            current_value: "m1".to_string(),
+            options: vec![
+                AgentConfigChoice {
+                    value: "m1".to_string(),
+                    name: "M1".to_string(),
+                    description: None,
+                },
+                AgentConfigChoice {
+                    value: "m2".to_string(),
+                    name: "M2".to_string(),
+                    description: None,
+                },
+                AgentConfigChoice {
+                    value: "m3".to_string(),
+                    name: "M3".to_string(),
+                    description: None,
+                },
+            ],
+            selected_index: 2,
+            set_default: false,
+        },
+    ));
 
     // Update for different thread does not touch modal
     apply_engine_event(
@@ -1880,7 +1966,11 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             diff_stats: None,
         },
     );
-    assert!(merge_app.thread_store.thread_meta.get("t-1").is_some_and(|m| m.merged));
+    assert!(merge_app
+        .thread_store
+        .thread_meta
+        .get("t-1")
+        .is_some_and(|m| m.merged));
     assert_eq!(
         merge_app.interaction.status_notice.as_deref(),
         Some("Joined Alpha to Shared Context")
@@ -1898,13 +1988,18 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             diff_stats: None,
         },
     );
-    assert!(merge_app.thread_store.thread_meta.get("t-2").is_some_and(|m| m.merged));
+    assert!(merge_app
+        .thread_store
+        .thread_meta
+        .get("t-2")
+        .is_some_and(|m| m.merged));
     assert_eq!(
         merge_app.interaction.status_notice.as_deref(),
         Some("Joined Beta to Shared Context")
     );
     assert!(merge_app
-        .thread_store.thread_transcripts
+        .thread_store
+        .thread_transcripts
         .get("t-2")
         .is_some_and(String::is_empty));
 }

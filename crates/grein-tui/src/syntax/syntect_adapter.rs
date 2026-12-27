@@ -139,7 +139,8 @@ fn scopes() -> &'static SyntaxScopes {
     SYNTAX_SCOPES.get_or_init(SyntaxScopes::compile)
 }
 
-pub(super) fn block_cache() -> &'static Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>> {
+pub(super) fn block_cache() -> &'static Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>>
+{
     BLOCK_CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
             NonZeroUsize::new(BLOCK_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
@@ -303,13 +304,7 @@ impl SyntectCodeHighlighter {
         let mut scope_stack = ScopeStack::new();
         code.lines()
             .map(|line| {
-                Self::highlight_with_state(
-                    ss,
-                    &mut parse_state,
-                    &mut scope_stack,
-                    line,
-                    palette,
-                )
+                Self::highlight_with_state(ss, &mut parse_state, &mut scope_stack, line, palette)
             })
             .collect()
     }
@@ -392,9 +387,8 @@ impl SyntectCodeHighlighter {
                         entry.highlighted_completed.len() + usize::from(partial.is_some()),
                     );
                     out.extend(entry.highlighted_completed.iter().cloned());
-                    let tail = partial.map(|_| {
-                        (entry.parse_state.clone(), entry.scope_stack.clone())
-                    });
+                    let tail =
+                        partial.map(|_| (entry.parse_state.clone(), entry.scope_stack.clone()));
                     Some((out, tail))
                 } else {
                     None
@@ -590,7 +584,10 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
                 }
                 return Line::from(spans);
             }
-            return Line::from(Span::styled(line.to_string(), comment_style(palette.comment)));
+            return Line::from(Span::styled(
+                line.to_string(),
+                comment_style(palette.comment),
+            ));
         }
 
         let rendered =
@@ -874,6 +871,8 @@ fn rust_char_literal_end(text: &str, start: usize) -> Option<usize> {
         None
     } else {
         let close_idx = after_open + first.len_utf8();
-        text.get(close_idx..)?.starts_with('\'').then_some(close_idx + 1)
+        text.get(close_idx..)?
+            .starts_with('\'')
+            .then_some(close_idx + 1)
     }
 }

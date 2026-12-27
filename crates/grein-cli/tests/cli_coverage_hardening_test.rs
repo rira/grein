@@ -11,13 +11,13 @@ use grein_cli::args::{
     SettingsExportArgs, SettingsImportArgs, StatusArgs, ThemeArgs, ThemeCommand, ThemeExportArgs,
     ThemeImportArgs, ThreadsArgs,
 };
+use grein_cli::bootstrap::{engine_deps_for_storage, open_engine_with_config};
 use grein_cli::client::connect_to_daemon;
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::discovery::{
     discover_acp_agents, resolve_agents_configuration, AcpAgentKind, DiscoveryError,
 };
 use grein_cli::doctor::{collect_doctor_report, handle_doctor, CheckStatus};
-use grein_cli::bootstrap::{engine_deps_for_storage, open_engine_with_config};
 use grein_cli::engine::{
     EngineEventPort, InProcessEngine, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
     UnixSocketEngineClient,
@@ -162,8 +162,7 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
     // 2. Unset SHELL, empty PATH, unset TERM, existing GREIN_ACP_BIN, valid session.db + reachable socket -> report.ok == true
     fs::remove_dir_all(&db_path).expect("rm corrupt db dir");
     let _engine =
-        open_engine_with_config(&db_path, ws_dir.clone(), None)
-            .expect("create valid session.db");
+        open_engine_with_config(&db_path, ws_dir.clone(), None).expect("create valid session.db");
 
     std::env::remove_var("SHELL");
     std::env::set_var("GREIN_ACP_BIN", &acp_bin);
@@ -399,8 +398,7 @@ async fn test_headless_non_json_tables_corrupt_db_reachable_socket_and_agents_er
     // 2. handle_threads non-JSON with Main & custom-named branch
     let db_path = temp.path().join("session.db");
     {
-        let engine =
-            open_engine_with_config(&db_path, temp.path().to_path_buf(), None).unwrap();
+        let engine = open_engine_with_config(&db_path, temp.path().to_path_buf(), None).unwrap();
         let main = engine.ensure_main_thread().await.unwrap();
         engine
             .fork_thread_with_title(Some(&main.thread_id), Some("named-branch"))
@@ -520,7 +518,10 @@ fn test_discovery_ignores_non_executable_and_directories_and_toml_edge_cases() {
         ("missing value", "[[agents]]\nname = \n"),
         ("unterminated array", "[[agents]]\ncommand = [\"a\"\n"),
         ("bad array sep", "[[agents]]\ncommand = [\"a\" \"b\"]\n"),
-        ("trailing after array", "[[agents]]\ncommand = [\"a\"] extra\n"),
+        (
+            "trailing after array",
+            "[[agents]]\ncommand = [\"a\"] extra\n",
+        ),
         ("malformed table", "[agent\nname=\"a\"\n"),
         ("empty table header", "[]\n"),
         ("nested bracket header", "[a[b]]\n"),
@@ -528,7 +529,9 @@ fn test_discovery_ignores_non_executable_and_directories_and_toml_edge_cases() {
         ("empty key", "[[agents]]\n = \"val\"\n"),
     ];
     for (label, body) in bad_cases {
-        let p = temp.path().join(format!("{}.toml", label.replace(' ', "_")));
+        let p = temp
+            .path()
+            .join(format!("{}.toml", label.replace(' ', "_")));
         fs::write(&p, body).unwrap();
         let res = resolve_agents_configuration(Some(&p), None);
         assert!(
@@ -548,9 +551,8 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
     // Pre-create stale Unix socket to exercise cleanup on startup
     drop(std::os::unix::net::UnixListener::bind(&sock_path).expect("seed stale socket"));
 
-    let engine = Arc::new(
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
-    );
+    let engine =
+        Arc::new(open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"));
     let sock_clone = sock_path.clone();
     let engine_clone = Arc::clone(&engine);
     let server = tokio::spawn(async move {
@@ -585,11 +587,10 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
     assert_eq!(client.session_ping().await.unwrap()["result"]["pong"], true);
     let main = client.session_ensure_main_thread().await.unwrap();
     let tid = main["result"]["thread_id"].as_str().unwrap().to_string();
-    assert!(client
-        .session_send_turn(None, "turn no tid")
-        .await
-        .unwrap()["result"]["node_id"]
-        .is_string());
+    assert!(
+        client.session_send_turn(None, "turn no tid").await.unwrap()["result"]["node_id"]
+            .is_string()
+    );
     assert!(client
         .session_send_turn(Some(&tid), "turn with tid")
         .await
@@ -600,25 +601,14 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
         .await
         .unwrap();
     assert!(forked["result"]["thread_id"].is_string());
-    assert!(client
-        .session_get_transcript(None)
-        .await
-        .unwrap()["result"]
-        .is_array());
-    assert!(client
-        .session_get_transcript(Some(&tid))
-        .await
-        .unwrap()["result"]
-        .is_array());
+    assert!(client.session_get_transcript(None).await.unwrap()["result"].is_array());
+    assert!(client.session_get_transcript(Some(&tid)).await.unwrap()["result"].is_array());
     assert_eq!(
         client.session_cancel(&tid).await.unwrap()["result"]["cancelled"],
         true
     );
     assert_eq!(
-        client
-            .session_shell(&tid, "printf 'ok'")
-            .await
-            .unwrap()["result"]["stdout"],
+        client.session_shell(&tid, "printf 'ok'").await.unwrap()["result"]["stdout"],
         "ok"
     );
     let perm_resp = client.permissions_resolve("req-1", false).await.unwrap();
@@ -637,9 +627,8 @@ async fn test_daemon_legacy_send_turn_error_when_only_terminal_thread_exists() {
     let sock_path = temp.path().join("term_only.sock");
     let db_path = temp.path().join("term_only.db");
 
-    let engine = Arc::new(
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
-    );
+    let engine =
+        Arc::new(open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"));
     engine
         .create_terminal(None, Some("only-term"), None, 24, 80)
         .await
@@ -658,7 +647,10 @@ async fn test_daemon_legacy_send_turn_error_when_only_terminal_thread_exists() {
 
     let mut client = connect_to_daemon(&sock_path).await.expect("connect");
     let reply = client.send_turn("should fail").await.unwrap();
-    assert!(reply.starts_with("error:"), "expected legacy error:, got {reply}");
+    assert!(
+        reply.starts_with("error:"),
+        "expected legacy error:, got {reply}"
+    );
     server.abort();
 }
 
@@ -693,7 +685,10 @@ async fn test_standalone_display_timeout_and_run_standalone_registration() {
     // InProcessClient error paths via spawn_standalone_pair
     let (mut pair_client, pair_shutdown, pair_handle) = spawn_standalone_pair();
     let err_fork = pair_client
-        .fork_thread(grein_core::model::NodeId::new(), grein_core::model::AnchorId::new())
+        .fork_thread(
+            grein_core::model::NodeId::new(),
+            grein_core::model::AnchorId::new(),
+        )
         .await
         .expect_err("missing parent node must fail");
     assert!(matches!(err_fork, StandaloneError::Storage(_)));
@@ -812,7 +807,8 @@ async fn test_unix_socket_run_shell_command_uses_dedicated_connection_nonblockin
     let (started_tx, started_rx) = oneshot::channel::<()>();
     let (release_tx, release_rx) = oneshot::channel::<()>();
 
-    let storage = Arc::new(grein_core::storage::sqlite::SqliteStorage::open(&db_path).expect("open"));
+    let storage =
+        Arc::new(grein_core::storage::sqlite::SqliteStorage::open(&db_path).expect("open"));
     let mut deps = engine_deps_for_storage(storage, temp.path().to_path_buf(), None);
     deps.shell = Arc::new(StubBlockingShellExecutor {
         started_tx: std::sync::Mutex::new(Some(started_tx)),
@@ -841,11 +837,8 @@ async fn test_unix_socket_run_shell_command_uses_dedicated_connection_nonblockin
 
     let shell_client = Arc::clone(&client);
     let shell_tid = main.thread_id.clone();
-    let shell_task = tokio::spawn(async move {
-        shell_client
-            .run_shell_command(&shell_tid, "sleep 10")
-            .await
-    });
+    let shell_task =
+        tokio::spawn(async move { shell_client.run_shell_command(&shell_tid, "sleep 10").await });
 
     tokio::time::timeout(Duration::from_secs(2), started_rx)
         .await

@@ -210,12 +210,9 @@ pub fn handle_modal_key(
         }
         (KeyCode::Char('c' | 'C'), true, false, true)
         | (KeyCode::Char('y' | 'Y'), true, false, false)
-        | (KeyCode::Char('c' | 'C'), false, true, false) => {
-            FeatureEventOutcome::with_effect(copy_selection_or_answer(
-                Some(modal),
-                host.has_copyable_selection,
-            ))
-        }
+        | (KeyCode::Char('c' | 'C'), false, true, false) => FeatureEventOutcome::with_effect(
+            copy_selection_or_answer(Some(modal), host.has_copyable_selection),
+        ),
         (KeyCode::PageUp, false, false, _) | (KeyCode::Char('u' | 'U'), true, false, _) => {
             scroll_modal(modal, -8, host);
             FeatureEventOutcome::handled_empty()
@@ -300,7 +297,8 @@ impl SideQuestionFeature {
         } else {
             Vec::new()
         };
-        let thread_id = (!host.active_thread_id.is_empty()).then(|| host.active_thread_id.to_string());
+        let thread_id =
+            (!host.active_thread_id.is_empty()).then(|| host.active_thread_id.to_string());
         let question_id = self.next_question_id();
         let mut modal = SideQuestionModal::new(mode, thread_id, question_id);
         if let Some(prompt) = initial_prompt.map(str::trim).filter(|s| !s.is_empty()) {
@@ -386,7 +384,8 @@ impl ModalFeatureComponent for SideQuestionFeature {
                 FeatureEventOutcome::handled_empty()
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                let Some(popup_area) = host.last_frame_area.and_then(side_question_popup_area) else {
+                let Some(popup_area) = host.last_frame_area.and_then(side_question_popup_area)
+                else {
                     return FeatureEventOutcome::unhandled();
                 };
                 if !popup_area.contains(pos) {
@@ -418,7 +417,10 @@ impl ModalFeatureComponent for SideQuestionFeature {
 }
 
 impl SideQuestionFeature {
-    fn finalize_close_if_requested(&mut self, mut outcome: FeatureEventOutcome) -> FeatureEventOutcome {
+    fn finalize_close_if_requested(
+        &mut self,
+        mut outcome: FeatureEventOutcome,
+    ) -> FeatureEventOutcome {
         if outcome
             .effects
             .iter()

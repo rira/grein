@@ -66,7 +66,10 @@ fn build_pin_option(
 ) -> PinSlotOption {
     let slot_id = SlotId::from_index((digit - 1) as usize).unwrap_or(SlotId::Slot1);
     let pin_slot = cells.iter().position(|c| *c == GridCell::New).unwrap_or(0);
-    let stage_slot = cells.iter().position(|c| *c == GridCell::Stage).unwrap_or(0);
+    let stage_slot = cells
+        .iter()
+        .position(|c| *c == GridCell::Stage)
+        .unwrap_or(0);
     let existing_pin_order = cells
         .iter()
         .filter_map(|c| match c {
@@ -118,9 +121,18 @@ fn build_pin_option(
             ],
         ),
         _ => {
-            let tl = if cells[0] == GridCell::New { "New" } else { cell_desc(cells[0]) };
+            let tl = if cells[0] == GridCell::New {
+                "New"
+            } else {
+                cell_desc(cells[0])
+            };
             (
-                format!("{tl} TL, {} TR, {} BL, {} BR", cell_desc(cells[1]), cell_desc(cells[2]), cell_desc(cells[3])),
+                format!(
+                    "{tl} TL, {} TR, {} BL, {} BR",
+                    cell_desc(cells[1]),
+                    cell_desc(cells[2]),
+                    cell_desc(cells[3])
+                ),
                 vec![
                     "┌──────┬──────┐".to_string(),
                     format!("│{}│{}│", cell_box(cells[0]), cell_box(cells[1])),
@@ -137,7 +149,11 @@ fn build_pin_option(
         title: title.to_string(),
         description,
         ascii_preview,
-        assignment: SlotAssignment { layout, pin_slot, stage_slot },
+        assignment: SlotAssignment {
+            layout,
+            pin_slot,
+            stage_slot,
+        },
         existing_pin_order,
     }
 }
@@ -165,36 +181,110 @@ impl PinSlotPickerModal {
         let (options, default_idx) = match current_pinned_count {
             0 => (
                 vec![
-                    build_pin_option(1, "Left (Pin | Stage)", SplitLayout::TwoEqual, &[New, Stage]),
-                    build_pin_option(2, "Right (Stage | Pin)", SplitLayout::TwoEqual, &[Stage, New]),
+                    build_pin_option(
+                        1,
+                        "Left (Pin | Stage)",
+                        SplitLayout::TwoEqual,
+                        &[New, Stage],
+                    ),
+                    build_pin_option(
+                        2,
+                        "Right (Stage | Pin)",
+                        SplitLayout::TwoEqual,
+                        &[Stage, New],
+                    ),
                 ],
                 0,
             ),
             1 => {
                 let (c1, c2, c3, c4) = if split.stage_slot == 0 {
-                    ([Stage, New, P1], [Stage, P1, New], [New, Stage, P1], [Stage, New, P1])
+                    (
+                        [Stage, New, P1],
+                        [Stage, P1, New],
+                        [New, Stage, P1],
+                        [Stage, New, P1],
+                    )
                 } else {
-                    ([P1, New, Stage], [P1, Stage, New], [New, P1, Stage], [P1, New, Stage])
+                    (
+                        [P1, New, Stage],
+                        [P1, Stage, New],
+                        [New, P1, Stage],
+                        [P1, New, Stage],
+                    )
                 };
                 (
                     vec![
-                        build_pin_option(1, "1+2 · Top-Right", SplitLayout::ThreeLeftOneRightTwo, &c1),
-                        build_pin_option(2, "1+2 · Bottom-Right", SplitLayout::ThreeLeftOneRightTwo, &c2),
-                        build_pin_option(3, "2+1 · Top-Left", SplitLayout::ThreeLeftTwoRightOne, &c3),
-                        build_pin_option(4, "2+1 · Bottom-Left", SplitLayout::ThreeLeftTwoRightOne, &c4),
+                        build_pin_option(
+                            1,
+                            "1+2 · Top-Right",
+                            SplitLayout::ThreeLeftOneRightTwo,
+                            &c1,
+                        ),
+                        build_pin_option(
+                            2,
+                            "1+2 · Bottom-Right",
+                            SplitLayout::ThreeLeftOneRightTwo,
+                            &c2,
+                        ),
+                        build_pin_option(
+                            3,
+                            "2+1 · Top-Left",
+                            SplitLayout::ThreeLeftTwoRightOne,
+                            &c3,
+                        ),
+                        build_pin_option(
+                            4,
+                            "2+1 · Bottom-Left",
+                            SplitLayout::ThreeLeftTwoRightOne,
+                            &c4,
+                        ),
                     ],
                     0,
                 )
             }
             _ => {
-                let default_idx = if split.layout == SplitLayout::ThreeLeftTwoRightOne { 1 } else { 2 };
+                let default_idx = if split.layout == SplitLayout::ThreeLeftTwoRightOne {
+                    1
+                } else {
+                    2
+                };
                 let (tl, tr, bl, br) = match (split.layout, split.stage_slot.min(2)) {
-                    (SplitLayout::ThreeLeftTwoRightOne, 0) => ([New, Stage, P1, P2], [Stage, New, P1, P2], [Stage, P2, New, P1], [Stage, P2, P1, New]),
-                    (SplitLayout::ThreeLeftTwoRightOne, 1) => ([New, P1, Stage, P2], [P1, New, Stage, P2], [P1, P2, New, Stage], [P1, P2, Stage, New]),
-                    (SplitLayout::ThreeLeftTwoRightOne, _) => ([New, P1, P2, Stage], [P1, New, P2, Stage], [P1, Stage, New, P2], [P1, Stage, P2, New]),
-                    (_, 0) => ([New, P1, Stage, P2], [Stage, New, P1, P2], [Stage, P1, New, P2], [Stage, P1, P2, New]),
-                    (_, 1) => ([New, Stage, P1, P2], [P1, New, P2, Stage], [P1, Stage, New, P2], [P1, Stage, P2, New]),
-                    (_, _) => ([New, P2, P1, Stage], [P1, New, P2, Stage], [P1, P2, New, Stage], [P1, P2, Stage, New]),
+                    (SplitLayout::ThreeLeftTwoRightOne, 0) => (
+                        [New, Stage, P1, P2],
+                        [Stage, New, P1, P2],
+                        [Stage, P2, New, P1],
+                        [Stage, P2, P1, New],
+                    ),
+                    (SplitLayout::ThreeLeftTwoRightOne, 1) => (
+                        [New, P1, Stage, P2],
+                        [P1, New, Stage, P2],
+                        [P1, P2, New, Stage],
+                        [P1, P2, Stage, New],
+                    ),
+                    (SplitLayout::ThreeLeftTwoRightOne, _) => (
+                        [New, P1, P2, Stage],
+                        [P1, New, P2, Stage],
+                        [P1, Stage, New, P2],
+                        [P1, Stage, P2, New],
+                    ),
+                    (_, 0) => (
+                        [New, P1, Stage, P2],
+                        [Stage, New, P1, P2],
+                        [Stage, P1, New, P2],
+                        [Stage, P1, P2, New],
+                    ),
+                    (_, 1) => (
+                        [New, Stage, P1, P2],
+                        [P1, New, P2, Stage],
+                        [P1, Stage, New, P2],
+                        [P1, Stage, P2, New],
+                    ),
+                    (_, _) => (
+                        [New, P2, P1, Stage],
+                        [P1, New, P2, Stage],
+                        [P1, P2, New, Stage],
+                        [P1, P2, Stage, New],
+                    ),
                 };
                 (
                     vec![
@@ -264,8 +354,8 @@ impl PinSlotPickerModal {
 
     pub fn cycle_prev(&mut self) {
         if !self.options.is_empty() {
-            self.selected_index = (self.selected_index + self.options.len() - 1) % self.options.len();
+            self.selected_index =
+                (self.selected_index + self.options.len() - 1) % self.options.len();
         }
     }
 }
-

@@ -7,9 +7,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    ActiveModal, App, AppAction, FocusedPane, SideQuestionExchange,
-};
+use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane, SideQuestionExchange};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, SideQuestionContextMode, ThreadMeta,
     TuiEngineEvent, TuiEnginePort,
@@ -19,8 +17,7 @@ use grein_tui::link_opener::{
     prepare_link_target, LinkOpenerPort, NoopLinkOpener, ValidatedLinkTarget,
 };
 use grein_tui::runner::{
-    apply_engine_event, apply_hydrated_session, draw_frame_mut,
-    run_with_engine_events_and_services,
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events_and_services,
 };
 use grein_tui::TuiServices;
 use ratatui::backend::TestBackend;
@@ -463,7 +460,8 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
     // Active thread is still a1 (stage), pinned Slot1 has a2 ("Second pane text alpha beta").
     // Focus a2 first or click a1 while a2 is active. Let's focus Slot1 (a2) first, redraw, then click a1.
     let screen = render_screen(&terminal);
-    let (col_a2, row_a2) = find_row_col(&screen, "Second pane").expect("Second pane visible in split");
+    let (col_a2, row_a2) =
+        find_row_col(&screen, "Second pane").expect("Second pane visible in split");
     app.handle_mouse_event(mouse_ev(
         MouseEventKind::Down(MouseButton::Left),
         col_a2,
@@ -583,8 +581,18 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
 
     // 1. Click on [Grein Docs]
     let (dc, dr) = find_row_col(&md_screen, "Grein Docs").expect("Grein Docs visible");
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
     assert!(app.pending_actions.iter().any(|a| matches!(
         a,
         AppAction::OpenLink { url } if url == "https://grein.dev/docs"
@@ -592,11 +600,21 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
     app.pending_actions.clear();
 
     // 2. Click on trailing closing ')' of bare URL with balanced parens
-    let (bc, br) = find_row_col(&md_screen, "https://example.org/wiki/Rust_(lang)")
-        .expect("bare URL visible");
+    let (bc, br) =
+        find_row_col(&md_screen, "https://example.org/wiki/Rust_(lang)").expect("bare URL visible");
     let end_col = bc + ("https://example.org/wiki/Rust_(lang)".len() - 1) as u16;
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), end_col, br, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), end_col, br, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        end_col,
+        br,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        end_col,
+        br,
+        KeyModifiers::NONE,
+    ));
     assert!(app.pending_actions.iter().any(|a| matches!(
         a,
         AppAction::OpenLink { url } if url == "https://example.org/wiki/Rust_(lang)"
@@ -605,27 +623,73 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
 
     // 3. Click on file:// link
     let (fc, fr) = find_row_col(&md_screen, "source").expect("source link visible");
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
-    assert!(!app.pending_actions.iter().any(|a| matches!(
-        a,
-        AppAction::OpenLink { .. }
-    )));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        fc + 1,
+        fr,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        fc + 1,
+        fr,
+        KeyModifiers::NONE,
+    ));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
     app.pending_actions.clear();
 
     // 4. Double-click at same coordinate selects word on second click and must NOT open link
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
     app.pending_actions.clear();
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
-    assert!(!app.pending_actions.iter().any(|a| matches!(a, AppAction::OpenLink { .. })));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        dc + 1,
+        dr,
+        KeyModifiers::NONE,
+    ));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
 
     // 5. Rejected javascript: link never queues OpenLink
     let (bad_c, bad_r) = find_row_col(&md_screen, "bad").expect("bad text visible");
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
-    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
-    assert!(!app.pending_actions.iter().any(|a| matches!(a, AppAction::OpenLink { .. })));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        bad_c + 1,
+        bad_r,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        bad_c + 1,
+        bad_r,
+        KeyModifiers::NONE,
+    ));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
 }
 
 #[test]
@@ -810,7 +874,8 @@ fn split_pane_unfocused_click_opening_profile_confirm_never_opens_link_underneat
     let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    let (col, row) = find_row_col(&screen, "Split Link").expect("Split Link visible in pinned pane");
+    let (col, row) =
+        find_row_col(&screen, "Split Link").expect("Split Link visible in pinned pane");
 
     app.handle_mouse_event(mouse_ev(
         MouseEventKind::Down(MouseButton::Left),
@@ -903,6 +968,9 @@ async fn runner_caps_concurrent_in_flight_link_opens() {
         .unwrap();
 
     let opened_count = opener.opened.lock().expect("opened lock").len();
-    assert_eq!(opened_count, 4, "excess rapid clicks beyond cap must be dropped");
+    assert_eq!(
+        opened_count, 4,
+        "excess rapid clicks beyond cap must be dropped"
+    );
     assert!(opener.max_in_flight.load(Ordering::SeqCst) <= 4);
 }

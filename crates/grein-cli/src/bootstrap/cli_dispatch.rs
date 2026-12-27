@@ -12,7 +12,9 @@ use super::session_runner::{
     resolve_daemon_paths, run_attached_tui_session, run_daemon_session_with_prefs,
     run_in_process_tui,
 };
-use super::{build_doctor_deps, build_headless_deps, build_settings_deps_with_prefs, BootstrapConfig};
+use super::{
+    build_doctor_deps, build_headless_deps, build_settings_deps_with_prefs, BootstrapConfig,
+};
 use crate::args::{
     AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, ProfileCommand,
     SettingsCommand, TerminalCommand, ThemeCommand,
@@ -80,8 +82,7 @@ pub(super) async fn dispatch_cli(
                     crate::daemon_ctl::stop_daemon(&socket_path).await?;
                 }
                 Some(DaemonCommand::Restart) => {
-                    let (socket_path, _) =
-                        resolve_daemon_paths(socket.clone(), db.clone(), config);
+                    let (socket_path, _) = resolve_daemon_paths(socket.clone(), db.clone(), config);
                     crate::daemon_ctl::stop_daemon(&socket_path).await?;
                     run_daemon_session_with_prefs(
                         socket,

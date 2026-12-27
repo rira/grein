@@ -72,8 +72,7 @@ impl EngineRuntime {
         if threads.is_empty() {
             return Ok(Vec::new());
         }
-        let threads_by_id: HashMap<ThreadId, &Thread> =
-            threads.iter().map(|t| (t.id, t)).collect();
+        let threads_by_id: HashMap<ThreadId, &Thread> = threads.iter().map(|t| (t.id, t)).collect();
         let first_agent_id = threads
             .iter()
             .find(|t| t.kind == ThreadKind::Agent)

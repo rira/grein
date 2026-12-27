@@ -406,7 +406,10 @@ where
 }
 
 fn count_parent_landmarks(storage: &SqliteStorage, parent_tid: ThreadId) -> usize {
-    let parent = storage.get_thread(parent_tid).unwrap().expect("parent thread");
+    let parent = storage
+        .get_thread(parent_tid)
+        .unwrap()
+        .expect("parent thread");
     let mut cursor = Some(parent.active_leaf_id);
     let mut count = 0usize;
     while let Some(nid) = cursor {
@@ -491,7 +494,9 @@ async fn concurrent_resolve_race_winner_serializes_and_writes_single_landmark() 
             );
         }
         (Ok(_), Ok(_)) => panic!("both concurrent resolve_race_winner calls succeeded"),
-        (Err(e1), Err(e2)) => panic!("both concurrent resolve_race_winner calls failed: {e1}; {e2}"),
+        (Err(e1), Err(e2)) => {
+            panic!("both concurrent resolve_race_winner calls failed: {e1}; {e2}")
+        }
     }
 
     assert_eq!(
@@ -663,7 +668,10 @@ async fn resolving_adopt_while_winner_running_cancels_before_adopt_and_preserves
         .expect("resolve Adopt while racers running");
 
     assert_eq!(adopted.race.status, RaceStatus::Resolved);
-    assert_eq!(adopted.race.resolution_mode, Some(RaceResolutionMode::Adopt));
+    assert_eq!(
+        adopted.race.resolution_mode,
+        Some(RaceResolutionMode::Adopt)
+    );
     assert_eq!(adopted.race.racers[0].status, RacerStatus::Adopted);
     assert_eq!(adopted.race.racers[1].status, RacerStatus::Discarded);
     assert_eq!(adopted.race.racers[0].input_tokens, 444);

@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
-use super::dispatch_json_rpc;
 use super::super::ports::ThreadUseCasePort;
 use super::super::types::ChronoUtcClock;
 use super::super::InProcessEngine;
+use super::dispatch_json_rpc;
 
 #[tokio::test]
 async fn optional_string_params_reject_non_string_values_and_allow_null() {
@@ -12,7 +12,10 @@ async fn optional_string_params_reject_non_string_values_and_allow_null() {
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
     let invalid_cases = [
-        ("session.send_turn", json!({"prompt": "hi", "thread_id": 123})),
+        (
+            "session.send_turn",
+            json!({"prompt": "hi", "thread_id": 123}),
+        ),
         ("session.fork_thread", json!({"parent_node_id": 123})),
         ("session.fork_thread", json!({"source_thread_id": true})),
         ("session.get_transcript", json!({"thread_id": 123})),
@@ -187,10 +190,7 @@ async fn side_question_rpcs_validate_params_and_close_idempotently() {
             "session.close_side_question",
             json!({"acp_session_id": "   "}),
         ),
-        (
-            "session.close_side_question",
-            json!({"acp_session_id": 42}),
-        ),
+        ("session.close_side_question", json!({"acp_session_id": 42})),
     ];
 
     for (method, params) in invalid_cases {
@@ -315,15 +315,18 @@ async fn provider_quota_rpc_routes_both_aliases_and_validates_params() {
     )
     .expect("json");
     assert_eq!(resp["result"]["provider_id"], "agy");
-    assert_eq!(resp["result"]["groups"][0]["buckets"][0]["remaining_fraction"], 0.5);
+    assert_eq!(
+        resp["result"]["groups"][0]["buckets"][0]["remaining_fraction"],
+        0.5
+    );
 }
 
 #[tokio::test]
 async fn dismiss_subagent_and_dismiss_terminal_subagents_rpc_routes() {
-    use grein_core::port::dto::{SubagentSnapshot, SubagentStatus};
-    use grein_core::storage::sqlite::SqliteStorage;
     use crate::engine::{AgentTurnPort, EngineDependencies};
     use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
+    use grein_core::port::dto::{SubagentSnapshot, SubagentStatus};
+    use grein_core::storage::sqlite::SqliteStorage;
     use std::sync::Arc;
 
     let temp = tempfile::tempdir().expect("tempdir");
@@ -346,9 +349,19 @@ async fn dismiss_subagent_and_dismiss_terminal_subagents_rpc_routes() {
     };
     watcher.register_subagent(&main.thread_id, snap("sa-run"));
     watcher.register_subagent(&main.thread_id, snap("sa-done"));
-    watcher.mark_terminal(&main.thread_id, "sa-done", SubagentStatus::Completed, Some("done".into()));
+    watcher.mark_terminal(
+        &main.thread_id,
+        "sa-done",
+        SubagentStatus::Completed,
+        Some("done".into()),
+    );
     watcher.register_subagent(&main.thread_id, snap("sa-fail"));
-    watcher.mark_terminal(&main.thread_id, "sa-fail", SubagentStatus::Failed, Some("err".into()));
+    watcher.mark_terminal(
+        &main.thread_id,
+        "sa-fail",
+        SubagentStatus::Failed,
+        Some("err".into()),
+    );
 
     for method in ["session.dismiss_subagent", "dismiss_subagent"] {
         let bad: Value = serde_json::from_str(
@@ -402,7 +415,12 @@ async fn dismiss_subagent_and_dismiss_terminal_subagents_rpc_routes() {
     .expect("json");
     assert_eq!(term_resp["result"]["dismissed_count"], json!(1));
     assert_eq!(
-        engine.list_subagents().await.expect("list").get(&main.thread_id).map(|v| v.len()),
+        engine
+            .list_subagents()
+            .await
+            .expect("list")
+            .get(&main.thread_id)
+            .map(|v| v.len()),
         Some(1)
     );
 }

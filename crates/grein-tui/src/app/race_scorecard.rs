@@ -2,11 +2,11 @@ use crossterm::event::KeyEvent;
 use grein_core::{RaceId, RaceSnapshot};
 use ratatui::layout::Position;
 
-pub use crate::features::race::{ArmedRaceAction, RaceHitRow, RaceScorecardState};
 use crate::features::race::{
     dispatch_scorecard_key, dispatch_scorecard_press, resolve_target_race_id,
     sort_races_newest_first, sync_scorecard_selection, RaceHostIntent,
 };
+pub use crate::features::race::{ArmedRaceAction, RaceHitRow, RaceScorecardState};
 use crate::features::FeatureId;
 use crate::stage_views::StageViewId;
 use crate::ui::tree::TreeNode;
@@ -30,7 +30,10 @@ impl App {
 
     pub fn active_race_for_scorecard(&self) -> Option<&RaceSnapshot> {
         let state = self.interaction.race_scorecard.as_ref()?;
-        self.interaction.races.iter().find(|r| r.id == state.race_id)
+        self.interaction
+            .races
+            .iter()
+            .find(|r| r.id == state.race_id)
     }
 
     pub fn upsert_race_snapshot(&mut self, race: RaceSnapshot) {
@@ -64,7 +67,11 @@ impl App {
     }
 
     pub fn open_race_scorecard(&mut self, race_id: Option<RaceId>) {
-        if !self.interaction.stage_views.is_enabled(StageViewId::RaceScorecard) {
+        if !self
+            .interaction
+            .stage_views
+            .is_enabled(StageViewId::RaceScorecard)
+        {
             self.set_typed_notice(
                 StatusNoticeKind::Warning,
                 "Race Scorecard is disabled in stage view settings",

@@ -31,10 +31,7 @@ impl AutocompleteFactory {
         let providers: Vec<Arc<dyn CompletionProvider>> = match mode {
             CompletionMode::GreinCommand => vec![Arc::new(GreinCommandProvider)],
             CompletionMode::Shell => {
-                vec![
-                    Arc::new(ShellPathProvider),
-                    Arc::new(PromptHistoryProvider),
-                ]
+                vec![Arc::new(ShellPathProvider), Arc::new(PromptHistoryProvider)]
             }
             CompletionMode::LlmPlusShell => vec![
                 Arc::new(GreinCommandProvider),

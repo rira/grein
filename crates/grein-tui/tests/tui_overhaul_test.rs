@@ -84,7 +84,9 @@ fn seed_agent_and_terminal(app: &mut App) {
                     merged: false,
                     kind: ThreadKind::Agent,
                     cwd: Some("/home/alice/projects/grein".to_string()),
-                    git_branch: Some("feature/super-long-branch-name-that-exceeds-28-chars".to_string()),
+                    git_branch: Some(
+                        "feature/super-long-branch-name-that-exceeds-28-chars".to_string(),
+                    ),
                     git_remote: None,
                     git_dirty: 2,
                     custom_name: None,
@@ -159,7 +161,10 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
     assert!(app.handle_key_event(ctrl('c')));
     assert!(!app.should_quit());
     assert!(app.composer_content().is_empty());
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Cleared input"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Cleared input")
+    );
 
     assert!(app.handle_key_event(ctrl('c')));
     assert!(!app.should_quit());
@@ -173,7 +178,8 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
     assert!(app.interaction.status_notice.is_none());
 
     // Busy Composer turn: Ctrl+C cancels turn
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-agent".to_string(), "streaming".to_string());
     assert!(app.handle_key_event(ctrl('c')));
     assert_eq!(
@@ -207,7 +213,10 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
             _ => None,
         })
         .collect();
-    assert_eq!(writes, vec![vec![0x11], vec![0x14], b"\x1bt".to_vec(), b"?".to_vec()]);
+    assert_eq!(
+        writes,
+        vec![vec![0x11], vec![0x14], b"\x1bt".to_vec(), b"?".to_vec()]
+    );
 }
 
 #[test]
@@ -226,7 +235,10 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     assert!(app.active_permission().is_some());
 
     assert!(app.handle_key_event(key(KeyCode::Char('x'))));
-    assert!(app.active_permission().is_some(), "Unrecognized key must keep permission modal open");
+    assert!(
+        app.active_permission().is_some(),
+        "Unrecognized key must keep permission modal open"
+    );
     assert!(app.pending_actions.is_empty());
 
     assert!(app.handle_key_event(ctrl('c')));
@@ -248,13 +260,15 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(ctrl('c'));
     assert!(!app.should_quit());
-    let qc = app.modals.quit_confirm().cloned().expect("quit confirm modal");
+    let qc = app
+        .modals
+        .quit_confirm()
+        .cloned()
+        .expect("quit confirm modal");
     assert_eq!(qc.active_terminals, 1);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-    terminal
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let modal_screen = render_screen(&terminal);
     assert!(modal_screen.contains("Confirm Quit"), "{modal_screen}");
     assert!(modal_screen.contains("1 live shell(s)"), "{modal_screen}");
@@ -366,14 +380,17 @@ fn test_custom_keymap_bind_unbind_conflict_and_help_sync() {
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     app.execute_sidebar_command("bind enter_manage_mode f6");
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
-    terminal
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let help = render_screen(&terminal);
-    assert!(help.contains("F6"), "Help modal must show live rebound F6:\n{help}");
+    assert!(
+        help.contains("F6"),
+        "Help modal must show live rebound F6:\n{help}"
+    );
 
     // Unbind resets to default (empty for jump_terminal) and emits RemoveKeybindingPreference
-    if app.is_help_active() { app.modals.active = None; }
+    if app.is_help_active() {
+        app.modals.active = None;
+    }
     app.pending_actions.clear();
     app.submit_composer_prompt("/:unbind jump_terminal");
     assert_eq!(
@@ -395,7 +412,8 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
             threads: vec![
                 HydratedThread {
                     id: "t-agent".to_string(),
-                    title: "A very long conversation title that overflows the dynamic sidebar".to_string(),
+                    title: "A very long conversation title that overflows the dynamic sidebar"
+                        .to_string(),
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
@@ -423,7 +441,9 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     merged: false,
                     kind: ThreadKind::Agent,
                     cwd: Some("/home/alice/projects/grein".to_string()),
-                    git_branch: Some("feature/super-long-branch-name-that-exceeds-28-chars".to_string()),
+                    git_branch: Some(
+                        "feature/super-long-branch-name-that-exceeds-28-chars".to_string(),
+                    ),
                     git_remote: None,
                     git_dirty: 2,
                     custom_name: None,
@@ -437,7 +457,10 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     inherited_turn_count: 0,
                     merged: false,
                     kind: ThreadKind::Terminal,
-                    cwd: Some("/home/alice/.local/share/grein/worktrees/api-0123456789abcdef/feat-x".to_string()),
+                    cwd: Some(
+                        "/home/alice/.local/share/grein/worktrees/api-0123456789abcdef/feat-x"
+                            .to_string(),
+                    ),
                     git_branch: Some("feat/x".to_string()),
                     git_remote: None,
                     git_dirty: 0,
@@ -452,7 +475,10 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
 
     // Smart >_ auto-labels & cwd shortening
     assert_eq!(
-        display_thread_title(&app.thread_store.threads[1], app.thread_store.thread_meta.get("t-term")),
+        display_thread_title(
+            &app.thread_store.threads[1],
+            app.thread_store.thread_meta.get("t-term")
+        ),
         "worktree: feat-x"
     );
     assert_eq!(
@@ -484,9 +510,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
     // no REVERSED on selection, capped <=28 char git branch badge, footer count
     app.set_focus(FocusedPane::Tree);
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    terminal
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let screen = render_screen(&terminal);
     assert!(screen.contains('╭') && screen.contains('╰'), "{screen}");
     assert!(screen.contains('▌'), "{screen}");
@@ -499,9 +523,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
 
     // Verify full sidebar footer keeps concise agent/shell count without clipped ": cmd"
     app.execute_sidebar_command("sidebar fixed 32");
-    terminal
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let wide_screen = render_screen(&terminal);
     assert!(wide_screen.contains("1 agent · 1 shell"), "{wide_screen}");
 
@@ -512,9 +534,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
     // Switch to Terminal and enter WRITE; verify header shows shortened cwd + right-aligned ● live pill
     app.switch_thread("t-term");
     app.set_focus(FocusedPane::Terminal);
-    terminal
-        .draw(|f| render_app_mut(f, &mut app))
-        .unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let term_screen = render_screen(&terminal);
     assert!(term_screen.contains(">_ ⎇ feat-x"), "{term_screen}");
     assert!(!term_screen.contains("● live"), "{term_screen}");
@@ -546,9 +566,9 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
                     id: "t-1".to_string(),
                     title: "Main".to_string(),
                     turns: Vec::new(),
-                                  custom_name: None,
-                                  agent_provider: None,
-                                  ..HydratedThread::default()
+                    custom_name: None,
+                    agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -624,7 +644,8 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
             WorktreeEntry {
                 repo_root: "/repos/demo".to_string(),
                 repo_name: "demo".to_string(),
-                path: "/home/alice/.local/share/grein/worktrees/demo-0123456789abcdef/feat-ui".to_string(),
+                path: "/home/alice/.local/share/grein/worktrees/demo-0123456789abcdef/feat-ui"
+                    .to_string(),
                 branch: Some("feat/ui".to_string()),
                 head_short: None,
                 is_detached: false,

@@ -154,7 +154,8 @@ impl AgentDriver for HangHardeningDriver {
             &resolved,
             DriverEvent::StreamChunk {
                 session_id: resolved.clone(),
-                text: "replayed assistant".into(), parent_tool_use_id: None,
+                text: "replayed assistant".into(),
+                parent_tool_use_id: None,
             },
         );
         Ok(AcpSessionInfo {
@@ -231,7 +232,8 @@ impl AgentDriver for HangHardeningDriver {
                 "remap-sess-2",
                 DriverEvent::StreamChunk {
                     session_id: "remap-sess-2".into(),
-                    text: "from-remap".into(), parent_tool_use_id: None,
+                    text: "from-remap".into(),
+                    parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -248,7 +250,8 @@ impl AgentDriver for HangHardeningDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"), parent_tool_use_id: None,
+                text: format!("ok:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -282,7 +285,12 @@ impl AgentDriverFactory for ScopeRoutingFactory {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        *self.spawn_counts.lock().unwrap().entry(key.clone()).or_insert(0) += 1;
+        *self
+            .spawn_counts
+            .lock()
+            .unwrap()
+            .entry(key.clone())
+            .or_insert(0) += 1;
         if key.contains("slow") {
             Ok(Arc::clone(&self.slow_scope_driver) as Arc<dyn AgentDriver>)
         } else {
@@ -333,18 +341,26 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
     let engine = build_engine(temp.path(), Arc::clone(&driver));
     engine.set_test_cancel_grace_timeout(Duration::from_millis(80));
     let main = engine.ensure_main_thread().await.expect("main");
-    let side = engine.create_root_thread(Some("Disposable")).await.expect("side");
+    let side = engine
+        .create_root_thread(Some("Disposable"))
+        .await
+        .expect("side");
     let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
     let mut rx = engine.subscribe_tui_events();
     let eng_turn = Arc::clone(&engine);
     let main_id = main.thread_id.clone();
-    let hung_turn = tokio::spawn(async move { eng_turn.send_turn_for_thread(&main_id, "hang").await });
-    timeout(Duration::from_secs(2), driver.prompt_entered.notified()).await.expect("prompt entered");
+    let hung_turn =
+        tokio::spawn(async move { eng_turn.send_turn_for_thread(&main_id, "hang").await });
+    timeout(Duration::from_secs(2), driver.prompt_entered.notified())
+        .await
+        .expect("prompt entered");
 
     // Wait until subagent is recorded Running before cancelling.
     timeout(Duration::from_secs(2), async {
         loop {
-            if engine.runtime.layer1_subagent_status(&main.thread_id, "sa-hung-1")
+            if engine
+                .runtime
+                .layer1_subagent_status(&main.thread_id, "sa-hung-1")
                 == Some(SubagentStatus::Running)
             {
                 break;
@@ -366,7 +382,13 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
         .expect("join");
     assert!(hung_res.is_ok(), "cancelled turn unwind ok: {hung_res:?}");
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
     assert_eq!(
@@ -439,10 +461,13 @@ async fn cancel_turn_aborts_hung_acp_and_releases_turn_lock_for_followup_ops() {
     .expect("reset_thread_session must not deadlock")
     .expect("reset ok");
 
-    timeout(Duration::from_secs(2), engine.delete_thread(&side.thread_id))
-        .await
-        .expect("delete_thread must not deadlock")
-        .expect("delete ok");
+    timeout(
+        Duration::from_secs(2),
+        engine.delete_thread(&side.thread_id),
+    )
+    .await
+    .expect("delete_thread must not deadlock")
+    .expect("delete ok");
 
     engine.shutdown().await;
 }
@@ -499,12 +524,24 @@ async fn load_session_remapped_session_id_routes_both_requested_and_remapped_eve
         "req-sess-1",
         DriverEvent::StreamChunk {
             session_id: "req-sess-1".into(),
-            text: "from-req".into(), parent_tool_use_id: None,
+            text: "from-req".into(),
+            parent_tool_use_id: None,
         },
     );
-    wait_for_turn_completed(&mut rx, &main.thread_id, "event on requested session_id must still route to thread").await;
-    let transcript_after_req = engine.get_thread_transcript(&main.thread_id).await.expect("transcript");
-    assert_eq!(transcript_after_req.last().map(|t| t.content.as_str()), Some("from-req"));
+    wait_for_turn_completed(
+        &mut rx,
+        &main.thread_id,
+        "event on requested session_id must still route to thread",
+    )
+    .await;
+    let transcript_after_req = engine
+        .get_thread_transcript(&main.thread_id)
+        .await
+        .expect("transcript");
+    assert_eq!(
+        transcript_after_req.last().map(|t| t.content.as_str()),
+        Some("from-req")
+    );
 
     engine.shutdown().await;
 }
@@ -574,7 +611,12 @@ async fn ensure_driver_with_caps_does_not_starve_other_scopes_when_one_scope_han
     .expect("fast scope reuse ok");
     assert_eq!(gen1, gen2);
     assert_eq!(
-        factory.spawn_counts.lock().unwrap().get("/tmp/fast").copied(),
+        factory
+            .spawn_counts
+            .lock()
+            .unwrap()
+            .get("/tmp/fast")
+            .copied(),
         Some(1)
     );
 

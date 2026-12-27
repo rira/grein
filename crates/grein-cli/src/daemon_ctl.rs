@@ -266,9 +266,7 @@ pub(crate) fn verify_peer_euid(stream: &tokio::net::UnixStream) -> io::Result<()
     if peer_uid != expected_uid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!(
-                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
-            ),
+            format!("daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"),
         ));
     }
     Ok(())
@@ -284,9 +282,7 @@ fn check_peer_euid(peer_uid: u32) -> io::Result<()> {
     if peer_uid != expected_uid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!(
-                "daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"
-            ),
+            format!("daemon socket peer uid {peer_uid} does not match current euid {expected_uid}"),
         ));
     }
     Ok(())
@@ -425,7 +421,10 @@ pub(crate) async fn probe_socket_async(socket_path: &Path) -> SocketProbe {
 
 #[cfg(test)]
 pub(crate) async fn is_live_non_symlink_socket_async(socket_path: &Path) -> bool {
-    matches!(probe_socket_async(socket_path).await, SocketProbe::LiveSameUid)
+    matches!(
+        probe_socket_async(socket_path).await,
+        SocketProbe::LiveSameUid
+    )
 }
 
 async fn path_exists_or_symlink_async(path: &Path) -> bool {
@@ -538,8 +537,7 @@ async fn cleanup_stale_socket_async(socket_path: &Path) -> bool {
             let Ok(recheck) = tokio::fs::symlink_metadata(socket_path).await else {
                 return false;
             };
-            if file_identity(&recheck) != expected_id
-                || !is_owned_non_symlink_socket_meta(&recheck)
+            if file_identity(&recheck) != expected_id || !is_owned_non_symlink_socket_meta(&recheck)
             {
                 return false;
             }
@@ -751,11 +749,11 @@ mod tests {
 
         let socket_path = crate::daemon::default_socket_path();
         let status = collect_daemon_status(&socket_path);
-        assert_eq!(socket_path.file_name().and_then(|n| n.to_str()), Some("daemon.sock"));
         assert_eq!(
-            status.pid_path,
-            socket_path.with_extension("pid")
+            socket_path.file_name().and_then(|n| n.to_str()),
+            Some("daemon.sock")
         );
+        assert_eq!(status.pid_path, socket_path.with_extension("pid"));
         assert!(!status.running);
         assert!(!status.stale);
     }
@@ -769,7 +767,9 @@ mod tests {
         assert!(!is_ps_stat_zombie("R"));
         assert!(!is_ps_stat_zombie(""));
 
-        assert!(is_linux_proc_stat_zombie("42 (grein daemon) Z 1 42 42 0 -1 0"));
+        assert!(is_linux_proc_stat_zombie(
+            "42 (grein daemon) Z 1 42 42 0 -1 0"
+        ));
         assert!(is_linux_proc_stat_zombie("42 (grein) X 1 42 42 0 -1 0"));
         assert!(!is_linux_proc_stat_zombie("42 (grein) S 1 42 42 0 -1 0"));
         assert!(!is_linux_proc_stat_zombie("malformed"));
@@ -865,8 +865,14 @@ mod tests {
         std::fs::write(&pid_path, format!("{sleep_pid}\n")).expect("write pid");
 
         let status = collect_daemon_status(&sock);
-        assert!(!status.pid_alive, "non-grein PID must not be reported alive");
-        assert!(!status.running, "daemon must not be reported running for non-grein PID");
+        assert!(
+            !status.pid_alive,
+            "non-grein PID must not be reported alive"
+        );
+        assert!(
+            !status.running,
+            "daemon must not be reported running for non-grein PID"
+        );
         assert!(status.stale);
 
         drop(child);
@@ -900,6 +906,9 @@ mod tests {
             "unexpected error: {err}"
         );
         assert!(pid_path.exists(), "PID file must be preserved");
-        assert!(sock.exists(), "regular file at socket path must be preserved");
+        assert!(
+            sock.exists(),
+            "regular file at socket path must be preserved"
+        );
     }
 }

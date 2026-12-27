@@ -202,10 +202,7 @@ async fn test_session_ping_returns_server_info_and_stable_started_at() {
     let client = UnixSocketEngineClient::connect(&sock_path)
         .await
         .expect("connect");
-    let info = client
-        .fetch_server_info()
-        .await
-        .expect("fetch_server_info");
+    let info = client.fetch_server_info().await.expect("fetch_server_info");
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(info.protocol_version, 1);
     assert_eq!(info.pid, std::process::id());
@@ -242,21 +239,15 @@ async fn test_session_focus_workspace_across_repos_subdirs_and_validation() {
         .await
         .expect("connect");
 
-    let tid_a1 = client
-        .focus_workspace(&repo_a)
-        .await
-        .expect("focus repo_a");
-    let tid_a2 = client
-        .focus_workspace(&sub_a)
-        .await
-        .expect("focus sub_a");
+    let tid_a1 = client.focus_workspace(&repo_a).await.expect("focus repo_a");
+    let tid_a2 = client.focus_workspace(&sub_a).await.expect("focus sub_a");
     assert_eq!(tid_a1, tid_a2, "subdir must resolve to same root thread");
 
-    let tid_b1 = client
-        .focus_workspace(&repo_b)
-        .await
-        .expect("focus repo_b");
-    assert_ne!(tid_b1, tid_a1, "distinct workspace must create distinct root thread");
+    let tid_b1 = client.focus_workspace(&repo_b).await.expect("focus repo_b");
+    assert_ne!(
+        tid_b1, tid_a1,
+        "distinct workspace must create distinct root thread"
+    );
     let tid_b2 = client
         .focus_workspace(&repo_b)
         .await
@@ -289,10 +280,13 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
     let sock_path = temp.path().join("reconnect.sock");
 
     let engine1 = Arc::new(
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("engine1"),
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("engine1"),
     );
-    let daemon1 = spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine1) as Arc<dyn GreinEngine>).await;
+    let daemon1 = spawn_restartable_daemon(
+        sock_path.clone(),
+        Arc::clone(&engine1) as Arc<dyn GreinEngine>,
+    )
+    .await;
 
     let client = UnixSocketEngineClient::connect(&sock_path)
         .await
@@ -322,10 +316,13 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
     tokio::time::sleep(Duration::from_millis(120)).await;
 
     let engine2 = Arc::new(
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("engine2"),
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("engine2"),
     );
-    let daemon2 = spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine2) as Arc<dyn GreinEngine>).await;
+    let daemon2 = spawn_restartable_daemon(
+        sock_path.clone(),
+        Arc::clone(&engine2) as Arc<dyn GreinEngine>,
+    )
+    .await;
 
     let reconnected = timeout(Duration::from_secs(3), rx.recv())
         .await
@@ -357,7 +354,8 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
     let mut saw_fork = false;
     for _ in 0..8 {
         if let Ok(Some(ev)) = timeout(Duration::from_millis(300), rx.recv()).await {
-            if matches!(ev, EngineStreamEvent::ThreadCreated { ref thread } if thread.id == forked.thread_id) {
+            if matches!(ev, EngineStreamEvent::ThreadCreated { ref thread } if thread.id == forked.thread_id)
+            {
                 saw_fork = true;
                 break;
             }
@@ -409,7 +407,10 @@ async fn test_shared_call_does_not_reexecute_non_idempotent_send_turn_on_post_wr
                                 "started_at": "2026-12-04T00:00:00Z"
                             }
                         });
-                        if write.write_all(format!("{resp}\n").as_bytes()).await.is_err()
+                        if write
+                            .write_all(format!("{resp}\n").as_bytes())
+                            .await
+                            .is_err()
                             || write.flush().await.is_err()
                         {
                             break;
@@ -487,9 +488,11 @@ async fn test_terminal_mode_initial_cwd_and_focus_workspace_kind_over_socket() {
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
 
     let sock_path = temp.path().join("term_cwd.sock");
-    let daemon =
-        spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine) as Arc<dyn GreinEngine>)
-            .await;
+    let daemon = spawn_restartable_daemon(
+        sock_path.clone(),
+        Arc::clone(&engine) as Arc<dyn GreinEngine>,
+    )
+    .await;
 
     let client = Arc::new(
         UnixSocketEngineClient::connect(&sock_path)

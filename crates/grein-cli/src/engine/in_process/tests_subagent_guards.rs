@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use grein_acp::{AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent, StdioAgentDriverFactory};
+use grein_acp::{
+    AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent, StdioAgentDriverFactory,
+};
 use grein_core::model::{NodeId, ThreadId};
 use grein_core::port::dto::{
     SubagentSnapshot, SubagentStatus, SubagentTranscriptEntryKind, TuiEngineEvent,
@@ -102,7 +104,10 @@ async fn guard_3_reset_and_provider_switch_clear_thread_subagents_and_emit_remov
     ];
     let engine = InProcessEngine::with_dependencies(deps).expect("engine");
     let t1 = engine.ensure_main_thread().await.expect("main");
-    let t2 = engine.create_root_thread(Some("Sibling")).await.expect("t2");
+    let t2 = engine
+        .create_root_thread(Some("Sibling"))
+        .await
+        .expect("t2");
     let mut rx = engine.subscribe_tui_events();
 
     watcher.register_subagent(&t1.thread_id, running_snap("sa-obs-1", "Watcher"));
@@ -137,10 +142,7 @@ async fn guard_3_reset_and_provider_switch_clear_thread_subagents_and_emit_remov
     )));
     let list_after_reset = engine.list_subagents().await.expect("list_subagents");
     assert!(!list_after_reset.contains_key(&t1.thread_id));
-    assert_eq!(
-        list_after_reset.get(&t2.thread_id).map(Vec::len),
-        Some(1)
-    );
+    assert_eq!(list_after_reset.get(&t2.thread_id).map(Vec::len), Some(1));
 
     // 2. switch_thread_provider clears newly registered subagents on t1.
     watcher.register_subagent(&t1.thread_id, running_snap("sa-obs-2", "Watcher2"));

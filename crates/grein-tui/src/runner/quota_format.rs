@@ -37,10 +37,7 @@ fn parse_rfc3339_to_utc(trimmed: &str) -> Option<String> {
     let t_pos = trimmed.find(['T', 't'])?;
     let date_str = &trimmed[..t_pos];
     let time_and_tz = &trimmed[t_pos + 1..];
-    if date_str.len() != 10
-        || date_str.as_bytes()[4] != b'-'
-        || date_str.as_bytes()[7] != b'-'
-    {
+    if date_str.len() != 10 || date_str.as_bytes()[4] != b'-' || date_str.as_bytes()[7] != b'-' {
         return None;
     }
     let y = parse_ascii_digits(&date_str[0..4])?;
@@ -118,7 +115,9 @@ fn parse_rfc3339_to_utc(trimmed: &str) -> Option<String> {
     let utc_hh = rem_mins / 60;
     let utc_mm = rem_mins % 60;
     let (uy, um, ud) = civil_from_days(utc_days);
-    Some(format!("{uy:04}-{um:02}-{ud:02} {utc_hh:02}:{utc_mm:02} UTC"))
+    Some(format!(
+        "{uy:04}-{um:02}-{ud:02} {utc_hh:02}:{utc_mm:02} UTC"
+    ))
 }
 
 pub(super) fn format_quota_reset_utc(raw: &str) -> String {

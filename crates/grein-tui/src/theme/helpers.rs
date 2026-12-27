@@ -9,7 +9,14 @@ const SWATCH_SURFACE_LIGHT: &[&str] = &[
     "#d8dce6", "#e4d7b8", "white", "gray",
 ];
 const SWATCH_SURFACE_TERM: &[&str] = &[
-    "default", "black", "blue", "dark_gray", "cyan", "magenta", "gray", "white",
+    "default",
+    "black",
+    "blue",
+    "dark_gray",
+    "cyan",
+    "magenta",
+    "gray",
+    "white",
 ];
 
 const SWATCH_TEXT_DARK: &[&str] = &[
@@ -17,24 +24,51 @@ const SWATCH_TEXT_DARK: &[&str] = &[
     "white", "gray",
 ];
 const SWATCH_TEXT_LIGHT: &[&str] = &[
-    "default", "#282828", "#3c3836", "#4c4f69", "#575279", "#1f2328", "#2c2f42", "black",
+    "default",
+    "#282828",
+    "#3c3836",
+    "#4c4f69",
+    "#575279",
+    "#1f2328",
+    "#2c2f42",
+    "black",
     "dark_gray",
 ];
 const SWATCH_TEXT_TERM: &[&str] = &[
-    "default", "white", "black", "cyan", "magenta", "green", "gray", "dark_gray",
+    "default",
+    "white",
+    "black",
+    "cyan",
+    "magenta",
+    "green",
+    "gray",
+    "dark_gray",
 ];
 
 const SWATCH_SUBTLE_DARK: &[&str] = &[
-    "default", "#7f89b8", "#8b929e", "#908caa", "#a89984", "#6c7086", "#5c6370", "#616e88",
-    "gray", "dark_gray",
+    "default",
+    "#7f89b8",
+    "#8b929e",
+    "#908caa",
+    "#a89984",
+    "#6c7086",
+    "#5c6370",
+    "#616e88",
+    "gray",
+    "dark_gray",
 ];
 const SWATCH_SUBTLE_LIGHT: &[&str] = &[
-    "default", "#5c5f77", "#665c54", "#6e6a86", "#7c6f64", "#797593", "#4c4f69", "dark_gray",
+    "default",
+    "#5c5f77",
+    "#665c54",
+    "#6e6a86",
+    "#7c6f64",
+    "#797593",
+    "#4c4f69",
+    "dark_gray",
     "black",
 ];
-const SWATCH_SUBTLE_TERM: &[&str] = &[
-    "default", "dark_gray", "gray", "cyan", "blue", "magenta",
-];
+const SWATCH_SUBTLE_TERM: &[&str] = &["default", "dark_gray", "gray", "cyan", "blue", "magenta"];
 
 const SWATCH_STATUS_DARK: &[&str] = &[
     "default", "#9ece6a", "#a6e3a1", "#50fa7b", "#e0af68", "#f9e2af", "#fab387", "#f7768e",
@@ -45,7 +79,13 @@ const SWATCH_STATUS_LIGHT: &[&str] = &[
     "#a82848", "green", "yellow", "red",
 ];
 const SWATCH_STATUS_TERM: &[&str] = &[
-    "default", "green", "yellow", "red", "light_green", "light_yellow", "light_red",
+    "default",
+    "green",
+    "yellow",
+    "red",
+    "light_green",
+    "light_yellow",
+    "light_red",
 ];
 
 const SWATCH_ACCENT_DARK: &[&str] = &[
@@ -57,7 +97,14 @@ const SWATCH_ACCENT_LIGHT: &[&str] = &[
     "#79740e", "#8f3f71", "blue", "cyan", "magenta", "green",
 ];
 const SWATCH_ACCENT_TERM: &[&str] = &[
-    "default", "cyan", "magenta", "green", "blue", "yellow", "light_cyan", "light_magenta",
+    "default",
+    "cyan",
+    "magenta",
+    "green",
+    "blue",
+    "yellow",
+    "light_cyan",
+    "light_magenta",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

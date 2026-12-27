@@ -48,10 +48,9 @@ impl App {
             .push_back(AppAction::FetchExecutionTrace {
                 thread_id: thread_id.to_string(),
             });
-        self.pending_actions
-            .push_back(AppAction::ListSnapshots {
-                thread_id: thread_id.to_string(),
-            });
+        self.pending_actions.push_back(AppAction::ListSnapshots {
+            thread_id: thread_id.to_string(),
+        });
 
         if self.split.is_split() {
             let stage_slot = self.split.stage_slot_id();

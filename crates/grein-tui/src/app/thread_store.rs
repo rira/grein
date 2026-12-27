@@ -161,7 +161,8 @@ impl ThreadStore {
     }
 
     pub fn thread_by_id(&self, id: &str) -> Option<&ThreadItem> {
-        self.thread_index_of(id).and_then(|idx| self.threads.get(idx))
+        self.thread_index_of(id)
+            .and_then(|idx| self.threads.get(idx))
     }
 
     pub fn thread_by_id_mut(&mut self, id: &str) -> Option<&mut ThreadItem> {
@@ -260,16 +261,25 @@ mod tests {
         assert_eq!(store.thread_index.get("t2"), Some(&1));
         assert!(store.contains_thread("t1"));
         assert!(!store.contains_thread("missing"));
-        assert_eq!(store.thread_by_id("t2").map(|t| t.title.as_str()), Some("Two"));
+        assert_eq!(
+            store.thread_by_id("t2").map(|t| t.title.as_str()),
+            Some("Two")
+        );
 
         store.thread_by_id_mut("t1").unwrap().title = "One Updated".to_string();
-        assert_eq!(store.thread_by_id("t1").map(|t| t.title.as_str()), Some("One Updated"));
+        assert_eq!(
+            store.thread_by_id("t1").map(|t| t.title.as_str()),
+            Some("One Updated")
+        );
 
         store.remove_thread("t1");
         assert!(!store.contains_thread("t1"));
         assert_eq!(store.thread_index.get("t1"), None);
         assert_eq!(store.thread_index.get("t2"), Some(&0));
-        assert_eq!(store.thread_by_id("t2").map(|t| t.title.as_str()), Some("Two"));
+        assert_eq!(
+            store.thread_by_id("t2").map(|t| t.title.as_str()),
+            Some("Two")
+        );
 
         store.replace_threads(vec![item("a", "A"), item("b", "B"), item("c", "C")]);
         assert!(!store.contains_thread("t2"));
@@ -293,9 +303,15 @@ mod tests {
         assert!(!store.contains_thread("ghost"));
         assert!(store.contains_thread("t2"));
         assert!(store.contains_thread("t4"));
-        assert_eq!(store.thread_by_id("t3").map(|t| t.title.as_str()), Some("Three"));
+        assert_eq!(
+            store.thread_by_id("t3").map(|t| t.title.as_str()),
+            Some("Three")
+        );
         store.thread_by_id_mut("t4").unwrap().title = "Four Edited".to_string();
-        assert_eq!(store.thread_by_id("t4").map(|t| t.title.as_str()), Some("Four Edited"));
+        assert_eq!(
+            store.thread_by_id("t4").map(|t| t.title.as_str()),
+            Some("Four Edited")
+        );
 
         store.rebuild_thread_index();
         assert_eq!(store.thread_index.len(), 3);

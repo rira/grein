@@ -16,14 +16,14 @@ use grein_core::port::dto::{
     ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary,
     TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
 };
+use grein_core::port::outbound::{
+    AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
+    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec,
+    SettingsTransferPort, ThreadRepository,
+};
 use grein_core::port::{
     PermissionDecisionScope as ReexportedPermissionDecisionScope,
     PermissionOption as ReexportedPermissionOption,
-};
-use grein_core::port::outbound::{
-    AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
-    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,
-    ThreadRepository,
 };
 use grein_core::prefs::codec_for;
 use grein_core::storage::SqliteStorage;
@@ -648,8 +648,9 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             started_at_ms: None,
         }
     );
-    let legacy_tool_result: EngineStreamEvent =
-        serde_json::from_str(r#"{"ToolResult":{"thread_id":"t","tool_name":"sh","output":"done"}}"#)?;
+    let legacy_tool_result: EngineStreamEvent = serde_json::from_str(
+        r#"{"ToolResult":{"thread_id":"t","tool_name":"sh","output":"done"}}"#,
+    )?;
     assert_eq!(
         legacy_tool_result,
         EngineStreamEvent::ToolResult {
@@ -674,20 +675,62 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
     assert_eq!(legacy_plan_entry.status, PlanEntryStatus::Pending);
     assert_eq!(legacy_plan_entry.priority, None);
 
-    assert_eq!(PlanEntryStatus::parse_lossy("pending"), PlanEntryStatus::Pending);
-    assert_eq!(PlanEntryStatus::parse_lossy(" IN_PROGRESS "), PlanEntryStatus::InProgress);
-    assert_eq!(PlanEntryStatus::parse_lossy("inprogress"), PlanEntryStatus::InProgress);
-    assert_eq!(PlanEntryStatus::parse_lossy("running"), PlanEntryStatus::InProgress);
-    assert_eq!(PlanEntryStatus::parse_lossy("active"), PlanEntryStatus::InProgress);
-    assert_eq!(PlanEntryStatus::parse_lossy("Completed"), PlanEntryStatus::Completed);
-    assert_eq!(PlanEntryStatus::parse_lossy("done"), PlanEntryStatus::Completed);
-    assert_eq!(PlanEntryStatus::parse_lossy("finished"), PlanEntryStatus::Completed);
-    assert_eq!(PlanEntryStatus::parse_lossy("success"), PlanEntryStatus::Completed);
-    assert_eq!(PlanEntryStatus::parse_lossy("skipped"), PlanEntryStatus::Skipped);
-    assert_eq!(PlanEntryStatus::parse_lossy("skip"), PlanEntryStatus::Skipped);
-    assert_eq!(PlanEntryStatus::parse_lossy("failed"), PlanEntryStatus::Failed);
-    assert_eq!(PlanEntryStatus::parse_lossy("error"), PlanEntryStatus::Failed);
-    assert_eq!(PlanEntryStatus::parse_lossy("unknown"), PlanEntryStatus::Pending);
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("pending"),
+        PlanEntryStatus::Pending
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy(" IN_PROGRESS "),
+        PlanEntryStatus::InProgress
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("inprogress"),
+        PlanEntryStatus::InProgress
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("running"),
+        PlanEntryStatus::InProgress
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("active"),
+        PlanEntryStatus::InProgress
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("Completed"),
+        PlanEntryStatus::Completed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("done"),
+        PlanEntryStatus::Completed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("finished"),
+        PlanEntryStatus::Completed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("success"),
+        PlanEntryStatus::Completed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("skipped"),
+        PlanEntryStatus::Skipped
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("skip"),
+        PlanEntryStatus::Skipped
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("failed"),
+        PlanEntryStatus::Failed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("error"),
+        PlanEntryStatus::Failed
+    );
+    assert_eq!(
+        PlanEntryStatus::parse_lossy("unknown"),
+        PlanEntryStatus::Pending
+    );
 
     // Remaining DTOs round-trip check
     let summary: ThreadSummary =
@@ -949,7 +992,6 @@ fn server_info_and_workspace_root_port_contracts_roundtrip(
     Ok(())
 }
 
-
 struct MinimalPreferenceRepoMock;
 
 impl PreferenceRepository for MinimalPreferenceRepoMock {
@@ -989,7 +1031,11 @@ impl PreferenceRepository for MinimalPreferenceRepoMock {
     fn set_theme_pref(&self, _key: &str, _value: &str) -> grein_core::Result<()> {
         Ok(())
     }
-    fn set_theme_color_override(&self, _token: &str, _value: Option<&str>) -> grein_core::Result<()> {
+    fn set_theme_color_override(
+        &self,
+        _token: &str,
+        _value: Option<&str>,
+    ) -> grein_core::Result<()> {
         Ok(())
     }
     fn clear_theme_prefs(&self) -> grein_core::Result<usize> {
@@ -1031,7 +1077,10 @@ impl PreferenceRepository for MinimalPreferenceRepoMock {
     fn set_default_profile(&self, _name: &str) -> grein_core::Result<()> {
         Ok(())
     }
-    fn export_snapshot(&self, _only_sections: Option<&[String]>) -> grein_core::Result<SettingsSnapshot> {
+    fn export_snapshot(
+        &self,
+        _only_sections: Option<&[String]>,
+    ) -> grein_core::Result<SettingsSnapshot> {
         Ok(SettingsSnapshot::default())
     }
     fn export_string(
@@ -1132,8 +1181,9 @@ fn preference_repository_default_impls_and_v08_dtos_contract(
 #[test]
 fn permission_dtos_and_tool_approval_policy_snapshot_backcompat_and_roundtrip(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let legacy_perm_req: EngineStreamEvent =
-        serde_json::from_str(r#"{"PermissionRequested":{"request_id":"req-0","description":"Run ls?"}}"#)?;
+    let legacy_perm_req: EngineStreamEvent = serde_json::from_str(
+        r#"{"PermissionRequested":{"request_id":"req-0","description":"Run ls?"}}"#,
+    )?;
     assert_eq!(
         legacy_perm_req,
         EngineStreamEvent::PermissionRequested {
@@ -1202,9 +1252,8 @@ fn permission_dtos_and_tool_approval_policy_snapshot_backcompat_and_roundtrip(
         UserPreferencesSnapshot::default().tool_approval_policy,
         "safe"
     );
-    let legacy_prefs: UserPreferencesSnapshot = serde_json::from_str(
-        r#"{"theme":"nord","theme_overrides":{},"keybindings":{},"ui":{}}"#,
-    )?;
+    let legacy_prefs: UserPreferencesSnapshot =
+        serde_json::from_str(r#"{"theme":"nord","theme_overrides":{},"keybindings":{},"ui":{}}"#)?;
     assert_eq!(legacy_prefs.tool_approval_policy, "safe");
 
     let custom_prefs = UserPreferencesSnapshot {
@@ -1282,7 +1331,9 @@ fn narrow_port_traits_blanket_impls_and_standalone_impls_work() -> grein_core::R
 
 #[test]
 fn side_question_and_thread_error_stream_events_roundtrip_json() {
-    use grein_core::port::dto::{EngineStreamEvent, SideQuestionContextMode, SideQuestionDispatchResult};
+    use grein_core::port::dto::{
+        EngineStreamEvent, SideQuestionContextMode, SideQuestionDispatchResult,
+    };
 
     let events = vec![
         EngineStreamEvent::SideQuestionChunk {
@@ -1321,9 +1372,7 @@ fn side_question_and_thread_error_stream_events_roundtrip_json() {
 
 #[test]
 fn provider_quota_dtos_roundtrip_and_default_optional_fields() {
-    use grein_core::port::dto::{
-        ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
-    };
+    use grein_core::port::dto::{ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot};
 
     let snapshot = ProviderQuotaSnapshot {
         provider_id: "agy".into(),
@@ -1394,7 +1443,8 @@ fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
         started_at_ms: 1_700_000_000_000,
         completed_at_ms: None,
         activity: Some("done".into()),
-        has_rich_log: true, seq: 0,
+        has_rich_log: true,
+        seq: 0,
         entries: vec![
             SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Thought,

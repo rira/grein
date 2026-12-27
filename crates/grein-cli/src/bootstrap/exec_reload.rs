@@ -175,12 +175,9 @@ mod tests {
         let real_bin = dir2.join("grein");
         write_exec(&real_bin);
 
-        let path_env = std::env::join_paths([
-            dir1.as_path(),
-            non_exec.parent().unwrap(),
-            dir2.as_path(),
-        ])
-        .expect("join_paths");
+        let path_env =
+            std::env::join_paths([dir1.as_path(), non_exec.parent().unwrap(), dir2.as_path()])
+                .expect("join_paths");
 
         let resolved = resolve_reload_executable_with(
             Some(OsStr::new("grein")),
@@ -284,7 +281,9 @@ mod tests {
 
         std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");
         #[cfg(unix)]
-        drop(std::os::unix::net::UnixListener::bind(&default_sock).expect("seed stale default sock"));
+        drop(
+            std::os::unix::net::UnixListener::bind(&default_sock).expect("seed stale default sock"),
+        );
         #[cfg(not(unix))]
         std::fs::write(&default_sock, "stale").expect("seed stale default sock");
         let mut captured_default = None;

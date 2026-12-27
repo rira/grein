@@ -149,7 +149,10 @@ pub(super) fn render_join_landmark(
     }
     header_spans.push(Span::styled(" ━━", border_style));
 
-    out.push(WrappableLine::plain(truncate_spans_to_width(header_spans, width)));
+    out.push(WrappableLine::plain(truncate_spans_to_width(
+        header_spans,
+        width,
+    )));
 
     let clean_summary = trim_trailing_newlines(summary);
     if clean_summary.trim().is_empty() {
@@ -159,7 +162,12 @@ pub(super) fn render_join_landmark(
     let text_style = crate::render::theme_text_style(theme);
     let raw_lines: Vec<Line<'static>> = clean_summary
         .split('\n')
-        .map(|l| Line::from(Span::styled(l.trim_end_matches('\r').to_string(), text_style)))
+        .map(|l| {
+            Line::from(Span::styled(
+                l.trim_end_matches('\r').to_string(),
+                text_style,
+            ))
+        })
         .collect();
     let wrapped = if width > 0 {
         let inner_width = width.saturating_sub(2).max(1);
@@ -231,6 +239,9 @@ mod tests {
         assert_eq!(format_receipt_duration(60_000), "1m 00s");
         assert_eq!(format_receipt_duration(3_599_000), "59m 59s");
         assert_eq!(format_receipt_duration(3_600_000), "1h 00m 00s");
-        assert_eq!(format_receipt_duration((218 * 60 + 29) * 1000), "3h 38m 29s");
+        assert_eq!(
+            format_receipt_duration((218 * 60 + 29) * 1000),
+            "3h 38m 29s"
+        );
     }
 }

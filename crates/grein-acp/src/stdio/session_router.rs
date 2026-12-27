@@ -53,10 +53,12 @@ fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: 
         .entry(session_id.to_string())
         .or_default();
     if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
-        if let Some(idx) = queue
-            .iter()
-            .position(|ev| !matches!(ev, DriverEvent::PromptCompleted { .. } | DriverEvent::Error { .. }))
-        {
+        if let Some(idx) = queue.iter().position(|ev| {
+            !matches!(
+                ev,
+                DriverEvent::PromptCompleted { .. } | DriverEvent::Error { .. }
+            )
+        }) {
             queue.remove(idx);
         } else {
             queue.pop_front();

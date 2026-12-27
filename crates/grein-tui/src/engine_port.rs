@@ -2,24 +2,24 @@ use std::io;
 
 use tokio::sync::mpsc;
 
-pub use grein_core::{RaceId, SnapshotId};
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, CreateSnapshotRequest,
-    DEFAULT_MAX_SNAPSHOTS_PER_THREAD, EnqueueTurnResult, ExecutionSpan, HydratedSession,
-    HydratedThread, HydratedTurn, ImageAttachment, LiveThreadPhase as CoreLiveThreadPhase,
-    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
-    PlanEntryStatus, ProfileSummary, ProviderQuotaBucket, ProviderQuotaGroup,
-    ProviderQuotaSnapshot, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
-    QueuedTurnSummary, RaceApplyPreflight, RaceResolutionMode, RaceSnapshot, RaceStatus,
-    RacerSnapshot, RacerSpec, RacerStatus, RemovedQueuedTurn, ResolveRaceWinnerRequest,
-    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
-    RewindAndForkResult, SideQuestionContextMode, SideQuestionDispatchResult, SnapshotBackend,
-    SnapshotDiffSummary, SnapshotTrigger, SpanKind, SpanPhase, StartRaceRequest,
-    SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
-    SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, ThreadStatus, TuiEngineEvent,
-    UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
+    EnqueueTurnResult, ExecutionSpan, HydratedSession, HydratedThread, HydratedTurn,
+    ImageAttachment, LiveThreadPhase as CoreLiveThreadPhase, PermissionDecisionPayload,
+    PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
+    ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
+    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, QueuedTurnSummary, RaceApplyPreflight,
+    RaceResolutionMode, RaceSnapshot, RaceStatus, RacerSnapshot, RacerSpec, RacerStatus,
+    RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult, RestoreSnapshotRequest,
+    RestoreSnapshotResult, RewindAndForkRequest, RewindAndForkResult, SideQuestionContextMode,
+    SideQuestionDispatchResult, SnapshotBackend, SnapshotDiffSummary, SnapshotTrigger, SpanKind,
+    SpanPhase, StartRaceRequest, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat,
+    WorktreeEntry, DEFAULT_MAX_SNAPSHOTS_PER_THREAD,
 };
+pub use grein_core::{RaceId, SnapshotId};
 
 /// Service provider interface for loading and persisting user preferences.
 #[async_trait::async_trait]
@@ -336,7 +336,11 @@ pub trait TuiEnginePort: Send + Sync {
         self.fork_branch(source_thread_id, title).await
     }
 
-    async fn switch_thread_provider(&self, _thread_id: &str, _provider: &str) -> io::Result<String> {
+    async fn switch_thread_provider(
+        &self,
+        _thread_id: &str,
+        _provider: &str,
+    ) -> io::Result<String> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "switch_thread_provider not supported",
@@ -534,11 +538,17 @@ pub trait TuiEnginePort: Send + Sync {
         Err("cancel_race not supported".to_string())
     }
 
-    async fn list_snapshots(&self, _thread_id: Option<&str>) -> Result<Vec<WorkspaceSnapshot>, String> {
+    async fn list_snapshots(
+        &self,
+        _thread_id: Option<&str>,
+    ) -> Result<Vec<WorkspaceSnapshot>, String> {
         Ok(Vec::new())
     }
 
-    async fn create_snapshot(&self, _req: CreateSnapshotRequest) -> Result<WorkspaceSnapshot, String> {
+    async fn create_snapshot(
+        &self,
+        _req: CreateSnapshotRequest,
+    ) -> Result<WorkspaceSnapshot, String> {
         Err("create_snapshot not supported".to_string())
     }
 

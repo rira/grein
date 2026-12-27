@@ -15,9 +15,7 @@ fn line_text(line: &Line<'_>) -> String {
 
 #[test]
 fn test_markdown_inline_links_and_image_rendering() {
-    let spans = parse_inline_spans(
-        "See [README.md](https://example.com/README.md) for details.",
-    );
+    let spans = parse_inline_spans("See [README.md](https://example.com/README.md) for details.");
     assert_eq!(joined(&spans), "See README.md for details.");
     let link_span = spans
         .iter()
@@ -30,9 +28,7 @@ fn test_markdown_inline_links_and_image_rendering() {
     assert_eq!(joined(&parens), "Rust");
     assert!(parens[0].style.add_modifier.contains(Modifier::UNDERLINED));
 
-    let nested = parse_inline_spans(
-        "_wrap [**bold** `code` café 🚀](https://example.com/a_b_)_",
-    );
+    let nested = parse_inline_spans("_wrap [**bold** `code` café 🚀](https://example.com/a_b_)_");
     assert_eq!(joined(&nested), "wrap bold code café 🚀");
     assert!(nested.iter().any(|s| {
         s.content == "bold"
@@ -56,9 +52,9 @@ fn test_markdown_inline_links_and_image_rendering() {
 fn test_markdown_inline_links_preserve_backticks_arrays_and_malformed_text() {
     let code = parse_inline_spans("Keep `[a](b)` literal and plain [array] too.");
     assert_eq!(joined(&code), "Keep [a](b) literal and plain [array] too.");
-    assert!(code
-        .iter()
-        .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::White) && s.style.bg.is_none()));
+    assert!(code.iter().any(|s| s.content == "[a](b)"
+        && s.style.fg == Some(Color::White)
+        && s.style.bg.is_none()));
 
     for raw in [
         "[empty]()",
@@ -108,7 +104,10 @@ fn test_leading_whitespace_shifts_link_and_inline_code_column_ranges() {
     assert_eq!(ranges.code.len(), 1);
     assert_eq!((ranges.code[0].col_start, ranges.code[0].col_end), (2, 5));
     assert_eq!(ranges.links.len(), 1);
-    assert_eq!((ranges.links[0].col_start, ranges.links[0].col_end), (7, 11));
+    assert_eq!(
+        (ranges.links[0].col_start, ranges.links[0].col_end),
+        (7, 11)
+    );
     assert_eq!(ranges.links[0].url.as_ref(), "https://example.com");
 
     let (click_spans, click_ranges) = parse_inline_spans_with_ranges(
@@ -122,13 +121,17 @@ fn test_leading_whitespace_shifts_link_and_inline_code_column_ranges() {
     assert_eq!(joined(&click_spans), "  click");
     assert_eq!(click_ranges.links.len(), 1);
     assert_eq!(
-        (click_ranges.links[0].col_start, click_ranges.links[0].col_end),
+        (
+            click_ranges.links[0].col_start,
+            click_ranges.links[0].col_end
+        ),
         (2, 6)
     );
 
     let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
 
-    let tagged_list = render_markdown_tagged_with_width_and_theme("-   https://example.com", 80, &palette);
+    let tagged_list =
+        render_markdown_tagged_with_width_and_theme("-   https://example.com", 80, &palette);
     let (wrapped_list, meta_list) = wrap_tagged_lines_with_meta(tagged_list, 80);
     assert_eq!(line_text(&wrapped_list[0]), "•   https://example.com");
     assert_eq!(meta_list[0].link_at(3), None);

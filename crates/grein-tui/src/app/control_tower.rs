@@ -228,8 +228,10 @@ impl App {
                     thread.id.clone(),
                     crate::render::live_phase::resolve_live_thread_phase(self, &thread.id),
                 );
-                profile_overrides
-                    .insert(thread.id.clone(), self.resolved_profile_override(&thread.id));
+                profile_overrides.insert(
+                    thread.id.clone(),
+                    self.resolved_profile_override(&thread.id),
+                );
             }
         }
 
@@ -245,9 +247,8 @@ impl App {
             let Some(ref tid) = perm.thread_id else {
                 continue;
             };
-            pending_permissions
-                .entry(tid.clone())
-                .or_insert_with(|| TowerPendingPermissionPreview {
+            pending_permissions.entry(tid.clone()).or_insert_with(|| {
+                TowerPendingPermissionPreview {
                     request_id: perm.request_id.clone(),
                     tool_name: perm.tool_name.clone(),
                     command_preview: format_tower_permission_preview(
@@ -255,7 +256,8 @@ impl App {
                         perm.tool_name.as_deref(),
                     ),
                     option_count: perm.options.len(),
-                });
+                }
+            });
         }
 
         let pinned_threads: HashSet<String> = self.split.pinned.iter().cloned().collect();
@@ -441,7 +443,10 @@ impl App {
         }
         let tid = row.thread_id;
         let is_busy = self.is_thread_busy(&tid)
-            || matches!(row.phase_tone, TowerPhaseTone::Active | TowerPhaseTone::Attention);
+            || matches!(
+                row.phase_tone,
+                TowerPhaseTone::Active | TowerPhaseTone::Attention
+            );
         let has_queued = self
             .thread_store
             .thread_queued_turns

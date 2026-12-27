@@ -215,7 +215,13 @@ pub(super) fn spawn_reader_thread(
                     }
 
                     if !batch.is_empty() {
-                        process_pty_chunk(&ctx, &batch, &mut scanner, &mut sync, &mut pending_replies);
+                        process_pty_chunk(
+                            &ctx,
+                            &batch,
+                            &mut scanner,
+                            &mut sync,
+                            &mut pending_replies,
+                        );
                     }
                 }
 
@@ -340,7 +346,9 @@ pub(super) fn process_pty_batch_with_sync(
 
 #[cfg(unix)]
 fn enqueue_reply_bytes(pending_replies: &mut VecDeque<u8>, bytes: &[u8]) {
-    if bytes.is_empty() || pending_replies.len().saturating_add(bytes.len()) > MAX_PENDING_REPLY_BYTES {
+    if bytes.is_empty()
+        || pending_replies.len().saturating_add(bytes.len()) > MAX_PENDING_REPLY_BYTES
+    {
         return;
     }
     pending_replies.extend(bytes.iter().copied());

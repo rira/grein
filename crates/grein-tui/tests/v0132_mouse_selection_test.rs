@@ -8,8 +8,7 @@ use crossterm::event::{
 use grein_core::prefs::UserPrefsStore;
 use grein_core::ThreadKind;
 use grein_tui::app::{
-    palette_command_specs, resolve_composer_arg_candidates, App, AppAction, FocusedPane,
-    ThreadItem,
+    palette_command_specs, resolve_composer_arg_candidates, App, AppAction, FocusedPane, ThreadItem,
 };
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, PtyCell, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
@@ -155,9 +154,7 @@ fn status_row_text(term: &Terminal<TestBackend>) -> String {
     let area = term.backend().size().unwrap();
     let buf = term.backend().buffer();
     let y = area.height - 1;
-    (0..area.width)
-        .map(|x| buf[(x, y)].symbol())
-        .collect()
+    (0..area.width).map(|x| buf[(x, y)].symbol()).collect()
 }
 
 fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
@@ -208,7 +205,9 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
 fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     let mut app = App::new();
     assert!(app.ui_prefs.mouse_capture);
-    assert!(palette_command_specs().iter().any(|(cmd, _)| *cmd == "mouse"));
+    assert!(palette_command_specs()
+        .iter()
+        .any(|(cmd, _)| *cmd == "mouse"));
     assert_eq!(
         resolve_composer_arg_candidates(&app, "/:mouse "),
         vec!["on".to_string(), "off".to_string()]
@@ -218,7 +217,8 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     app.execute_sidebar_command("mouse");
     assert!(!app.ui_prefs.mouse_capture);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Mouse capture OFF")));
     assert_eq!(
@@ -236,7 +236,10 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     // :mouse on -> on
     app.submit_composer_prompt("/:mouse on");
     assert!(app.ui_prefs.mouse_capture);
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Mouse capture ON"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Mouse capture ON")
+    );
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetMouseCapture(true))
@@ -257,7 +260,10 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     // Invalid arg shows usage without changing state
     app.execute_sidebar_command("mouse bogus");
     assert!(!app.ui_prefs.mouse_capture);
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Usage: :mouse [on|off]"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Usage: :mouse [on|off]")
+    );
     assert!(app.pending_actions.is_empty());
 
     // Settings modal row 9 ("Mouse capture" in Dynamic mode) toggles and stays synced
@@ -377,7 +383,11 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
         term_inner.y,
         KeyModifiers::NONE
     )));
-    assert_eq!(app.focused_pane(), FocusedPane::Tree, "Down must defer focus");
+    assert_eq!(
+        app.focused_pane(),
+        FocusedPane::Tree,
+        "Down must defer focus"
+    );
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         term_inner.x + 2,
@@ -434,7 +444,8 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
         app.pending_actions
     );
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("shift_single_ok")
@@ -483,7 +494,8 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
         app.pending_actions
     );
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("shift_split_ok")
@@ -537,7 +549,10 @@ fn osc52_clipboard_false_gates_osc52_toast_and_uses_native_only() {
     ghostty_app.ui_prefs.async_clipboard = true;
     ghostty_app.thread_store.active_transcript_md = "## Assistant\n\nghostty_payload\n".to_string();
     ghostty_app.execute_sidebar_command("copy");
-    assert_eq!(ghostty_clip.osc52_calls(), vec!["ghostty_payload".to_string()]);
+    assert_eq!(
+        ghostty_clip.osc52_calls(),
+        vec!["ghostty_payload".to_string()]
+    );
     assert_eq!(
         ghostty_app.interaction.status_notice.as_deref(),
         Some("Copied last reply (15 chars) via osc52")

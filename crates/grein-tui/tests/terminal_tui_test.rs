@@ -324,9 +324,9 @@ fn test_live_terminal_rendering_colors_attributes_wide_utf8_and_cursor() {
                 id: "t-term".to_string(),
                 title: "Term".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -441,9 +441,10 @@ fn test_live_terminal_rendering_colors_attributes_wide_utf8_and_cursor() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(
-        !app.pending_actions
-            .iter()
-            .any(|a| matches!(a, AppAction::PtyResize { rows: 0, .. } | AppAction::PtyResize { cols: 0, .. })),
+        !app.pending_actions.iter().any(|a| matches!(
+            a,
+            AppAction::PtyResize { rows: 0, .. } | AppAction::PtyResize { cols: 0, .. }
+        )),
         "0-sized inner pane must not emit 0-dim PtyResize: {:?}",
         app.pending_actions
     );
@@ -521,9 +522,15 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let preview_screen = render_screen(&terminal);
-    assert!(preview_screen.contains(">_ /tmp (Preview)"), "{preview_screen}");
+    assert!(
+        preview_screen.contains(">_ /tmp (Preview)"),
+        "{preview_screen}"
+    );
     assert!(!preview_screen.contains("● live"), "{preview_screen}");
-    assert!(preview_screen.contains("LIVE_PTY_PREVIEW"), "{preview_screen}");
+    assert!(
+        preview_screen.contains("LIVE_PTY_PREVIEW"),
+        "{preview_screen}"
+    );
 
     // 'l' and Right on leaf Terminal stay in MANAGE Tree; Enter enters FocusedPane::Terminal
     app.handle_key_event(key(KeyCode::Char('l')));
@@ -544,10 +551,16 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.worktree_panel.sidebar_view, grein_tui::app::SidebarView::Worktrees);
+    assert_eq!(
+        app.worktree_panel.sidebar_view,
+        grein_tui::app::SidebarView::Worktrees
+    );
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.worktree_panel.sidebar_view, grein_tui::app::SidebarView::Grein);
+    assert_eq!(
+        app.worktree_panel.sidebar_view,
+        grein_tui::app::SidebarView::Grein
+    );
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Enter));
@@ -716,9 +729,9 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
                 id: "t-main".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -811,9 +824,9 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
                 id: "t-term".to_string(),
                 title: "Term".to_string(),
                 turns: Vec::new(),
-                        custom_name: None,
-                        agent_provider: None,
-                        ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             },
         },
     );
@@ -830,11 +843,17 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     app.set_focus(FocusedPane::Tree);
     app.open_command_palette("copy");
     app.handle_key_event(key(KeyCode::Enter));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hello pty\nline two"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("hello pty\nline two")
+    );
 
     app.interaction.last_copied_text = None;
     app.submit_composer_prompt("/:copy");
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hello pty\nline two"));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("hello pty\nline two")
+    );
 
     // Help modal includes WRITE / MANAGE sections, Ctrl+G, Ctrl+Shift+P, Tab, Ctrl+G z, /:term, /:wt
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
@@ -851,7 +870,10 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
         "/:term",
         "/:wt",
     ] {
-        assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
+        assert!(
+            help.contains(expected),
+            "Help modal missing {expected:?}:\n{help}"
+        );
     }
 }
 
@@ -948,9 +970,9 @@ impl TuiEnginePort for MockTerminalEngine {
             id: id.clone(),
             title: title.unwrap_or("Terminal").to_string(),
             turns: Vec::new(),
-                    custom_name: None,
-                    agent_provider: None,
-                    ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         };
         g.threads.push(t.clone());
         g.meta.push(ThreadMeta {
@@ -1107,9 +1129,7 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
     // 3. Key passthrough & paste & zoom resize inside FocusedPane::Terminal
     key_tx.send(Event::Key(ctrl('c'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    key_tx
-        .send(Event::Paste("pwd".to_string()))
-        .unwrap();
+    key_tx.send(Event::Paste("pwd".to_string())).unwrap();
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Char('z')))).unwrap();
     wait_for("zoom resize sent", || {
@@ -1142,7 +1162,8 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
         .unwrap();
     let final_screen = render_screen(&terminal);
     assert!(
-        final_screen.contains("created shell ready") || final_screen.contains("COLD_REOPEN_RESTORED"),
+        final_screen.contains("created shell ready")
+            || final_screen.contains("COLD_REOPEN_RESTORED"),
         "Expected terminal snapshot rendered:\n{final_screen}"
     );
 
@@ -1168,9 +1189,9 @@ async fn test_e2e_startup_on_persisted_terminal_loads_snapshot_and_focuses_termi
         id: "t-term-boot".to_string(),
         title: "Boot Shell".to_string(),
         turns: Vec::new(),
-                           custom_name: None,
-                           agent_provider: None,
-                           ..HydratedThread::default()
+        custom_name: None,
+        agent_provider: None,
+        ..HydratedThread::default()
     }];
     let meta = vec![ThreadMeta {
         thread_id: "t-term-boot".to_string(),
@@ -1224,9 +1245,15 @@ async fn test_e2e_startup_on_persisted_terminal_loads_snapshot_and_focuses_termi
 
     let g = engine.state.lock().unwrap();
     assert_eq!(g.pty_snapshots[0].0, "t-term-boot");
-    assert!(g.pty_writes.contains(&("t-term-boot".to_string(), b"l".to_vec())));
-    assert!(g.pty_writes.contains(&("t-term-boot".to_string(), b"s".to_vec())));
-    assert!(g.pty_writes.contains(&("t-term-boot".to_string(), b"\r".to_vec())));
+    assert!(g
+        .pty_writes
+        .contains(&("t-term-boot".to_string(), b"l".to_vec())));
+    assert!(g
+        .pty_writes
+        .contains(&("t-term-boot".to_string(), b"s".to_vec())));
+    assert!(g
+        .pty_writes
+        .contains(&("t-term-boot".to_string(), b"\r".to_vec())));
 }
 
 fn key_with_kind(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> KeyEvent {
@@ -1410,7 +1437,8 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
 
     // 3. In Tree with t-agent-2 selected -> 's' targets selected t-agent-2; optional :bind jump_terminal alt+t works
     app.thread_store.tree.select_index(1);
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     assert!(app.handle_key_event(alt('t')));
@@ -1516,7 +1544,8 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
     );
 
     // 6. From Tree hovering on t-term-1 while t-agent-1 is active -> bound JumpTerminal switches to t-term-1 & focuses Terminal
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     app.switch_thread("t-agent-1");
@@ -1610,7 +1639,10 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
 
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.ui_prefs.sidebar_hidden, "Ctrl+G into Tree must unhide sidebar");
+    assert!(
+        !app.ui_prefs.sidebar_hidden,
+        "Ctrl+G into Tree must unhide sidebar"
+    );
 
     // 2. Moving Tree selection onto Terminal with missing pty_screens requests PtySnapshot,
     //    and Terminal preview hides the Agent Composer completely.
@@ -1720,7 +1752,10 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
     app.ui_prefs.sidebar_hidden = true;
     app.handle_key_event(key(KeyCode::Esc));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.ui_prefs.sidebar_hidden, "Esc from exited terminal into Tree must unhide sidebar");
+    assert!(
+        !app.ui_prefs.sidebar_hidden,
+        "Esc from exited terminal into Tree must unhide sidebar"
+    );
 }
 
 #[test]
@@ -1788,9 +1823,9 @@ async fn test_pty_write_serialization_fifo_order() {
                     id: "t-term".to_string(),
                     title: "Shell".to_string(),
                     turns: Vec::new(),
-                                  custom_name: None,
-                                  agent_provider: None,
-                                  ..HydratedThread::default()
+                    custom_name: None,
+                    agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -1828,7 +1863,11 @@ async fn test_pty_write_serialization_fifo_order() {
             rows: u16,
             cols: u16,
         ) -> io::Result<PtyScreenSnapshot> {
-            Ok(make_snapshot_from_lines(&["ready"], rows.max(1), cols.max(1)))
+            Ok(make_snapshot_from_lines(
+                &["ready"],
+                rows.max(1),
+                cols.max(1),
+            ))
         }
         async fn pty_write(&self, _thread_id: &str, bytes: Vec<u8>) -> io::Result<()> {
             // Invert timing: earlier bytes sleep longer; unordered tokio::spawn would scramble them!
@@ -1857,16 +1896,10 @@ async fn test_pty_write_serialization_fifo_order() {
         Ok::<_, io::Error>(terminal)
     });
 
-    wait_for("subscribed", || {
-        engine.event_tx.lock().unwrap().is_some()
-    })
-    .await;
+    wait_for("subscribed", || engine.event_tx.lock().unwrap().is_some()).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
 
-    let expected: Vec<Vec<u8>> = "0123456789abcdef"
-        .bytes()
-        .map(|b| vec![b])
-        .collect();
+    let expected: Vec<Vec<u8>> = "0123456789abcdef".bytes().map(|b| vec![b]).collect();
     for b in "0123456789abcdef".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(b)))).unwrap();
     }
@@ -1885,7 +1918,10 @@ async fn test_pty_write_serialization_fifo_order() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(engine.writes.lock().unwrap().as_slice(), expected.as_slice());
+    assert_eq!(
+        engine.writes.lock().unwrap().as_slice(),
+        expected.as_slice()
+    );
 }
 
 #[test]
@@ -1899,9 +1935,9 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
                 id: "t-main".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -1915,7 +1951,8 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
         "Idle Composer status bar missing expected hint:\n{idle_screen}"
     );
 
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-main".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);

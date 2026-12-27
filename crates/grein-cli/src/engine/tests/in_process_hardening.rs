@@ -32,8 +32,8 @@ fn init_git_repo(dir: &std::path::Path) {
 async fn test_acp_turns_validation_offline_terminal_and_shell_guards() {
     let temp = tempfile::tempdir().expect("tempdir");
     let db_path = temp.path().join("turns_guards.db");
-    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-        .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
 
     // Empty prompt rejected
     let main = engine.ensure_main_thread().await.expect("main");
@@ -165,7 +165,10 @@ done
         .get_thread_transcript(&main.thread_id)
         .await
         .expect("transcript");
-    assert_eq!(transcript.last().map(|t| t.content.as_str()), Some("recovered"));
+    assert_eq!(
+        transcript.last().map(|t| t.content.as_str()),
+        Some("recovered")
+    );
 }
 
 #[tokio::test]
@@ -305,19 +308,28 @@ done
         .create_terminal(Some(&main.thread_id), Some("term"), None, 24, 80)
         .await
         .expect("term");
-    let term_opts = engine.agent_options(&term.thread_id).await.expect("term opts");
+    let term_opts = engine
+        .agent_options(&term.thread_id)
+        .await
+        .expect("term opts");
     assert!(term_opts.config_options.is_empty());
 
     assert!(matches!(
-        engine.set_agent_config(&main.thread_id, " ", "val", false).await,
+        engine
+            .set_agent_config(&main.thread_id, " ", "val", false)
+            .await,
         Err(EngineError::InvalidParams(_))
     ));
     assert!(matches!(
-        engine.set_agent_config(&main.thread_id, "model", "   ", false).await,
+        engine
+            .set_agent_config(&main.thread_id, "model", "   ", false)
+            .await,
         Err(EngineError::InvalidParams(_))
     ));
     assert!(matches!(
-        engine.set_agent_config("bad-tid", "model", "m1", false).await,
+        engine
+            .set_agent_config("bad-tid", "model", "m1", false)
+            .await,
         Err(EngineError::NotFound(_))
     ));
     assert!(matches!(
@@ -328,10 +340,15 @@ done
     // Offline engine agent_options & set_agent_config guards
     let offline = InProcessEngine::in_memory().expect("offline");
     let off_main = offline.ensure_main_thread().await.expect("off_main");
-    let off_opts = offline.agent_options(&off_main.thread_id).await.expect("off opts");
+    let off_opts = offline
+        .agent_options(&off_main.thread_id)
+        .await
+        .expect("off opts");
     assert!(off_opts.config_options.is_empty());
     assert!(matches!(
-        offline.set_agent_config(&off_main.thread_id, "model", "m1", false).await,
+        offline
+            .set_agent_config(&off_main.thread_id, "model", "m1", false)
+            .await,
         Err(EngineError::Transport(_))
     ));
 }
@@ -345,12 +362,9 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     // 1. Non-git workspace error on ensure_thread_worktree
     let non_git = temp.path().join("plain_dir");
     std::fs::create_dir_all(&non_git).expect("mkdir non_git");
-    let non_git_engine = InProcessEngine::open_with_config(
-        &temp.path().join("nongit.db"),
-        non_git,
-        None,
-    )
-    .expect("open non_git");
+    let non_git_engine =
+        InProcessEngine::open_with_config(&temp.path().join("nongit.db"), non_git, None)
+            .expect("open non_git");
     let ng_main = non_git_engine.ensure_main_thread().await.expect("main");
     let err_ng = non_git_engine
         .ensure_thread_worktree(&ng_main.thread_id)
@@ -367,12 +381,9 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     init_git_repo(&repo);
     let canonical_repo = std::fs::canonicalize(&repo).expect("canonical");
 
-    let engine = InProcessEngine::open_with_config(
-        &temp.path().join("wt.db"),
-        canonical_repo.clone(),
-        None,
-    )
-    .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&temp.path().join("wt.db"), canonical_repo.clone(), None)
+            .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("legacy-branch"))
@@ -409,7 +420,12 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
         .ensure_thread_worktree(&branch.thread_id)
         .await
         .expect("should reuse XDG worktree");
-    assert_eq!(reused_path, std::fs::canonicalize(&xdg_wt_dir).unwrap().to_string_lossy());
+    assert_eq!(
+        reused_path,
+        std::fs::canonicalize(&xdg_wt_dir)
+            .unwrap()
+            .to_string_lossy()
+    );
 
     // Create a subdir inside the worktree and attach a terminal thread whose cwd is that subdir
     let sub_dir = std::path::PathBuf::from(&reused_path).join("nested/sub");

@@ -192,11 +192,14 @@ async fn extracts_model_live_activity_and_parent_sender_completion() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     {
         let evs = events.lock().unwrap();
-        assert!(!evs.iter().any(|e| matches!(
-            e,
-            TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
-                if thread_id == "t-main" && subagent_id == "tc-sub-1"
-        )), "completed subagent should be retained instead of auto-evicted");
+        assert!(
+            !evs.iter().any(|e| matches!(
+                e,
+                TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
+                    if thread_id == "t-main" && subagent_id == "tc-sub-1"
+            )),
+            "completed subagent should be retained instead of auto-evicted"
+        );
     }
     let retained = watcher.list_subagents("t-main");
     assert_eq!(retained.len(), 1);
@@ -277,10 +280,13 @@ async fn detects_child_terminal_completion_and_stops_polling_when_empty() {
                 && subagent.model.as_deref() == Some("claude-sonnet-4-5")
                 && subagent.status == SubagentStatus::Completed
     )));
-    assert!(!evs.iter().any(|e| matches!(
-        e,
-        TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-2"
-    )), "completed subagent should remain retained");
+    assert!(
+        !evs.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-2"
+        )),
+        "completed subagent should remain retained"
+    );
     assert_eq!(watcher.list_subagents("t-1").len(), 1);
     // Polling task should automatically stop once no subagents are running.
     assert!(!watcher.state.lock().unwrap().polling_active);
@@ -366,7 +372,9 @@ fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
     assert_eq!(list[1].id, "sa-run-0");
     assert_eq!(list[2].id, "sa-done-54");
     assert_eq!(list[49].id, "sa-done-07");
-    assert!(!list.iter().any(|s| s.id == "sa-done-00" || s.id == "sa-done-06"));
+    assert!(!list
+        .iter()
+        .any(|s| s.id == "sa-done-00" || s.id == "sa-done-06"));
 
     let all = watcher.list_all_subagents();
     assert_eq!(all.get("t-retain").map(Vec::len), Some(50));
@@ -432,7 +440,10 @@ fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
 
     // Wait past 30ms quiet threshold, then touch fresh_log so only stale + unlinked exceed threshold.
     std::thread::sleep(Duration::from_millis(45));
-    append_jsonl(&fresh_log, &json!({"step_index": 2, "thinking": "still alive"}));
+    append_jsonl(
+        &fresh_log,
+        &json!({"step_index": 2, "thinking": "still alive"}),
+    );
 
     let reconciled = watcher.reconcile_parent_idle("t-g4", false);
     assert_eq!(reconciled.len(), 2);
@@ -462,7 +473,10 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
     let brain = temp.path().join("brain");
     let watcher = SubagentWatcher::unattached(brain.clone());
 
-    assert!(watcher.subagent_transcript("t-g5", "missing").await.is_none());
+    assert!(watcher
+        .subagent_transcript("t-g5", "missing")
+        .await
+        .is_none());
 
     // 1. Unlinked fallback -> has_rich_log: false with Status entry
     watcher.register_subagent(
@@ -485,7 +499,10 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
     assert!(!fallback.has_rich_log);
     assert!(!fallback.truncated);
     assert_eq!(fallback.entries.len(), 1);
-    assert_eq!(fallback.entries[0].kind, SubagentTranscriptEntryKind::Status);
+    assert_eq!(
+        fallback.entries[0].kind,
+        SubagentTranscriptEntryKind::Status
+    );
     let status_detail = fallback.entries[0].detail.as_deref().unwrap();
     assert!(status_detail.contains("running"));
     assert!(status_detail.contains("claude-sonnet-4-5"));
@@ -494,7 +511,10 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
     // 2. > 200 entries + detail truncation (16 lines / 1200 chars)
     let child_200 = brain.join("c-200/.system_generated/logs/transcript.jsonl");
     let mut lines = Vec::new();
-    let many_lines = (1..=30).map(|i| format!("line-{i}")).collect::<Vec<_>>().join("\n");
+    let many_lines = (1..=30)
+        .map(|i| format!("line-{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let long_chars = "z".repeat(1500);
     for i in 0..220_u64 {
         if i == 218 {
@@ -558,13 +578,16 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
     fs::create_dir_all(child_big.parent().unwrap()).unwrap();
     let pad_payload = "p".repeat(4000);
     let mut big_body = String::new();
-    big_body.push_str(&json!({"step_index": 0, "response": "EARLY_MARKER_SHOULD_DROP"}).to_string());
+    big_body
+        .push_str(&json!({"step_index": 0, "response": "EARLY_MARKER_SHOULD_DROP"}).to_string());
     big_body.push('\n');
     for i in 1..80_u64 {
         big_body.push_str(&json!({"step_index": i, "thinking": pad_payload}).to_string());
         big_body.push('\n');
     }
-    big_body.push_str(&json!({"step_index": 999, "type": "ERROR", "error": "TAIL_MARKER_PRESENT"}).to_string());
+    big_body.push_str(
+        &json!({"step_index": 999, "type": "ERROR", "error": "TAIL_MARKER_PRESENT"}).to_string(),
+    );
     big_body.push('\n');
     assert!(big_body.len() > 260 * 1024);
     fs::write(&child_big, big_body).unwrap();
@@ -594,11 +617,15 @@ async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
     assert!(snap_big.has_rich_log);
     assert!(snap_big.truncated);
     assert!(!snap_big.entries.iter().any(|e| {
-        e.detail.as_deref().is_some_and(|d| d.contains("EARLY_MARKER_SHOULD_DROP"))
+        e.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("EARLY_MARKER_SHOULD_DROP"))
     }));
     assert!(snap_big.entries.iter().any(|e| {
         e.kind == SubagentTranscriptEntryKind::Error
-            && e.detail.as_deref().is_some_and(|d| d.contains("TAIL_MARKER_PRESENT"))
+            && e.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("TAIL_MARKER_PRESENT"))
     }));
 
     watcher.shutdown();
@@ -677,10 +704,8 @@ fn layer1_store_prune_evict_dismiss_and_sync_terminal_lifecycle() {
     );
 
     // Stale expired (10ms) evicted while done2 / synced (< 60s) preserved
-    let evicted = store.evict_expired_terminal_subagents(
-        Duration::from_secs(60),
-        Duration::from_millis(10),
-    );
+    let evicted =
+        store.evict_expired_terminal_subagents(Duration::from_secs(60), Duration::from_millis(10));
     assert_eq!(evicted, vec![("t-1".to_string(), "sa-stale".to_string())]);
 
     let pruned = store.prune_terminal_subagents("t-1");
@@ -688,7 +713,10 @@ fn layer1_store_prune_evict_dismiss_and_sync_terminal_lifecycle() {
     assert!(store.list_all().is_empty());
 
     store.upsert("t-2", done_snap);
-    assert_eq!(store.prune_terminal_subagents("t-2"), vec!["sa-done".to_string()]);
+    assert_eq!(
+        store.prune_terminal_subagents("t-2"),
+        vec!["sa-done".to_string()]
+    );
 }
 
 #[test]
@@ -743,16 +771,17 @@ fn watcher_prune_evict_dismiss_and_confirmed_running_staleness() {
     assert!(reconciled.iter().any(|s| s.id == "sa-stale"));
 
     std::thread::sleep(Duration::from_millis(25));
-    let evicted = watcher.evict_expired_terminal_subagents(
-        Duration::from_secs(60),
-        Duration::from_millis(10),
-    );
+    let evicted = watcher
+        .evict_expired_terminal_subagents(Duration::from_secs(60), Duration::from_millis(10));
     assert!(evicted.iter().any(|(t, id)| t == "t-w" && id == "sa-stale"));
 
     watcher.register_subagent("t-w", snap("sa-run"));
     assert!(!watcher.dismiss_subagent("t-w", "sa-run"));
     watcher.mark_terminal("t-w", "sa-run", SubagentStatus::Completed, None);
-    assert_eq!(watcher.dismiss_terminal_subagents("t-w"), vec!["sa-run".to_string()]);
+    assert_eq!(
+        watcher.dismiss_terminal_subagents("t-w"),
+        vec!["sa-run".to_string()]
+    );
     assert!(watcher.list_subagents("t-w").is_empty());
     watcher.shutdown();
 }

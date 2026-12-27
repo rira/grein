@@ -359,9 +359,7 @@ pub fn arm_race_resolution(
             Some(RaceApplyPreflight::Unsupported { reason }) => {
                 return vec![HostEffect::ShowNotice {
                     kind: NoticeKind::Warning,
-                    message: format!(
-                        "Apply unavailable ({reason}) — use o to adopt or s to keep"
-                    ),
+                    message: format!("Apply unavailable ({reason}) — use o to adopt or s to keep"),
                     detail: None,
                 }];
             }

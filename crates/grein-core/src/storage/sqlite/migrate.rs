@@ -506,7 +506,8 @@ impl SqliteStorage {
                 "INSERT OR IGNORE INTO node_anchors (node_id, anchor_id) VALUES (?1, ?2)",
             )?;
             for link in &snapshot.node_anchors {
-                if !valid_nodes.contains(&link.node_id) || !valid_anchors.contains(&link.anchor_id) {
+                if !valid_nodes.contains(&link.node_id) || !valid_anchors.contains(&link.anchor_id)
+                {
                     skipped_orphans += 1;
                     tracing::warn!(
                         node_id = %link.node_id,
@@ -628,11 +629,8 @@ impl SqliteStorage {
 
         let mut total = 0usize;
         for (legacy_key, db_path, shadow_anchor) in candidates {
-            match self.migrate_legacy_workspace_db(
-                &db_path,
-                shadow_anchor.as_deref(),
-                &legacy_key,
-            ) {
+            match self.migrate_legacy_workspace_db(&db_path, shadow_anchor.as_deref(), &legacy_key)
+            {
                 Ok(count) => total += count,
                 Err(err) => {
                     tracing::warn!(

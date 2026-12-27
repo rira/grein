@@ -281,7 +281,8 @@ fn test_merge_conflict_detection() {
 
     let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::with_worktrees_base(git_repo.clone(), wt_base.path().to_path_buf());
+    let allocator =
+        WorktreeAllocator::with_worktrees_base(git_repo.clone(), wt_base.path().to_path_buf());
 
     let thread_id = ThreadId::from("conflict-branch-505");
     let mut session = allocator
@@ -417,9 +418,7 @@ fn test_merge_to_primary_returns_git_error_on_non_conflict_failures() {
     let mut session = allocator
         .open_session(ThreadId::from("dirty-primary-block"))
         .expect("open session");
-    session
-        .transition_to_isolated_worktree()
-        .expect("isolate");
+    session.transition_to_isolated_worktree().expect("isolate");
     fs::write(
         session.working_directory().join("main.rs"),
         "fn main() { println!(\"from-wt\"); }\n",
@@ -457,9 +456,7 @@ fn test_autoprune_clean_keeps_worktree_with_unmerged_commits() {
     let mut session = allocator
         .open_session(ThreadId::from("unmerged-commit-keep"))
         .expect("open session");
-    session
-        .transition_to_isolated_worktree()
-        .expect("isolate");
+    session.transition_to_isolated_worktree().expect("isolate");
 
     let wt_dir = session.working_directory().to_path_buf();
     fs::write(wt_dir.join("feature.rs"), "pub fn feat() {}\n").expect("write feature");
@@ -473,7 +470,10 @@ fn test_autoprune_clean_keeps_worktree_with_unmerged_commits() {
         wt_dir.is_dir(),
         "worktree with unmerged commits must NOT be pruned"
     );
-    let branches = git_output(repo_root, &["branch", "--list", "worktree-unmerged-commit-keep"]);
+    let branches = git_output(
+        repo_root,
+        &["branch", "--list", "worktree-unmerged-commit-keep"],
+    );
     assert!(
         branches.contains("worktree-unmerged-commit-keep"),
         "branch with unmerged commits must NOT be deleted: {branches}"
@@ -493,9 +493,7 @@ fn test_discard_propagates_cleanup_errors_instead_of_swallowing() {
     let mut session = allocator
         .open_session(ThreadId::from("locked-wt-discard"))
         .expect("open session");
-    session
-        .transition_to_isolated_worktree()
-        .expect("isolate");
+    session.transition_to_isolated_worktree().expect("isolate");
 
     let wt_dir = session.working_directory().to_path_buf();
     let lock_status = Command::new("git")

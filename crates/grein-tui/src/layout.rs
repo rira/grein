@@ -181,7 +181,9 @@ pub fn compute_layout_with_strips_and_composer_options(
         };
         let avail_extra = area.height.saturating_sub(3 + 3 + strip_h + status_h);
         let composer_h = 3 + composer_extra_rows.min(avail_extra);
-        let avail_for_plan = area.height.saturating_sub(3 + composer_h + strip_h + status_h);
+        let avail_for_plan = area
+            .height
+            .saturating_sub(3 + composer_h + strip_h + status_h);
         let plan_h = if plan_rows == 0 {
             0
         } else {

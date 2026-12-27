@@ -108,10 +108,7 @@ fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) ->
             break;
         };
         if pos > 0 {
-            spans.push(Span::styled(
-                rest[..pos].to_string(),
-                base_style,
-            ));
+            spans.push(Span::styled(rest[..pos].to_string(), base_style));
         }
         if is_new {
             spans.push(Span::styled(
@@ -285,10 +282,7 @@ pub(super) fn render_pin_slot_picker_modal(
             .map(|o| truncate_single_line(&format!(" {}", o.description), inner.width as usize))
             .unwrap_or_default();
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                desc,
-                theme_text_style(theme),
-            ))),
+            Paragraph::new(Line::from(Span::styled(desc, theme_text_style(theme)))),
             Rect::new(inner.x, inner.y + inner.height - 2, inner.width, 1),
         );
     }

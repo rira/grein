@@ -163,7 +163,8 @@ fn test_tree_is_context_only_nested_and_scrollable() {
     // Tree nodes must contain ONLY Thread context entries (zero Anchor nodes)
     assert_eq!(app.thread_store.tree.nodes.len(), 4);
     assert!(app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .all(|n| matches!(n, TreeNode::Thread(_))));
@@ -178,12 +179,18 @@ fn test_tree_is_context_only_nested_and_scrollable() {
     let screen = render_screen(&terminal);
 
     // Tree pane has no anchors, no message previews, and shows nested contexts
-    assert!(!screen.contains("⚓"), "Tree must not render ⚓ anchors:\n{screen}");
+    assert!(
+        !screen.contains("⚓"),
+        "Tree must not render ⚓ anchors:\n{screen}"
+    );
     assert!(
         !screen.contains("↳ How does auth work?"),
         "Tree must not render user question previews:\n{screen}"
     );
-    assert!(screen.contains("ᛉ Main"), "Expected root context:\n{screen}");
+    assert!(
+        screen.contains("ᛉ Main"),
+        "Expected root context:\n{screen}"
+    );
     assert!(
         screen.contains("├─ ● Child Context"),
         "Expected depth-1 box-connected streaming child context:\n{screen}"
@@ -215,9 +222,9 @@ fn test_tree_vertical_scrolling_keeps_selected_context_visible() {
             id: format!("t-{i}"),
             title: format!("Branch-{i:02}"),
             turns: Vec::new(),
-                     custom_name: None,
-                     agent_provider: None,
-                     ..HydratedThread::default()
+            custom_name: None,
+            agent_provider: None,
+            ..HydratedThread::default()
         })
         .collect();
     apply_hydrated_session(
@@ -272,9 +279,9 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
                 id: "t-1".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -307,9 +314,9 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
                 id: "t-2".to_string(),
                 title: "Feature".to_string(),
                 turns: Vec::new(),
-                        custom_name: None,
-                        agent_provider: None,
-                        ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             },
         },
     );
@@ -492,7 +499,10 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
     key_tx
         .send(Event::Key(KeyEvent::new(
@@ -779,9 +789,9 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
                 id: "t-1".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -966,7 +976,10 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     app.handle_key_event(key(KeyCode::F(1)));
-    assert!(!app.is_help_active(), "F1 is unbound; '?' is single Help key");
+    assert!(
+        !app.is_help_active(),
+        "F1 is unbound; '?' is single Help key"
+    );
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 }
 
@@ -1256,9 +1269,8 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
     );
 
     // Verify [joined] badge uses theme.muted styling
-    let palette = grein_tui::theme::ThemePalette::from_preset(
-        grein_tui::theme::ThemePreset::TokyoNight,
-    );
+    let palette =
+        grein_tui::theme::ThemePalette::from_preset(grein_tui::theme::ThemePreset::TokyoNight);
     let buf = terminal.backend().buffer();
     let mut found_muted_joined = false;
     for y in 0..buf.area.height {
@@ -1273,15 +1285,24 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
             break;
         }
     }
-    assert!(found_muted_joined, "Expected [joined] styled with theme.muted");
+    assert!(
+        found_muted_joined,
+        "Expected [joined] styled with theme.muted"
+    );
 
     // Fallback when tree.nodes is empty still computes box connectors on the fly
     app.thread_store.tree.nodes.clear();
     app.thread_store.tree.prefixes.clear();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let fallback_screen = render_screen(&terminal);
-    assert!(fallback_screen.contains("├─ Branch A [joined]"), "{fallback_screen}");
-    assert!(fallback_screen.contains("      └─ Great-Grand [joined]"), "{fallback_screen}");
+    assert!(
+        fallback_screen.contains("├─ Branch A [joined]"),
+        "{fallback_screen}"
+    );
+    assert!(
+        fallback_screen.contains("      └─ Great-Grand [joined]"),
+        "{fallback_screen}"
+    );
     assert!(!fallback_screen.contains("ᛉ Branch"), "{fallback_screen}");
 }
 
@@ -1372,7 +1393,11 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
     app.thread_store.tree.select_index(1);
     app.handle_key_event(key(KeyCode::Char('r')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    let rename = app.interaction.rename_prompt.as_ref().expect("inline rename prompt");
+    let rename = app
+        .interaction
+        .rename_prompt
+        .as_ref()
+        .expect("inline rename prompt");
     assert_eq!(rename.thread_id, "t-child");
     assert_eq!(rename.buffer, "");
 
@@ -1524,13 +1549,19 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             diff_stats: None,
         },
     );
-    assert!(app.thread_store.thread_meta.get("t-child").is_some_and(|m| m.merged));
     assert!(app
-        .thread_store.thread_transcripts
+        .thread_store
+        .thread_meta
+        .get("t-child")
+        .is_some_and(|m| m.merged));
+    assert!(app
+        .thread_store
+        .thread_transcripts
         .get("t-root")
         .is_some_and(|md| md.contains("> ↳ Joined from Auth Fix: JWT check works")));
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Joined") && n.contains("Auth Fix")));
 
@@ -1546,9 +1577,14 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             diff_stats: None,
         },
     );
-    assert!(app.thread_store.thread_meta.get("t-root").is_some_and(|m| m.merged));
     assert!(app
-        .interaction.status_notice
+        .thread_store
+        .thread_meta
+        .get("t-root")
+        .is_some_and(|m| m.merged));
+    assert!(app
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Shared Context")));
 
@@ -1565,7 +1601,10 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     assert!(help_screen.contains("/:term"), "{help_screen}");
     assert!(help_screen.contains("/:theme"), "{help_screen}");
     assert!(help_screen.contains("/:bind"), "{help_screen}");
-    assert!(help_screen.contains("Esc, q, or ? to close"), "{help_screen}");
+    assert!(
+        help_screen.contains("Esc, q, or ? to close"),
+        "{help_screen}"
+    );
 
     // Also fits cleanly on a standard 80x24 terminal with pinned footer
     let mut small_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -1577,7 +1616,9 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     );
 
     // Non-idle error sub-branch retains ✗ glyph with tree connector
-    if app.is_help_active() { app.modals.active = None; }
+    if app.is_help_active() {
+        app.modals.active = None;
+    }
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadStatusChanged {
@@ -1587,5 +1628,8 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let err_screen = render_screen(&terminal);
-    assert!(err_screen.contains("└─ ✗ Auth Fix [joined]"), "{err_screen}");
+    assert!(
+        err_screen.contains("└─ ✗ Auth Fix [joined]"),
+        "{err_screen}"
+    );
 }

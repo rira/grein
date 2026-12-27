@@ -9,10 +9,10 @@ use grein_acp::{
     AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig, AgentDriver, AgentDriverError,
     AgentDriverFactory, DriverEvent,
 };
+use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::bootstrap::plugins::{ClaudeAgentPlugin, CustomAcpAgentPlugin};
 use grein_cli::bootstrap::registry::AgentPlugin;
 use grein_cli::discovery::{AcpAgent, AcpAgentKind};
-use grein_cli::bootstrap::engine_deps_for_storage;
 use grein_cli::engine::{AgentTurnPort, InProcessEngine, ThreadUseCasePort};
 use grein_core::port::dto::{SubagentTranscriptEntryKind, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -97,7 +97,11 @@ impl AgentDriver for StubStreamDriver {
         rx
     }
 
-    async fn submit_prompt(&self, session_id: &str, _content: &str) -> Result<(), AgentDriverError> {
+    async fn submit_prompt(
+        &self,
+        session_id: &str,
+        _content: &str,
+    ) -> Result<(), AgentDriverError> {
         match self.mode {
             "layer1_only" => {
                 self.emit(
@@ -255,7 +259,10 @@ struct StubFactory(Arc<StubStreamDriver>);
 
 #[async_trait]
 impl AgentDriverFactory for StubFactory {
-    async fn spawn(&self, _config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
+    async fn spawn(
+        &self,
+        _config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
         Ok(Arc::clone(&self.0) as Arc<dyn AgentDriver>)
     }
 }
@@ -308,7 +315,10 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
         }
         all_events.push(ev);
     }
-    assert!(stream_events.len() >= 3, "expected streamed layer1 transcript events: {stream_events:?}");
+    assert!(
+        stream_events.len() >= 3,
+        "expected streamed layer1 transcript events: {stream_events:?}"
+    );
     assert!(stream_events.iter().all(|(_, _, rich)| *rich));
     for w in stream_events.windows(2) {
         assert!(w[1].0 > w[0].0, "seqs must strictly increase");
@@ -349,9 +359,18 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
             _ => {}
         }
     }
-    assert!(!parent_chunks.contains("Child streamed"), "child stream must not leak to parent: {parent_chunks:?}");
-    assert!(!parent_thoughts.contains("Checking child chunk"), "child thought must not leak to parent: {parent_thoughts:?}");
-    assert!(parent_chunks.contains("Parent summary."), "parent chunk must still route: {parent_chunks:?}");
+    assert!(
+        !parent_chunks.contains("Child streamed"),
+        "child stream must not leak to parent: {parent_chunks:?}"
+    );
+    assert!(
+        !parent_thoughts.contains("Checking child chunk"),
+        "child thought must not leak to parent: {parent_thoughts:?}"
+    );
+    assert!(
+        parent_chunks.contains("Parent summary."),
+        "parent chunk must still route: {parent_chunks:?}"
+    );
 
     engine.shutdown().await;
 }
@@ -365,7 +384,13 @@ async fn claude_agent_plugin_wires_claude_observer_for_layer2_jsonl_transcript()
     let encoded: String = cwd
         .to_string_lossy()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let agent_jsonl = projects_root
         .join(encoded)
@@ -406,11 +431,7 @@ async fn claude_agent_plugin_wires_claude_observer_for_layer2_jsonl_transcript()
         None,
     );
 
-    let mut deps = engine_deps_for_storage(
-        storage,
-        cwd.clone(),
-        plugin.acp_backend_config(&cwd),
-    );
+    let mut deps = engine_deps_for_storage(storage, cwd.clone(), plugin.acp_backend_config(&cwd));
     deps.agent_factory = Arc::new(StubFactory(Arc::clone(&driver)));
     deps.subagent_observer = plugin.subagent_observer();
 
@@ -431,10 +452,7 @@ async fn claude_agent_plugin_wires_claude_observer_for_layer2_jsonl_transcript()
     assert!(snap.has_rich_log);
     assert_eq!(snap.model.as_deref(), Some("claude-sonnet-4-5"));
     assert_eq!(
-        snap.entries
-            .iter()
-            .filter(|e| e.title == "Prompt")
-            .count(),
+        snap.entries.iter().filter(|e| e.title == "Prompt").count(),
         1,
         "Prompt must not be duplicated between Layer 1 and Layer 2"
     );

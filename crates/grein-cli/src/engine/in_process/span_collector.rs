@@ -19,9 +19,8 @@ mod tracker;
 
 pub(super) use tracker::ThreadSpanTracker;
 use tracker::{
-    classify_status, concise_summary, extract_file_paths, format_scope_label,
-    truncate_bytes_utf8, PendingEffects, StatusTransition, MAX_DETAIL_BYTES,
-    MAX_ERROR_CHARS,
+    classify_status, concise_summary, extract_file_paths, format_scope_label, truncate_bytes_utf8,
+    PendingEffects, StatusTransition, MAX_DETAIL_BYTES, MAX_ERROR_CHARS,
 };
 
 pub struct SpanCollectorHost {
@@ -45,8 +44,7 @@ impl SpanCollectorHost {
     pub fn on_stream_event(&self, ev: &EngineStreamEvent) {
         if matches!(
             ev,
-            EngineStreamEvent::ExecutionSpanUpdated { .. }
-                | EngineStreamEvent::StreamChunk { .. }
+            EngineStreamEvent::ExecutionSpanUpdated { .. } | EngineStreamEvent::StreamChunk { .. }
         ) {
             return;
         }
@@ -79,7 +77,8 @@ impl SpanCollectorHost {
                             tracker.close_active_phase(SpanPhase::Failed, now, &mut fx);
                         }
                         StatusTransition::Phase(name, phase) => {
-                            tracker.transition_phase(thread_id, name, phase, None, None, now, &mut fx);
+                            tracker
+                                .transition_phase(thread_id, name, phase, None, None, now, &mut fx);
                         }
                         StatusTransition::Ignore => {}
                     }
@@ -183,7 +182,10 @@ impl SpanCollectorHost {
                         thread_id, command, stdout, stderr, *exit_code, now, &mut fx,
                     );
                 }
-                EngineStreamEvent::SubagentUpdated { thread_id, subagent } => {
+                EngineStreamEvent::SubagentUpdated {
+                    thread_id,
+                    subagent,
+                } => {
                     let tracker = guard.entry(thread_id.clone()).or_default();
                     Self::handle_subagent_updated(tracker, thread_id, subagent, now, &mut fx);
                 }
@@ -231,7 +233,10 @@ impl SpanCollectorHost {
                 }
                 EngineStreamEvent::ThreadError { thread_id, message } => {
                     let tracker = guard.entry(thread_id.clone()).or_default();
-                    let err = Some(truncate_chars_with_ellipsis(message.trim(), MAX_ERROR_CHARS));
+                    let err = Some(truncate_chars_with_ellipsis(
+                        message.trim(),
+                        MAX_ERROR_CHARS,
+                    ));
                     Self::handle_terminal_turn(
                         tracker,
                         thread_id,
@@ -266,7 +271,12 @@ impl SpanCollectorHost {
         }
     }
 
-    pub fn note_permission_tool_call(&self, thread_id: &str, request_key: &str, tool_call_id: &str) {
+    pub fn note_permission_tool_call(
+        &self,
+        thread_id: &str,
+        request_key: &str,
+        tool_call_id: &str,
+    ) {
         if request_key.trim().is_empty() || tool_call_id.trim().is_empty() {
             return;
         }
@@ -433,8 +443,10 @@ impl SpanCollectorHost {
                 .unwrap_or_default()
         };
 
-        let mut merged: HashMap<String, ExecutionSpan> =
-            persisted.into_iter().map(|s| (s.span_id.clone(), s)).collect();
+        let mut merged: HashMap<String, ExecutionSpan> = persisted
+            .into_iter()
+            .map(|s| (s.span_id.clone(), s))
+            .collect();
         for span in mem_spans {
             match merged.get(&span.span_id) {
                 Some(existing) if existing.phase.is_terminal() && !span.phase.is_terminal() => {}

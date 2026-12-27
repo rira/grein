@@ -67,7 +67,8 @@ pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> Tower
 }
 
 pub fn expire_selection_grace(state: &mut ControlTowerState) {
-    state.selected_at = Instant::now() - TOWER_APPROVAL_GRACE - std::time::Duration::from_millis(50);
+    state.selected_at =
+        Instant::now() - TOWER_APPROVAL_GRACE - std::time::Duration::from_millis(50);
 }
 
 pub fn apply_tower_layout(

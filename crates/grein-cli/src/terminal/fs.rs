@@ -32,7 +32,8 @@ fn resolve_atomic_write_target(path: &Path) -> Result<PathBuf, TerminalSetupErro
     for _ in 0..MAX_SYMLINK_HOPS {
         match std::fs::symlink_metadata(&current) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                let target = std::fs::read_link(&current).map_err(|err| map_io_err(&current, err))?;
+                let target =
+                    std::fs::read_link(&current).map_err(|err| map_io_err(&current, err))?;
                 current = if target.is_absolute() {
                     target
                 } else {
@@ -139,10 +140,12 @@ impl ConfigFsPort for RealConfigFs {
     }
 
     fn copy_file(&self, from: &Path, to: &Path) -> Result<(), TerminalSetupError> {
-        let bytes = self.read_bytes(from)?.ok_or_else(|| TerminalSetupError::Io {
-            path: from.to_path_buf(),
-            message: "source file not found".to_string(),
-        })?;
+        let bytes = self
+            .read_bytes(from)?
+            .ok_or_else(|| TerminalSetupError::Io {
+                path: from.to_path_buf(),
+                message: "source file not found".to_string(),
+            })?;
         self.write_bytes_atomic(to, &bytes)
     }
 
@@ -223,10 +226,15 @@ mod tests {
             .expect("chmod 0640");
 
         let fs = RealConfigFs::new();
-        fs.write_bytes_atomic(&target, b"new\n").expect("atomic write");
+        fs.write_bytes_atomic(&target, b"new\n")
+            .expect("atomic write");
 
         assert_eq!(std::fs::read(&target).expect("read"), b"new\n");
-        let mode = std::fs::metadata(&target).expect("meta").permissions().mode() & 0o777;
+        let mode = std::fs::metadata(&target)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o640);
     }
 
@@ -280,12 +288,10 @@ mod tests {
         fs.write_bytes_atomic(&dangling_link, b"hello\n")
             .expect("write through dangling symlink");
 
-        assert!(
-            std::fs::symlink_metadata(&dangling_link)
-                .expect("link meta")
-                .file_type()
-                .is_symlink()
-        );
+        assert!(std::fs::symlink_metadata(&dangling_link)
+            .expect("link meta")
+            .file_type()
+            .is_symlink());
         assert_eq!(
             std::fs::read(&missing_target).expect("read created target"),
             b"hello\n"
@@ -306,6 +312,9 @@ mod tests {
         // SAFETY: `geteuid` has no preconditions and cannot fail.
         let expected_uid = unsafe { libc::geteuid() }.to_string();
         let args = pgrep_args_for_process("Terminal", &expected_uid);
-        assert_eq!(args.as_slice(), &["-u", expected_uid.as_str(), "-x", "Terminal"]);
+        assert_eq!(
+            args.as_slice(),
+            &["-u", expected_uid.as_str(), "-x", "Terminal"]
+        );
     }
 }

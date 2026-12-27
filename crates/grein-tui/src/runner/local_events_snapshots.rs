@@ -55,9 +55,8 @@ pub(super) fn try_handle_snapshot_local_event(
             {
                 app.switch_thread(&new_tid);
             }
-            app.pending_actions.push_back(AppAction::ListSnapshots {
-                thread_id: new_tid,
-            });
+            app.pending_actions
+                .push_back(AppAction::ListSnapshots { thread_id: new_tid });
             app.set_positive_toast(format!("✓ Forked from snapshot -> {title}"));
             None
         }
@@ -68,9 +67,8 @@ pub(super) fn try_handle_snapshot_local_event(
                 app.apply_snapshot_created(safety);
             }
             app.invalidate_snapshots_diff_after_restore(&tid);
-            app.pending_actions.push_back(AppAction::ListSnapshots {
-                thread_id: tid,
-            });
+            app.pending_actions
+                .push_back(AppAction::ListSnapshots { thread_id: tid });
             app.set_positive_toast(summary);
             None
         }

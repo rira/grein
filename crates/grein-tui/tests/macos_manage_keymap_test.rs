@@ -2,9 +2,7 @@ use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    palette_command_specs, App, AppAction, FocusedPane, SidebarView,
-};
+use grein_tui::app::{palette_command_specs, App, AppAction, FocusedPane, SidebarView};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
     UserPreferencesSnapshot, WorktreeEntry,
@@ -388,15 +386,32 @@ fn test_manage_grein_ctrl_pn_and_bracket_sibling_stepping() {
 #[test]
 fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     assert_eq!(Keymap::default().preset, KeymapPreset::Standard);
-    assert_eq!("standard".parse::<KeymapPreset>().unwrap(), KeymapPreset::Standard);
-    assert_eq!("default".parse::<KeymapPreset>().unwrap(), KeymapPreset::Standard);
-    assert_eq!("linux".parse::<KeymapPreset>().unwrap(), KeymapPreset::Standard);
-    assert_eq!("macos".parse::<KeymapPreset>().unwrap(), KeymapPreset::MacOs);
+    assert_eq!(
+        "standard".parse::<KeymapPreset>().unwrap(),
+        KeymapPreset::Standard
+    );
+    assert_eq!(
+        "default".parse::<KeymapPreset>().unwrap(),
+        KeymapPreset::Standard
+    );
+    assert_eq!(
+        "linux".parse::<KeymapPreset>().unwrap(),
+        KeymapPreset::Standard
+    );
+    assert_eq!(
+        "macos".parse::<KeymapPreset>().unwrap(),
+        KeymapPreset::MacOs
+    );
     assert_eq!("mac".parse::<KeymapPreset>().unwrap(), KeymapPreset::MacOs);
-    assert_eq!("leader".parse::<KeymapPreset>().unwrap(), KeymapPreset::MacOs);
+    assert_eq!(
+        "leader".parse::<KeymapPreset>().unwrap(),
+        KeymapPreset::MacOs
+    );
     assert!("invalid".parse::<KeymapPreset>().is_err());
 
-    assert!(palette_command_specs().iter().any(|(cmd, _)| *cmd == "keymap"));
+    assert!(palette_command_specs()
+        .iter()
+        .any(|(cmd, _)| *cmd == "keymap"));
 
     let mut app = build_multi_root_app();
     // Composer slash autocomplete exposes /:keymap
@@ -405,7 +420,8 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -468,12 +484,15 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        agent_idle.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
+        agent_idle
+            .contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
         "Unexpected MacOs WRITE·AGENT idle hints:\n{agent_idle}"
     );
     assert!(!agent_idle.contains("Alt+"), "{agent_idle}");
 
-    app.thread_store.thread_statuses.insert("r1".to_string(), "streaming".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("r1".to_string(), "streaming".to_string());
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_busy = render_status_row(&terminal, 26, 140);
     assert!(
@@ -481,20 +500,29 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
         "Unexpected MacOs WRITE·AGENT busy hints:\n{agent_busy}"
     );
     assert!(!agent_busy.contains("Alt+"), "{agent_busy}");
-    app.thread_store.thread_statuses.insert("r1".to_string(), "idle".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("r1".to_string(), "idle".to_string());
 
     app.switch_thread("r3"); // Terminal
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let shell_live = render_status_row(&terminal, 26, 140);
     assert!(
-        shell_live.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · Ctrl+G 1..9 root"),
+        shell_live
+            .contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · Ctrl+G 1..9 root"),
         "Unexpected MacOs WRITE·SHELL live hints:\n{shell_live}"
     );
     assert!(!shell_live.contains("Alt+"), "{shell_live}");
 
     // Custom EnterManageMode (F6) and ToggleZoom (F9) update MacOs chrome hints dynamically
-    app.ui_prefs.keymap.bind(BindableAction::EnterManageMode, "f6").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::ToggleZoom, "f9").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::EnterManageMode, "f6")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ToggleZoom, "f9")
+        .unwrap();
     app.switch_thread("r1");
     app.set_focus(FocusedPane::Composer);
     app.interaction.status_notice = None;
@@ -523,7 +551,8 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        std_idle.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
+        std_idle
+            .contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
         "Unexpected Standard WRITE·AGENT idle hints:\n{std_idle}"
     );
     assert!(!std_idle.contains("Alt+"), "{std_idle}");
@@ -539,7 +568,11 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
         app.ui_prefs.keymap.preset = preset;
         app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-        assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "Help modal overflowed for {preset:?}");
+        assert_eq!(
+            app.modals.help().map_or(0, |h| h.max_scroll),
+            0,
+            "Help modal overflowed for {preset:?}"
+        );
         let screen = render_screen(&terminal);
         assert!(screen.contains("gg / G, 1..9"), "{screen}");
         assert!(!screen.contains("Alt+1..9"), "{screen}");
@@ -551,7 +584,9 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     }
 
     // 2. Unbinding ToggleZoom/ScrollUp/ScrollDown/PrevSibling/NextSibling omits dead segments cleanly
-    if app.is_help_active() { app.modals.active = None; }
+    if app.is_help_active() {
+        app.modals.active = None;
+    }
     app.ui_prefs.chrome_visibility.compact_hints = false;
     app.ui_prefs.keymap.preset = KeymapPreset::Standard;
     for action in [
@@ -571,7 +606,10 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     assert!(unbound_status.contains("Ctrl+G manage"), "{unbound_status}");
     assert!(unbound_status.contains("/:help"), "{unbound_status}");
     for dead in ["Alt+Z", "Alt+K", "Alt+J", "Alt+H", "Alt+L", "·  ·"] {
-        assert!(!unbound_status.contains(dead), "Dead segment {dead} in:\n{unbound_status}");
+        assert!(
+            !unbound_status.contains(dead),
+            "Dead segment {dead} in:\n{unbound_status}"
+        );
     }
 
     // Also unbind Tree* and completion actions; Help modal must not overflow with "unbound/unbound"

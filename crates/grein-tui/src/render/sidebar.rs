@@ -1,6 +1,6 @@
 use crate::app::{
-    compute_root_agent_sidebar_labels, is_generic_agent_placeholder,
-    AppState, PaneFocus, SidebarView, ThreadDisplayParts, ThreadItem,
+    compute_root_agent_sidebar_labels, is_generic_agent_placeholder, AppState, PaneFocus,
+    SidebarView, ThreadDisplayParts, ThreadItem,
 };
 use crate::theme::ThemePalette;
 use crate::ui::tree::{compute_tree_scroll_offset, TreeNode};
@@ -37,7 +37,10 @@ pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
                 .map(|t| (t.id.as_str(), t.title.as_str())),
         }
     } else {
-        let ordered = compute_ordered_thread_indices(&state.thread_store.threads, &state.thread_store.thread_meta);
+        let ordered = compute_ordered_thread_indices(
+            &state.thread_store.threads,
+            &state.thread_store.thread_meta,
+        );
         let &(thread_idx, _) = ordered.get(idx)?;
         let t = state.thread_store.threads.get(thread_idx)?;
         Some((t.id.as_str(), t.title.as_str()))
@@ -137,7 +140,12 @@ fn render_thread_row(
 ) -> Line<'static> {
     let is_active = id == state.thread_store.active_thread_id;
     let is_group = state.is_group_thread(id);
-    let is_merged = !is_group && state.thread_store.thread_meta.get(id).is_some_and(|m| m.merged);
+    let is_merged = !is_group
+        && state
+            .thread_store
+            .thread_meta
+            .get(id)
+            .is_some_and(|m| m.merged);
     let is_terminal = !is_group && state.is_terminal_thread(id);
     let exit_code_opt = state.terminal_exit_code(id);
     let parts = match thread_item {
@@ -188,7 +196,8 @@ fn render_thread_row(
     let provider_badge = (!is_terminal && !is_group)
         .then(|| {
             state
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(id)
                 .and_then(|m| m.agent_provider.as_deref())
                 .map(str::trim)
@@ -198,7 +207,8 @@ fn render_thread_row(
         .flatten();
     let profile_badge = (depth == 0)
         .then(|| {
-            thread_item.and_then(|t| super::profile_modal::format_root_profile_badge(state, t, theme))
+            thread_item
+                .and_then(|t| super::profile_modal::format_root_profile_badge(state, t, theme))
         })
         .flatten();
     let is_pinned = state.split.is_pinned(id);
@@ -261,11 +271,17 @@ fn render_thread_row(
         if let Some((badge, color)) = profile_badge {
             tail_spans.push(Span::styled(
                 format!(" {badge}"),
-                Style::default().fg(color).bg(bg).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(color)
+                    .bg(bg)
+                    .add_modifier(Modifier::BOLD),
             ));
         }
         if is_pinned {
-            tail_spans.push(Span::styled(" 📌", Style::default().fg(theme.accent).bg(bg)));
+            tail_spans.push(Span::styled(
+                " 📌",
+                Style::default().fg(theme.accent).bg(bg),
+            ));
         }
         if let Some(span) = state.unread_badge_span(id, Some(bg)) {
             tail_spans.push(span);
@@ -275,10 +291,13 @@ fn render_thread_row(
             let label_w: usize = label_spans.iter().map(|s| display_width(&s.content)).sum();
             let tail_w: usize = tail_spans.iter().map(|s| display_width(&s.content)).sum();
             let cue_w = display_width(&cue_text);
-            let fits = max_width
-                .is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
+            let fits =
+                max_width.is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
             if fits {
-                tail_spans.push(Span::styled(cue_text, Style::default().fg(cue_color).bg(bg)));
+                tail_spans.push(Span::styled(
+                    cue_text,
+                    Style::default().fg(cue_color).bg(bg),
+                ));
             }
         }
         fit_row_spans_to_width(spans, label_spans, tail_spans, max_width)
@@ -355,8 +374,8 @@ fn render_thread_row(
             let label_w: usize = label_spans.iter().map(|s| display_width(&s.content)).sum();
             let tail_w: usize = tail_spans.iter().map(|s| display_width(&s.content)).sum();
             let cue_w = display_width(&cue_text);
-            let fits = max_width
-                .is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
+            let fits =
+                max_width.is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
             if fits {
                 tail_spans.push(Span::styled(cue_text, Style::default().fg(cue_color)));
             }
@@ -365,14 +384,12 @@ fn render_thread_row(
     }
 }
 
-
 use super::sidebar_subagents::{
     push_subagent_group_row, push_subagent_row, SubagentGroupRowParams, SubagentRowParams,
 };
 use super::sidebar_worktrees::{
     render_sidebar_bottom_panel, render_sidebar_title, render_worktrees_view,
 };
-
 
 pub fn render_tree_view(f: &mut Frame, area: Rect, state: &AppState) {
     let _ = render_tree_view_inner(f, area, state);
@@ -468,19 +485,28 @@ pub(super) fn render_tree_view_inner_with_theme(
         return render_worktrees_view(f, area, state, tree_focused, home_dir, theme);
     }
 
-    let max_row_width = area.width.checked_sub(2).filter(|&w| w > 0).map(usize::from);
+    let max_row_width = area
+        .width
+        .checked_sub(2)
+        .filter(|&w| w > 0)
+        .map(usize::from);
     let mut lines = Vec::new();
     let selected = state.thread_store.tree.selected_index();
     let mut selected_line_idx: Option<usize> = None;
     let mut selected_full_line: Option<Line<'static>> = None;
 
     if !state.thread_store.tree.nodes.is_empty() {
-        let fallback_layout: Option<SidebarTreeLayout> =
-            if state.thread_store.tree.prefixes.is_empty() && !state.thread_store.threads.is_empty() {
-                Some(build_sidebar_tree_layout_from_app(state))
-            } else {
-                None
-            };
+        let fallback_layout: Option<SidebarTreeLayout> = if state
+            .thread_store
+            .tree
+            .prefixes
+            .is_empty()
+            && !state.thread_store.threads.is_empty()
+        {
+            Some(build_sidebar_tree_layout_from_app(state))
+        } else {
+            None
+        };
 
         let mut root_count = 0usize;
         for (node_idx, node) in state.thread_store.tree.nodes.iter().enumerate() {
@@ -490,16 +516,16 @@ pub(super) fn render_tree_view_inner_with_theme(
                     let (depth, prefix, hidden_descendants) =
                         if let Some(ref layout) = fallback_layout {
                             (
-                                layout
-                                    .thread_depths
-                                    .get(&t.id)
-                                    .copied()
-                                    .unwrap_or_else(|| state.thread_store.tree.node_depth_at(node_idx)),
+                                layout.thread_depths.get(&t.id).copied().unwrap_or_else(|| {
+                                    state.thread_store.tree.node_depth_at(node_idx)
+                                }),
                                 layout
                                     .thread_prefixes
                                     .get(&t.id)
                                     .map(String::as_str)
-                                    .unwrap_or_else(|| state.thread_store.tree.node_prefix_at(node_idx)),
+                                    .unwrap_or_else(|| {
+                                        state.thread_store.tree.node_prefix_at(node_idx)
+                                    }),
                                 layout.hidden_counts.get(&t.id).copied().unwrap_or(0),
                             )
                         } else {

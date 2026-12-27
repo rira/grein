@@ -21,9 +21,7 @@ use super::super::types::{
 };
 use super::listener::spawn_session_listener_with_observer;
 use super::providers::AcpProviderRuntime;
-use super::{
-    ActiveAcpSession, ActiveSessionHandle, ConfigTarget, EngineRuntime, EngineState,
-};
+use super::{ActiveAcpSession, ActiveSessionHandle, ConfigTarget, EngineRuntime, EngineState};
 
 pub(super) struct AppliedConfigUpdate {
     pub(super) snapshot: AgentOptionsSnapshot,
@@ -89,7 +87,9 @@ impl Drop for PartialSessionGuard {
             let matches = state
                 .active_acp_sessions
                 .get(&self.thread_id)
-                .is_some_and(|e| e.session_id == self.session_id && e.driver_gen == self.driver_gen);
+                .is_some_and(|e| {
+                    e.session_id == self.session_id && e.driver_gen == self.driver_gen
+                });
             if matches {
                 state.active_acp_sessions.remove(&self.thread_id);
                 EngineRuntime::prune_pending_permissions_locked(
@@ -219,12 +219,13 @@ impl EngineRuntime {
 
         match updated_opts {
             Some(incoming) => {
-                let (mut merged, next_legacy_model, next_legacy_mode) = merge_updated_config_options(
-                    &entry.config_options,
-                    incoming,
-                    entry.has_legacy_model,
-                    entry.has_legacy_mode,
-                );
+                let (mut merged, next_legacy_model, next_legacy_mode) =
+                    merge_updated_config_options(
+                        &entry.config_options,
+                        incoming,
+                        entry.has_legacy_model,
+                        entry.has_legacy_mode,
+                    );
                 entry.has_legacy_model = next_legacy_model;
                 entry.has_legacy_mode = next_legacy_mode;
                 for opt in &mut merged {
@@ -471,7 +472,12 @@ impl EngineRuntime {
                     let is_mode = matching_opt.is_some_and(is_mode_option);
                     let is_effort =
                         matching_opt.is_some_and(is_effort_option) || is_effort_key(&cfg_id);
-                    (current == Some(cfg_val.as_str()), is_model, is_mode, is_effort)
+                    (
+                        current == Some(cfg_val.as_str()),
+                        is_model,
+                        is_mode,
+                        is_effort,
+                    )
                 } else {
                     (false, false, false, false)
                 }
@@ -608,12 +614,7 @@ impl EngineRuntime {
             )
             .await?;
 
-        self.reconcile_stale_scope_sessions(
-            &provider.id,
-            driver_scope_key,
-            driver_gen,
-            thread_id,
-        );
+        self.reconcile_stale_scope_sessions(&provider.id, driver_scope_key, driver_gen, thread_id);
         let existing_handle = {
             let state = self.lock()?;
             state
@@ -644,8 +645,8 @@ impl EngineRuntime {
             payload.branch_turns.retain(|n| n.id != ex_id);
         }
         let include_branch_turns = !payload.branch_turns.is_empty();
-        let append =
-            payload.build_acp_system_prompt_append(include_branch_turns, ACP_SYSTEM_PROMPT_MAX_CHARS);
+        let append = payload
+            .build_acp_system_prompt_append(include_branch_turns, ACP_SYSTEM_PROMPT_MAX_CHARS);
         let append_opt = (!append.trim().is_empty()).then_some(append.as_str());
 
         let thread_opt = self.storage.get_thread(&tid).map_err(storage_err)?;
@@ -874,8 +875,7 @@ impl EngineRuntime {
         session_id: Option<&str>,
     ) {
         state.pending_permissions.retain(|_, rec| {
-            thread_id != Some(rec.thread_id.as_str())
-                && session_id != Some(rec.session_id.as_str())
+            thread_id != Some(rec.thread_id.as_str()) && session_id != Some(rec.session_id.as_str())
         });
     }
 

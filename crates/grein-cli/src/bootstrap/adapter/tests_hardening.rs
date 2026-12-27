@@ -397,7 +397,8 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
     // 1. Buffer unrelated error during in_flight turn -> flushes when remaining == 0
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    port.client.state.lock().unwrap().hold_turn = Some((Arc::clone(&started), Arc::clone(&release)));
+    port.client.state.lock().unwrap().hold_turn =
+        Some((Arc::clone(&started), Arc::clone(&release)));
 
     let p1 = Arc::clone(&port);
     let h1 = tokio::spawn(async move { p1.send_turn("t-main", "hi").await });
@@ -578,9 +579,9 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
     assert!(evs
         .iter()
         .any(|e| matches!(e, TuiEngineEvent::PtyScreenUpdated { snapshot, .. } if snapshot.scrollback_offset == 5)));
-    assert!(evs
-        .iter()
-        .any(|e| matches!(e, TuiEngineEvent::PtyScreenUpdated { snapshot, .. } if snapshot.rows == 30)));
+    assert!(evs.iter().any(
+        |e| matches!(e, TuiEngineEvent::PtyScreenUpdated { snapshot, .. } if snapshot.rows == 30)
+    ));
     assert!(evs
         .iter()
         .any(|e| matches!(e, TuiEngineEvent::ShellOutput { command, .. } if command == "echo hi")));
@@ -596,7 +597,11 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
                 target_thread_id,
                 summary,
                 ..
-            } => Some((thread_id.as_str(), target_thread_id.as_str(), summary.as_str())),
+            } => Some((
+                thread_id.as_str(),
+                target_thread_id.as_str(),
+                summary.as_str(),
+            )),
             _ => None,
         })
         .expect("ThreadMerged emitted");

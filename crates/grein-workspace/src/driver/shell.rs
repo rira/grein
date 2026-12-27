@@ -5,9 +5,7 @@ use std::time::Duration;
 use grein_core::port::dto::ShellCommandResult;
 
 use crate::port::{ShellExecOptions, ShellExecutorPort};
-use crate::shell::{
-    run_shell_command_with_pty_and_env_blocking, ShellCommandOutput, ShellExecEnv,
-};
+use crate::shell::{run_shell_command_with_pty_and_env_blocking, ShellCommandOutput, ShellExecEnv};
 
 /// PTY-backed implementation of [`ShellExecutorPort`].
 #[derive(Debug, Default, Clone)]

@@ -153,19 +153,14 @@ fn test_zero_max_output_bytes_and_missing_cwd() {
 #[test]
 fn test_pty_empty_command_and_missing_cwd() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let err = run_shell_command_with_pty_blocking(
-        dir.path(),
-        "   \n\t ",
-        Duration::from_secs(1),
-        1024,
-    )
-    .expect_err("empty command must fail");
+    let err =
+        run_shell_command_with_pty_blocking(dir.path(), "   \n\t ", Duration::from_secs(1), 1024)
+            .expect_err("empty command must fail");
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 
     let missing = dir.path().join("does-not-exist-pty");
-    let err =
-        run_shell_command_with_pty_blocking(&missing, "true", Duration::from_secs(5), 1024)
-            .expect_err("missing cwd must fail");
+    let err = run_shell_command_with_pty_blocking(&missing, "true", Duration::from_secs(5), 1024)
+        .expect_err("missing cwd must fail");
     assert_eq!(err.kind(), io::ErrorKind::NotFound);
 }
 
@@ -291,13 +286,9 @@ fn test_pty_sets_color_env_and_ls_emits_ansi_on_pty_but_not_pipe() {
     assert!(env_out.stdout.contains("has_macos_lscolors"));
 
     let is_tty = env_out.stdout.lines().any(|l| l == "is_tty");
-    let ls_out = run_shell_command_with_pty_blocking(
-        dir.path(),
-        "ls -latr",
-        Duration::from_secs(5),
-        8192,
-    )
-    .expect("ls runs");
+    let ls_out =
+        run_shell_command_with_pty_blocking(dir.path(), "ls -latr", Duration::from_secs(5), 8192)
+            .expect("ls runs");
     assert_eq!(ls_out.exit_code, 0);
     assert!(ls_out.stdout.contains("subdir"));
     assert!(ls_out.stdout.contains("file.txt"));
@@ -343,10 +334,7 @@ fn test_pty_sets_color_env_and_ls_emits_ansi_on_pty_but_not_pipe() {
         1024,
     )
     .expect("color pipes fallback runs");
-    assert_eq!(
-        pipe_fallback.stdout,
-        "xterm-256color|truecolor|1|1|1|1"
-    );
+    assert_eq!(pipe_fallback.stdout, "xterm-256color|truecolor|1|1|1|1");
 }
 
 #[test]
@@ -364,7 +352,16 @@ fn test_is_posix_shell_and_build_pty_shell_script() {
     ] {
         assert!(is_posix_shell(shell), "expected POSIX shell: {shell}");
     }
-    for shell in ["/usr/bin/fish", "fish", "nushell", "pwsh", "csh", "tcsh", "", "/"] {
+    for shell in [
+        "/usr/bin/fish",
+        "fish",
+        "nushell",
+        "pwsh",
+        "csh",
+        "tcsh",
+        "",
+        "/",
+    ] {
         assert!(!is_posix_shell(shell), "expected non-POSIX shell: {shell}");
     }
 
@@ -393,7 +390,10 @@ fn test_is_posix_shell_and_build_pty_shell_script() {
 
 #[test]
 fn test_build_pty_shell_script_with_options_and_shell_args() {
-    assert_eq!(shell_command_args("/bin/zsh", true), &["-i", "+m", "-o", "no_zle", "-c"]);
+    assert_eq!(
+        shell_command_args("/bin/zsh", true),
+        &["-i", "+m", "-o", "no_zle", "-c"]
+    );
     assert_eq!(shell_command_args("/bin/zsh", false), &["-c"]);
     assert_eq!(shell_command_args("/bin/bash", true), &["-i", "+m", "-c"]);
     assert_eq!(shell_command_args("/bin/bash", false), &["-c"]);
@@ -408,12 +408,16 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
         build_pty_shell_script("/bin/sh", "echo hi")
     );
     assert_eq!(
-        build_pty_shell_script_with_options("/usr/bin/fish", "echo 'hi'", Some(Path::new("/tmp/rc")), true),
+        build_pty_shell_script_with_options(
+            "/usr/bin/fish",
+            "echo 'hi'",
+            Some(Path::new("/tmp/rc")),
+            true
+        ),
         "echo 'hi'"
     );
 
-    let zsh_interactive =
-        build_pty_shell_script_with_options("/bin/zsh", "echo 'hi'", None, true);
+    let zsh_interactive = build_pty_shell_script_with_options("/bin/zsh", "echo 'hi'", None, true);
     assert!(zsh_interactive.contains("setopt aliases"));
     assert!(zsh_interactive.ends_with("eval \" echo 'hi'\""));
     assert!(!zsh_interactive.contains("eval --"));
@@ -430,12 +434,8 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     assert!(bash_rc.ends_with("eval ' my_alias'"));
     assert!(!bash_rc.contains("eval --"));
 
-    let sh_rc = build_pty_shell_script_with_options(
-        "/bin/sh",
-        "my_fn",
-        Some(Path::new("local.rc")),
-        false,
-    );
+    let sh_rc =
+        build_pty_shell_script_with_options("/bin/sh", "my_fn", Some(Path::new("local.rc")), false);
     assert!(sh_rc.contains(". ./local.rc"));
     assert!(!sh_rc.contains("shopt"));
     assert!(!sh_rc.contains("setopt"));
@@ -459,16 +459,44 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
 
 #[test]
 fn test_should_auto_enable_interactive() {
-    for cmd in ["g update", "  VAR=1 g update", "FOO='a b' BAR=2 g update", "grein_missing_alias_xyz --help"] {
-        assert!(should_auto_enable_interactive(cmd), "expected true for {cmd:?}");
+    for cmd in [
+        "g update",
+        "  VAR=1 g update",
+        "FOO='a b' BAR=2 g update",
+        "grein_missing_alias_xyz --help",
+    ] {
+        assert!(
+            should_auto_enable_interactive(cmd),
+            "expected true for {cmd:?}"
+        );
     }
     for cmd in [
-        "", "   \t\n ", "VAR=1", "VAR='hello world'", "cd /tmp", "export FOO=1", "echo hi",
-        "printf '%s' ok", "[[ 1 -eq 1 ]]", "[ -f Cargo.toml ]", "( exec < /dev/tty )", "(exec cat)",
-        "{ echo hi; }", "if true; then echo ok; fi", "source ~/.bashrc", ". ./env", "/bin/echo hi",
-        "./foo", "../bin/bar", "ls -la", "sh -c true",
+        "",
+        "   \t\n ",
+        "VAR=1",
+        "VAR='hello world'",
+        "cd /tmp",
+        "export FOO=1",
+        "echo hi",
+        "printf '%s' ok",
+        "[[ 1 -eq 1 ]]",
+        "[ -f Cargo.toml ]",
+        "( exec < /dev/tty )",
+        "(exec cat)",
+        "{ echo hi; }",
+        "if true; then echo ok; fi",
+        "source ~/.bashrc",
+        ". ./env",
+        "/bin/echo hi",
+        "./foo",
+        "../bin/bar",
+        "ls -la",
+        "sh -c true",
     ] {
-        assert!(!should_auto_enable_interactive(cmd), "expected false for {cmd:?}");
+        assert!(
+            !should_auto_enable_interactive(cmd),
+            "expected false for {cmd:?}"
+        );
     }
 }
 

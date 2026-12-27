@@ -243,7 +243,8 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_bang_interactive_shell(&self, interactive: bool) -> CoreResult<()> {
-        self.store_for_write()?.set_bang_interactive_shell(interactive)
+        self.store_for_write()?
+            .set_bang_interactive_shell(interactive)
     }
 
     fn bang_shell_rc(&self) -> CoreResult<Option<String>> {

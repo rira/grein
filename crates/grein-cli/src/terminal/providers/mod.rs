@@ -165,10 +165,7 @@ pub(crate) fn append_line_idempotent(existing: Option<&str>, line: &str) -> Stri
 
 pub(crate) fn remove_matching_line(content: &str, line: &str) -> String {
     let target = line.trim();
-    let kept: Vec<&str> = content
-        .lines()
-        .filter(|l| l.trim() != target)
-        .collect();
+    let kept: Vec<&str> = content.lines().filter(|l| l.trim() != target).collect();
     if kept.is_empty() {
         String::new()
     } else {
@@ -209,9 +206,7 @@ fn parse_and_strip_marked_block(
             if !inside {
                 return Err(TerminalSetupError::InvalidConfig {
                     path: path.to_path_buf(),
-                    message: format!(
-                        "unexpected `{end_marker}` without matching `{begin_marker}`"
-                    ),
+                    message: format!("unexpected `{end_marker}` without matching `{begin_marker}`"),
                 });
             }
             inside = false;

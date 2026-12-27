@@ -48,11 +48,23 @@ fn contextual_rows_swap_cleanly_between_dynamic_and_fixed_modes() {
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
 
     let dynamic_screen = render_screen(&mut app, 96, 26);
-    assert!(dynamic_screen.contains("Sidebar width mode"), "{dynamic_screen}");
-    assert!(dynamic_screen.contains("dynamic (18%..32%)"), "{dynamic_screen}");
-    assert!(dynamic_screen.contains("Dynamic min width"), "{dynamic_screen}");
+    assert!(
+        dynamic_screen.contains("Sidebar width mode"),
+        "{dynamic_screen}"
+    );
+    assert!(
+        dynamic_screen.contains("dynamic (18%..32%)"),
+        "{dynamic_screen}"
+    );
+    assert!(
+        dynamic_screen.contains("Dynamic min width"),
+        "{dynamic_screen}"
+    );
     assert!(dynamic_screen.contains("◀ 18% ▶"), "{dynamic_screen}");
-    assert!(dynamic_screen.contains("Dynamic max width"), "{dynamic_screen}");
+    assert!(
+        dynamic_screen.contains("Dynamic max width"),
+        "{dynamic_screen}"
+    );
     assert!(dynamic_screen.contains("◀ 32% ▶"), "{dynamic_screen}");
     assert!(!dynamic_screen.contains("Fixed width"), "{dynamic_screen}");
     let dynamic_count = app.interaction.settings_modal_hit_map.unwrap().item_count;
@@ -70,8 +82,14 @@ fn contextual_rows_swap_cleanly_between_dynamic_and_fixed_modes() {
     assert!(fixed_screen.contains("fixed (30 cols)"), "{fixed_screen}");
     assert!(fixed_screen.contains("Fixed width"), "{fixed_screen}");
     assert!(fixed_screen.contains("◀ 30 cols ▶"), "{fixed_screen}");
-    assert!(!fixed_screen.contains("Dynamic min width"), "{fixed_screen}");
-    assert!(!fixed_screen.contains("Dynamic max width"), "{fixed_screen}");
+    assert!(
+        !fixed_screen.contains("Dynamic min width"),
+        "{fixed_screen}"
+    );
+    assert!(
+        !fixed_screen.contains("Dynamic max width"),
+        "{fixed_screen}"
+    );
     let fixed_count = app.interaction.settings_modal_hit_map.unwrap().item_count;
     assert_eq!(fixed_count + 1, dynamic_count);
 
@@ -86,21 +104,33 @@ fn contextual_rows_swap_cleanly_between_dynamic_and_fixed_modes() {
     // Clamping: if selection is at the very last row in Dynamic mode and SidebarWidthMode toggles to Fixed,
     // settings_selected must clamp safely to the shorter Fixed list without panicking.
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.theme_picker().unwrap().settings_selected, dynamic_count - 1);
+    assert_eq!(
+        app.theme_picker().unwrap().settings_selected,
+        dynamic_count - 1
+    );
     app.ui_prefs.sidebar_layout.mode = SidebarMode::Fixed;
     let clamped_screen = render_screen(&mut app, 96, 26);
-    assert!(clamped_screen.contains("Tool approvals"), "{clamped_screen}");
+    assert!(
+        clamped_screen.contains("Tool approvals"),
+        "{clamped_screen}"
+    );
 
     // Verify programmatic toggle from Dynamic -> Fixed clamps settings_selected
     app.ui_prefs.sidebar_layout.mode = SidebarMode::Dynamic;
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.theme_picker().unwrap().settings_selected, dynamic_count - 1);
+    assert_eq!(
+        app.theme_picker().unwrap().settings_selected,
+        dynamic_count - 1
+    );
     app.handle_key_event(key(KeyCode::Home));
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.ui_prefs.sidebar_layout.mode, SidebarMode::Fixed);
     let fixed_top_screen = render_screen(&mut app, 96, 26);
-    assert!(fixed_top_screen.contains("Fixed width"), "{fixed_top_screen}");
+    assert!(
+        fixed_top_screen.contains("Fixed width"),
+        "{fixed_top_screen}"
+    );
 }
 
 #[test]
@@ -117,14 +147,18 @@ fn fixed_width_stepper_keys_wrap_reset_and_update_live_sidebar_width() {
     app.handle_key_event(key(KeyCode::Down));
     let stepper_screen = render_screen(&mut app, 96, 26);
     assert!(
-        stepper_screen.contains("←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"),
+        stepper_screen
+            .contains("←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"),
         "{stepper_screen}"
     );
     assert!(stepper_screen.contains("◀ 30 cols ▶"), "{stepper_screen}");
 
     // Enter when fixed_pct is None sets SIDEBAR_DEFAULT_FIXED_PCT (25%)
     app.handle_key_event(key(KeyCode::Enter));
-    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(SIDEBAR_DEFAULT_FIXED_PCT));
+    assert_eq!(
+        app.ui_prefs.sidebar_layout.fixed_pct,
+        Some(SIDEBAR_DEFAULT_FIXED_PCT)
+    );
     assert_eq!(
         drain_save_prefs(&mut app),
         vec![("sidebar_fixed_pct".to_string(), "25".to_string())]
@@ -187,7 +221,10 @@ fn fixed_width_stepper_keys_wrap_reset_and_update_live_sidebar_width() {
 
     // 'r' reset restores SIDEBAR_DEFAULT_FIXED_PCT (25%)
     app.handle_key_event(key(KeyCode::Char('r')));
-    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(SIDEBAR_DEFAULT_FIXED_PCT));
+    assert_eq!(
+        app.ui_prefs.sidebar_layout.fixed_pct,
+        Some(SIDEBAR_DEFAULT_FIXED_PCT)
+    );
     assert_eq!(
         drain_save_prefs(&mut app),
         vec![("sidebar_fixed_pct".to_string(), "25".to_string())]
@@ -334,9 +371,15 @@ fn left_right_on_non_stepper_rows_does_not_switch_tabs_and_tab_works_everywhere(
         "{row0_screen}"
     );
     app.handle_key_event(key(KeyCode::Left));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
     app.handle_key_event(key(KeyCode::Right));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
 
     // Row 1 (Sidebar width mode): Left/Right do not switch tabs
     app.handle_key_event(key(KeyCode::Down));
@@ -346,33 +389,66 @@ fn left_right_on_non_stepper_rows_does_not_switch_tabs_and_tab_works_everywhere(
         "{row1_screen}"
     );
     app.handle_key_event(key(KeyCode::Left));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
     app.handle_key_event(key(KeyCode::Right));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
 
     // Row 2 (Dynamic min width stepper): Tab / BackTab / h / l switch tabs across all 3 tabs
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     let themes_screen = render_screen(&mut app, 96, 26);
     assert!(
         themes_screen.contains("Tab Switch · ↑/↓ Preview · Enter Save · Esc/q Revert"),
         "{themes_screen}"
     );
     app.handle_key_event(key(KeyCode::Left));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     app.handle_key_event(key(KeyCode::Right));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
     app.handle_key_event(key(KeyCode::BackTab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
     app.handle_key_event(key(KeyCode::Char('h')));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     app.handle_key_event(key(KeyCode::Char('l')));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
     app.handle_key_event(key(KeyCode::Char('l')));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
 }

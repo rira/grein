@@ -25,7 +25,11 @@ fn match_provider_exact<'a>(
     providers
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(q))
-        .or_else(|| providers.iter().find(|p| p.plugin_id.eq_ignore_ascii_case(q)))
+        .or_else(|| {
+            providers
+                .iter()
+                .find(|p| p.plugin_id.eq_ignore_ascii_case(q))
+        })
         .or_else(|| {
             providers
                 .iter()
@@ -106,10 +110,13 @@ impl App {
     }
 
     pub(crate) fn effective_parent_id_for(&self, thread_id: &str) -> Option<String> {
-        self.thread_store.thread_meta
+        self.thread_store
+            .thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
-            .filter(|&pid| pid != thread_id && self.thread_store.threads.iter().any(|t| t.id == pid))
+            .filter(|&pid| {
+                pid != thread_id && self.thread_store.threads.iter().any(|t| t.id == pid)
+            })
             .map(str::to_string)
     }
 
@@ -133,10 +140,16 @@ impl App {
                 return idx;
             }
         }
-        if let Some(idx) = self.ui_prefs.agent_providers.iter().position(|p| p.is_default) {
+        if let Some(idx) = self
+            .ui_prefs
+            .agent_providers
+            .iter()
+            .position(|p| p.is_default)
+        {
             return idx;
         }
-        self.ui_prefs.agent_providers
+        self.ui_prefs
+            .agent_providers
             .iter()
             .position(|p| p.available)
             .unwrap_or(0)
@@ -192,7 +205,8 @@ impl App {
         } else {
             self.thread_store.active_thread_id.clone()
         };
-        if let Some((provider, title)) = resolve_provider_and_title(&self.ui_prefs.agent_providers, trimmed)
+        if let Some((provider, title)) =
+            resolve_provider_and_title(&self.ui_prefs.agent_providers, trimmed)
         {
             let provider = provider.clone();
             self.spawn_sibling_with_provider(&target_id, &provider, title);
@@ -205,7 +219,8 @@ impl App {
     }
 
     pub(crate) fn try_execute_provider_palette_command(&mut self, trimmed: &str) -> bool {
-        let Some((provider, title)) = resolve_provider_and_title(&self.ui_prefs.agent_providers, trimmed)
+        let Some((provider, title)) =
+            resolve_provider_and_title(&self.ui_prefs.agent_providers, trimmed)
         else {
             return false;
         };
@@ -346,7 +361,8 @@ impl App {
                     .or_else(|| self.ui_prefs.agent_providers.first())
                     .cloned()
                 else {
-                    self.interaction.status_notice = Some("No agent providers available".to_string());
+                    self.interaction.status_notice =
+                        Some("No agent providers available".to_string());
                     return;
                 };
                 if !provider.available {
@@ -371,7 +387,8 @@ impl App {
                     return;
                 }
                 self.modals.active = None;
-                self.interaction.status_notice = Some(format!("Switching agent to {}...", provider.display_name));
+                self.interaction.status_notice =
+                    Some(format!("Switching agent to {}...", provider.display_name));
                 self.pending_actions
                     .push_back(AppAction::SwitchThreadProvider {
                         thread_id: target_id,

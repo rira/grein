@@ -18,7 +18,9 @@ use super::chrome::{
     SPINNER_FRAMES,
 };
 use super::group_pane::push_diff_stat_spans;
-use super::layout::{contrast_fg_for_bg, rounded_block_styled, theme_text_style, themed_border_style};
+use super::layout::{
+    contrast_fg_for_bg, rounded_block_styled, theme_text_style, themed_border_style,
+};
 use super::trace_bars::{format_duration_ms, format_tokens_compact};
 
 const RACE_KEY_LEGEND: &str =
@@ -72,7 +74,9 @@ impl RaceColumnLayout {
             + opt_cols * 2;
         Self {
             slot_w,
-            provider_w: width.saturating_sub(fixed).max(if width >= 24 { 8 } else { 1 }),
+            provider_w: width
+                .saturating_sub(fixed)
+                .max(if width >= 24 { 8 } else { 1 }),
             phase_w,
             time_w,
             diff_w,
@@ -98,7 +102,11 @@ fn selection_row_style(theme: &ThemePalette) -> Style {
 fn pad_text(text: &str, width: usize) -> String {
     let clipped = truncate_single_line(text, width);
     let pad = width.saturating_sub(display_width(&clipped));
-    if pad == 0 { clipped } else { format!("{clipped}{}", " ".repeat(pad)) }
+    if pad == 0 {
+        clipped
+    } else {
+        format!("{clipped}{}", " ".repeat(pad))
+    }
 }
 
 fn push_padded_spans(
@@ -108,7 +116,11 @@ fn push_padded_spans(
     pad_style: Style,
 ) {
     let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
-    let fitted = if used <= target_w { spans } else { truncate_spans_to_width(spans, target_w) };
+    let fitted = if used <= target_w {
+        spans
+    } else {
+        truncate_spans_to_width(spans, target_w)
+    };
     let fitted_w: usize = fitted.iter().map(|s| display_width(&s.content)).sum();
     out.extend(fitted);
     let pad = target_w.saturating_sub(fitted_w);
@@ -191,7 +203,10 @@ fn format_racer_burn(racer: &RacerSnapshot) -> String {
     }
 }
 
-fn format_preflight_cell(preflight: Option<&RaceApplyPreflight>, theme: &ThemePalette) -> (String, Color) {
+fn format_preflight_cell(
+    preflight: Option<&RaceApplyPreflight>,
+    theme: &ThemePalette,
+) -> (String, Color) {
     match preflight {
         Some(RaceApplyPreflight::Clean) => ("✓ clean".to_string(), theme.success),
         Some(RaceApplyPreflight::Conflicts { files }) => {
@@ -199,7 +214,9 @@ fn format_preflight_cell(preflight: Option<&RaceApplyPreflight>, theme: &ThemePa
             let noun = if count == 1 { "conflict" } else { "conflicts" };
             (format!("⚠ {count} {noun}"), theme.warning)
         }
-        Some(RaceApplyPreflight::DirtyTarget { .. }) => ("⚠ dirty target".to_string(), theme.warning),
+        Some(RaceApplyPreflight::DirtyTarget { .. }) => {
+            ("⚠ dirty target".to_string(), theme.warning)
+        }
         Some(RaceApplyPreflight::Unsupported { .. }) => ("⊘ unsupported".to_string(), theme.muted),
         None => ("-".to_string(), theme.muted),
     }
@@ -211,13 +228,29 @@ fn format_racer_provider_label(racer: &RacerSnapshot) -> String {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| racer.label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .or_else(|| {
+            racer
+                .label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or("agent");
     let mut parts = vec![base.to_string()];
-    if let Some(m) = racer.model_override.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default")) {
+    if let Some(m) = racer
+        .model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
         parts.push(m.to_string());
     }
-    if let Some(e) = racer.effort_override.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(e) = racer
+        .effort_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(e.to_string());
     }
     parts.join(" · ")
@@ -229,10 +262,15 @@ fn format_header_title(
     max_width: usize,
     theme: &ThemePalette,
 ) -> (Line<'static>, Option<Line<'static>>) {
-    let accent_bold = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let accent_bold = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
     let bold_text = theme_text_style(theme).add_modifier(Modifier::BOLD);
     let desc = StageViewId::RaceScorecard.descriptor();
-    let slot = slot_badge.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Stage");
+    let slot = slot_badge
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Stage");
     let left_line = Line::from(vec![
         Span::raw(" "),
         Span::styled(format!("{slot} · "), accent_bold),
@@ -248,14 +286,24 @@ fn format_header_title(
     }
     right_spans.push(Span::styled(
         format!(" {} ", desc.badge.trim()),
-        Style::default().fg(theme.pill_manage_fg).bg(theme.pill_manage_bg).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(theme.pill_manage_fg)
+            .bg(theme.pill_manage_bg)
+            .add_modifier(Modifier::BOLD),
     ));
     let right_line = Line::from(right_spans);
     if left_line.width() + right_line.width() + 2 <= max_width {
         (left_line, Some(right_line))
     } else {
         let compact = truncate_single_line("◈ Race Scorecard", max_width.saturating_sub(2));
-        (Line::from(vec![Span::raw(" "), Span::styled(compact, bold_text), Span::raw(" ")]), None)
+        (
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(compact, bold_text),
+                Span::raw(" "),
+            ]),
+            None,
+        )
     }
 }
 
@@ -266,7 +314,12 @@ fn format_summary_lines(
     theme: &ThemePalette,
 ) -> Vec<Line<'static>> {
     let muted = Style::default().fg(theme.muted);
-    let branch = race.base_branch.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("HEAD");
+    let branch = race
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD");
     let short_sha: String = race
         .base_ref
         .as_deref()
@@ -277,18 +330,30 @@ fn format_summary_lines(
 
     let mut line1 = vec![
         Span::raw(" "),
-        Span::styled(format!("⎇ {branch}"), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("⎇ {branch}"),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
     ];
     if !short_sha.is_empty() {
         line1.push(Span::styled(format!(" @ {short_sha}"), muted));
     }
     if race.base_dirty {
-        line1.push(Span::styled("  ⚠ dirty base", Style::default().fg(theme.warning).add_modifier(Modifier::BOLD)));
+        line1.push(Span::styled(
+            "  ⚠ dirty base",
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD),
+        ));
     }
     if let Some(mode) = race.resolution_mode {
         line1.push(Span::styled(
             format!("  · resolved: {}", mode.as_str()),
-            Style::default().fg(theme.success).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.success)
+                .add_modifier(Modifier::BOLD),
         ));
     }
     if !two_lines && !race.prompt.trim().is_empty() {
@@ -305,15 +370,24 @@ fn format_summary_lines(
     if two_lines {
         let clip = truncate_single_line(&race.prompt, width.saturating_sub(3));
         out.push(truncate_line_spans_to_width(
-            Line::from(vec![Span::styled(" Prompt: ", muted), Span::styled(format!("\"{clip}\""), theme_text_style(theme))]),
+            Line::from(vec![
+                Span::styled(" Prompt: ", muted),
+                Span::styled(format!("\"{clip}\""), theme_text_style(theme)),
+            ]),
             width,
         ));
     }
     out
 }
 
-fn format_column_header_line(cols: &RaceColumnLayout, width: usize, theme: &ThemePalette) -> Line<'static> {
-    let hdr = Style::default().fg(theme.muted).add_modifier(Modifier::BOLD);
+fn format_column_header_line(
+    cols: &RaceColumnLayout,
+    width: usize,
+    theme: &ThemePalette,
+) -> Line<'static> {
+    let hdr = Style::default()
+        .fg(theme.muted)
+        .add_modifier(Modifier::BOLD);
     let mut spans = vec![
         Span::styled("  ", hdr),
         Span::styled(pad_text("#", cols.slot_w), hdr),
@@ -350,7 +424,11 @@ fn format_racer_row_line(
 ) -> Line<'static> {
     let sel_style = selection_row_style(theme);
     let sel_bold = sel_style.add_modifier(Modifier::BOLD);
-    let muted = if selected { sel_style } else { Style::default().fg(theme.muted) };
+    let muted = if selected {
+        sel_style
+    } else {
+        Style::default().fg(theme.muted)
+    };
     let text_style = if selected {
         sel_bold
     } else if is_winner {
@@ -358,30 +436,51 @@ fn format_racer_row_line(
     } else {
         theme_text_style(theme)
     };
-    let base_pad = if selected { sel_style } else { Style::default() };
+    let base_pad = if selected {
+        sel_style
+    } else {
+        Style::default()
+    };
     let slot_style = if selected {
         sel_bold
     } else if is_winner {
-        Style::default().fg(theme.success).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.success)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     };
 
     let (glyph, phase_text, phase_color) = racer_status_info(racer, is_winner, spin, theme);
     let status_text = format!("{glyph} {phase_text}");
-    let status_style = if selected { sel_bold } else { Style::default().fg(phase_color) };
+    let status_style = if selected {
+        sel_bold
+    } else {
+        Style::default().fg(phase_color)
+    };
     let mut spans = vec![
-        Span::styled(if selected { "▸ " } else { "  " }, if selected { sel_bold } else { muted }),
+        Span::styled(
+            if selected { "▸ " } else { "  " },
+            if selected { sel_bold } else { muted },
+        ),
         Span::styled(pad_text(&format!("#{}", idx + 1), cols.slot_w), slot_style),
         Span::styled("  ", base_pad),
-        Span::styled(pad_text(&format_racer_provider_label(racer), cols.provider_w), text_style),
+        Span::styled(
+            pad_text(&format_racer_provider_label(racer), cols.provider_w),
+            text_style,
+        ),
         Span::styled("  ", base_pad),
         Span::styled(pad_text(&status_text, cols.phase_w), status_style),
     ];
 
     if let Some(time_w) = cols.time_w {
         spans.push(Span::styled("  ", base_pad));
-        spans.push(Span::styled(pad_text(&format_racer_elapsed(racer, now_ms), time_w), muted));
+        spans.push(Span::styled(
+            pad_text(&format_racer_elapsed(racer, now_ms), time_w),
+            muted,
+        ));
     }
     if let Some(diff_w) = cols.diff_w {
         spans.push(Span::styled("  ", base_pad));
@@ -389,13 +488,27 @@ fn format_racer_row_line(
         if racer.insertions > 0 || racer.deletions > 0 || racer.files_changed > 0 {
             if selected {
                 diff_spans.push(Span::styled(
-                    format!("+{} -{} ({}f)", racer.insertions, racer.deletions, racer.files_changed),
+                    format!(
+                        "+{} -{} ({}f)",
+                        racer.insertions, racer.deletions, racer.files_changed
+                    ),
                     sel_style,
                 ));
             } else {
-                push_diff_stat_spans(&mut diff_spans, "", racer.insertions, racer.deletions, None, false, theme);
+                push_diff_stat_spans(
+                    &mut diff_spans,
+                    "",
+                    racer.insertions,
+                    racer.deletions,
+                    None,
+                    false,
+                    theme,
+                );
                 if racer.files_changed > 0 {
-                    diff_spans.push(Span::styled(format!(" ({}f)", racer.files_changed), Style::default().fg(theme.muted)));
+                    diff_spans.push(Span::styled(
+                        format!(" ({}f)", racer.files_changed),
+                        Style::default().fg(theme.muted),
+                    ));
                 }
             }
         } else {
@@ -405,12 +518,19 @@ fn format_racer_row_line(
     }
     if let Some(burn_w) = cols.burn_w {
         spans.push(Span::styled("  ", base_pad));
-        spans.push(Span::styled(pad_text(&format_racer_burn(racer), burn_w), muted));
+        spans.push(Span::styled(
+            pad_text(&format_racer_burn(racer), burn_w),
+            muted,
+        ));
     }
     if let Some(preflight_w) = cols.preflight_w {
         spans.push(Span::styled("  ", base_pad));
         let (pf_text, pf_color) = format_preflight_cell(racer.preflight.as_ref(), theme);
-        let pf_style = if selected { sel_style } else { Style::default().fg(pf_color) };
+        let pf_style = if selected {
+            sel_style
+        } else {
+            Style::default().fg(pf_color)
+        };
         spans.push(Span::styled(pad_text(&pf_text, preflight_w), pf_style));
     }
 
@@ -459,7 +579,10 @@ fn render_bottom_strip(
         if let Some(ref pf) = racer.preflight {
             let (pf_text, pf_color) = format_preflight_cell(Some(pf), theme);
             spans.push(Span::styled(" · ", muted));
-            spans.push(Span::styled(pf_text, Style::default().fg(pf_color).add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(
+                pf_text,
+                Style::default().fg(pf_color).add_modifier(Modifier::BOLD),
+            ));
             match pf {
                 RaceApplyPreflight::Conflicts { files } if !files.is_empty() => {
                     let preview = files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
@@ -474,15 +597,26 @@ fn render_bottom_strip(
                 }
                 _ => {}
             }
-        } else if let Some(err) = racer.error.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        } else if let Some(err) = racer
+            .error
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             spans.push(Span::styled(" · ", muted));
-            spans.push(Span::styled(truncate_single_line(err, width.saturating_sub(24)), Style::default().fg(theme.error)));
+            spans.push(Span::styled(
+                truncate_single_line(err, width.saturating_sub(24)),
+                Style::default().fg(theme.error),
+            ));
         } else if let Some(branch) = racer.branch_name.as_deref().filter(|s| !s.is_empty()) {
             spans.push(Span::styled(format!(" · ⎇ {branch}"), muted));
         }
         truncate_line_spans_to_width(Line::from(spans), width)
     } else {
-        Line::from(Span::styled(truncate_single_line(" Select a racer to inspect or resolve", width), muted))
+        Line::from(Span::styled(
+            truncate_single_line(" Select a racer to inspect or resolve", width),
+            muted,
+        ))
     };
 
     let action_line = if let Some(armed_state) = armed.filter(|a| a.race_id == race.id) {
@@ -508,17 +642,30 @@ fn render_bottom_strip(
             .and_then(|wid| race.racers.iter().position(|r| r.thread_id == wid))
             .map(|i| format!("#{}", i + 1))
             .unwrap_or_else(|| "winner".to_string());
-        let mode_str = race.resolution_mode.map(resolution_mode_label).unwrap_or("Resolved");
-        let text = format!(" {mode_str} on {winner_slot} · Enter jump · d diff · t trace · Esc close");
+        let mode_str = race
+            .resolution_mode
+            .map(resolution_mode_label)
+            .unwrap_or("Resolved");
+        let text =
+            format!(" {mode_str} on {winner_slot} · Enter jump · d diff · t trace · Esc close");
         Line::from(Span::styled(
             truncate_single_line(&text, width),
-            Style::default().fg(theme.success).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.success)
+                .add_modifier(Modifier::BOLD),
         ))
     } else {
-        Line::from(Span::styled(truncate_single_line(&format!(" {RACE_KEY_LEGEND}"), width), muted))
+        Line::from(Span::styled(
+            truncate_single_line(&format!(" {RACE_KEY_LEGEND}"), width),
+            muted,
+        ))
     };
 
-    let lines = if area.height >= 2 { vec![detail_line, action_line] } else { vec![action_line] };
+    let lines = if area.height >= 2 {
+        vec![detail_line, action_line]
+    } else {
+        vec![action_line]
+    };
     f.render_widget(Paragraph::new(lines), area);
 }
 
@@ -560,13 +707,24 @@ pub(crate) fn render_race_scorecard_with_snapshot(
     now_ms: u64,
     theme: &ThemePalette,
 ) -> RacePaneRenderResult {
-    let empty_res = |inner_rect| RacePaneRenderResult { scroll_y: 0, max_scroll: 0, inner_rect, hit_map: Vec::new() };
+    let empty_res = |inner_rect| RacePaneRenderResult {
+        scroll_y: 0,
+        max_scroll: 0,
+        inner_rect,
+        hit_map: Vec::new(),
+    };
     if area.width == 0 || area.height == 0 {
         return empty_res(None);
     }
 
-    let (title, right_badge) = format_header_title(race, slot_badge, area.width.saturating_sub(2) as usize, theme);
-    let mut block = rounded_block_styled(theme, borders, themed_border_style(theme, pane_focused)).title(title);
+    let (title, right_badge) = format_header_title(
+        race,
+        slot_badge,
+        area.width.saturating_sub(2) as usize,
+        theme,
+    );
+    let mut block =
+        rounded_block_styled(theme, borders, themed_border_style(theme, pane_focused)).title(title);
     if let Some(badge) = right_badge {
         block = block.title_top(badge.right_aligned());
     }
@@ -579,26 +737,53 @@ pub(crate) fn render_race_scorecard_with_snapshot(
 
     let Some(race) = race else {
         if area.width >= 24 && area.height >= 4 {
-            block = block.title_bottom(Line::from(Span::styled(" Esc close ", Style::default().fg(theme.muted))).right_aligned());
+            block = block.title_bottom(
+                Line::from(Span::styled(
+                    " Esc close ",
+                    Style::default().fg(theme.muted),
+                ))
+                .right_aligned(),
+            );
         }
         f.render_widget(block, area);
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled("  No active race found for this scorecard.", Style::default().fg(theme.muted)))),
+            Paragraph::new(Line::from(Span::styled(
+                "  No active race found for this scorecard.",
+                Style::default().fg(theme.muted),
+            ))),
             inner,
         );
         return empty_res(Some(inner));
     };
 
-    let selected_idx = (!race.racers.is_empty()).then(|| scorecard.selected_slot.min(race.racers.len() - 1));
+    let selected_idx =
+        (!race.racers.is_empty()).then(|| scorecard.selected_slot.min(race.racers.len() - 1));
     let selected_pair = selected_idx.and_then(|idx| race.racers.get(idx).map(|r| (idx, r)));
-    let (show_summary, two_summary_lines, show_col_header) = (inner.height >= 4, inner.height >= 7, inner.height >= 6);
-    let bottom_h: u16 = if inner.height >= 6 { 2 } else if inner.height >= 5 { 1 } else { 0 };
-    let summary_h: u16 = if !show_summary { 0 } else if two_summary_lines { 2 } else { 1 };
+    let (show_summary, two_summary_lines, show_col_header) =
+        (inner.height >= 4, inner.height >= 7, inner.height >= 6);
+    let bottom_h: u16 = if inner.height >= 6 {
+        2
+    } else if inner.height >= 5 {
+        1
+    } else {
+        0
+    };
+    let summary_h: u16 = if !show_summary {
+        0
+    } else if two_summary_lines {
+        2
+    } else {
+        1
+    };
     let top_h = summary_h + u16::from(show_col_header);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(top_h), Constraint::Min(1), Constraint::Length(bottom_h)])
+        .constraints([
+            Constraint::Length(top_h),
+            Constraint::Min(1),
+            Constraint::Length(bottom_h),
+        ])
         .split(inner);
     let (top_area, table_area, bottom_area) = (chunks[0], chunks[1], chunks[2]);
 
@@ -618,8 +803,14 @@ pub(crate) fn render_race_scorecard_with_snapshot(
     }
 
     if area.width >= 30 && area.height >= 4 {
-        let footer = if max_scroll > 0 { format!(" scroll {scroll_y}/{max_scroll} · Esc close ") } else { " Esc close ".to_string() };
-        block = block.title_bottom(Line::from(Span::styled(footer, Style::default().fg(theme.muted))).right_aligned());
+        let footer = if max_scroll > 0 {
+            format!(" scroll {scroll_y}/{max_scroll} · Esc close ")
+        } else {
+            " Esc close ".to_string()
+        };
+        block = block.title_bottom(
+            Line::from(Span::styled(footer, Style::default().fg(theme.muted))).right_aligned(),
+        );
     }
     f.render_widget(block, area);
 
@@ -640,7 +831,10 @@ pub(crate) fn render_race_scorecard_with_snapshot(
     let spin = SPINNER_FRAMES[(tick_count as usize) % SPINNER_FRAMES.len()];
     if race.racers.is_empty() {
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled("  No racers registered for this race.", Style::default().fg(theme.muted)))),
+            Paragraph::new(Line::from(Span::styled(
+                "  No racers registered for this race.",
+                Style::default().fg(theme.muted),
+            ))),
             table_area,
         );
     } else {
@@ -650,14 +844,40 @@ pub(crate) fn render_race_scorecard_with_snapshot(
         for (offset, racer) in race.racers[start..end].iter().enumerate() {
             let abs_idx = start + offset;
             let is_winner = race.winner_thread_id == Some(racer.thread_id);
-            rows.push(format_racer_row_line(racer, abs_idx, is_winner, &cols, selected_idx == Some(abs_idx), spin, now_ms, width, theme));
-            hit_map.push(RaceHitRow { screen_y: table_area.y + offset as u16, slot: abs_idx, thread_id: racer.thread_id.to_string() });
+            rows.push(format_racer_row_line(
+                racer,
+                abs_idx,
+                is_winner,
+                &cols,
+                selected_idx == Some(abs_idx),
+                spin,
+                now_ms,
+                width,
+                theme,
+            ));
+            hit_map.push(RaceHitRow {
+                screen_y: table_area.y + offset as u16,
+                slot: abs_idx,
+                thread_id: racer.thread_id.to_string(),
+            });
         }
         f.render_widget(Paragraph::new(rows), table_area);
     }
 
     if bottom_area.height > 0 {
-        render_bottom_strip(f, bottom_area, race, selected_pair, scorecard.armed_action.as_ref(), theme);
+        render_bottom_strip(
+            f,
+            bottom_area,
+            race,
+            selected_pair,
+            scorecard.armed_action.as_ref(),
+            theme,
+        );
     }
-    RacePaneRenderResult { scroll_y, max_scroll, inner_rect: Some(inner), hit_map }
+    RacePaneRenderResult {
+        scroll_y,
+        max_scroll,
+        inner_rect: Some(inner),
+        hit_map,
+    }
 }

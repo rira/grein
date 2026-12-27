@@ -151,7 +151,10 @@ impl App {
         }
     }
 
-    pub(crate) fn unread_badge_display(&self, thread_id: &str) -> Option<(&'static str, Color, bool)> {
+    pub(crate) fn unread_badge_display(
+        &self,
+        thread_id: &str,
+    ) -> Option<(&'static str, Color, bool)> {
         let theme = &self.ui_prefs.theme_palette;
         match self.effective_unread_badge(thread_id)? {
             UnreadBadge::Attention => Some((" !", theme.error, true)),
@@ -159,7 +162,11 @@ impl App {
         }
     }
 
-    pub(crate) fn unread_badge_span(&self, thread_id: &str, bg: Option<Color>) -> Option<Span<'static>> {
+    pub(crate) fn unread_badge_span(
+        &self,
+        thread_id: &str,
+        bg: Option<Color>,
+    ) -> Option<Span<'static>> {
         let (glyph, color, bold) = self.unread_badge_display(thread_id)?;
         let mut style = Style::default().fg(color);
         if let Some(bg_color) = bg {

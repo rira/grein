@@ -14,8 +14,7 @@ use crate::app::render_cache::theme_fingerprint;
 use crate::app::{AppState, SideQuestionModal};
 use crate::keymap::KeymapPreset;
 use crate::markdown::{
-    render_markdown_tagged_with_options, str_display_width, wrap_tagged_lines_with_meta,
-    LineMeta,
+    render_markdown_tagged_with_options, str_display_width, wrap_tagged_lines_with_meta, LineMeta,
 };
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::theme::ThemePalette;
@@ -85,11 +84,7 @@ pub struct SideQuestionModalHitMap {
     pub rendered_meta: Vec<LineMeta>,
 }
 
-fn push_plain_line(
-    lines: &mut Vec<Line<'static>>,
-    meta: &mut Vec<LineMeta>,
-    line: Line<'static>,
-) {
+fn push_plain_line(lines: &mut Vec<Line<'static>>, meta: &mut Vec<LineMeta>, line: Line<'static>) {
     lines.push(line);
     meta.push(LineMeta::default());
 }
@@ -199,12 +194,8 @@ fn build_side_question_body_lines(
         push_plain_line(&mut lines, &mut meta, Line::default());
 
         if !ex.answer.trim().is_empty() {
-            let cached = render_answer_cached_in(
-                side_question_md_cache(),
-                &ex.answer,
-                wrap_width,
-                theme,
-            );
+            let cached =
+                render_answer_cached_in(side_question_md_cache(), &ex.answer, wrap_width, theme);
             lines.extend(cached.0.iter().cloned());
             meta.extend(cached.1.iter().cloned());
         } else if let Some(ref err) = ex.error {
@@ -220,7 +211,11 @@ fn build_side_question_body_lines(
             } else {
                 format!("{spinner} Waiting for response…")
             };
-            push_plain_line(&mut lines, &mut meta, Line::from(Span::styled(label, muted_style)));
+            push_plain_line(
+                &mut lines,
+                &mut meta,
+                Line::from(Span::styled(label, muted_style)),
+            );
         }
 
         if let Some(ref err) = ex.error {
@@ -430,11 +425,8 @@ mod tests {
 
     #[test]
     fn side_question_modal_preserves_link_ranges_across_wrapping() {
-        let mut modal = SideQuestionModal::new(
-            SideQuestionContextMode::Btw,
-            None,
-            "q-1".to_string(),
-        );
+        let mut modal =
+            SideQuestionModal::new(SideQuestionContextMode::Btw, None, "q-1".to_string());
         modal.exchanges.push(SideQuestionExchange {
             question: "Where is the guide?".to_string(),
             answer: "Check [docs](https://example.com/guide) and https://example.com/very/long/endpoint/path".to_string(),
@@ -450,9 +442,17 @@ mod tests {
             .iter()
             .position(|l| l.spans.iter().any(|s| s.content.contains("docs")))
             .expect("docs line missing");
-        let docs_text: String = lines[docs_row].spans.iter().map(|s| s.content.as_ref()).collect();
-        let docs_col = crate::markdown::str_display_width(&docs_text[..docs_text.find("docs").unwrap()]);
-        assert_eq!(meta[docs_row].link_at(docs_col), Some("https://example.com/guide"));
+        let docs_text: String = lines[docs_row]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        let docs_col =
+            crate::markdown::str_display_width(&docs_text[..docs_text.find("docs").unwrap()]);
+        assert_eq!(
+            meta[docs_row].link_at(docs_col),
+            Some("https://example.com/guide")
+        );
 
         assert!(
             meta.iter().any(|m| {

@@ -239,10 +239,11 @@ impl AgentTurnService {
         self.runtime
             .capture_pre_turn_snapshot(&thread, user_node_id, thread.active_leaf_id)
             .await;
-        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "connecting".to_string(),
-        });
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: thread_id.to_string(),
+                status: "connecting".to_string(),
+            });
 
         let provider_opt = match self
             .runtime
@@ -413,7 +414,8 @@ impl AgentTurnService {
                 let saved_paths = match save_res {
                     Ok(paths) => paths,
                     Err(err) => {
-                        self.runtime.mark_thread_error(tid, thread_id, &err.to_string());
+                        self.runtime
+                            .mark_thread_error(tid, thread_id, &err.to_string());
                         return Err(err);
                     }
                 };
@@ -429,10 +431,11 @@ impl AgentTurnService {
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
 
-        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "waiting".to_string(),
-        });
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: thread_id.to_string(),
+                status: "waiting".to_string(),
+            });
 
         let (done_tx, mut done_rx) = oneshot::channel();
         let (ack_tx, ack_rx) = oneshot::channel();
@@ -476,11 +479,10 @@ impl AgentTurnService {
         }
         let (force_abort_tx, mut force_abort_rx) = watch::channel(false);
         let (done_watch_tx, done_watch_rx) = watch::channel(false);
-        let in_flight_seq = self.runtime.in_flight_turns.register(
-            thread_id,
-            force_abort_tx,
-            done_watch_rx,
-        );
+        let in_flight_seq =
+            self.runtime
+                .in_flight_turns
+                .register(thread_id, force_abort_tx, done_watch_rx);
         let _in_flight_guard = InFlightTurnGuard {
             runtime: Arc::clone(&self.runtime),
             thread_id: thread_id.to_string(),

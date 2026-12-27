@@ -76,13 +76,68 @@ fn is_env_assignment(token: &str) -> bool {
 
 fn is_shell_builtin_or_keyword(word: &str) -> bool {
     const BUILTINS: &[&str] = &[
-        "cd", "echo", "export", "unset", "set", "eval", "exec", "exit", "source", ".", "test",
-        "[", "[[", "if", "for", "while", "until", "case", "true", "false", "pwd", "printf", "read",
-        "shift", "trap", "umask", "wait", "type", "command", "builtin", "alias", "unalias", "hash",
-        "jobs", "fg", "bg", "kill", "local", "declare", "typeset", "readonly", "return", "break",
-        "continue", "history", "ulimit", "times", "getopts", "pushd", "popd", "dirs", "shopt",
-        "setopt", "unsetopt", "autoload", "emulate", "zmodload", "functions", "function", "time",
-        "{", "(",
+        "cd",
+        "echo",
+        "export",
+        "unset",
+        "set",
+        "eval",
+        "exec",
+        "exit",
+        "source",
+        ".",
+        "test",
+        "[",
+        "[[",
+        "if",
+        "for",
+        "while",
+        "until",
+        "case",
+        "true",
+        "false",
+        "pwd",
+        "printf",
+        "read",
+        "shift",
+        "trap",
+        "umask",
+        "wait",
+        "type",
+        "command",
+        "builtin",
+        "alias",
+        "unalias",
+        "hash",
+        "jobs",
+        "fg",
+        "bg",
+        "kill",
+        "local",
+        "declare",
+        "typeset",
+        "readonly",
+        "return",
+        "break",
+        "continue",
+        "history",
+        "ulimit",
+        "times",
+        "getopts",
+        "pushd",
+        "popd",
+        "dirs",
+        "shopt",
+        "setopt",
+        "unsetopt",
+        "autoload",
+        "emulate",
+        "zmodload",
+        "functions",
+        "function",
+        "time",
+        "{",
+        "(",
     ];
     BUILTINS.contains(&word)
 }
@@ -99,9 +154,7 @@ pub(super) fn should_auto_enable_interactive_with_env(
         .split([';', '|', '&', '<', '>', '(', ')', '{'])
         .next()
         .unwrap_or("");
-    if first_word.is_empty()
-        || first_word.contains('/')
-        || is_shell_builtin_or_keyword(first_word)
+    if first_word.is_empty() || first_word.contains('/') || is_shell_builtin_or_keyword(first_word)
     {
         return false;
     }

@@ -14,7 +14,10 @@ use super::types::{App, AppAction, OverlayModal};
 impl App {
     pub fn open_theme_picker_on_tab(&mut self, tab: SettingsModalTab) {
         self.prepare_for_modal();
-        let mut modal = ThemePickerModal::new(self.ui_prefs.theme_preset, self.ui_prefs.theme_overrides.clone());
+        let mut modal = ThemePickerModal::new(
+            self.ui_prefs.theme_preset,
+            self.ui_prefs.theme_overrides.clone(),
+        );
         modal.active_tab = tab;
         self.interaction.settings_modal_hit_map = None;
         self.interaction.settings_color_cursor = 0;
@@ -22,8 +25,10 @@ impl App {
     }
 
     pub(crate) fn recompute_theme_palette(&mut self) {
-        self.ui_prefs.theme_palette =
-            ThemePalette::from_prefs(Some(self.ui_prefs.theme_preset.as_str()), &self.ui_prefs.theme_overrides);
+        self.ui_prefs.theme_palette = ThemePalette::from_prefs(
+            Some(self.ui_prefs.theme_preset.as_str()),
+            &self.ui_prefs.theme_overrides,
+        );
     }
 
     pub(crate) fn switch_settings_modal_tab(&mut self, tab: SettingsModalTab) {
@@ -201,8 +206,7 @@ impl App {
             None => {
                 self.ui_prefs.theme_overrides.remove(token);
                 self.recompute_theme_palette();
-                self.interaction.status_notice =
-                    Some(format!("Color '{token}' reset preview"));
+                self.interaction.status_notice = Some(format!("Color '{token}' reset preview"));
             }
         }
     }
@@ -237,7 +241,9 @@ impl App {
                 .position(|&s| s.eq_ignore_ascii_case(existing.trim())),
         };
         let next_idx = if forward {
-            current_idx.map(|i| (i + 1) % swatches.len()).unwrap_or(1 % swatches.len())
+            current_idx
+                .map(|i| (i + 1) % swatches.len())
+                .unwrap_or(1 % swatches.len())
         } else {
             current_idx
                 .map(|i| if i == 0 { swatches.len() - 1 } else { i - 1 })
@@ -283,7 +289,8 @@ impl App {
             .get(token)
             .cloned()
             .unwrap_or_else(|| {
-                self.ui_prefs.theme_palette
+                self.ui_prefs
+                    .theme_palette
                     .color_for_field(token)
                     .map(ThemePalette::format_color)
                     .unwrap_or_else(|| "default".to_string())
@@ -298,11 +305,11 @@ impl App {
 
     pub(crate) fn commit_color_input(&mut self) {
         let fields = ordered_color_fields();
-        let Some((idx, raw)) = self
-            .modals
-            .settings()
-            .and_then(|p| p.color_input.as_ref().map(|s| (p.color_selected, s.clone())))
-        else {
+        let Some((idx, raw)) = self.modals.settings().and_then(|p| {
+            p.color_input
+                .as_ref()
+                .map(|s| (p.color_selected, s.clone()))
+        }) else {
             return;
         };
         let Some(&(token, _)) = fields.get(idx) else {
@@ -331,7 +338,6 @@ impl App {
             ));
         }
     }
-
 
     pub(crate) fn handle_key_settings_modal(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -364,8 +370,7 @@ impl App {
                     let mut cursor = self.interaction.settings_color_cursor;
                     if let Some(picker) = self.modals.settings_mut() {
                         if let Some(ref mut buf) = picker.color_input {
-                            let outcome =
-                                crate::ui::apply_edit_key_to(buf, &mut cursor, key, true);
+                            let outcome = crate::ui::apply_edit_key_to(buf, &mut cursor, key, true);
                             if outcome.text_changed() {
                                 picker.color_error = None;
                             }

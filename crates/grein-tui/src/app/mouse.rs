@@ -26,15 +26,25 @@ impl App {
     pub fn read_primary_or_clipboard(&self) -> Result<String, String> {
         match self.services.clipboard.read_primary() {
             Ok(s) if !s.is_empty() => Ok(s),
-            Ok(_) => self.services.clipboard.read_clipboard().or(Ok(String::new())),
+            Ok(_) => self
+                .services
+                .clipboard
+                .read_clipboard()
+                .or(Ok(String::new())),
             Err(_) => self.services.clipboard.read_clipboard(),
         }
     }
 
     pub(super) fn visible_right_pane_target(&self) -> (SelectionPane, String) {
         let tree_focused = self.interaction.focused_pane == FocusedPane::Tree;
-        if tree_focused && !self.ui_prefs.sidebar_hidden && self.worktree_panel.sidebar_view == SidebarView::Worktrees {
-            return (SelectionPane::WorktreeDiff, self.thread_store.active_thread_id.clone());
+        if tree_focused
+            && !self.ui_prefs.sidebar_hidden
+            && self.worktree_panel.sidebar_view == SidebarView::Worktrees
+        {
+            return (
+                SelectionPane::WorktreeDiff,
+                self.thread_store.active_thread_id.clone(),
+            );
         }
         if let Some((ref parent_id, _)) = self.interaction.inspected_subagent {
             return (SelectionPane::SubagentInspector, parent_id.clone());
@@ -42,17 +52,19 @@ impl App {
         if let Some(ref trace) = self.interaction.trace_inspector {
             return (SelectionPane::TraceInspector, trace.thread_id.clone());
         }
-        let display_thread_id =
-            if tree_focused && !self.ui_prefs.sidebar_hidden && self.worktree_panel.sidebar_view == SidebarView::Grein {
-                let sel_id = self.selected_tree_thread_info().0;
-                if !sel_id.is_empty() {
-                    sel_id
-                } else {
-                    self.thread_store.active_thread_id.clone()
-                }
+        let display_thread_id = if tree_focused
+            && !self.ui_prefs.sidebar_hidden
+            && self.worktree_panel.sidebar_view == SidebarView::Grein
+        {
+            let sel_id = self.selected_tree_thread_info().0;
+            if !sel_id.is_empty() {
+                sel_id
             } else {
                 self.thread_store.active_thread_id.clone()
-            };
+            }
+        } else {
+            self.thread_store.active_thread_id.clone()
+        };
         let pane = if self.is_terminal_thread(&display_thread_id) {
             SelectionPane::Terminal
         } else {
@@ -86,7 +98,8 @@ impl App {
             && pane == SelectionPane::Transcript;
         let mut layout = crate::render::compute_app_layout(self, area, strip_h, !show_composer);
         if show_composer && layout.composer_area.height > 0 {
-            let composer_w = crate::render::composer_text_width(layout.composer_area.width) as usize;
+            let composer_w =
+                crate::render::composer_text_width(layout.composer_area.width) as usize;
             let visual_rows = crate::render::layout_composer_visual_rows(
                 &self.composer.input_buffer,
                 self.composer.cursor_position,
@@ -108,7 +121,8 @@ impl App {
             let inner_w = layout.tree_area.width - 2;
             let mut inner_h = layout.tree_area.height - 2;
             if self.worktree_panel.sidebar_view == SidebarView::Worktrees
-                && (self.worktree_panel.worktree_filter_active || !self.worktree_panel.worktree_filter_query.is_empty())
+                && (self.worktree_panel.worktree_filter_active
+                    || !self.worktree_panel.worktree_filter_query.is_empty())
                 && inner_h >= 2
             {
                 inner_y += 1;
@@ -134,19 +148,17 @@ impl App {
             let rh = layout.transcript_area.height.saturating_sub(2);
             (rw > 0 && rh > 0).then_some(Rect::new(rx, ry, rw, rh))
         };
-        let composer_inner = if show_composer
-            && layout.composer_area.width > 2
-            && layout.composer_area.height > 2
-        {
-            Some(Rect::new(
-                layout.composer_area.x + 1,
-                layout.composer_area.y + 1,
-                layout.composer_area.width - 2,
-                layout.composer_area.height - 2,
-            ))
-        } else {
-            None
-        };
+        let composer_inner =
+            if show_composer && layout.composer_area.width > 2 && layout.composer_area.height > 2 {
+                Some(Rect::new(
+                    layout.composer_area.x + 1,
+                    layout.composer_area.y + 1,
+                    layout.composer_area.width - 2,
+                    layout.composer_area.height - 2,
+                ))
+            } else {
+                None
+            };
         PaneRects {
             tree_inner,
             right_inner,
@@ -229,7 +241,8 @@ impl App {
         match sel.pane {
             SelectionPane::Terminal => {
                 let snap_opt = self
-                    .interaction.frozen_pty_snapshot
+                    .interaction
+                    .frozen_pty_snapshot
                     .as_ref()
                     .filter(|(tid, _)| tid == display_thread_id)
                     .map(|(_, s)| s)
@@ -243,13 +256,16 @@ impl App {
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
             | SelectionPane::TraceInspector
-            | SelectionPane::SideQuestion => {
-                extract_lines_selection(lines, meta, start, end)
-            }
+            | SelectionPane::SideQuestion => extract_lines_selection(lines, meta, start, end),
         }
     }
 
-    fn clamp_to_right_content(&self, right_inner: Rect, pane: SelectionPane, pos: Position) -> (usize, usize) {
+    fn clamp_to_right_content(
+        &self,
+        right_inner: Rect,
+        pane: SelectionPane,
+        pos: Position,
+    ) -> (usize, usize) {
         clamp_pos_to_content(right_inner, self.scroll_y_for_pane(pane), pos)
     }
 
@@ -291,12 +307,17 @@ impl App {
             sel.anchor,
             sel.focus,
         );
-        let click_count = self.interaction.last_click_info.map(|(_, _, _, count)| count);
+        let click_count = self
+            .interaction
+            .last_click_info
+            .map(|(_, _, _, count)| count);
         if !sel.drag_moved {
             self.interaction.frozen_pty_snapshot = None;
             if right_inner.is_some_and(|r| r.contains(pos)) {
                 let (pane, display_thread_id) = self.visible_right_pane_target();
-                if pane == SelectionPane::Terminal && display_thread_id == self.thread_store.active_thread_id {
+                if pane == SelectionPane::Terminal
+                    && display_thread_id == self.thread_store.active_thread_id
+                {
                     self.set_focus(FocusedPane::Terminal);
                 } else if pane != SelectionPane::Terminal
                     && sel.pane == pane
@@ -374,7 +395,8 @@ impl App {
             }
             let row_idx = (self.thread_store.tree.scroll_offset as usize) + rel_row;
             if let Some(node_idx) = self
-                .thread_store.tree
+                .thread_store
+                .tree
                 .nodes
                 .iter()
                 .enumerate()
@@ -481,7 +503,9 @@ impl App {
             self.set_focus(FocusedPane::Composer);
         } else if rects.right_inner.is_some_and(|r| r.contains(pos)) {
             let (pane, display_thread_id) = self.visible_right_pane_target();
-            if pane == SelectionPane::Terminal && display_thread_id == self.thread_store.active_thread_id {
+            if pane == SelectionPane::Terminal
+                && display_thread_id == self.thread_store.active_thread_id
+            {
                 self.set_focus(FocusedPane::Terminal);
             }
         }
@@ -532,10 +556,12 @@ impl App {
             && !over_tree_pane
         {
             if is_up {
-                self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(3);
+                self.worktree_panel.worktree_diff_scroll =
+                    self.worktree_panel.worktree_diff_scroll.saturating_sub(3);
             } else {
                 self.worktree_panel.worktree_diff_scroll = self
-                    .worktree_panel.worktree_diff_scroll
+                    .worktree_panel
+                    .worktree_diff_scroll
                     .saturating_add(3)
                     .min(self.worktree_panel.worktree_diff_max_scroll);
             }
@@ -601,7 +627,8 @@ impl App {
             if row_count > 0 {
                 let prev = self.worktree_panel.worktree_selected_idx;
                 if is_up {
-                    self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.saturating_sub(1);
+                    self.worktree_panel.worktree_selected_idx =
+                        self.worktree_panel.worktree_selected_idx.saturating_sub(1);
                 } else if self.worktree_panel.worktree_selected_idx + 1 < row_count {
                     self.worktree_panel.worktree_selected_idx += 1;
                 }
@@ -691,7 +718,11 @@ impl App {
 
         let rects = self.effective_pane_rects();
         let pos = Position::new(mouse.column, mouse.row);
-        let is_dragging = self.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging);
+        let is_dragging = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.dragging);
 
         if is_dragging {
             match mouse.kind {
@@ -701,7 +732,8 @@ impl App {
                     return handled;
                 }
                 MouseEventKind::Up(MouseButton::Left) => {
-                    let handled = self.finish_drag_selection(rects.right_inner, pos, mouse.modifiers);
+                    let handled =
+                        self.finish_drag_selection(rects.right_inner, pos, mouse.modifiers);
                     self.sync_focus_out();
                     return handled;
                 }
@@ -723,7 +755,9 @@ impl App {
             && self.interaction.focused_pane == FocusedPane::Terminal
             && self.active_is_terminal()
             && !self.is_terminal_exited(&self.thread_store.active_thread_id)
-            && !mouse.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+            && !mouse
+                .modifiers
+                .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
         {
             if let Some(right_inner) = rects.right_inner {
                 if right_inner.contains(pos) {

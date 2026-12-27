@@ -212,7 +212,9 @@ impl App {
             if let Some(ref tid) = perm.thread_id {
                 self.mark_unread_badge(tid, UnreadBadge::Attention);
             }
-            self.modals.permission_meta.insert(perm.request_id.clone(), meta);
+            self.modals
+                .permission_meta
+                .insert(perm.request_id.clone(), meta);
             self.modals.deferred_permissions.push_back(perm);
             self.set_typed_notice(StatusNoticeKind::Warning, notice, None);
             return;
@@ -222,7 +224,11 @@ impl App {
     }
 
     pub fn expire_active_permission_grace_for_test(&mut self) {
-        let Some(req_id) = self.modals.active_permission().map(|p| p.request_id.clone()) else {
+        let Some(req_id) = self
+            .modals
+            .active_permission()
+            .map(|p| p.request_id.clone())
+        else {
             return;
         };
         let meta = self.modals.permission_meta.entry(req_id).or_default();
@@ -240,7 +246,10 @@ impl App {
     }
 
     pub fn defer_active_permission(&mut self) {
-        if !matches!(self.modals.urgent_queue.front(), Some(UrgentModal::Permission(_))) {
+        if !matches!(
+            self.modals.urgent_queue.front(),
+            Some(UrgentModal::Permission(_))
+        ) {
             return;
         }
         self.modals.permission_scroll_offset = 0;
@@ -308,16 +317,15 @@ impl App {
                 .modals
                 .permission_meta(&perm.request_id)
                 .is_some_and(|m| m.manually_deferred);
-            let matches_active = perm
-                .thread_id
-                .as_deref()
-                .is_none_or(|tid| tid == active_id);
+            let matches_active = perm.thread_id.as_deref().is_none_or(|tid| tid == active_id);
             if !manually_deferred && matches_active {
                 let meta = self
                     .modals
                     .permission_meta
                     .remove(&perm.request_id)
-                    .unwrap_or_else(|| self.resolve_permission_context_meta(perm.thread_id.as_deref()));
+                    .unwrap_or_else(|| {
+                        self.resolve_permission_context_meta(perm.thread_id.as_deref())
+                    });
                 self.modals.push_permission_with_meta(perm, meta);
                 promoted = true;
             } else {

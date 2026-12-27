@@ -92,7 +92,10 @@ fn delete_git_snapshots_batch_deletes_multiple_refs_in_one_batch() {
         shadow_path: None,
     };
     assert!(delete_git_snapshots_batch(&repo, &[bad_ref, keep.handle.clone()]).is_err());
-    assert!(ref_exists(&repo, &rk), "rejected batch must not delete valid refs");
+    assert!(
+        ref_exists(&repo, &rk),
+        "rejected batch must not delete valid refs"
+    );
 
     let shadow_handle = SnapshotHandle {
         snapshot_id: "shadow".to_string(),

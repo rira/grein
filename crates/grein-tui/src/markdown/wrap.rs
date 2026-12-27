@@ -1,12 +1,12 @@
 #[path = "wrap_helpers.rs"]
 mod wrap_helpers;
 
-pub(crate) use wrap_helpers::{char_display_width, next_grapheme_len, str_display_width};
-pub(super) use wrap_helpers::{push_merged_span, spans_display_width};
 use wrap_helpers::{
     append_chunks_to_line, begin_continuation_row, detect_list_hanging_indent, push_chunk,
     tag_spans_with_ranges,
 };
+pub(crate) use wrap_helpers::{char_display_width, next_grapheme_len, str_display_width};
+pub(super) use wrap_helpers::{push_merged_span, spans_display_width};
 
 use std::sync::Arc;
 
@@ -279,14 +279,13 @@ fn push_spans_char_wrapped(
             let g_len = next_grapheme_len(rest);
             let grapheme = &rest[..g_len];
             let gw = str_display_width(grapheme);
-            let row_base_w = if out.is_empty() { 0 } else { hanging_indent_cols };
+            let row_base_w = if out.is_empty() {
+                0
+            } else {
+                hanging_indent_cols
+            };
             if *cur_w > row_base_w && *cur_w + gw > max_width {
-                push_wrapped_line(
-                    out,
-                    tracker.as_deref_mut(),
-                    std::mem::take(cur_line),
-                    false,
-                );
+                push_wrapped_line(out, tracker.as_deref_mut(), std::mem::take(cur_line), false);
                 begin_continuation_row(cur_line, cur_w, hanging_indent_cols);
             }
             if gw > 0 {
@@ -367,9 +366,19 @@ pub(super) fn wrap_spans_to_width_with_ranges(
 
                 if cur_w > 0 && cur_w + space_w + word_w <= max_w {
                     if let Some((sp_chunks, _)) = pending_space.take() {
-                        append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, sp_chunks);
+                        append_chunks_to_line(
+                            &mut cur_line,
+                            Some(&mut tracker),
+                            &mut cur_w,
+                            sp_chunks,
+                        );
                     }
-                    append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, word_chunks);
+                    append_chunks_to_line(
+                        &mut cur_line,
+                        Some(&mut tracker),
+                        &mut cur_w,
+                        word_chunks,
+                    );
                 } else {
                     let broke_on_ws = pending_space.take().is_some();
                     if cur_w > 0 {
@@ -383,7 +392,12 @@ pub(super) fn wrap_spans_to_width_with_ranges(
                     }
 
                     if word_w <= max_w {
-                        append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, word_chunks);
+                        append_chunks_to_line(
+                            &mut cur_line,
+                            Some(&mut tracker),
+                            &mut cur_w,
+                            word_chunks,
+                        );
                     } else {
                         push_spans_char_wrapped(
                             &mut lines,
@@ -624,12 +638,26 @@ fn wrap_styled_line_with_meta_opt(
 
                 if cur_w + ws_w + word_w <= max_width {
                     if let Some((sp_chunks, _)) = pending_ws.take() {
-                        append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, sp_chunks);
+                        append_chunks_to_line(
+                            &mut cur_line,
+                            Some(&mut tracker),
+                            &mut cur_w,
+                            sp_chunks,
+                        );
                     }
-                    append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, word_chunks);
+                    append_chunks_to_line(
+                        &mut cur_line,
+                        Some(&mut tracker),
+                        &mut cur_w,
+                        word_chunks,
+                    );
                 } else {
                     let broke_on_ws = pending_ws.take().is_some();
-                    let row_base_w = if out.is_empty() { 0 } else { hanging_indent_cols };
+                    let row_base_w = if out.is_empty() {
+                        0
+                    } else {
+                        hanging_indent_cols
+                    };
                     if cur_w > row_base_w && (has_word_on_line || word_w <= max_width) {
                         push_wrapped_line(
                             &mut out,
@@ -641,7 +669,12 @@ fn wrap_styled_line_with_meta_opt(
                     }
 
                     if cur_w + word_w <= max_width {
-                        append_chunks_to_line(&mut cur_line, Some(&mut tracker), &mut cur_w, word_chunks);
+                        append_chunks_to_line(
+                            &mut cur_line,
+                            Some(&mut tracker),
+                            &mut cur_w,
+                            word_chunks,
+                        );
                     } else {
                         push_spans_char_wrapped(
                             &mut out,

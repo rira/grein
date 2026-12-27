@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane};
 use grein_tui::clipboard::ClipboardPort;
@@ -394,11 +392,7 @@ fn btw_esc_and_ctrl_c_clear_selection_first_then_close_on_second_press() {
     let (x, y) = find_text_in_rect(&term, hit.body_area, "selectable");
 
     let select_word = |app: &mut App| {
-        assert!(app.handle_mouse_event(mouse(
-            MouseEventKind::Down(MouseButton::Left),
-            x,
-            y,
-        )));
+        assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y,)));
         assert!(app.handle_mouse_event(mouse(
             MouseEventKind::Drag(MouseButton::Left),
             x + "selectable".len() as u16 - 1,
@@ -431,11 +425,7 @@ fn btw_esc_and_ctrl_c_clear_selection_first_then_close_on_second_press() {
         .clone()
         .expect("hit map");
     let (x2, y2) = find_text_in_rect(&term, hit2.body_area, "selectable");
-    assert!(app2.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        x2,
-        y2,
-    )));
+    assert!(app2.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x2, y2,)));
     assert!(app2.handle_mouse_event(mouse(
         MouseEventKind::Drag(MouseButton::Left),
         x2 + "selectable".len() as u16 - 1,
@@ -470,26 +460,16 @@ fn btw_click_outside_closes_and_clears_selection_and_hit_map() {
         .clone()
         .expect("hit map");
     let (x, y) = find_text_in_rect(&term, hit.body_area, "outside");
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        x,
-        y,
-    )));
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Drag(MouseButton::Left),
-        x + 6,
-        y,
-    )));
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Up(MouseButton::Left),
-        x + 6,
-        y,
-    )));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y,)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), x + 6, y,)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x + 6, y,)));
     assert!(app.has_copyable_side_question_selection());
 
     // Clicking inside popup_area outside body_area (e.g. input row) clears selection without closing
     let input_y = hit.body_area.bottom();
-    assert!(hit.popup_area.contains(ratatui::layout::Position::new(hit.body_area.x, input_y)));
+    assert!(hit
+        .popup_area
+        .contains(ratatui::layout::Position::new(hit.body_area.x, input_y)));
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         hit.body_area.x + 1,
@@ -499,28 +479,12 @@ fn btw_click_outside_closes_and_clears_selection_and_hit_map() {
     assert_eq!(app.top_modal(), Some(ActiveModal::SideQuestion));
 
     // Re-create selection, then click outside popup_area -> closes modal, clears selection & hit map
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        x,
-        y,
-    )));
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Drag(MouseButton::Left),
-        x + 6,
-        y,
-    )));
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Up(MouseButton::Left),
-        x + 6,
-        y,
-    )));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y,)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), x + 6, y,)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x + 6, y,)));
     assert!(app.has_copyable_side_question_selection());
 
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        0,
-        0,
-    )));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 0, 0,)));
     assert_eq!(app.top_modal(), None);
     assert!(app.interaction.pane_selection.is_none());
     assert!(app.interaction.side_question_modal_hit_map.is_none());
@@ -568,7 +532,8 @@ fn btw_footer_hints_are_os_aware_selection_aware_and_non_clipping() {
     draw_frame_mut(&mut term, &mut app).unwrap();
     let std_idle = render_screen(&term);
     assert!(
-        std_idle.contains("Enter send · PgUp/PgDn scroll · Drag/Ctrl+Shift+C/Ctrl+Y copy · Esc close"),
+        std_idle
+            .contains("Enter send · PgUp/PgDn scroll · Drag/Ctrl+Shift+C/Ctrl+Y copy · Esc close"),
         "{std_idle}"
     );
 
@@ -578,7 +543,10 @@ fn btw_footer_hints_are_os_aware_selection_aware_and_non_clipping() {
     let narrow_hit = app.interaction.side_question_modal_hit_map.clone().unwrap();
     let popup_lines = render_rect_lines(&narrow, narrow_hit.popup_area);
     let footer_row = &popup_lines[popup_lines.len() - 2];
-    assert!(footer_row.contains("copy"), "expected compact copy hint in {footer_row:?}");
+    assert!(
+        footer_row.contains("copy"),
+        "expected compact copy hint in {footer_row:?}"
+    );
 }
 
 #[test]
@@ -586,7 +554,10 @@ fn btw_wrapped_markdown_and_scrolled_body_selection_extracts_clean_text() {
     let long_para = format!(
         "StartMarker {} EndMarker\n\n{}\n\nTailMarker",
         "wrapword ".repeat(12).trim(),
-        (1..=25).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n")
+        (1..=25)
+            .map(|i| format!("Line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let (mut app, clip) = setup_btw_app_with_answer(&long_para);
     let mut term = Terminal::new(TestBackend::new(70, 20)).unwrap();
@@ -601,7 +572,10 @@ fn btw_wrapped_markdown_and_scrolled_body_selection_extracts_clean_text() {
 
     let (sx, sy) = find_text_in_rect(&term, hit.body_area, "StartMarker");
     let (ex, ey) = find_text_in_rect(&term, hit.body_area, "EndMarker");
-    assert!(ey > sy, "expected StartMarker and EndMarker to wrap across rows");
+    assert!(
+        ey > sy,
+        "expected StartMarker and EndMarker to wrap across rows"
+    );
 
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), sx, sy)));
     assert!(app.handle_mouse_event(mouse(
@@ -618,5 +592,8 @@ fn btw_wrapped_markdown_and_scrolled_body_selection_extracts_clean_text() {
     let copied = clip.last().expect("copied wrapped selection");
     assert!(copied.starts_with("StartMarker "));
     assert!(copied.ends_with(" EndMarker"));
-    assert!(!copied.contains('\n'), "soft-wrapped prose must join with spaces: {copied:?}");
+    assert!(
+        !copied.contains('\n'),
+        "soft-wrapped prose must join with spaces: {copied:?}"
+    );
 }

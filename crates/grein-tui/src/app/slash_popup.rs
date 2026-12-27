@@ -45,7 +45,11 @@ fn rank_command_match(cmd: &str, trimmed: &str, query_low: &str) -> Option<u8> {
 
 fn fingerprint_thread_commands(app: &App) -> u64 {
     let mut hasher = DefaultHasher::new();
-    if let Some(cmds) = app.thread_store.thread_commands.get(&app.thread_store.active_thread_id) {
+    if let Some(cmds) = app
+        .thread_store
+        .thread_commands
+        .get(&app.thread_store.active_thread_id)
+    {
         cmds.len().hash(&mut hasher);
         for cmd in cmds {
             cmd.name.hash(&mut hasher);
@@ -113,7 +117,11 @@ impl App {
             let after_slash = &trimmed[1..];
             let query_low = after_slash.to_ascii_lowercase();
             let mut pool: Vec<SlashPopupCandidate> = Vec::new();
-            if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
+            if let Some(cmds) = self
+                .thread_store
+                .thread_commands
+                .get(&self.thread_store.active_thread_id)
+            {
                 for cmd in cmds {
                     let clean = cmd.name.trim();
                     if clean.is_empty() {
@@ -147,7 +155,10 @@ impl App {
                         SlashPopupCandidate {
                             command: format!("/:{}", spec.name),
                             arg_hint: spec.arg_hint,
-                            description: format!("Grein command (use /:{}) — {}", spec.name, spec.description),
+                            description: format!(
+                                "Grein command (use /:{}) — {}",
+                                spec.name, spec.description
+                            ),
                         },
                     );
                 }
@@ -227,26 +238,31 @@ impl App {
             env_fingerprint: if is_shell { fingerprint_shell_env() } else { 0 },
         };
 
-        self.composer.autocomplete_cache.get_or_compute_popup(key, || {
-            if is_shell {
-                let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
-                let cwd_path = cwd.as_deref().map(PathBuf::from);
-                let home = std::env::var_os("HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(PathBuf::from);
-                let path_env = std::env::var_os("PATH");
-                AutocompleteFactory::shell_popup_candidates(
-                    &self.composer.input_buffer,
-                    cursor,
-                    cwd_path.as_deref(),
-                    home.as_deref(),
-                    path_env.as_deref(),
-                    &self.composer.autocomplete_recent_prompts,
-                )
-            } else {
-                self.compute_slash_or_colon_popup_candidates(trimmed)
-            }
-        })
+        self.composer
+            .autocomplete_cache
+            .get_or_compute_popup(key, || {
+                if is_shell {
+                    let cursor = clamp_char_boundary(
+                        &self.composer.input_buffer,
+                        self.composer.cursor_position,
+                    );
+                    let cwd_path = cwd.as_deref().map(PathBuf::from);
+                    let home = std::env::var_os("HOME")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from);
+                    let path_env = std::env::var_os("PATH");
+                    AutocompleteFactory::shell_popup_candidates(
+                        &self.composer.input_buffer,
+                        cursor,
+                        cwd_path.as_deref(),
+                        home.as_deref(),
+                        path_env.as_deref(),
+                        &self.composer.autocomplete_recent_prompts,
+                    )
+                } else {
+                    self.compute_slash_or_colon_popup_candidates(trimmed)
+                }
+            })
     }
 
     pub fn has_visible_slash_popup(&self) -> bool {
@@ -287,7 +303,11 @@ impl App {
 
     fn sync_composer_completion_to_slash_selection(&mut self, chosen_command: &str) {
         if let Some(ref mut ac) = self.composer.composer_completion {
-            if let Some(pos) = ac.matches.iter().position(|m| m.full_text == chosen_command) {
+            if let Some(pos) = ac
+                .matches
+                .iter()
+                .position(|m| m.full_text == chosen_command)
+            {
                 ac.selected_idx = pos;
             }
         }
@@ -305,7 +325,8 @@ impl App {
                     command.to_string()
                 };
                 self.composer.cursor_position = self.composer.input_buffer.len();
-            } else if let Some(tok) = extract_active_token(&self.composer.input_buffer, self.composer.cursor_position)
+            } else if let Some(tok) =
+                extract_active_token(&self.composer.input_buffer, self.composer.cursor_position)
             {
                 let start = tok.token_start;
                 let end = tok.token_end;
@@ -314,7 +335,9 @@ impl App {
                 } else {
                     command.to_string()
                 };
-                self.composer.input_buffer.replace_range(start..end, &replacement);
+                self.composer
+                    .input_buffer
+                    .replace_range(start..end, &replacement);
                 self.composer.cursor_position = start + replacement.len();
             } else {
                 self.composer.input_buffer = command.to_string();
@@ -409,13 +432,21 @@ impl App {
                     self.sync_composer_completion_to_slash_selection(&cmd);
                     return true;
                 }
-                KeyCode::Right if self.composer.cursor_position == self.composer.input_buffer.len() => {
+                KeyCode::Right
+                    if self.composer.cursor_position == self.composer.input_buffer.len() =>
+                {
                     let chosen = &candidates[idx].command;
                     let already_matches = if is_shell {
-                        extract_active_token(&self.composer.input_buffer, self.composer.cursor_position)
-                            .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(chosen))
+                        extract_active_token(
+                            &self.composer.input_buffer,
+                            self.composer.cursor_position,
+                        )
+                        .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(chosen))
                     } else {
-                        self.composer.input_buffer.trim().eq_ignore_ascii_case(chosen)
+                        self.composer
+                            .input_buffer
+                            .trim()
+                            .eq_ignore_ascii_case(chosen)
                     };
                     if !already_matches {
                         let cmd = chosen.clone();
@@ -432,7 +463,11 @@ impl App {
                             self.composer.cursor_position,
                         )
                         .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(&chosen))
-                            || self.composer.input_buffer.trim().eq_ignore_ascii_case(&chosen);
+                            || self
+                                .composer
+                                .input_buffer
+                                .trim()
+                                .eq_ignore_ascii_case(&chosen);
                         if already_matches {
                             return false;
                         }
@@ -474,7 +509,10 @@ impl App {
                             return false;
                         }
                     }
-                    if self.slash_popup_candidate_arg_hint(selected).starts_with('<') {
+                    if self
+                        .slash_popup_candidate_arg_hint(selected)
+                        .starts_with('<')
+                    {
                         let cmd = selected.command.clone();
                         self.apply_slash_popup_completion(&cmd, true);
                         return true;

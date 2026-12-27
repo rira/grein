@@ -86,7 +86,8 @@ impl RaceService {
             )));
         }
 
-        let resolved_specs = self.validate_and_resolve_specs(&req.racers, parent.agent_provider.as_deref())?;
+        let resolved_specs =
+            self.validate_and_resolve_specs(&req.racers, parent.agent_provider.as_deref())?;
         let base_cwd = self.runtime.effective_thread_dir(&parent).await;
         let base_cwd_str = base_cwd.to_string_lossy().into_owned();
         let workspace_root = self.runtime.resolve_thread_workspace_root_str(&parent);
@@ -268,7 +269,9 @@ impl RaceService {
             racers,
         };
 
-        self.runtime.race_coordinator.upsert_and_emit(snapshot.clone());
+        self.runtime
+            .race_coordinator
+            .upsert_and_emit(snapshot.clone());
 
         for racer in &snapshot.racers {
             let tid_str = racer.thread_id.0.to_string();
@@ -663,7 +666,9 @@ impl RaceService {
             race: updated_race,
             files_changed,
             conflicting_files: Vec::new(),
-            summary: format!("Kept race result from {winner_label} without modifying base workspace"),
+            summary: format!(
+                "Kept race result from {winner_label} without modifying base workspace"
+            ),
         })
     }
 
@@ -714,11 +719,7 @@ impl RaceService {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    parent_provider
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                });
+                .or_else(|| parent_provider.map(str::trim).filter(|s| !s.is_empty()));
             let canonical_provider = match requested {
                 Some(raw) => Some(
                     self.runtime
@@ -823,7 +824,10 @@ impl RaceService {
         diff_stats: Option<(usize, usize)>,
     ) -> Result<(), EngineError> {
         let parent_id_str = parent_tid.0.to_string();
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(&parent_id_str).await?;
+        let _turn_guard = self
+            .runtime
+            .acquire_thread_turn_lock(&parent_id_str)
+            .await?;
 
         let target_cmd_tx = {
             let state = self.runtime.lock()?;
@@ -884,10 +888,7 @@ fn find_racer_index(race: &RaceSnapshot, thread_id: &ThreadId) -> Result<usize, 
         .iter()
         .position(|r| &r.thread_id == thread_id)
         .ok_or_else(|| {
-            EngineError::NotFound(format!(
-                "racer thread {} in race {}",
-                thread_id, race.id
-            ))
+            EngineError::NotFound(format!("racer thread {} in race {}", thread_id, race.id))
         })
 }
 

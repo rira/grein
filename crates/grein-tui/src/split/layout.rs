@@ -12,7 +12,10 @@ pub fn clamp_split_ratio(ratio_permille: u16, total_cells: u16, min_cells: u16) 
     }
     let min_permille = ((u32::from(min_cells) * 1000).div_ceil(u32::from(total_cells))) as u16;
     let max_permille = 1000u16.saturating_sub(min_permille);
-    clamped.clamp(min_permille.min(max_permille), max_permille.max(min_permille))
+    clamped.clamp(
+        min_permille.min(max_permille),
+        max_permille.max(min_permille),
+    )
 }
 
 pub fn ratio_from_offset(offset: u16, total_cells: u16, min_cells: u16) -> u16 {
@@ -51,8 +54,7 @@ fn split_axis(
 }
 
 fn split_horizontal(area: Rect, ratio_permille: u16) -> (Rect, Rect) {
-    let ((x1, w1), (x2, w2)) =
-        split_axis(area.width, area.x, ratio_permille, MIN_SPLIT_PANE_WIDTH);
+    let ((x1, w1), (x2, w2)) = split_axis(area.width, area.x, ratio_permille, MIN_SPLIT_PANE_WIDTH);
     (
         Rect::new(x1, area.y, w1, area.height),
         Rect::new(x2, area.y, w2, area.height),
@@ -202,18 +204,10 @@ pub fn split_dividers_for_layout(
         }
         SplitLayout::FourGrid => {
             if let [tl, tr, bl, br] = rects.as_slice() {
-                let left_col = Rect::new(
-                    tl.x,
-                    area.y,
-                    tl.width,
-                    tl.height.saturating_add(bl.height),
-                );
-                let right_col = Rect::new(
-                    tr.x,
-                    area.y,
-                    tr.width,
-                    tr.height.saturating_add(br.height),
-                );
+                let left_col =
+                    Rect::new(tl.x, area.y, tl.width, tl.height.saturating_add(bl.height));
+                let right_col =
+                    Rect::new(tr.x, area.y, tr.width, tr.height.saturating_add(br.height));
                 let vert = vertical_seam_rect(left_col, right_col);
                 let horiz_left = horizontal_seam_rect(*tl, *bl);
                 let horiz_right = horizontal_seam_rect(*tr, *br);

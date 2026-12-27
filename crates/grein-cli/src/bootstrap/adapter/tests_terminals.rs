@@ -36,8 +36,8 @@ async fn test_engine_client_port_terminal_and_worktree_methods() {
     run_git(&["commit", "-m", "init"]);
 
     let db_path = temp.path().join("session.db");
-    let engine = InProcessEngine::open_with_config(&db_path, repo_root.clone(), None)
-        .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, repo_root.clone(), None).expect("open");
     let port = EngineClientPort::new(engine);
 
     let session = port.hydrate_session().await.expect("hydrate");
@@ -103,8 +103,7 @@ async fn test_engine_client_port_create_terminal_non_live_emits_metadata_before_
     let db_path = temp.path().join("port_order.db");
 
     let engine =
-        InProcessEngine::open_with_config(&db_path, canonical_dir.clone(), None)
-            .expect("open");
+        InProcessEngine::open_with_config(&db_path, canonical_dir.clone(), None).expect("open");
     let port = EngineClientPort::new(engine);
 
     let session = port.hydrate_session().await.expect("hydrate");
@@ -172,7 +171,13 @@ async fn test_engine_client_port_pty_scroll_and_restart() {
     let session = port.hydrate_session().await.expect("hydrate");
     let mut rx = port.subscribe_events().await.expect("subscribe");
     let term = port
-        .create_terminal(Some(&session.active_thread_id), Some("Port Term"), None, 24, 80)
+        .create_terminal(
+            Some(&session.active_thread_id),
+            Some("Port Term"),
+            None,
+            24,
+            80,
+        )
         .await
         .expect("create_terminal");
 
@@ -199,7 +204,10 @@ async fn test_engine_client_port_pty_scroll_and_restart() {
 
     let scrolled = port.pty_scroll(&term.id, 10).await.expect("pty_scroll");
     assert_eq!(scrolled.scrollback_offset, 10);
-    let restored = port.pty_scroll(&term.id, -10).await.expect("pty_scroll -10");
+    let restored = port
+        .pty_scroll(&term.id, -10)
+        .await
+        .expect("pty_scroll -10");
     assert_eq!(restored.scrollback_offset, 0);
 
     port.pty_write(&term.id, b"\n".to_vec())
@@ -207,7 +215,10 @@ async fn test_engine_client_port_pty_scroll_and_restart() {
         .expect("exit 7");
     let mut saw_exit = false;
     for _ in 0..150 {
-        let snap = port.pty_snapshot(&term.id, 24, 80).await.expect("snapshot exited");
+        let snap = port
+            .pty_snapshot(&term.id, 24, 80)
+            .await
+            .expect("snapshot exited");
         if snap.exited && snap.exit_code == Some(7) {
             saw_exit = true;
             break;
@@ -217,7 +228,10 @@ async fn test_engine_client_port_pty_scroll_and_restart() {
     assert!(saw_exit, "expected exit code 7 before restart");
 
     while rx.try_recv().is_ok() {}
-    let restarted = port.pty_restart(&term.id, 26, 96).await.expect("pty_restart");
+    let restarted = port
+        .pty_restart(&term.id, 26, 96)
+        .await
+        .expect("pty_restart");
     assert!(!restarted.exited);
     assert_eq!(restarted.exit_code, None);
     assert_eq!((restarted.rows, restarted.cols), (26, 96));
@@ -225,8 +239,10 @@ async fn test_engine_client_port_pty_scroll_and_restart() {
     let mut saw_restart_event = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Some(TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot })) =
-            tokio::time::timeout(Duration::from_millis(150), rx.recv()).await
+        if let Ok(Some(TuiEngineEvent::PtyScreenUpdated {
+            thread_id,
+            snapshot,
+        })) = tokio::time::timeout(Duration::from_millis(150), rx.recv()).await
         {
             if thread_id == term.id
                 && !snapshot.exited
@@ -257,34 +273,83 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
 
     #[async_trait::async_trait]
     impl ThreadUseCasePort for SlowCancelEngine {
-        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> { Ok(Vec::new()) }
-        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
-        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread_with_title(
+            &self,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn get_thread_transcript(
+            &self,
+            _: &str,
+        ) -> Result<Vec<TranscriptEntry>, EngineError> {
+            Ok(Vec::new())
+        }
+        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn merge_thread_with_summary(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
+            unreachable!()
+        }
     }
 
     #[async_trait::async_trait]
     impl AgentTurnPort for SlowCancelEngine {
-        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> {
+        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn send_turn_for_thread(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<TurnDispatchResult, EngineError> {
             self.started.notify_one();
             std::future::pending::<()>().await;
             unreachable!()
         }
-        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
-        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { Ok(()) }
+        async fn resolve_permission(
+            &self,
+            _: PermissionDecisionPayload,
+        ) -> Result<EngineEvent, EngineError> {
+            unreachable!()
+        }
+        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> {
+            Ok(())
+        }
     }
 
     #[async_trait::async_trait]
     impl EngineEventPort for SlowCancelEngine {
-        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
+        async fn ping(&self) -> Result<(), EngineError> {
+            Ok(())
+        }
         async fn subscribe_events(
             &self,
         ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
@@ -357,7 +422,8 @@ async fn test_engine_client_port_save_theme_color_override_persists_and_resets()
 
     let temp = tempfile::tempdir().expect("tempdir");
     let db = temp.path().join("session.db");
-    let engine = InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open");
     let prefs = Arc::new(UserPrefsStore::in_memory().expect("in_memory prefs"));
     let port = EngineClientPort::new_with_mode_and_prefs(
         engine,
@@ -365,9 +431,15 @@ async fn test_engine_client_port_save_theme_color_override_persists_and_resets()
         Arc::clone(&prefs) as Arc<dyn PreferenceRepository>,
     );
 
-    port.save_theme_preference("nord").await.expect("save theme");
-    port.save_theme_color_override("accent", Some("#88c0d0")).await.expect("save accent");
-    port.save_theme_color_override("bg", Some("#2e3440")).await.expect("save bg");
+    port.save_theme_preference("nord")
+        .await
+        .expect("save theme");
+    port.save_theme_color_override("accent", Some("#88c0d0"))
+        .await
+        .expect("save accent");
+    port.save_theme_color_override("bg", Some("#2e3440"))
+        .await
+        .expect("save bg");
 
     let snap = port.load_preferences().await.expect("load_preferences");
     assert_eq!(snap.theme.as_deref(), Some("nord"));
@@ -380,15 +452,26 @@ async fn test_engine_client_port_save_theme_color_override_persists_and_resets()
         ])
     );
 
-    port.save_theme_color_override("accent", Some("#5e81ac")).await.expect("overwrite accent");
-    port.save_theme_color_override("bg", None).await.expect("reset bg");
+    port.save_theme_color_override("accent", Some("#5e81ac"))
+        .await
+        .expect("overwrite accent");
+    port.save_theme_color_override("bg", None)
+        .await
+        .expect("reset bg");
     assert_eq!(
         prefs.theme_prefs().expect("prefs theme_prefs"),
-        BTreeMap::from([("accent".into(), "#5e81ac".into()), ("name".into(), "nord".into())])
+        BTreeMap::from([
+            ("accent".into(), "#5e81ac".into()),
+            ("name".into(), "nord".into())
+        ])
     );
-    assert!(port.save_theme_color_override("name", Some("#ffffff")).await.is_err());
+    assert!(port
+        .save_theme_color_override("name", Some("#ffffff"))
+        .await
+        .is_err());
 
-    let none_engine = InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open 2");
+    let none_engine =
+        InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open 2");
     let none_port = EngineClientPort::new_with_mode_and_prefs(
         none_engine,
         InitialSessionMode::Agent,

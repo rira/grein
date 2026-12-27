@@ -83,7 +83,10 @@ fn from_prefs_with_default_reads_preset_first_and_ignores_invalid() {
     let km = Keymap::from_prefs(&map);
     assert_eq!(km.preset, KeymapPreset::MacOs);
     assert_eq!(km.display_for(BindableAction::Help), "F1");
-    assert!(km.custom_entries().iter().all(|(a, _)| *a == BindableAction::Help));
+    assert!(km
+        .custom_entries()
+        .iter()
+        .all(|(a, _)| *a == BindableAction::Help));
 
     let slice = [("preset".to_string(), "invalid_val".to_string())];
     assert_eq!(
@@ -147,10 +150,22 @@ fn palette_and_quick_switch_multi_chord_defaults_bind_and_unbind_cleanly() {
         KeyChord::new(KeyCode::Char('o'), KeyModifiers::ALT),
     ];
 
-    assert_eq!(BindableAction::CommandPalette.default_chords(), expected_palette);
-    assert_eq!(BindableAction::QuickSwitch.default_chords(), expected_quick_switch);
-    assert_eq!(km.chords_for(BindableAction::CommandPalette), expected_palette.as_slice());
-    assert_eq!(km.chords_for(BindableAction::QuickSwitch), expected_quick_switch.as_slice());
+    assert_eq!(
+        BindableAction::CommandPalette.default_chords(),
+        expected_palette
+    );
+    assert_eq!(
+        BindableAction::QuickSwitch.default_chords(),
+        expected_quick_switch
+    );
+    assert_eq!(
+        km.chords_for(BindableAction::CommandPalette),
+        expected_palette.as_slice()
+    );
+    assert_eq!(
+        km.chords_for(BindableAction::QuickSwitch),
+        expected_quick_switch.as_slice()
+    );
 
     assert_eq!(
         km.match_write_key(KeyEvent::new(
@@ -196,6 +211,12 @@ fn palette_and_quick_switch_multi_chord_defaults_bind_and_unbind_cleanly() {
 
     km.unbind(BindableAction::CommandPalette);
     km.unbind(BindableAction::QuickSwitch);
-    assert_eq!(km.chords_for(BindableAction::CommandPalette), expected_palette.as_slice());
-    assert_eq!(km.chords_for(BindableAction::QuickSwitch), expected_quick_switch.as_slice());
+    assert_eq!(
+        km.chords_for(BindableAction::CommandPalette),
+        expected_palette.as_slice()
+    );
+    assert_eq!(
+        km.chords_for(BindableAction::QuickSwitch),
+        expected_quick_switch.as_slice()
+    );
 }

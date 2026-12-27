@@ -69,9 +69,9 @@ impl<E: GreinEngine> EngineClientPort<E> {
         };
 
         let has_custom_local = local_profiles.len() > 1
-            || local_profiles
-                .first()
-                .is_some_and(|p| p.name != DEFAULT_PROFILE_NAME || !p.is_default || p.mcp_count > 0);
+            || local_profiles.first().is_some_and(|p| {
+                p.name != DEFAULT_PROFILE_NAME || !p.is_default || p.mcp_count > 0
+            });
         if has_custom_local {
             return Ok(local_profiles);
         }

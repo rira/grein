@@ -144,7 +144,12 @@ impl ListenerToolTracker {
             ev.raw_input.as_ref(),
             &ev.args,
         );
-        ctx.runtime.span_collector.note_tool_metadata(ctx.thread_id, &ev.tool_call_id, ev.raw_input.as_ref(), &ev.args);
+        ctx.runtime.span_collector.note_tool_metadata(
+            ctx.thread_id,
+            &ev.tool_call_id,
+            ev.raw_input.as_ref(),
+            &ev.args,
+        );
         ctx.runtime.emit_tui(EngineStreamEvent::ToolInvoked {
             thread_id: ctx.thread_id.to_string(),
             tool_name: tool_name.clone(),
@@ -152,10 +157,11 @@ impl ListenerToolTracker {
             summary,
             started_at_ms: Some(now_epoch_ms()),
         });
-        ctx.runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
-            thread_id: ctx.thread_id.to_string(),
-            tool_name: Some(tool_name.clone()),
-        });
+        ctx.runtime
+            .emit_tui(EngineStreamEvent::ToolActivityUpdated {
+                thread_id: ctx.thread_id.to_string(),
+                tool_name: Some(tool_name.clone()),
+            });
 
         if let Some(entries) = self.task_tracker.handle_tool_call(
             &ev.tool_call_id,
@@ -219,7 +225,8 @@ impl ListenerToolTracker {
                 thread_id: ctx.thread_id.to_string(),
                 subagent: snap.clone(),
             });
-            ctx.runtime.record_layer1_subagent(ctx.thread_id, snap.clone());
+            ctx.runtime
+                .record_layer1_subagent(ctx.thread_id, snap.clone());
             if is_invoke_subagent || ctx.observer.accepts_claude_subagents() {
                 ctx.observer.register_subagent(ctx.thread_id, snap.clone());
             }
@@ -245,9 +252,7 @@ impl ListenerToolTracker {
             if is_done || is_failed {
                 self.active_claude_tool_names.remove(&ev.tool_call_id)
             } else {
-                self.active_claude_tool_names
-                    .get(&ev.tool_call_id)
-                    .cloned()
+                self.active_claude_tool_names.get(&ev.tool_call_id).cloned()
             }
         });
 
@@ -326,10 +331,7 @@ impl ListenerToolTracker {
                         self.last_active_seq.remove(&id);
                     }
                     None => self.complete_layer1_subagent_if_not_terminal(
-                        runtime,
-                        observer,
-                        thread_id,
-                        &id,
+                        runtime, observer, thread_id, &id,
                     ),
                     Some(SubagentStatus::Running) => {
                         if !observer.is_confirmed_running(thread_id, &id) {
@@ -354,18 +356,12 @@ impl ListenerToolTracker {
                             Some(SubagentStatus::Running)
                                 if observer.is_confirmed_running(thread_id, &id) => {}
                             _ => self.complete_layer1_subagent_if_not_terminal(
-                                runtime,
-                                observer,
-                                thread_id,
-                                &id,
+                                runtime, observer, thread_id, &id,
                             ),
                         }
                     } else {
                         self.complete_layer1_subagent_if_not_terminal(
-                            runtime,
-                            observer,
-                            thread_id,
-                            &id,
+                            runtime, observer, thread_id, &id,
                         );
                     }
                 }
@@ -709,26 +705,30 @@ impl ListenerToolTracker {
             is_error: is_failed,
             completed_at_ms: Some(now_epoch_ms()),
         });
-        ctx.runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
-            thread_id: ctx.thread_id.to_string(),
-            tool_name: self.active_tool_names.values().next().cloned(),
-        });
+        ctx.runtime
+            .emit_tui(EngineStreamEvent::ToolActivityUpdated {
+                thread_id: ctx.thread_id.to_string(),
+                tool_name: self.active_tool_names.values().next().cloned(),
+            });
 
-        let origin_opt = self.active_subagents.get(&ev.tool_call_id).map(|sa| sa.origin);
+        let origin_opt = self
+            .active_subagents
+            .get(&ev.tool_call_id)
+            .map(|sa| sa.origin);
         match origin_opt {
             Some(SubagentOrigin::ClaudeAgent) => {
                 let mut should_remove = is_failed;
                 if self.active_subagents.contains_key(&ev.tool_call_id)
-            && !Self::is_running_anywhere(
-                ctx.runtime,
-                ctx.observer,
-                ctx.thread_id,
-                &ev.tool_call_id,
-            )
-        {
-            self.active_subagents.remove(&ev.tool_call_id);
-            self.last_active_seq.remove(&ev.tool_call_id);
-        } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
+                    && !Self::is_running_anywhere(
+                        ctx.runtime,
+                        ctx.observer,
+                        ctx.thread_id,
+                        &ev.tool_call_id,
+                    )
+                {
+                    self.active_subagents.remove(&ev.tool_call_id);
+                    self.last_active_seq.remove(&ev.tool_call_id);
+                } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
                     if let Some(inp) = ev.raw_input.as_ref().filter(|v| !v.is_null()) {
                         if let Some(bg) = inp.get("run_in_background").and_then(Value::as_bool) {
                             sa.run_in_background = bg;
@@ -925,8 +925,7 @@ impl ListenerToolTracker {
                     if let Some(bg) = inp.get("run_in_background").and_then(Value::as_bool) {
                         sa.run_in_background = bg;
                     }
-                    let next_role =
-                        extract_subagent_role(inp, ev.title.as_deref().unwrap_or(""));
+                    let next_role = extract_subagent_role(inp, ev.title.as_deref().unwrap_or(""));
                     let next_type = extract_subagent_type(inp);
                     if sa.snapshot.role != next_role || sa.snapshot.agent_type != next_type {
                         sa.snapshot.role = next_role;
@@ -947,7 +946,11 @@ impl ListenerToolTracker {
             tool_call_id: (!ev.tool_call_id.is_empty()).then(|| ev.tool_call_id.clone()),
             tool_name: resolved_name.clone(),
             status: (!ev.status.is_empty()).then_some(ev.status.clone()),
-            summary: ev.title.as_deref().filter(|t| !t.trim().is_empty()).map(str::to_string),
+            summary: ev
+                .title
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .map(str::to_string),
             output: (!ev.output.is_empty()).then_some(ev.output.clone()),
             updated_at_ms: Some(now_epoch_ms()),
         });

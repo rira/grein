@@ -29,7 +29,9 @@ pub(super) fn render_sidebar_title(state: &AppState, theme: &ThemePalette) -> Li
         Span::styled(" │ ", dim_style),
         Span::styled("⎇ Worktrees", wt_style),
     ];
-    if state.worktree_panel.sidebar_view == SidebarView::Worktrees && !state.worktree_panel.worktree_filter_query.is_empty() {
+    if state.worktree_panel.sidebar_view == SidebarView::Worktrees
+        && !state.worktree_panel.worktree_filter_query.is_empty()
+    {
         spans.push(Span::styled(
             format!(" /{}", state.worktree_panel.worktree_filter_query),
             Style::default().fg(theme.accent_secondary),
@@ -73,10 +75,7 @@ fn render_worktree_row(
             } else {
                 Line::from(vec![
                     Span::raw(" "),
-                    Span::styled(
-                        text,
-                        theme_text_style(theme).add_modifier(Modifier::BOLD),
-                    ),
+                    Span::styled(text, theme_text_style(theme).add_modifier(Modifier::BOLD)),
                 ])
             }
         }
@@ -234,23 +233,27 @@ pub(super) fn render_sidebar_bottom_panel(
     } else {
         let avail = inner_w - 1;
         let body = match state.worktree_panel.sidebar_view {
-            SidebarView::Grein => {
-                truncate_single_line(&super::group_pane::format_grein_sidebar_footer(state), avail)
-            }
+            SidebarView::Grein => truncate_single_line(
+                &super::group_pane::format_grein_sidebar_footer(state),
+                avail,
+            ),
             SidebarView::Worktrees => {
                 let repos: BTreeSet<&str> = state
-                    .worktree_panel.worktrees
+                    .worktree_panel
+                    .worktrees
                     .iter()
                     .map(|w| w.repo_root.as_str())
                     .collect();
                 let target_id = state.active_thread_id();
                 let raw_title = state
-                    .thread_store.threads
+                    .thread_store
+                    .threads
                     .iter()
                     .find(|t| t.id == target_id)
                     .map(|t| t.title.as_str())
                     .unwrap_or(target_id);
-                let target_title = state.display_title_for_with_home(target_id, raw_title, home_dir);
+                let target_title =
+                    state.display_title_for_with_home(target_id, raw_title, home_dir);
                 let counts = format!(
                     " · {} repos · {} wt",
                     repos.len(),
@@ -307,7 +310,8 @@ pub(super) fn render_worktrees_view(
         };
     }
 
-    let show_filter_bar = state.worktree_panel.worktree_filter_active || !state.worktree_panel.worktree_filter_query.is_empty();
+    let show_filter_bar = state.worktree_panel.worktree_filter_active
+        || !state.worktree_panel.worktree_filter_query.is_empty();
     let filter_h = u16::from(show_filter_bar && inner.height >= 2);
     let mut cursor_pos = None;
 
@@ -390,7 +394,10 @@ pub(super) fn render_worktrees_view(
             None,
         )
     } else {
-        let sel = state.worktree_panel.worktree_selected_idx.min(rows.len() - 1);
+        let sel = state
+            .worktree_panel
+            .worktree_selected_idx
+            .min(rows.len() - 1);
         let built: Vec<Line<'static>> = rows
             .iter()
             .enumerate()
@@ -400,7 +407,10 @@ pub(super) fn render_worktrees_view(
     };
 
     let scroll_offset = compute_tree_scroll_offset(
-        state.worktree_panel.worktree_scroll_offset.min(u16::MAX as usize) as u16,
+        state
+            .worktree_panel
+            .worktree_scroll_offset
+            .min(u16::MAX as usize) as u16,
         selected_line_idx,
         lines.len(),
         list_area.height,

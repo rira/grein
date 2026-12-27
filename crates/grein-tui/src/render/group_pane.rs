@@ -64,7 +64,8 @@ pub(super) fn format_agent_pane_title_with_badge(
 ) -> Line<'static> {
     let vis = &state.ui_prefs.chrome_visibility;
     let raw_title = state
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .find(|t| t.id == display_thread_id)
         .map(|t| t.title.as_str())
@@ -123,7 +124,9 @@ pub(super) fn format_agent_pane_title_with_badge(
     }
 
     if vis.header_show_model_mode {
-        if let Some((model_opt, mode_opt, _)) = state.thread_store.thread_agent_meta.get(display_thread_id) {
+        if let Some((model_opt, mode_opt, _)) =
+            state.thread_store.thread_agent_meta.get(display_thread_id)
+        {
             let mode = mode_opt
                 .as_deref()
                 .map(str::trim)
@@ -175,10 +178,7 @@ pub(super) fn format_agent_pane_title_with_badge(
     }
     spans.push(Span::styled(format!("✦ {label}"), title_style));
     if is_preview {
-        spans.push(Span::styled(
-            " (Preview)",
-            Style::default().fg(theme.muted),
-        ));
+        spans.push(Span::styled(" (Preview)", Style::default().fg(theme.muted)));
     }
     if let Some(m) = meta.filter(|m| m.git_added > 0 || m.git_deleted > 0) {
         push_diff_stat_spans(
@@ -207,16 +207,22 @@ pub(super) fn format_agent_pane_title_with_badge(
 
 pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {
     let groups = state
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .filter(|t| state.is_group_thread(&t.id))
         .count();
     let shells = state
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .filter(|t| state.is_terminal_thread(&t.id))
         .count();
-    let agents = state.thread_store.threads.len().saturating_sub(shells + groups);
+    let agents = state
+        .thread_store
+        .threads
+        .len()
+        .saturating_sub(shells + groups);
     let agent_word = if agents == 1 { "agent" } else { "agents" };
     let shell_word = if shells == 1 { "shell" } else { "shells" };
     if groups > 0 {
@@ -312,12 +318,20 @@ fn group_error_banner_text<'a>(state: &'a AppState, group_id: &str) -> &'a str {
             .map(str::trim)
             .find(|l| l.starts_with("Error:"))
         {
-            let stripped = err_line.strip_prefix("Error:").map(str::trim).unwrap_or(err_line);
+            let stripped = err_line
+                .strip_prefix("Error:")
+                .map(str::trim)
+                .unwrap_or(err_line);
             if !stripped.is_empty() {
                 return stripped;
             }
         }
-        if let Some(last) = transcript.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+        if let Some(last) = transcript
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+        {
             let stripped = last.strip_prefix("Error:").map(str::trim).unwrap_or(last);
             if !stripped.is_empty() {
                 return stripped;
@@ -350,7 +364,8 @@ pub(super) fn render_group_pane_with_borders(
         };
     }
     let raw_title = state
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .find(|t| t.id == group_id)
         .map(|t| t.title.as_str())
@@ -369,10 +384,8 @@ pub(super) fn render_group_pane_with_borders(
     } else {
         Style::default().fg(theme.muted)
     };
-    let snapshot = state.build_current_tower_snapshot(
-        &TowerScope::Group(group_id.to_string()),
-        TowerFilter::All,
-    );
+    let snapshot = state
+        .build_current_tower_snapshot(&TowerScope::Group(group_id.to_string()), TowerFilter::All);
     let attention_children = snapshot.attention_count;
     let busy_children = snapshot.active_count;
 
@@ -385,10 +398,7 @@ pub(super) fn render_group_pane_with_borders(
         title_text_style,
     ));
     if is_preview {
-        title_spans.push(Span::styled(
-            " (Preview)",
-            Style::default().fg(theme.muted),
-        ));
+        title_spans.push(Span::styled(" (Preview)", Style::default().fg(theme.muted)));
     }
     if attention_children > 0 {
         title_spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
@@ -461,7 +471,8 @@ pub(super) fn render_group_pane_with_borders(
         let (badge, tone, prompt_on_enter) = state.profile_display_meta(group_id, &prof_name);
         let badge_color = super::profile_modal::badge_tone_color(tone.as_deref(), theme);
         let prof_summary = state
-            .ui_prefs.profiles
+            .ui_prefs
+            .profiles
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(&prof_name));
         let mut prof_spans = vec![Span::styled(" Profile: ", Style::default().fg(theme.muted))];
@@ -485,14 +496,12 @@ pub(super) fn render_group_pane_with_borders(
         } else {
             "direct".to_string()
         });
-        prof_spans.push(Span::styled(
-            details.join(" · "),
-            theme_text_style(theme),
-        ));
+        prof_spans.push(Span::styled(details.join(" · "), theme_text_style(theme)));
         lines.push(Line::from(prof_spans));
     }
 
-    let mut block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
+    let mut block =
+        rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
     let inner = block.inner(area);
     let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
     let inner_w = inner.width.max(1) as usize;
@@ -501,15 +510,21 @@ pub(super) fn render_group_pane_with_borders(
         Line::default(),
         Line::from(Span::styled(
             " Fleet:",
-            Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.muted)
+                .add_modifier(Modifier::BOLD),
         )),
     ]);
-    lines.extend(tower_pane::render_group_fleet_lines(&snapshot, inner_w, theme));
+    lines.extend(tower_pane::render_group_fleet_lines(
+        &snapshot, inner_w, theme,
+    ));
 
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
         " Quick keys:",
-        Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(theme.muted)
+            .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
         "   [a] Agent · [s] Shell · [:] Palette",
@@ -536,8 +551,7 @@ pub(super) fn render_group_pane_with_borders(
     if max_scroll > 0 {
         let scroll_hint = format!(" [scroll {}/{} · PgUp/Dn] ", scroll_y, max_scroll);
         block = block.title_bottom(
-            Line::from(Span::styled(scroll_hint, Style::default().fg(theme.muted)))
-                .right_aligned(),
+            Line::from(Span::styled(scroll_hint, Style::default().fg(theme.muted))).right_aligned(),
         );
     }
     let start = scroll_y.min(wrapped.len());
@@ -574,14 +588,20 @@ mod tests {
         }]);
         app.thread_store.thread_meta.insert(
             "g1".to_string(),
-            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+            ThreadMeta {
+                thread_id: "g1".to_string(),
+                kind: ThreadKind::Group,
+                ..ThreadMeta::default()
+            },
         );
         app.thread_store
             .thread_statuses
             .insert("g1".to_string(), "error".to_string());
-        app.thread_store.thread_blocks.entry("g1".to_string()).or_default().push_error(
-            "Primary failure\nsecond detail line\nlast stack frame",
-        );
+        app.thread_store
+            .thread_blocks
+            .entry("g1".to_string())
+            .or_default()
+            .push_error("Primary failure\nsecond detail line\nlast stack frame");
 
         let theme = ThemePalette::default();
         let mut term = Terminal::new(TestBackend::new(80, 18)).unwrap();
@@ -604,7 +624,11 @@ mod tests {
         .unwrap();
         let buf = term.backend().buffer();
         let screen: String = (0..buf.area.height)
-            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert!(screen.contains("Error: Primary failure"), "{screen}");
@@ -622,12 +646,26 @@ mod tests {
     fn count_descendant_groups_ignores_stale_meta_entries() {
         let mut app = App::default();
         app.thread_store.replace_threads(vec![
-            ThreadItem { id: "g1".to_string(), title: "G1".to_string(), custom_name: None, anchors: Vec::new() },
-            ThreadItem { id: "g-live".to_string(), title: "Live".to_string(), custom_name: None, anchors: Vec::new() },
+            ThreadItem {
+                id: "g1".to_string(),
+                title: "G1".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
+            ThreadItem {
+                id: "g-live".to_string(),
+                title: "Live".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
         ]);
         app.thread_store.thread_meta.insert(
             "g1".to_string(),
-            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+            ThreadMeta {
+                thread_id: "g1".to_string(),
+                kind: ThreadKind::Group,
+                ..ThreadMeta::default()
+            },
         );
         app.thread_store.thread_meta.insert(
             "g-live".to_string(),

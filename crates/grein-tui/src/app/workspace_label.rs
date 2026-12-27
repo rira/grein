@@ -55,8 +55,7 @@ pub fn compute_root_agent_sidebar_labels(
     depth: usize,
     home_dir: Option<&str>,
 ) -> SidebarAgentRowLabels {
-    let is_root_agent =
-        depth == 0 && meta.is_none_or(|m| m.kind == grein_core::ThreadKind::Agent);
+    let is_root_agent = depth == 0 && meta.is_none_or(|m| m.kind == grein_core::ThreadKind::Agent);
     if !is_root_agent {
         return match parts.custom_name.as_deref() {
             Some(name) => SidebarAgentRowLabels {
@@ -126,7 +125,8 @@ impl App {
             .or_else(|| effective_thread_workspace_path(meta))
             .map(str::to_string)
             .or_else(|| {
-                self.thread_store.pty_screens
+                self.thread_store
+                    .pty_screens
                     .get(thread_id)
                     .and_then(|s| s.cwd.as_deref())
                     .map(str::trim)

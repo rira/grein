@@ -30,8 +30,9 @@ impl ReaderStopGuard {
         )
         .await
         {
-            Ok(res) => res
-                .map_err(|err| io::Error::other(format!("key reader join task failed: {err}")))?,
+            Ok(res) => {
+                res.map_err(|err| io::Error::other(format!("key reader join task failed: {err}")))?
+            }
             Err(_) => {
                 tracing::warn!(
                     timeout_ms = READER_JOIN_TIMEOUT.as_millis(),

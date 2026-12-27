@@ -161,7 +161,11 @@ fn live_subagent_transcript_pushes_coalesces_caps_and_auto_follows() {
         true,
     );
 
-    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert!(snap.has_rich_log);
     assert_eq!(snap.entries.len(), 2);
     assert_eq!(snap.entries[0].detail.as_deref(), Some("Hello world!"));
@@ -177,7 +181,11 @@ fn live_subagent_transcript_pushes_coalesces_caps_and_auto_follows() {
         })
         .collect();
     apply_subagent_transcript_updated(&mut app, "a1", "sa-1", 2, many_entries, true, true);
-    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert_eq!(snap.entries.len(), 200);
     assert!(snap.truncated);
     assert_eq!(snap.entries.first().unwrap().title, "Step 20");
@@ -187,7 +195,10 @@ fn live_subagent_transcript_pushes_coalesces_caps_and_auto_follows() {
     let _ = render_mut_to_string(&mut app, 100, 16);
     let first_max = app.interaction.subagent_inspector_scroll.max_scroll;
     assert!(first_max > 0);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, first_max);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        first_max
+    );
 
     apply_subagent_transcript_updated(
         &mut app,
@@ -214,7 +225,11 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "GuardWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "GuardWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -295,7 +310,11 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
         true,
     );
 
-    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert_eq!(snap.entries.len(), 2);
     assert_eq!(snap.entries[0].title, "First");
     assert_eq!(snap.entries[1].title, "Second");
@@ -314,7 +333,8 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
             started_at_ms: 1000,
             completed_at_ms: None,
             activity: None,
-            has_rich_log: false, seq: 0,
+            has_rich_log: false,
+            seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Status,
                 title: "Stale RPC snapshot".to_string(),
@@ -325,7 +345,11 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
         }),
     );
 
-    let snap_after = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap_after = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert_eq!(snap_after.entries.len(), 2);
     assert_eq!(snap_after.entries[0].title, "First");
     assert_eq!(snap_after.entries[1].title, "Second");
@@ -336,7 +360,11 @@ fn subagent_pane_renders_entries_even_when_has_rich_log_is_false() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "StreamWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "StreamWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
     app.inspect_subagent("a1", "sa-1");
@@ -354,7 +382,8 @@ fn subagent_pane_renders_entries_even_when_has_rich_log_is_false() {
             started_at_ms: 1_000,
             completed_at_ms: None,
             activity: Some("editing".to_string()),
-            has_rich_log: false, seq: 0,
+            has_rich_log: false,
+            seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::ToolCall,
                 title: "cargo test".to_string(),
@@ -368,7 +397,10 @@ fn subagent_pane_renders_entries_even_when_has_rich_log_is_false() {
     let screen = render_to_string(&app, 110, 22);
     assert!(screen.contains("tool · cargo test"), "{screen}");
     assert!(screen.contains("running suite"), "{screen}");
-    assert!(!screen.contains("aren't exposed by this provider"), "{screen}");
+    assert!(
+        !screen.contains("aren't exposed by this provider"),
+        "{screen}"
+    );
     assert!(screen.contains("streaming"), "{screen}");
 }
 
@@ -477,37 +509,67 @@ fn reconnect_preserves_live_runtime_state_and_permissions_for_active_threads_onl
 
     // active-t preserves all live state & permission
     assert_eq!(
-        app.thread_store.thread_statuses.get("active-t").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("active-t")
+            .map(String::as_str),
         Some("executing")
     );
     assert_eq!(
-        app.thread_store.thread_active_tools.get("active-t").map(Vec::len),
+        app.thread_store
+            .thread_active_tools
+            .get("active-t")
+            .map(Vec::len),
         Some(1)
     );
     assert_eq!(
-        app.thread_store.thread_active_tool.get("active-t").and_then(|o| o.as_deref()),
+        app.thread_store
+            .thread_active_tool
+            .get("active-t")
+            .and_then(|o| o.as_deref()),
         Some("bash")
     );
-    assert_eq!(app.thread_store.thread_turn_started_ms.get("active-t"), Some(&40_000));
-    assert!(app.thread_store.streaming_assistant_threads.contains("active-t"));
     assert_eq!(
-        app.thread_store.thread_thoughts.get("active-t").map(String::as_str),
+        app.thread_store.thread_turn_started_ms.get("active-t"),
+        Some(&40_000)
+    );
+    assert!(app
+        .thread_store
+        .streaming_assistant_threads
+        .contains("active-t"));
+    assert_eq!(
+        app.thread_store
+            .thread_thoughts
+            .get("active-t")
+            .map(String::as_str),
         Some("pondering")
     );
     assert_eq!(
-        app.thread_store.cancelling_threads.get("active-t").map(String::as_str),
+        app.thread_store
+            .cancelling_threads
+            .get("active-t")
+            .map(String::as_str),
         Some("cancelling...")
     );
     assert!(app.modals.has_permission_id("perm-active-t"));
 
     // idle-t and deleted-t stay clean!
     assert_eq!(
-        app.thread_store.thread_statuses.get("idle-t").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("idle-t")
+            .map(String::as_str),
         Some("idle")
     );
     assert!(!app.thread_store.thread_active_tools.contains_key("idle-t"));
-    assert!(!app.thread_store.thread_turn_started_ms.contains_key("idle-t"));
-    assert!(!app.thread_store.streaming_assistant_threads.contains("idle-t"));
+    assert!(!app
+        .thread_store
+        .thread_turn_started_ms
+        .contains_key("idle-t"));
+    assert!(!app
+        .thread_store
+        .streaming_assistant_threads
+        .contains("idle-t"));
     assert!(!app.thread_store.thread_thoughts.contains_key("idle-t"));
     assert!(!app.thread_store.cancelling_threads.contains_key("idle-t"));
     assert!(!app.modals.has_permission_id("perm-idle-t"));
@@ -519,7 +581,11 @@ fn single_pane_cycle_focus_clears_inspector_and_exits_to_parent_composer() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "CycleWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "CycleWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -557,7 +623,11 @@ fn split_stage_exit_subagent_inspector_restores_stage_parent_or_pinned_slot_clea
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a2".to_string(),
-        vec![make_subagent("sa-2", "StageWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-2",
+            "StageWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -584,7 +654,11 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "ResetWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "ResetWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -655,7 +729,11 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
         true,
         false,
     );
-    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert_eq!(snap.entries.len(), 1);
     assert_eq!(snap.entries[0].title, "Restarted");
 
@@ -676,7 +754,8 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
             started_at_ms: 1000,
             completed_at_ms: None,
             activity: None,
-            has_rich_log: true, seq: 0,
+            has_rich_log: true,
+            seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Message,
                 title: "Fresh RPC".to_string(),
@@ -705,14 +784,16 @@ fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle()
         ("a3", ThreadKind::Agent),
     ]);
     app.switch_thread("a3");
-    app.modals.deferred_permissions.push_back(PendingPermission {
-        request_id: "def-active".to_string(),
-        description: "Keep me".to_string(),
-        thread_id: Some("a1".to_string()),
-        tool_name: Some("bash".to_string()),
-        options: Vec::new(),
-        selected_idx: 0,
-    });
+    app.modals
+        .deferred_permissions
+        .push_back(PendingPermission {
+            request_id: "def-active".to_string(),
+            description: "Keep me".to_string(),
+            thread_id: Some("a1".to_string()),
+            tool_name: Some("bash".to_string()),
+            options: Vec::new(),
+            selected_idx: 0,
+        });
     app.modals.permission_meta.insert(
         "def-active".to_string(),
         PermissionUiMeta {
@@ -721,14 +802,16 @@ fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle()
             ..PermissionUiMeta::default()
         },
     );
-    app.modals.deferred_permissions.push_back(PendingPermission {
-        request_id: "def-idle".to_string(),
-        description: "Drop me".to_string(),
-        thread_id: Some("a2".to_string()),
-        tool_name: Some("bash".to_string()),
-        options: Vec::new(),
-        selected_idx: 0,
-    });
+    app.modals
+        .deferred_permissions
+        .push_back(PendingPermission {
+            request_id: "def-idle".to_string(),
+            description: "Drop me".to_string(),
+            thread_id: Some("a2".to_string()),
+            tool_name: Some("bash".to_string()),
+            options: Vec::new(),
+            selected_idx: 0,
+        });
 
     let session = HydratedSession {
         active_thread_id: "a3".to_string(),
@@ -773,7 +856,11 @@ fn three_pin_stage_inspector_esc_in_write_mode_returns_to_pinned_parent_and_demo
     ]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "PinnedWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "PinnedWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -827,7 +914,8 @@ fn out_of_order_dispatch_id_rejected_and_sa1_sa2_sa1_keeps_nonzero_in_flight_id(
         started_at_ms: 1000,
         completed_at_ms: None,
         activity: None,
-        has_rich_log: true, seq: 0,
+        has_rich_log: true,
+        seq: 0,
         entries: vec![SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::Message,
             title: title.to_string(),
@@ -876,7 +964,11 @@ fn transient_none_rpc_response_preserves_streamed_subagent_entries() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a1".to_string(),
-        vec![make_subagent("sa-1", "StreamWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-1",
+            "StreamWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
     app.inspect_subagent("a1", "sa-1");
@@ -920,7 +1012,11 @@ fn stage_exit_subagent_inspector_in_manage_switches_thread_to_stage() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a2".to_string(),
-        vec![make_subagent("sa-2", "StageWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-2",
+            "StageWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -942,7 +1038,11 @@ fn stage_focused_transcript_pane_guards_mutating_bindable_actions() {
     let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
     app.thread_store.thread_subagents.insert(
         "a2".to_string(),
-        vec![make_subagent("sa-2", "StageWorker", SubagentStatus::Running)],
+        vec![make_subagent(
+            "sa-2",
+            "StageWorker",
+            SubagentStatus::Running,
+        )],
     );
     rebuild_tree_nodes(&mut app);
 
@@ -1018,7 +1118,8 @@ fn stage_focused_transcript_pane_guards_mutating_bindable_actions() {
 
 #[test]
 fn reconnect_syncs_streaming_assistant_threads_with_hydrated_last_turn_and_appends_cleanly() {
-    let mut app = build_app_with_threads(&[("a-user", ThreadKind::Agent), ("a-asst", ThreadKind::Agent)]);
+    let mut app =
+        build_app_with_threads(&[("a-user", ThreadKind::Agent), ("a-asst", ThreadKind::Agent)]);
     app.switch_thread("a-asst");
     app.thread_store
         .streaming_assistant_threads
@@ -1065,9 +1166,15 @@ fn reconnect_syncs_streaming_assistant_threads_with_hydrated_last_turn_and_appen
     apply_reconnected_session(&mut app, &session, Vec::new());
 
     // a-user has no assistant turn yet -> must NOT be in streaming_assistant_threads
-    assert!(!app.thread_store.streaming_assistant_threads.contains("a-user"));
+    assert!(!app
+        .thread_store
+        .streaming_assistant_threads
+        .contains("a-user"));
     // a-asst already hydrated an assistant turn -> MUST be in streaming_assistant_threads
-    assert!(app.thread_store.streaming_assistant_threads.contains("a-asst"));
+    assert!(app
+        .thread_store
+        .streaming_assistant_threads
+        .contains("a-asst"));
 
     // Subsequent StreamChunk on a-user emits ## Assistant header
     apply_engine_event(
@@ -1092,7 +1199,10 @@ fn reconnect_syncs_streaming_assistant_threads_with_hydrated_last_turn_and_appen
         },
     );
     let md = &app.thread_store.active_transcript_md;
-    assert!(md.contains("Hello world"), "expected 'Hello world' in:\n{md}");
+    assert!(
+        md.contains("Hello world"),
+        "expected 'Hello world' in:\n{md}"
+    );
     assert_eq!(md.matches("## Agent (agy)").count(), 1, "{md}");
     assert_eq!(md.matches("## Assistant").count(), 0, "{md}");
 }
@@ -1130,7 +1240,13 @@ fn low_fixes_error_active_check_seq_zero_reset_and_has_rich_log_replace() {
         false,
         true,
     );
-    assert!(app.interaction.inspected_subagent_snapshot.as_ref().unwrap().has_rich_log);
+    assert!(
+        app.interaction
+            .inspected_subagent_snapshot
+            .as_ref()
+            .unwrap()
+            .has_rich_log
+    );
 
     apply_subagent_transcript_updated(
         &mut app,
@@ -1146,7 +1262,11 @@ fn low_fixes_error_active_check_seq_zero_reset_and_has_rich_log_replace() {
         true,
         false,
     );
-    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
     assert_eq!(snap.entries.len(), 1);
     assert_eq!(snap.entries[0].title, "Replaced");
     assert!(!snap.has_rich_log);
@@ -1222,8 +1342,16 @@ fn mid_stream_fetch_reconciles_pending_deltas_and_deduplicates_by_snapshot_seq()
         Some(rpc_snap_at_1),
         Some((1, 1, dispatch_id)),
     );
-    let reconciled = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
-    assert_eq!(reconciled.entries.len(), 2, "must retain seq 1 Prompt + seq 2 delta");
+    let reconciled = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        reconciled.entries.len(),
+        2,
+        "must retain seq 1 Prompt + seq 2 delta"
+    );
     assert_eq!(reconciled.entries[0].title, "Prompt");
     assert_eq!(reconciled.entries[1].detail.as_deref(), Some("Delta 2"));
 
@@ -1284,8 +1412,14 @@ fn mid_stream_fetch_reconciles_pending_deltas_and_deduplicates_by_snapshot_seq()
         false,
         true,
     );
-    let deduped = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
-    assert_eq!(deduped.entries.len(), 2, "seq=3 push must be deduplicated after snap.seq=3");
+    let deduped = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        deduped.entries.len(),
+        2,
+        "seq=3 push must be deduplicated after snap.seq=3"
+    );
 }
-
-

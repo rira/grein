@@ -30,7 +30,10 @@ async fn capture_snapshot_without_git_user_config_leaves_index_and_head_untouche
         captured.handle.git_ref.as_deref(),
         Some("refs/grein/snapshots/snap-no-user_1")
     );
-    assert_eq!(captured.base_head_oid.as_deref(), Some(head_before.as_str()));
+    assert_eq!(
+        captured.base_head_oid.as_deref(),
+        Some(head_before.as_str())
+    );
     assert_eq!(captured.files_changed, 3);
 
     let head_after = run_git_ok(&repo, &["rev-parse", "HEAD"]).trim().to_string();
@@ -49,7 +52,11 @@ async fn capture_snapshot_without_git_user_config_leaves_index_and_head_untouche
     let commit_oid = captured.handle.commit_oid.as_deref().expect("commit oid");
     let ref_oid = run_git_ok(
         &repo,
-        &["rev-parse", "--verify", "refs/grein/snapshots/snap-no-user_1"],
+        &[
+            "rev-parse",
+            "--verify",
+            "refs/grein/snapshots/snap-no-user_1",
+        ],
     );
     assert_eq!(ref_oid.trim(), commit_oid);
 

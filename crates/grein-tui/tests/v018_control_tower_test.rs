@@ -1,6 +1,4 @@
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::{ThreadKind, WorktreeDiffStat};
 use grein_tui::app::{App, AppAction, FocusedPane, SidebarView};
 use grein_tui::engine_port::{
@@ -193,8 +191,14 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     assert!(frame.contains("+1 quiet (f: All)"), "{frame}");
     let modal_rect = app.control_tower_modal_rect().expect("modal rect");
     let recent_modal_frame = render_rect(&term, modal_rect);
-    assert!(recent_modal_frame.contains("Deploy Worker"), "{recent_modal_frame}");
-    assert!(!recent_modal_frame.contains("Primary Idle"), "{recent_modal_frame}");
+    assert!(
+        recent_modal_frame.contains("Deploy Worker"),
+        "{recent_modal_frame}"
+    );
+    assert!(
+        !recent_modal_frame.contains("Primary Idle"),
+        "{recent_modal_frame}"
+    );
     assert!(frame.contains("+48 -7"), "{frame}");
     assert!(frame.contains("4.2k"), "{frame}");
     assert!(frame.contains("[PROD]"), "{frame}");
@@ -211,7 +215,10 @@ fn control_tower_e2e_renders_fleet_triages_permission_and_preserves_split_focus(
     let modal_frame = render_rect(&term, modal_rect);
     let pos_prod = modal_frame.find("Deploy Worker").expect("prod row");
     let pos_idle = modal_frame.find("Primary Idle").expect("idle row");
-    assert!(pos_prod < pos_idle, "attention row must sort above idle row");
+    assert!(
+        pos_prod < pos_idle,
+        "attention row must sort above idle row"
+    );
 
     app.expire_tower_selection_grace_for_test();
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
@@ -250,7 +257,10 @@ fn group_overview_renders_recursive_descendants_and_mouse_click_selects_tower_ro
     app.switch_thread("g-root".to_string());
     draw_frame_mut(&mut term, &mut app).expect("draw group overview");
     let group_frame = render_text(&term);
-    assert!(group_frame.contains("Group Overview: Platform"), "{group_frame}");
+    assert!(
+        group_frame.contains("Group Overview: Platform"),
+        "{group_frame}"
+    );
     assert!(group_frame.contains("Contains: 2 agents"), "{group_frame}");
     assert!(
         group_frame.contains("Deploy Worker"),
@@ -347,7 +357,10 @@ fn control_tower_render_syncs_selected_thread_id_and_preserves_scroll_and_tokens
     assert_eq!(tower_after.hit_map.len(), saved_hits);
 
     // Verify reconnect preserves billed tokens on surviving threads.
-    assert_eq!(app.thread_store.thread_billed_tokens.get("t3"), Some(&4_200));
+    assert_eq!(
+        app.thread_store.thread_billed_tokens.get("t3"),
+        Some(&4_200)
+    );
     apply_reconnected_session(
         &mut app,
         &HydratedSession {
@@ -367,7 +380,10 @@ fn control_tower_render_syncs_selected_thread_id_and_preserves_scroll_and_tokens
         },
         Vec::new(),
     );
-    assert_eq!(app.thread_store.thread_billed_tokens.get("t3"), Some(&4_200));
+    assert_eq!(
+        app.thread_store.thread_billed_tokens.get("t3"),
+        Some(&4_200)
+    );
 }
 
 #[test]
@@ -395,7 +411,10 @@ fn control_tower_renders_as_wide_modal_over_split_panes_and_handles_outside_clic
     let out = layout_out.expect("frame output");
     let modal_rect = out.tower_modal_rect.expect("tower modal rect");
     let split_panes = out.split_rendered_panes.as_ref().expect("split panes");
-    let stage_pane = split_panes.iter().find(|p| !p.is_pinned).expect("stage pane");
+    let stage_pane = split_panes
+        .iter()
+        .find(|p| !p.is_pinned)
+        .expect("stage pane");
     assert!(
         modal_rect.width > stage_pane.outer_rect.width,
         "modal ({modal_rect:?}) should be wider than stage pane ({:?})",

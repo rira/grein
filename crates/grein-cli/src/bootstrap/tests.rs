@@ -46,10 +46,15 @@ async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
     assert!(registry.plugin_ids().contains(&"workspace.git_worktree"));
     assert!(registry.plugin_ids().contains(&"workspace.shadow_copy"));
     assert_eq!(
-        registry.select_workspace_plugin(&config.cwd).map(|p| p.isolation_mode()),
+        registry
+            .select_workspace_plugin(&config.cwd)
+            .map(|p| p.isolation_mode()),
         Some("shadow_copy")
     );
-    assert_eq!(registry.active_agent().map(|p| p.kind()), Some(AcpAgentKind::Agy));
+    assert_eq!(
+        registry.active_agent().map(|p| p.kind()),
+        Some(AcpAgentKind::Agy)
+    );
 
     registry.start_all().await.expect("start_all");
 
@@ -95,8 +100,7 @@ async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
     .expect("settings export");
 
     let standalone_engine = build_in_memory_engine(&config, &registry).expect("in_memory");
-    let (mut client, shutdown_tx, handle) =
-        spawn_standalone_pair_with_engine(standalone_engine);
+    let (mut client, shutdown_tx, handle) = spawn_standalone_pair_with_engine(standalone_engine);
     client.ping().await.expect("standalone ping");
     let _ = shutdown_tx.send(());
     handle.await.unwrap().expect("standalone exit");
@@ -140,7 +144,11 @@ fn resolve_daemon_paths_decouples_defaults_and_preserves_explicit_socket_isolati
 
     let explicit_db = temp.path().join("custom/override.db");
     assert_eq!(
-        resolve_daemon_paths(Some(explicit_sock.clone()), Some(explicit_db.clone()), &config),
+        resolve_daemon_paths(
+            Some(explicit_sock.clone()),
+            Some(explicit_db.clone()),
+            &config
+        ),
         (explicit_sock, explicit_db.clone())
     );
     assert_eq!(
@@ -303,9 +311,14 @@ printf "EOF\n" > "{}"
     let cfg_for_task = config_daemon.clone();
     let reg_for_task = Arc::clone(&registry_d);
     let daemon_handle = tokio::spawn(async move {
-        run_daemon_session(Some(sock_for_task), &cfg_for_task, &reg_for_task, async move {
-            let _ = shutdown_rx.await;
-        })
+        run_daemon_session(
+            Some(sock_for_task),
+            &cfg_for_task,
+            &reg_for_task,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
         .await
     });
 
@@ -325,10 +338,7 @@ printf "EOF\n" > "{}"
         .expect("send turn");
 
     let _ = shutdown_tx.send(());
-    daemon_handle
-        .await
-        .expect("join")
-        .expect("daemon exit");
+    daemon_handle.await.expect("join").expect("daemon exit");
     assert!(
         marker_daemon.exists(),
         "daemon exit must await engine.shutdown() before returning"
@@ -513,9 +523,15 @@ async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations(
         .expect("meta after")
         .modified()
         .expect("mtime after");
-    assert_eq!(mtime_before, mtime_after, "sandbox must not write real prefs DB");
+    assert_eq!(
+        mtime_before, mtime_after,
+        "sandbox must not write real prefs DB"
+    );
     let disk_store = UserPrefsStore::open_read_only_snapshot(&real_prefs_db).expect("read disk");
-    assert_eq!(disk_store.theme().expect("disk theme").as_deref(), Some("nord"));
+    assert_eq!(
+        disk_store.theme().expect("disk theme").as_deref(),
+        Some("nord")
+    );
 
     // Terminal setup --apply / --revert rejected under --sandbox.
     for (apply, revert) in [(true, false), (false, true)] {
@@ -559,7 +575,9 @@ fn build_prefs_repository_returns_err_when_sandbox_store_fails_without_falling_b
     config.prefs_db_path = Some(bad_prefs_dir);
 
     let err = match build_prefs_repository(&config) {
-        Ok(_) => panic!("sandbox prefs failure must return Err instead of falling back to real prefs DB"),
+        Ok(_) => {
+            panic!("sandbox prefs failure must return Err instead of falling back to real prefs DB")
+        }
         Err(err) => err,
     };
     assert!(!err.to_string().is_empty());

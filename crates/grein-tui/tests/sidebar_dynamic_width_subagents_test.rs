@@ -217,8 +217,12 @@ fn dynamic_sidebar_width_is_invariant_across_subagent_spawns_mutations_and_group
     assert_eq!(compute_sidebar_width(&app, total_w), baseline_w);
 
     // Expanded groups preserve baseline width
-    app.interaction.expanded_subagent_groups.insert("r1".to_string());
-    app.interaction.expanded_subagent_groups.insert("r2".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("r1".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("r2".to_string());
     rebuild_tree_nodes(&mut app);
     assert_eq!(compute_sidebar_width(&app, total_w), baseline_w);
 
@@ -319,12 +323,8 @@ fn long_subagent_rows_render_truncated_with_ellipsis_inside_sidebar_without_over
 
     let mut saw_subagent_row = false;
     for y in 0..total_h {
-        let sidebar_row: String = (0..sidebar_w)
-            .map(|x| buf[(x, y)].symbol())
-            .collect();
-        let right_pane_row: String = (sidebar_w..total_w)
-            .map(|x| buf[(x, y)].symbol())
-            .collect();
+        let sidebar_row: String = (0..sidebar_w).map(|x| buf[(x, y)].symbol()).collect();
+        let right_pane_row: String = (sidebar_w..total_w).map(|x| buf[(x, y)].symbol()).collect();
 
         if sidebar_row.contains("◈ ●") {
             saw_subagent_row = true;
@@ -342,5 +342,8 @@ fn long_subagent_rows_render_truncated_with_ellipsis_inside_sidebar_without_over
             );
         }
     }
-    assert!(saw_subagent_row, "expected rendered subagent row in sidebar");
+    assert!(
+        saw_subagent_row,
+        "expected rendered subagent row in sidebar"
+    );
 }

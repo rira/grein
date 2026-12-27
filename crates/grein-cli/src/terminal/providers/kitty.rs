@@ -17,9 +17,8 @@ const KITTY_INCLUDE_LINE: &str = "include grein.conf";
 
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let dir = xdg_config_dir(fs)?.join("kitty");
-    let manual_steps = vec![
-        "Reload Kitty config (Ctrl+Shift+F5 on Linux or Cmd+Ctrl+, on macOS).".to_string(),
-    ];
+    let manual_steps =
+        vec!["Reload Kitty config (Ctrl+Shift+F5 on Linux or Cmd+Ctrl+, on macOS).".to_string()];
     Ok(TwoFileIncludeSpec {
         kind: TerminalKind::Kitty,
         display_name: "Kitty",

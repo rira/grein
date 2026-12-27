@@ -281,7 +281,10 @@ impl TranscriptRenderCache {
         entry.search_source_matches_fp = matches_fp;
     }
 
-    pub fn get_highlighted(&self, key: &SearchHighlightCacheKey) -> Option<Arc<Vec<Line<'static>>>> {
+    pub fn get_highlighted(
+        &self,
+        key: &SearchHighlightCacheKey,
+    ) -> Option<Arc<Vec<Line<'static>>>> {
         self.entries
             .get(&key.base_key.thread_id)
             .filter(|e| e.highlight_key.as_ref() == Some(key))
@@ -692,26 +695,35 @@ impl App {
             || self.ui_prefs.stream_reveal.has_pending()
             || !self.thread_store.cancelling_threads.is_empty()
             || !self.thread_store.streaming_assistant_threads.is_empty()
+            || self.thread_store.thread_statuses.values().any(|s| {
+                matches!(
+                    s.as_str(),
+                    "streaming"
+                        | "executing"
+                        | "thinking"
+                        | "connecting"
+                        | "waiting"
+                        | "cancelling"
+                )
+            })
             || self
                 .thread_store
-                .thread_statuses
+                .thread_active_tool
                 .values()
-                .any(|s| {
-                    matches!(
-                        s.as_str(),
-                        "streaming"
-                            | "executing"
-                            | "thinking"
-                            | "connecting"
-                            | "waiting"
-                            | "cancelling"
-                    )
-                })
-            || self.thread_store.thread_active_tool.values().any(Option::is_some)
-            || self.thread_store.thread_active_tools.values().any(|v| !v.is_empty())
-            || self.thread_store.thread_thoughts.values().any(|t| !t.is_empty())
+                .any(Option::is_some)
             || self
-                .thread_store.thread_subagents
+                .thread_store
+                .thread_active_tools
+                .values()
+                .any(|v| !v.is_empty())
+            || self
+                .thread_store
+                .thread_thoughts
+                .values()
+                .any(|t| !t.is_empty())
+            || self
+                .thread_store
+                .thread_subagents
                 .values()
                 .flatten()
                 .any(|sa| matches!(sa.status, SubagentStatus::Running))
@@ -721,32 +733,30 @@ impl App {
                     PlanEntryStatus::InProgress | PlanEntryStatus::Pending
                 )
             })
-            || self
-                .modals
-                .session_picker()
-                .is_some_and(|p| p.loading)
-            || self
-                .modals
-                .side_question()
-                .is_some_and(|sq| sq.streaming)
+            || self.modals.session_picker().is_some_and(|p| p.loading)
+            || self.modals.side_question().is_some_and(|sq| sq.streaming)
             || (self.is_snapshots_visible()
                 && self
                     .interaction
                     .snapshots_timeline
                     .as_ref()
                     .is_some_and(|tl| tl.diff_loading.is_some() && !tl.diff_box_collapsed))
-            || self.thread_store.thread_blocks.get(&self.thread_store.active_thread_id).is_some_and(|b| {
-                b.blocks.iter().rev().any(|blk| {
-                    matches!(
-                        blk,
-                        TranscriptBlock::ToolCall {
-                            completed: false,
-                            started_at_ms: Some(_),
-                            ..
-                        }
-                    )
+            || self
+                .thread_store
+                .thread_blocks
+                .get(&self.thread_store.active_thread_id)
+                .is_some_and(|b| {
+                    b.blocks.iter().rev().any(|blk| {
+                        matches!(
+                            blk,
+                            TranscriptBlock::ToolCall {
+                                completed: false,
+                                started_at_ms: Some(_),
+                                ..
+                            }
+                        )
+                    })
                 })
-            })
     }
 }
 

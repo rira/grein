@@ -259,7 +259,10 @@ impl SnapshotsTimelineState {
                     })
                     .unwrap_or(0)
             };
-            self.diff_scroll_y = self.diff_scroll_y.saturating_add(lines).min(max_diff_scroll);
+            self.diff_scroll_y = self
+                .diff_scroll_y
+                .saturating_add(lines)
+                .min(max_diff_scroll);
         } else {
             self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
             self.ensure_selected_visible = false;
@@ -373,7 +376,11 @@ pub fn selected_snapshot_id(
     state
         .selected_snapshot_id
         .filter(|id| snapshots.iter().any(|s| s.id == *id))
-        .or_else(|| snapshots.get(state.selected_row.min(snapshots.len() - 1)).map(|s| s.id))
+        .or_else(|| {
+            snapshots
+                .get(state.selected_row.min(snapshots.len() - 1))
+                .map(|s| s.id)
+        })
 }
 
 pub fn sync_timeline_selection(
@@ -620,7 +627,10 @@ pub fn handle_timeline_key(
         return FeatureEventOutcome::handled(vec![HostEffect::CloseSelf, HostEffect::SyncFocusOut]);
     }
 
-    if !matches!((key.code, ctrl, alt, shift), (KeyCode::Char('y'), false, false, false)) {
+    if !matches!(
+        (key.code, ctrl, alt, shift),
+        (KeyCode::Char('y'), false, false, false)
+    ) {
         state.armed_action = None;
     }
 

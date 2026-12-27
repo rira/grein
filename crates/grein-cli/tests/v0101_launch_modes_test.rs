@@ -77,13 +77,13 @@ fn cli_parses_menu_and_retires_agent_and_standalone() {
 #[test]
 fn validate_menu_cli_rejects_subcommands_and_non_tty() {
     let with_sub = Cli::try_parse_from(["grein", "--menu", "status"]).unwrap();
-    let sub_err = validate_menu_cli(&with_sub, true, true)
-        .expect_err("--menu with subcommand must fail");
+    let sub_err =
+        validate_menu_cli(&with_sub, true, true).expect_err("--menu with subcommand must fail");
     assert_eq!(sub_err.kind(), io::ErrorKind::InvalidInput);
 
     let bare_menu = Cli::try_parse_from(["grein", "--menu"]).unwrap();
-    let tty_err = validate_menu_cli(&bare_menu, false, true)
-        .expect_err("--menu without stdin TTY must fail");
+    let tty_err =
+        validate_menu_cli(&bare_menu, false, true).expect_err("--menu without stdin TTY must fail");
     assert_eq!(tty_err.kind(), io::ErrorKind::Unsupported);
 
     let stdout_err = validate_menu_cli(&bare_menu, true, false)
@@ -138,7 +138,8 @@ fn hydrate_launch_menu_options_reads_profiles_lazily_and_detects_server_socket()
     let _listener = UnixListener::bind(&socket_path).expect("bind socket");
 
     let cli_seeded = Cli::try_parse_from(["grein", "--menu", "--sandbox"]).unwrap();
-    let opts_seeded = hydrate_launch_menu_options(&cli_seeded, Some(real_prefs.clone()), &socket_path);
+    let opts_seeded =
+        hydrate_launch_menu_options(&cli_seeded, Some(real_prefs.clone()), &socket_path);
     assert!(opts_seeded.server_running);
     assert!(opts_seeded.initial_sandbox);
     assert_eq!(opts_seeded.initial_profile.as_deref(), Some("prod-ro"));
@@ -166,7 +167,11 @@ fn build_reload_tail_args_strips_menu_and_forwards_resolved_profile() {
     let raw: Vec<OsString> = vec!["--menu".into(), "--sandbox".into()];
     assert_eq!(
         build_reload_tail_args(&raw, true, Some("prod-ro")),
-        vec![OsString::from("--sandbox"), OsString::from("-p"), OsString::from("prod-ro")]
+        vec![
+            OsString::from("--sandbox"),
+            OsString::from("-p"),
+            OsString::from("prod-ro")
+        ]
     );
     assert_eq!(
         build_reload_tail_args(&raw, false, None),
@@ -237,7 +242,16 @@ fn cli_binary_help_and_menu_error_paths_do_not_create_db_or_socket() {
         .output()
         .expect("run --menu non-tty");
     assert!(!menu_non_tty.status.success());
-    assert!(!prefs_db.exists(), "non-TTY --menu must not create prefs.db");
-    assert!(!session_db.exists(), "non-TTY --menu must not create session.db");
-    assert!(!socket_path.exists(), "non-TTY --menu must not create daemon.sock");
+    assert!(
+        !prefs_db.exists(),
+        "non-TTY --menu must not create prefs.db"
+    );
+    assert!(
+        !session_db.exists(),
+        "non-TTY --menu must not create session.db"
+    );
+    assert!(
+        !socket_path.exists(),
+        "non-TTY --menu must not create daemon.sock"
+    );
 }

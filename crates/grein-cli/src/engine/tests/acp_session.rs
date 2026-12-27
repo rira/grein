@@ -8,7 +8,9 @@ use serde_json::json;
 use tokio::time::timeout;
 
 use super::super::types::{extract_tool_call_summary, normalize_session_config_options};
-use super::super::{AcpBackendConfig, AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort};
+use super::super::{
+    AcpBackendConfig, AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort,
+};
 use super::write_executable_script;
 use crate::subagent_watch::SubagentWatcher;
 
@@ -113,7 +115,10 @@ done
     )));
     assert!(evs.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ToolActivityUpdated { tool_name: None, .. }
+        TuiEngineEvent::ToolActivityUpdated {
+            tool_name: None,
+            ..
+        }
     )));
     assert!(evs.iter().any(|e| matches!(
         e,
@@ -134,9 +139,9 @@ done
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "sa-1"
     )));
     let retained = engine.list_subagents().await.expect("list_subagents");
-    assert!(retained
-        .get(&main.thread_id)
-        .is_some_and(|list| list.iter().any(|s| s.id == "sa-1" && s.status == SubagentStatus::Completed)));
+    assert!(retained.get(&main.thread_id).is_some_and(|list| list
+        .iter()
+        .any(|s| s.id == "sa-1" && s.status == SubagentStatus::Completed)));
 
     let transcript1 = engine
         .get_thread_transcript(&main.thread_id)
@@ -171,7 +176,10 @@ done
             _ => break,
         }
     }
-    assert!(saw_quiet_completed, "quiet timer must finalize unsolicited wakeup");
+    assert!(
+        saw_quiet_completed,
+        "quiet timer must finalize unsolicited wakeup"
+    );
 
     // Turn 3: failed invoke_subagent tool_call_update -> Failed & retained.
     engine
@@ -195,16 +203,25 @@ done
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "sa-fail" && subagent.status == SubagentStatus::Failed
     )));
-    let retained_after_fail = engine.list_subagents().await.expect("list_subagents after fail");
+    let retained_after_fail = engine
+        .list_subagents()
+        .await
+        .expect("list_subagents after fail");
     assert!(retained_after_fail
         .get(&main.thread_id)
-        .is_some_and(|list| list.iter().any(|s| s.id == "sa-fail" && s.status == SubagentStatus::Failed)));
+        .is_some_and(|list| list
+            .iter()
+            .any(|s| s.id == "sa-fail" && s.status == SubagentStatus::Failed)));
 }
 
 #[test]
 fn test_extract_tool_call_summary_variants() {
     assert_eq!(
-        extract_tool_call_summary("run_command", "Run   tests\nnow", &json!({"cmd": "cargo test"})),
+        extract_tool_call_summary(
+            "run_command",
+            "Run   tests\nnow",
+            &json!({"cmd": "cargo test"})
+        ),
         Some("Run tests now".to_string())
     );
     assert_eq!(
@@ -336,7 +353,9 @@ fn test_normalize_session_config_options_precedence_and_fallback() {
     let norm_hybrid = normalize_session_config_options(&hybrid);
     assert_eq!(norm_hybrid.len(), 2);
     assert!(norm_hybrid.iter().any(|o| o.id == "thought_level"));
-    assert!(norm_hybrid.iter().any(|o| o.id == "model" && o.current_value == "m1"));
+    assert!(norm_hybrid
+        .iter()
+        .any(|o| o.id == "model" && o.current_value == "m1"));
 }
 
 #[tokio::test]
@@ -372,9 +391,8 @@ done
         cwd: temp.path().to_path_buf(),
     };
 
-    let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open");
+    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let mut rx = engine.subscribe_tui_events();
 
@@ -417,7 +435,10 @@ done
     assert_eq!(metas.len(), 1);
     assert_eq!(metas[0].mode.as_deref(), Some("Plan"));
     assert_eq!(metas[0].available_commands.len(), 1);
-    assert!(metas[0].config_options.iter().any(|o| o.id == "thought_level"));
+    assert!(metas[0]
+        .config_options
+        .iter()
+        .any(|o| o.id == "thought_level"));
 }
 
 #[tokio::test]
@@ -465,9 +486,8 @@ done
         cwd: temp.path().to_path_buf(),
     };
 
-    let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open");
+    let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+        .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch_auto = engine
         .fork_thread_with_title(Some(&main.thread_id), None)
@@ -537,7 +557,10 @@ done
         .any(|e| matches!(e, TuiEngineEvent::ThreadCustomNameUpdated { .. })));
 
     let threads = engine.list_threads().await.expect("list");
-    let m_summary = threads.iter().find(|t| t.thread_id == main.thread_id).unwrap();
+    let m_summary = threads
+        .iter()
+        .find(|t| t.thread_id == main.thread_id)
+        .unwrap();
     assert_eq!(m_summary.title, "Refined Auth Architecture");
     assert_eq!(m_summary.custom_name, None);
 
@@ -555,15 +578,17 @@ done
     assert_eq!(bc_summary.title, "OAuth PKCE Flow");
     assert_eq!(bc_summary.custom_name.as_deref(), Some("Auth"));
 
-    let r2_summary = threads.iter().find(|t| t.thread_id == root2.thread_id).unwrap();
+    let r2_summary = threads
+        .iter()
+        .find(|t| t.thread_id == root2.thread_id)
+        .unwrap();
     assert_eq!(r2_summary.title, "Root Auto Title");
     assert_eq!(r2_summary.custom_name, None);
 
     // Reopen DB and verify persisted titles & custom_name.
     drop(engine);
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen");
     let persisted = reopened.list_threads().await.expect("persisted");
     let bc_persisted = persisted
         .iter()

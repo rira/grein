@@ -38,7 +38,10 @@ impl App {
         self.sync_focus_out();
     }
 
-    pub(super) fn sibling_or_group_child_target(&self, selected_id: &str) -> (Option<String>, Option<String>) {
+    pub(super) fn sibling_or_group_child_target(
+        &self,
+        selected_id: &str,
+    ) -> (Option<String>, Option<String>) {
         if self.is_group_thread(selected_id) {
             (Some(selected_id.to_string()), None)
         } else {
@@ -206,12 +209,13 @@ impl App {
                 let (source_thread_id, _) = self.selected_tree_thread_info();
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
-                    self.pending_actions.push_back(AppAction::CreateAgentThread {
-                        title: None,
-                        cwd: None,
-                        parent_thread_id: Some(source_thread_id),
-                        agent_provider: None,
-                    });
+                    self.pending_actions
+                        .push_back(AppAction::CreateAgentThread {
+                            title: None,
+                            cwd: None,
+                            parent_thread_id: Some(source_thread_id),
+                            agent_provider: None,
+                        });
                 } else {
                     self.pending_actions.push_back(AppAction::ForkBranch {
                         source_thread_id,
@@ -233,12 +237,13 @@ impl App {
                 let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
                 match parent_thread_id {
                     Some(pid) => {
-                        self.pending_actions.push_back(AppAction::CreateAgentThread {
-                            title: None,
-                            cwd,
-                            parent_thread_id: Some(pid),
-                            agent_provider: None,
-                        });
+                        self.pending_actions
+                            .push_back(AppAction::CreateAgentThread {
+                                title: None,
+                                cwd,
+                                parent_thread_id: Some(pid),
+                                agent_provider: None,
+                            });
                     }
                     None => {
                         self.pending_actions

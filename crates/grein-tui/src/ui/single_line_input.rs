@@ -206,19 +206,49 @@ mod tests {
     #[test]
     fn single_line_input_edits_utf8_and_word_kill() {
         let mut input = SingleLineInput::new("héllo world");
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
+        assert_eq!(
+            input.apply_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), true),
+            SingleLineEditOutcome::CursorMoved
+        );
         assert_eq!(input.cursor, 0);
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
+        assert_eq!(
+            input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true),
+            SingleLineEditOutcome::CursorMoved
+        );
         assert_eq!(input.cursor, 1);
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
+        assert_eq!(
+            input.apply_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), true),
+            SingleLineEditOutcome::CursorMoved
+        );
         assert_eq!(input.cursor, "héllo world".len());
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::TextChanged);
+        assert_eq!(
+            input.apply_key(
+                KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL),
+                true
+            ),
+            SingleLineEditOutcome::TextChanged
+        );
         assert_eq!(input.buffer, "héllo ");
         assert!(input.insert_single_line("rust\nlang"));
         assert_eq!(input.buffer, "héllo rustlang");
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::CursorMoved);
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
-        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::TextChanged);
+        assert_eq!(
+            input.apply_key(
+                KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL),
+                true
+            ),
+            SingleLineEditOutcome::CursorMoved
+        );
+        assert_eq!(
+            input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true),
+            SingleLineEditOutcome::CursorMoved
+        );
+        assert_eq!(
+            input.apply_key(
+                KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+                true
+            ),
+            SingleLineEditOutcome::TextChanged
+        );
         assert_eq!(input.buffer, "h");
     }
 

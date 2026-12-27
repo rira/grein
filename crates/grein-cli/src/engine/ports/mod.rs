@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
-use grein_workspace::{WorkspaceSnapshotPort, WorktreePatchPort};
 use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
@@ -19,6 +18,7 @@ use grein_core::port::dto::{
     ThreadMeta, ThreadQueueSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
+use grein_workspace::{WorkspaceSnapshotPort, WorktreePatchPort};
 use tokio::sync::mpsc;
 
 use super::types::{
@@ -227,11 +227,7 @@ pub trait ThreadUseCasePort: Send + Sync {
             "reset_thread_session not supported".to_string(),
         ))
     }
-    async fn set_thread_cwd(
-        &self,
-        _thread_id: &str,
-        _cwd: &str,
-    ) -> Result<String, EngineError> {
+    async fn set_thread_cwd(&self, _thread_id: &str, _cwd: &str) -> Result<String, EngineError> {
         Err(EngineError::Protocol(
             "set_thread_cwd not supported".to_string(),
         ))
@@ -316,7 +312,9 @@ pub trait AgentTurnPort: Send + Sync {
         attachments: &[ImageAttachment],
     ) -> Result<(), EngineError> {
         if attachments.is_empty() {
-            self.send_turn_for_thread(thread_id, prompt).await.map(|_| ())
+            self.send_turn_for_thread(thread_id, prompt)
+                .await
+                .map(|_| ())
         } else {
             Err(EngineError::Protocol(
                 "send_turn_with_attachments not supported".to_string(),
@@ -487,11 +485,14 @@ pub trait TerminalPtyUseCasePort: Send + Sync {
         ))
     }
     async fn pty_write(&self, _thread_id: &str, _bytes: Vec<u8>) -> Result<(), EngineError> {
-        Err(EngineError::Protocol(
-            "pty_write not supported".to_string(),
-        ))
+        Err(EngineError::Protocol("pty_write not supported".to_string()))
     }
-    async fn pty_resize(&self, _thread_id: &str, _rows: u16, _cols: u16) -> Result<(), EngineError> {
+    async fn pty_resize(
+        &self,
+        _thread_id: &str,
+        _rows: u16,
+        _cols: u16,
+    ) -> Result<(), EngineError> {
         Ok(())
     }
     async fn pty_snapshot(
@@ -595,7 +596,9 @@ pub trait EngineEventPort: Send + Sync {
 #[async_trait]
 pub trait RaceUseCasePort: Send + Sync {
     async fn start_race(&self, _req: StartRaceRequest) -> Result<RaceSnapshot, EngineError> {
-        Err(EngineError::Protocol("start_race not supported".to_string()))
+        Err(EngineError::Protocol(
+            "start_race not supported".to_string(),
+        ))
     }
     async fn list_races(&self) -> Result<Vec<RaceSnapshot>, EngineError> {
         Ok(Vec::new())

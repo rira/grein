@@ -19,9 +19,18 @@ fn setup_node_and_thread(storage: &SqliteStorage) -> (NodeId, ThreadId) {
     (root.id, thread_id)
 }
 
-fn create_child_thread(storage: &SqliteStorage, fork_node_id: NodeId, parent: ThreadId) -> ThreadId {
+fn create_child_thread(
+    storage: &SqliteStorage,
+    fork_node_id: NodeId,
+    parent: ThreadId,
+) -> ThreadId {
     storage
-        .create_thread_with_parent(fork_node_id, Uuid::now_v7().into(), Some("racer"), Some(parent))
+        .create_thread_with_parent(
+            fork_node_id,
+            Uuid::now_v7().into(),
+            Some("racer"),
+            Some(parent),
+        )
         .expect("create racer thread")
 }
 
@@ -83,8 +92,12 @@ fn sample_race(
 #[test]
 fn upsert_get_update_and_delete_race_roundtrips_all_fields() {
     let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
-    assert!(storage.table_exists("race_sessions").expect("race_sessions exists"));
-    assert!(storage.table_exists("race_racers").expect("race_racers exists"));
+    assert!(storage
+        .table_exists("race_sessions")
+        .expect("race_sessions exists"));
+    assert!(storage
+        .table_exists("race_racers")
+        .expect("race_racers exists"));
 
     let (fork_node_id, parent_thread_id) = setup_node_and_thread(&storage);
     let r0_tid = create_child_thread(&storage, fork_node_id, parent_thread_id);
@@ -166,16 +179,44 @@ fn list_races_and_workspace_filter_sort_newest_first() {
     let id_other_ws = RaceId::from(Uuid::from_u128(4));
 
     storage
-        .upsert_race(&sample_race(id_old, parent_id, node_id, "/ws/a", 100, vec![]))
+        .upsert_race(&sample_race(
+            id_old,
+            parent_id,
+            node_id,
+            "/ws/a",
+            100,
+            vec![],
+        ))
         .expect("upsert old");
     storage
-        .upsert_race(&sample_race(id_tie_low, parent_id, node_id, "/ws/a", 200, vec![]))
+        .upsert_race(&sample_race(
+            id_tie_low,
+            parent_id,
+            node_id,
+            "/ws/a",
+            200,
+            vec![],
+        ))
         .expect("upsert tie low");
     storage
-        .upsert_race(&sample_race(id_tie_high, parent_id, node_id, "/ws/a", 200, vec![]))
+        .upsert_race(&sample_race(
+            id_tie_high,
+            parent_id,
+            node_id,
+            "/ws/a",
+            200,
+            vec![],
+        ))
         .expect("upsert tie high");
     storage
-        .upsert_race(&sample_race(id_other_ws, parent_id, node_id, "/ws/b", 300, vec![]))
+        .upsert_race(&sample_race(
+            id_other_ws,
+            parent_id,
+            node_id,
+            "/ws/b",
+            300,
+            vec![],
+        ))
         .expect("upsert other ws");
 
     let all_ids: Vec<RaceId> = storage
@@ -210,11 +251,16 @@ fn defensive_upsert_handles_missing_winner_or_deleted_racer_and_validates_bounds
         node_id,
         "/ws/defensive",
         500,
-        vec![sample_racer(0, existing_racer), sample_racer(1, deleted_racer)],
+        vec![
+            sample_racer(0, existing_racer),
+            sample_racer(1, deleted_racer),
+        ],
     );
     race.winner_thread_id = Some(missing_winner);
 
-    storage.upsert_race(&race).expect("defensive upsert succeeds");
+    storage
+        .upsert_race(&race)
+        .expect("defensive upsert succeeds");
     let stored = storage
         .get_race(&race_id)
         .expect("get_race")
@@ -226,7 +272,9 @@ fn defensive_upsert_handles_missing_winner_or_deleted_racer_and_validates_bounds
     // Deleting winner/racer thread sets winner_thread_id = NULL and cascades racer row.
     race.winner_thread_id = Some(existing_racer);
     storage.upsert_race(&race).expect("set existing winner");
-    assert!(storage.delete_thread(existing_racer).expect("delete racer thread"));
+    assert!(storage
+        .delete_thread(existing_racer)
+        .expect("delete racer thread"));
     let after_racer_delete = storage
         .get_race(&race_id)
         .expect("get after racer delete")
@@ -258,7 +306,10 @@ fn defensive_upsert_handles_missing_winner_or_deleted_racer_and_validates_bounds
 
     // Deleting parent thread cascades to race_sessions.
     assert!(storage.delete_thread(parent_id).expect("delete parent"));
-    assert!(storage.get_race(&race_id).expect("get after parent delete").is_none());
+    assert!(storage
+        .get_race(&race_id)
+        .expect("get after parent delete")
+        .is_none());
 }
 
 #[test]
@@ -397,17 +448,29 @@ fn list_races_and_workspace_batch_hydrates_multiple_races_in_slot_order() {
     assert_eq!(all.len(), 4);
     assert_eq!(all[0].id, race3_id);
     assert_eq!(
-        all[0].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        all[0]
+            .racers
+            .iter()
+            .map(|r| (r.slot, r.thread_id))
+            .collect::<Vec<_>>(),
         vec![(1, r3_s1)]
     );
     assert_eq!(all[1].id, race2_id);
     assert_eq!(
-        all[1].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        all[1]
+            .racers
+            .iter()
+            .map(|r| (r.slot, r.thread_id))
+            .collect::<Vec<_>>(),
         vec![(0, r2_s0), (2, r2_s2)]
     );
     assert_eq!(all[2].id, race1_id);
     assert_eq!(
-        all[2].racers.iter().map(|r| (r.slot, r.thread_id)).collect::<Vec<_>>(),
+        all[2]
+            .racers
+            .iter()
+            .map(|r| (r.slot, r.thread_id))
+            .collect::<Vec<_>>(),
         vec![(0, r1_s0), (1, r1_s1)]
     );
     assert_eq!(all[3].id, race_empty_id);

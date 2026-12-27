@@ -93,7 +93,10 @@ pub(super) fn dispatch_fork_branch(
     skip_metadata_poll: bool,
 ) {
     tokio::spawn(async move {
-        match engine.fork_branch(&source_thread_id, title.as_deref()).await {
+        match engine
+            .fork_branch(&source_thread_id, title.as_deref())
+            .await
+        {
             Ok(thread) => {
                 let optimistic = ThreadMeta {
                     thread_id: thread.id.clone(),
@@ -111,9 +114,9 @@ pub(super) fn dispatch_fork_branch(
                     ..ThreadMeta::default()
                 };
                 let _ = local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
-                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
-                    TuiEngineEvent::ThreadCreated { thread },
-                ));
+                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(TuiEngineEvent::ThreadCreated {
+                    thread,
+                }));
                 poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
                     .await;
             }
@@ -163,9 +166,8 @@ pub(super) fn dispatch_set_thread_cwd(
                 });
             }
             Err(err) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "cd failed: {err}"
-                )));
+                let _ =
+                    local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!("cd failed: {err}")));
             }
         }
     });
@@ -190,11 +192,7 @@ pub(super) fn apply_autocomplete_context_loaded(
     app.sync_composer_completion();
 }
 
-pub fn apply_reconnected_session(
-    app: &mut App,
-    session: &HydratedSession,
-    meta: Vec<ThreadMeta>,
-) {
+pub fn apply_reconnected_session(app: &mut App, session: &HydratedSession, meta: Vec<ThreadMeta>) {
     let prev_active_id = app.thread_store.active_thread_id.clone();
     let prev_input = app.composer.input_buffer.clone();
     let prev_cursor = app.composer.cursor_position;
@@ -227,9 +225,7 @@ pub fn apply_reconnected_session(
         .collect();
     app.thread_store.last_visited_child = prev_last_visited_child
         .into_iter()
-        .filter(|(k, v)| {
-            app.thread_store.contains_thread(k) && app.thread_store.contains_thread(v)
-        })
+        .filter(|(k, v)| app.thread_store.contains_thread(k) && app.thread_store.contains_thread(v))
         .collect();
     app.thread_store.thread_pending_attachments = prev_thread_pending_attachments
         .into_iter()
@@ -245,16 +241,20 @@ pub fn apply_reconnected_session(
                 app.restore_stashed_thread_draft(&prev_active_id);
             } else {
                 app.thread_store.thread_drafts.remove(&prev_active_id);
-                app.thread_store.thread_pending_attachments.remove(&prev_active_id);
+                app.thread_store
+                    .thread_pending_attachments
+                    .remove(&prev_active_id);
             }
         } else {
             let hydrated_active = app.thread_store.active_thread_id.clone();
             app.composer.input_buffer = app
-                .thread_store.thread_drafts
+                .thread_store
+                .thread_drafts
                 .remove(&hydrated_active)
                 .unwrap_or_default();
             app.composer.pending_attachments = app
-                .thread_store.thread_pending_attachments
+                .thread_store
+                .thread_pending_attachments
                 .remove(&hydrated_active)
                 .unwrap_or_default();
             let merged_input = if was_editing_queued {
@@ -268,7 +268,9 @@ pub fn apply_reconnected_session(
             } else {
                 prev_input
             };
-            app.thread_store.thread_drafts.insert(prev_active_id.clone(), merged_input);
+            app.thread_store
+                .thread_drafts
+                .insert(prev_active_id.clone(), merged_input);
             if was_editing_queued {
                 if !prev_pending_attachments.is_empty() {
                     app.thread_store
@@ -278,9 +280,12 @@ pub fn apply_reconnected_session(
                         .extend(prev_pending_attachments);
                 }
             } else if prev_pending_attachments.is_empty() {
-                app.thread_store.thread_pending_attachments.remove(&prev_active_id);
+                app.thread_store
+                    .thread_pending_attachments
+                    .remove(&prev_active_id);
             } else {
-                app.thread_store.thread_pending_attachments
+                app.thread_store
+                    .thread_pending_attachments
                     .insert(prev_active_id.clone(), prev_pending_attachments);
             }
             app.switch_thread(&prev_active_id);
@@ -297,12 +302,14 @@ pub fn apply_reconnected_session(
     } else {
         let hydrated_active = app.thread_store.active_thread_id.clone();
         app.composer.input_buffer = app
-            .thread_store.thread_drafts
+            .thread_store
+            .thread_drafts
             .remove(&hydrated_active)
             .unwrap_or_default();
         app.composer.cursor_position = app.composer.input_buffer.len();
         app.composer.pending_attachments = app
-            .thread_store.thread_pending_attachments
+            .thread_store
+            .thread_pending_attachments
             .remove(&hydrated_active)
             .unwrap_or_default();
         rebuild_tree_nodes(app);
@@ -321,7 +328,8 @@ pub fn apply_reconnected_session(
     let active = app.thread_store.active_thread_id.clone();
     app.maybe_request_pty_snapshot(&active);
     let terminal_ids: Vec<String> = app
-        .thread_store.threads
+        .thread_store
+        .threads
         .iter()
         .filter(|t| app.is_terminal_thread(&t.id))
         .map(|t| t.id.clone())
@@ -375,9 +383,9 @@ pub(super) fn dispatch_create_root_with_profile(
                     };
                     let _ = local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
                 }
-                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
-                    TuiEngineEvent::ThreadCreated { thread },
-                ));
+                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(TuiEngineEvent::ThreadCreated {
+                    thread,
+                }));
                 poll_metadata_for_stream_state(engine.as_ref(), &local_ev_tx, skip_metadata_poll)
                     .await;
             }

@@ -12,9 +12,9 @@ pub use clipboard_image::{
     detect_image_mime_type, encode_image_attachment, is_wsl_env, is_wsl_from_env,
     is_wsl_from_env_and_kernel, native_image_readers, native_image_readers_for_env,
     normalize_image_mime_type, read_image_with_backends, ClipboardImageReaderBackend,
-    CommandOutput, CommandRunner, MacOsOsascriptBackend, MacOsPngpasteBackend,
-    SystemCommandRunner, WaylandImageReaderBackend, WslPowershellImageReaderBackend,
-    X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
+    CommandOutput, CommandRunner, MacOsOsascriptBackend, MacOsPngpasteBackend, SystemCommandRunner,
+    WaylandImageReaderBackend, WslPowershellImageReaderBackend, X11ImageReaderBackend,
+    MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
 pub const MAX_OSC52_RAW_BYTES: usize = 74_994;
@@ -614,9 +614,10 @@ fn run_text_command_with_fallback(
 }
 
 fn format_text_command_exit_error(program: &str, output: &CommandOutput) -> String {
-    let status = output
-        .exit_code
-        .map_or_else(|| "signal".to_string(), |code| format!("exit status: {code}"));
+    let status = output.exit_code.map_or_else(
+        || "signal".to_string(),
+        |code| format!("exit status: {code}"),
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     let snippet: String = stderr
         .split_whitespace()

@@ -3,7 +3,9 @@ use grein_core::blackboard::{
     Blackboard, BlackboardEntry, BlackboardEntryKind, BoundedScratchpad, KnowledgeImport,
 };
 use grein_core::dag::{get_trunk_path, ConversationDag, DagStorage};
-use grein_core::model::{Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, ThreadId, ThreadStatus};
+use grein_core::model::{
+    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, ThreadId, ThreadStatus,
+};
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_core::sync::{ContextCompiler, ContextPayload};
 use grein_core::{CoreError, SettingsFormat, SettingsPatch, ThreadKind, UserPrefsStore};
@@ -39,7 +41,12 @@ impl Drop for TempDirGuard {
 fn dag_in_memory_and_trait_storage_full_coverage() -> Result<(), Box<dyn std::error::Error>> {
     let mut mem_dag = ConversationDag::default();
     let root = ConversationNode::new_root(AuthorRole::System, "root");
-    let child = ConversationNode::new(NodeId::new_v7(), Some(root.id), AuthorRole::User, "hello".into());
+    let child = ConversationNode::new(
+        NodeId::new_v7(),
+        Some(root.id),
+        AuthorRole::User,
+        "hello".into(),
+    );
     mem_dag.insert_node(root.clone());
     mem_dag.insert_node(child.clone());
 
@@ -56,9 +63,18 @@ fn dag_in_memory_and_trait_storage_full_coverage() -> Result<(), Box<dyn std::er
 
     DagStorage::insert_node(&storage, &root)?;
     DagStorage::insert_node(&storage, &child)?;
-    assert_eq!(DagStorage::get_node(&storage, &root.id.0)?, Some(root.clone()));
-    assert_eq!(DagStorage::get_children(&storage, &root.id.0)?, vec![child.clone()]);
-    assert_eq!(DagStorage::list_nodes(&storage)?, vec![root.clone(), child.clone()]);
+    assert_eq!(
+        DagStorage::get_node(&storage, &root.id.0)?,
+        Some(root.clone())
+    );
+    assert_eq!(
+        DagStorage::get_children(&storage, &root.id.0)?,
+        vec![child.clone()]
+    );
+    assert_eq!(
+        DagStorage::list_nodes(&storage)?,
+        vec![root.clone(), child.clone()]
+    );
     assert_eq!(
         get_trunk_path(&storage, &child.id.0)?,
         vec![root.clone(), child.clone()]
@@ -76,12 +92,14 @@ fn dag_in_memory_and_trait_storage_full_coverage() -> Result<(), Box<dyn std::er
         line_number: 5,
     };
     storage.insert_anchor(&anchor_id.0, &anchor)?;
-    assert_eq!(DagStorage::get_anchor(&storage, &anchor_id.0)?, Some(anchor));
+    assert_eq!(
+        DagStorage::get_anchor(&storage, &anchor_id.0)?,
+        Some(anchor)
+    );
     assert_eq!(DagStorage::get_anchor(&storage, &Uuid::now_v7())?, None);
 
     let tid = DagStorage::create_thread(&storage, &root.id.0, &anchor_id.0)?;
-    let fetched = DagStorage::get_thread(&storage, &tid)?
-        .expect("created thread");
+    let fetched = DagStorage::get_thread(&storage, &tid)?.expect("created thread");
     assert_eq!(fetched.id.0, tid);
     assert_eq!(DagStorage::list_threads(&storage)?.len(), 1);
 
@@ -146,13 +164,15 @@ fn dag_in_memory_and_trait_storage_full_coverage() -> Result<(), Box<dyn std::er
 }
 
 #[test]
-fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box<dyn std::error::Error>> {
+fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows(
+) -> Result<(), Box<dyn std::error::Error>> {
     let temp = TempDirGuard::new("grein-core-sqlite-hardening");
     let db_path = temp.path().join("dag.db");
     let storage = SqliteStorage::open(&db_path)?;
 
     let self_id = NodeId::new_v7();
-    let self_parent = ConversationNode::new(self_id, Some(self_id), AuthorRole::User, "self".into());
+    let self_parent =
+        ConversationNode::new(self_id, Some(self_id), AuthorRole::User, "self".into());
     assert!(matches!(
         storage.insert_node(&self_parent),
         Err(CoreError::CycleDetected(_))
@@ -171,12 +191,20 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
 
     let root1 = ConversationNode::new_root(AuthorRole::System, "r1");
     let root2 = ConversationNode::new_root(AuthorRole::User, "r2");
-    let child = ConversationNode::new(NodeId::new_v7(), Some(root1.id), AuthorRole::Assistant, "c1".into());
+    let child = ConversationNode::new(
+        NodeId::new_v7(),
+        Some(root1.id),
+        AuthorRole::Assistant,
+        "c1".into(),
+    );
     storage.insert_node(&root1)?;
     storage.insert_node(&root2)?;
     storage.insert_node(&child)?;
 
-    assert_eq!(storage.list_root_nodes()?, vec![root1.clone(), root2.clone()]);
+    assert_eq!(
+        storage.list_root_nodes()?,
+        vec![root1.clone(), root2.clone()]
+    );
     assert_eq!(storage.get_children(root1.id)?, vec![child.clone()]);
 
     let a1_id = AnchorId::new_v7();
@@ -293,10 +321,7 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
         storage.get_thread(bad_uuid_thread_id),
         Err(CoreError::Storage(_))
     ));
-    assert!(matches!(
-        storage.list_threads(),
-        Err(CoreError::Storage(_))
-    ));
+    assert!(matches!(storage.list_threads(), Err(CoreError::Storage(_))));
     raw.execute(
         "DELETE FROM threads WHERE id = ?1",
         params![bad_uuid_thread_id.to_string()],
@@ -315,7 +340,10 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
         storage.list_blackboard_entries(),
         Err(CoreError::Serialization(_))
     ));
-    raw.execute("DELETE FROM blackboard_entries WHERE key = 'bad_kind_key'", [])?;
+    raw.execute(
+        "DELETE FROM blackboard_entries WHERE key = 'bad_kind_key'",
+        [],
+    )?;
 
     raw.execute(
         "INSERT INTO blackboard_entries (id, key, value, kind, created_at)
@@ -330,17 +358,17 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
         storage.list_blackboard_entries(),
         Err(CoreError::Storage(_))
     ));
-    raw.execute("DELETE FROM blackboard_entries WHERE key = 'bad_uuid_key'", [])?;
+    raw.execute(
+        "DELETE FROM blackboard_entries WHERE key = 'bad_uuid_key'",
+        [],
+    )?;
 
     raw.execute(
         "INSERT INTO nodes (id, parent_id, role, content, created_at)
          VALUES ('not-a-node-uuid', NULL, 'user', 'bad', 99)",
         [],
     )?;
-    assert!(matches!(
-        storage.list_nodes(),
-        Err(CoreError::Storage(_))
-    ));
+    assert!(matches!(storage.list_nodes(), Err(CoreError::Storage(_))));
     raw.execute("DELETE FROM nodes WHERE id = 'not-a-node-uuid'", [])?;
 
     raw.execute(
@@ -348,10 +376,7 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
          VALUES ('not-an-anchor-uuid', 1, 't', 's', 1, 99)",
         [],
     )?;
-    assert!(matches!(
-        storage.list_anchors(),
-        Err(CoreError::Storage(_))
-    ));
+    assert!(matches!(storage.list_anchors(), Err(CoreError::Storage(_))));
 
     assert_eq!(ThreadKind::from_str("agent")?, ThreadKind::Agent);
     assert_eq!(ThreadKind::from_str("terminal")?, ThreadKind::Terminal);
@@ -393,8 +418,12 @@ fn sync_context_compiler_errors_anchor_and_tight_budget_trimming(
     ));
 
     let root = ConversationNode::new_root(AuthorRole::System, "init");
-    let trunk_child =
-        ConversationNode::new(NodeId::new_v7(), Some(root.id), AuthorRole::User, "trunk".into());
+    let trunk_child = ConversationNode::new(
+        NodeId::new_v7(),
+        Some(root.id),
+        AuthorRole::User,
+        "trunk".into(),
+    );
     let sibling = ConversationNode::new(
         NodeId::new_v7(),
         Some(root.id),
@@ -465,7 +494,8 @@ fn sync_context_compiler_errors_anchor_and_tight_budget_trimming(
     };
     // preserved "Sys" (3) + "\n\n" (2) = 5; "# Ancestor Conversation Trunk\n" = 30 chars.
     // max_chars = 15 -> history_budget = 10 <= header_chars (30) -> returns preserved only.
-    let header_exceeds_budget = single_trunk_with_preserved.build_acp_system_prompt_append(false, 15);
+    let header_exceeds_budget =
+        single_trunk_with_preserved.build_acp_system_prompt_append(false, 15);
     assert_eq!(header_exceeds_budget, "Sys");
 
     // max_chars = 5 + 30 + 15 = 50 -> single trunk node trims content tail (12-char "[assistant]\n" leaves 3 chars).
@@ -612,10 +642,7 @@ ctrl_bell_val = "x"
 
     let empty_sec_patch = SettingsPatch {
         version: 1,
-        preferences: BTreeMap::from([(
-            "   ".into(),
-            grein_core::SectionPatch::ResetToDefault,
-        )]),
+        preferences: BTreeMap::from([("   ".into(), grein_core::SectionPatch::ResetToDefault)]),
     };
     assert!(matches!(
         store.import_patch(&empty_sec_patch, None, false),
@@ -656,9 +683,7 @@ fn blackboard_and_anchor_edge_cases() {
     assert_eq!(pad.max_chars(), BoundedScratchpad::DEFAULT_MAX_CHARS);
     let mut small = BoundedScratchpad::new(5);
     small.set_content("ok").expect("within limit");
-    let err = small
-        .set_content("too long")
-        .expect_err("exceeds limit");
+    let err = small.set_content("too long").expect_err("exceeds limit");
     assert!(matches!(
         err,
         CoreError::ScratchpadLimitExceeded {
@@ -713,7 +738,8 @@ fn blackboard_and_anchor_edge_cases() {
 }
 
 #[test]
-fn enum_parsing_core_error_variants_and_thread_sync_mutators() -> Result<(), Box<dyn std::error::Error>> {
+fn enum_parsing_core_error_variants_and_thread_sync_mutators(
+) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(AuthorRole::from_str("user")?, AuthorRole::User);
     assert_eq!(AuthorRole::from_str("assistant")?, AuthorRole::Assistant);
     assert_eq!(AuthorRole::from_str("system")?, AuthorRole::System);

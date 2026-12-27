@@ -13,7 +13,7 @@ use super::parser::{
     read_complete_lines_from, read_complete_lines_from_bounded, resolve_truncated_line,
     shorten_model_name,
 };
-use super::{MAX_BRAIN_DIR_ENTRIES, SubagentWatcher, TrackedEntry, scan_brain_dir_candidates};
+use super::{scan_brain_dir_candidates, SubagentWatcher, TrackedEntry, MAX_BRAIN_DIR_ENTRIES};
 
 fn make_snap(id: &str, role: &str, agent_type: &str) -> SubagentSnapshot {
     SubagentSnapshot {
@@ -284,7 +284,9 @@ fn terminal_state_tool_activity_and_model_name_variants() {
 
     // extract_message_senders
     assert_eq!(
-        extract_message_senders("noise\n[Message] sender=abc-123_4 content=hi\n[Message] no_sender"),
+        extract_message_senders(
+            "noise\n[Message] sender=abc-123_4 content=hi\n[Message] no_sender"
+        ),
         vec!["abc-123_4".to_string()]
     );
 }
@@ -479,11 +481,17 @@ fn index_truncated_steps_resolves_multiple_steps_single_pass() {
     let indexed = index_truncated_steps(&compact_path, &needed);
     assert_eq!(indexed.len(), 2);
     assert_eq!(
-        indexed.get(&1).and_then(|v| v.get("payload")).and_then(|v| v.as_str()),
+        indexed
+            .get(&1)
+            .and_then(|v| v.get("payload"))
+            .and_then(|v| v.as_str()),
         Some("first")
     );
     assert_eq!(
-        indexed.get(&3).and_then(|v| v.get("payload")).and_then(|v| v.as_str()),
+        indexed
+            .get(&3)
+            .and_then(|v| v.get("payload"))
+            .and_then(|v| v.as_str()),
         Some("third")
     );
     assert!(!indexed.contains_key(&2));
@@ -508,8 +516,16 @@ fn scan_brain_dir_candidates_caps_huge_directories() {
 #[test]
 fn is_confirmed_running_works_in_multithread_tokio_runtime() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let parent_logs = temp.path().join("parent-conv").join(".system_generated").join("logs");
-    let child_logs = temp.path().join("child-conv").join(".system_generated").join("logs");
+    let parent_logs = temp
+        .path()
+        .join("parent-conv")
+        .join(".system_generated")
+        .join("logs");
+    let child_logs = temp
+        .path()
+        .join("child-conv")
+        .join(".system_generated")
+        .join("logs");
     fs::create_dir_all(&parent_logs).expect("mkdir parent");
     fs::create_dir_all(&child_logs).expect("mkdir child");
     fs::write(
@@ -572,12 +588,8 @@ fn missing_or_unreadable_child_dir_metadata_is_treated_as_stale() {
     })
     .to_string();
 
-    let parsed = parse_parent_transcript_lines(
-        &brain,
-        &parent_log,
-        &[line],
-        SystemTime::UNIX_EPOCH,
-    );
+    let parsed =
+        parse_parent_transcript_lines(&brain, &parent_log, &[line], SystemTime::UNIX_EPOCH);
     assert_eq!(parsed.discoveries.len(), 1);
     assert_eq!(parsed.discoveries[0].0.conversation_id, "deleted-child-dir");
     assert!(

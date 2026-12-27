@@ -168,11 +168,17 @@ fn preset_tones_and_labels_match_classification() {
 
 #[test]
 fn coffee_dark_presets_have_distinct_palettes_and_meet_wcag_aa_contrast() {
-    assert_eq!(ThemePreset::CappuccinoDark.display_name(), "Cappuccino Dark");
+    assert_eq!(
+        ThemePreset::CappuccinoDark.display_name(),
+        "Cappuccino Dark"
+    );
     assert_eq!(ThemePreset::MochaDark.display_name(), "Mocha Dark");
     assert_eq!(ThemePreset::CappuccinoDark.as_str(), "cappuccino-dark");
     assert_eq!(ThemePreset::MochaDark.as_str(), "mocha-dark");
-    assert_eq!(ThemePreset::from_str("mocha"), Some(ThemePreset::CatppuccinMocha));
+    assert_eq!(
+        ThemePreset::from_str("mocha"),
+        Some(ThemePreset::CatppuccinMocha)
+    );
 
     let cappuccino = ThemePalette::from_preset(ThemePreset::CappuccinoDark);
     let mocha = ThemePalette::from_preset(ThemePreset::MochaDark);
@@ -495,14 +501,8 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     let map = ansi.to_color_map("ansi");
     assert_eq!(map.len(), 33, "expected 'name' + 32 color fields");
     assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
-    assert_eq!(
-        map.get("inline_code").map(String::as_str),
-        Some("magenta")
-    );
-    assert_eq!(
-        map.get("inline_code_bg").map(String::as_str),
-        Some("reset")
-    );
+    assert_eq!(map.get("inline_code").map(String::as_str), Some("magenta"));
+    assert_eq!(map.get("inline_code_bg").map(String::as_str), Some("reset"));
     assert_eq!(
         map.get("code_comment").map(String::as_str),
         Some("dark_gray")
@@ -640,7 +640,10 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
 
     let map = ansi.to_color_map("ansi");
     assert_eq!(map.len(), 33, "expected 'name' + 32 color fields");
-    assert_eq!(map.get("table_border").map(String::as_str), Some("dark_gray"));
+    assert_eq!(
+        map.get("table_border").map(String::as_str),
+        Some("dark_gray")
+    );
     assert_eq!(map.get("table_header").map(String::as_str), Some("magenta"));
     assert_eq!(map.get("heading").map(String::as_str), Some("cyan"));
 

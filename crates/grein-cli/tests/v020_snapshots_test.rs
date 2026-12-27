@@ -106,12 +106,19 @@ fn init_snapshot_test_repo(dir: &Path) -> PathBuf {
 }
 
 fn git_snapshot_refs(repo: &Path) -> Vec<String> {
-    run_git(repo, &["for-each-ref", "--format=%(refname)", "refs/grein/snapshots"])
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
+    run_git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/grein/snapshots",
+        ],
+    )
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty())
+    .map(ToOwned::to_owned)
+    .collect()
 }
 
 struct AllowAllPolicy;
@@ -324,10 +331,20 @@ impl AgentDriver for MockSnapshotDriver {
             .ok_or_else(|| AgentDriverError::Protocol(format!("unknown session {session_id}")))?;
 
         if prompt == "turn-1" {
-            self.emit_tool_call_and_perm(session_id, 1, "read-1", "read_file", "read", "Read app.txt").await;
-            self.emit_tool_call_and_perm(session_id, 2, "edit-1", "write_file", "edit", "Write v2").await;
+            self.emit_tool_call_and_perm(
+                session_id,
+                1,
+                "read-1",
+                "read_file",
+                "read",
+                "Read app.txt",
+            )
+            .await;
+            self.emit_tool_call_and_perm(session_id, 2, "edit-1", "write_file", "edit", "Write v2")
+                .await;
             std::fs::write(cwd.join("app.txt"), "v2\n").expect("write v2");
-            self.emit_tool_call_and_perm(session_id, 3, "edit-2", "write_file", "edit", "Write v3").await;
+            self.emit_tool_call_and_perm(session_id, 3, "edit-2", "write_file", "edit", "Write v3")
+                .await;
             std::fs::write(cwd.join("app.txt"), "v3\n").expect("write v3");
             std::fs::write(cwd.join("untracked_new.txt"), "added-in-turn1\n")
                 .expect("write untracked_new");
@@ -404,7 +421,10 @@ struct MockSnapshotDriverFactory {
 
 #[async_trait]
 impl AgentDriverFactory for MockSnapshotDriverFactory {
-    async fn spawn(&self, _config: &AcpSpawnConfig) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
+    async fn spawn(
+        &self,
+        _config: &AcpSpawnConfig,
+    ) -> Result<Arc<dyn AgentDriver>, AgentDriverError> {
         Ok(Arc::clone(&self.driver) as Arc<dyn AgentDriver>)
     }
 }
@@ -736,7 +756,8 @@ async fn retention_pruning_and_thread_delete_cleanup() {
         .fork_thread_with_title(None, Some("Retention Thread"))
         .await
         .expect("fork child");
-    let child_tid: ThreadId = serde_json::from_value(json!(&child.thread_id)).expect("parse child tid");
+    let child_tid: ThreadId =
+        serde_json::from_value(json!(&child.thread_id)).expect("parse child tid");
 
     let pinned = engine
         .create_snapshot(CreateSnapshotRequest {
@@ -829,7 +850,10 @@ async fn json_rpc_roundtrip_and_stale_daemon_fallback() {
         json!({ "thread_id": main.thread_id, "label": "rpc-checkpoint", "pinned": true }),
     )
     .await;
-    let snap_id = created_val["result"]["id"].as_str().expect("snapshot id").to_string();
+    let snap_id = created_val["result"]["id"]
+        .as_str()
+        .expect("snapshot id")
+        .to_string();
 
     let listed_val = rpc_call(
         &engine,
@@ -841,8 +865,16 @@ async fn json_rpc_roundtrip_and_stale_daemon_fallback() {
     assert_eq!(listed_val["result"].as_array().map(Vec::len), Some(1));
 
     std::fs::write(repo.join("app.txt"), "rpc-dirty\n").expect("mutate app.txt");
-    let diff_val = rpc_call(&engine, 3, "session.snapshot_diff", json!({ "snapshot_id": snap_id })).await;
-    assert!(diff_val["result"]["diff_text"].as_str().is_some_and(|t| t.contains("+rpc-dirty")));
+    let diff_val = rpc_call(
+        &engine,
+        3,
+        "session.snapshot_diff",
+        json!({ "snapshot_id": snap_id }),
+    )
+    .await;
+    assert!(diff_val["result"]["diff_text"]
+        .as_str()
+        .is_some_and(|t| t.contains("+rpc-dirty")));
 
     let restore_val = rpc_call(
         &engine,
@@ -946,7 +978,8 @@ async fn moved_cwd_restore_rejected_and_terminal_fork_rejected_and_same_cwd_conc
         .fork_thread_with_title(Some(&main.thread_id), Some("Same CWD Sibling"))
         .await
         .expect("fork sibling");
-    let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse main tid");
+    let main_tid: ThreadId =
+        serde_json::from_value(json!(&main.thread_id)).expect("parse main tid");
     let sibling_tid: ThreadId =
         serde_json::from_value(json!(&sibling.thread_id)).expect("parse sibling tid");
 
@@ -987,7 +1020,8 @@ async fn moved_cwd_restore_rejected_and_terminal_fork_rejected_and_same_cwd_conc
         .create_terminal(Some(&main.thread_id), Some("Term"), None, 24, 80)
         .await
         .expect("create terminal");
-    let term_tid: ThreadId = serde_json::from_value(json!(&term.thread_id)).expect("parse term tid");
+    let term_tid: ThreadId =
+        serde_json::from_value(json!(&term.thread_id)).expect("parse term tid");
     let term_snap = engine
         .create_snapshot(CreateSnapshotRequest {
             thread_id: term_tid,
@@ -1036,12 +1070,10 @@ async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
     let main_tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
 
     // Missing snapshot returns false.
-    assert!(
-        !engine
-            .set_snapshot_pinned(SnapshotId::new_v7(), true)
-            .await
-            .expect("pin missing snapshot")
-    );
+    assert!(!engine
+        .set_snapshot_pinned(SnapshotId::new_v7(), true)
+        .await
+        .expect("pin missing snapshot"));
 
     // Create an unpinned snapshot, then pin it via RPC before hitting retention limit.
     let first = engine
@@ -1114,12 +1146,10 @@ async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
         .list_snapshots(Some(&main.thread_id))
         .await
         .expect("list after socket unpin");
-    assert!(
-        after_unpin
-            .iter()
-            .find(|s| s.id == first.id)
-            .is_some_and(|s| !s.pinned)
-    );
+    assert!(after_unpin
+        .iter()
+        .find(|s| s.id == first.id)
+        .is_some_and(|s| !s.pinned));
 
     let tui_port = EngineClientPort::new_with_mode(client, InitialSessionMode::Agent);
     let mut tui_rx = tui_port.subscribe_events().await.expect("subscribe tui");
@@ -1136,7 +1166,10 @@ async fn set_snapshot_pinned_rpc_socket_tui_and_prune_protection() {
             }
         }
     }
-    assert!(saw_pinned_event, "expected SnapshotCreated with pinned=true");
+    assert!(
+        saw_pinned_event,
+        "expected SnapshotCreated with pinned=true"
+    );
 
     server.abort();
     let _ = server.await;
@@ -1308,7 +1341,10 @@ async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspa
     assert!(diff.diff_text.contains("+repo-edit"));
 
     let (_other_storage, other_engine) = build_mock_engine(&other_dir);
-    let other_main = other_engine.ensure_main_thread().await.expect("ensure other main");
+    let other_main = other_engine
+        .ensure_main_thread()
+        .await
+        .expect("ensure other main");
     let other_tid: ThreadId =
         serde_json::from_value(json!(&other_main.thread_id)).expect("parse other tid");
     let mut other_snap = other_engine
@@ -1320,7 +1356,9 @@ async fn snapshot_diff_after_set_thread_cwd_falls_back_and_rejects_cross_workspa
         .await
         .expect("create other snap");
     other_snap.thread_id = main_tid;
-    storage.insert_snapshot(&other_snap).expect("insert cross-workspace snap");
+    storage
+        .insert_snapshot(&other_snap)
+        .expect("insert cross-workspace snap");
 
     let err = engine
         .snapshot_diff(&snap.id, Some(&other_snap.id))

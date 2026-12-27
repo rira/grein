@@ -8,7 +8,9 @@ use super::reconnect::{
     handle_daemon_disconnected, handle_daemon_reconnected,
 };
 use crate::app::{App, AppAction, FocusedPane, SidebarView};
-use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort};
+use crate::engine_port::{
+    HydratedSession, HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+};
 use grein_core::{ImageAttachment, ThreadKind};
 
 fn img(label: &str) -> ImageAttachment {
@@ -37,7 +39,10 @@ fn daemon_disconnected_sets_state_and_notice_and_reconnected_clears_and_queues_h
         app.interaction.status_notice.as_deref(),
         Some("Reconnected to background server")
     );
-    assert_eq!(app.pending_actions.pop_front(), Some(AppAction::HydrateSession));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::HydrateSession)
+    );
 }
 
 #[test]
@@ -63,12 +68,17 @@ fn reconnect_preserves_active_thread_draft_attachments_focus_and_sidebar_view() 
         },
         ..Default::default()
     };
-    app.thread_store.collapsed_threads.insert("thread-c".to_string());
-    app.thread_store.last_visited_child
+    app.thread_store
+        .collapsed_threads
+        .insert("thread-c".to_string());
+    app.thread_store
+        .last_visited_child
         .insert("thread-a".to_string(), "thread-b".to_string());
-    app.thread_store.thread_pending_attachments
+    app.thread_store
+        .thread_pending_attachments
         .insert("thread-a".to_string(), vec![img("a.png")]);
-    app.thread_store.thread_drafts
+    app.thread_store
+        .thread_drafts
         .insert("thread-a".to_string(), "draft on A".to_string());
 
     let session = HydratedSession {
@@ -165,14 +175,20 @@ fn reconnect_preserves_active_thread_draft_attachments_focus_and_sidebar_view() 
         Some(&vec![img("a.png")])
     );
     assert_eq!(
-        app.thread_store.thread_drafts.get("thread-a").map(String::as_str),
+        app.thread_store
+            .thread_drafts
+            .get("thread-a")
+            .map(String::as_str),
         Some("draft on A")
     );
     assert_eq!(app.interaction.focused_pane, FocusedPane::Transcript);
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.thread_store.collapsed_threads.contains("thread-c"));
     assert_eq!(
-        app.thread_store.last_visited_child.get("thread-a").map(String::as_str),
+        app.thread_store
+            .last_visited_child
+            .get("thread-a")
+            .map(String::as_str),
         Some("thread-b")
     );
     assert!(app
@@ -330,7 +346,8 @@ fn reconnect_clears_stale_draft_when_prev_active_thread_no_longer_exists() {
         },
         ..Default::default()
     };
-    app.thread_store.thread_drafts
+    app.thread_store
+        .thread_drafts
         .insert("thread-a".to_string(), "draft on A".to_string());
 
     let session = HydratedSession {
@@ -393,7 +410,10 @@ fn autocomplete_context_loaded_discards_stale_cwd_responses() {
     );
     assert_eq!(app.composer.autocomplete_workspace_files, vec!["b2.rs"]);
     assert_eq!(app.composer.autocomplete_recent_prompts, vec!["new prompt"]);
-    assert_eq!(app.composer.last_autocomplete_cwd.as_deref(), Some("/repo-b"));
+    assert_eq!(
+        app.composer.last_autocomplete_cwd.as_deref(),
+        Some("/repo-b")
+    );
 }
 
 #[test]
@@ -476,8 +496,14 @@ fn autocomplete_context_loaded_discards_stale_generation_even_for_matching_cwd()
         vec!["fresh prompt".to_string()],
         vec!["fresh_a.rs".to_string()],
     );
-    assert_eq!(app.composer.autocomplete_workspace_files, vec!["fresh_a.rs"]);
-    assert_eq!(app.composer.autocomplete_recent_prompts, vec!["fresh prompt"]);
+    assert_eq!(
+        app.composer.autocomplete_workspace_files,
+        vec!["fresh_a.rs"]
+    );
+    assert_eq!(
+        app.composer.autocomplete_recent_prompts,
+        vec!["fresh prompt"]
+    );
 }
 
 struct ForkMockEngine;
@@ -499,9 +525,7 @@ impl TuiEnginePort for ForkMockEngine {
     async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
         Ok(())
     }
-    async fn subscribe_events(
-        &self,
-    ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+    async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
         let (_tx, rx) = mpsc::unbounded_channel();
         Ok(rx)
     }
@@ -550,15 +574,25 @@ fn apply_hydrated_session_clears_authoritative_meta_ids_and_rebuilds_thread_inde
     app.thread_store
         .authoritative_meta_ids
         .insert("stale-id".to_string());
-    app.thread_store.thread_index.insert("stale-id".to_string(), 99);
+    app.thread_store
+        .thread_index
+        .insert("stale-id".to_string(), 99);
 
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
             active_thread_id: "h2".to_string(),
             threads: vec![
-                HydratedThread { id: "h1".to_string(), title: "H1".to_string(), ..HydratedThread::default() },
-                HydratedThread { id: "h2".to_string(), title: "H2".to_string(), ..HydratedThread::default() },
+                HydratedThread {
+                    id: "h1".to_string(),
+                    title: "H1".to_string(),
+                    ..HydratedThread::default()
+                },
+                HydratedThread {
+                    id: "h2".to_string(),
+                    title: "H2".to_string(),
+                    ..HydratedThread::default()
+                },
             ],
         },
     );

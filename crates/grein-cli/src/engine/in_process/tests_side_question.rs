@@ -4,9 +4,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use grein_acp::{
-    AcpInitializeResult, AcpMcpServer, AcpPermissionOption, AcpSessionCapabilities,
-    AcpSessionInfo, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
-    DriverEvent,
+    AcpInitializeResult, AcpMcpServer, AcpPermissionOption, AcpSessionCapabilities, AcpSessionInfo,
+    AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
 };
 use grein_core::model::AuthorRole;
 use grein_core::port::dto::{EngineStreamEvent, SideQuestionContextMode};
@@ -74,7 +73,8 @@ impl AgentDriver for FakeSideQuestionDriver {
         cwd: &Path,
         system_prompt_append: Option<&str>,
     ) -> Result<AcpSessionInfo, AgentDriverError> {
-        self.new_session_with_mcp(cwd, system_prompt_append, &[]).await
+        self.new_session_with_mcp(cwd, system_prompt_append, &[])
+            .await
     }
 
     async fn new_session_with_mcp(
@@ -143,11 +143,13 @@ impl AgentDriver for FakeSideQuestionDriver {
                 }
                 let _ = tx.send(DriverEvent::ThoughtChunk {
                     session_id: session_id.to_string(),
-                    text: "thinking".into(), parent_tool_use_id: None,
+                    text: "thinking".into(),
+                    parent_tool_use_id: None,
                 });
                 let _ = tx.send(DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("ans:{prompt}"), parent_tool_use_id: None,
+                    text: format!("ans:{prompt}"),
+                    parent_tool_use_id: None,
                 });
                 let _ = tx.send(DriverEvent::PromptCompleted {
                     session_id: session_id.to_string(),
@@ -169,7 +171,8 @@ impl AgentDriver for FakeSideQuestionDriver {
                 let (tx, rx) = mpsc::unbounded_channel();
                 let _ = tx.send(DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("late:{prompt}"), parent_tool_use_id: None,
+                    text: format!("late:{prompt}"),
+                    parent_tool_use_id: None,
                 });
                 if *keep_open {
                     std::mem::forget(tx);
@@ -405,12 +408,7 @@ async fn btw_falls_back_to_context_compiler_and_ask_is_context_free() {
     let leaf = parse_typed_id(&main.active_leaf_id).expect("leaf");
     engine
         .runtime
-        .persist_node_and_advance_leaf(
-            tid,
-            leaf,
-            AuthorRole::User,
-            "secret parent context".into(),
-        )
+        .persist_node_and_advance_leaf(tid, leaf, AuthorRole::User, "secret parent context".into())
         .expect("seed");
 
     let btw = engine
@@ -576,11 +574,7 @@ async fn close_side_question_racing_send_prompt_cancels_closes_and_suppresses_ev
 #[tokio::test]
 async fn followup_registers_qid_rejects_overlap_and_close_wakes_parked_forwarder() {
     let senders = Mutex::new(Vec::new());
-    let (engine, calls) = make_engine_with_mode(
-        false,
-        false,
-        PromptMode::OpenStream { senders },
-    );
+    let (engine, calls) = make_engine_with_mode(false, false, PromptMode::OpenStream { senders });
 
     let first = engine
         .submit_side_question(
@@ -605,7 +599,10 @@ async fn followup_registers_qid_rejects_overlap_and_close_wakes_parked_forwarder
         )
         .await
         .expect_err("overlapping followup must be rejected");
-    assert!(matches!(err, EngineError::InvalidParams(_)), "unexpected err: {err:?}");
+    assert!(
+        matches!(err, EngineError::InvalidParams(_)),
+        "unexpected err: {err:?}"
+    );
 
     // Complete turn 1 via another session test isn't needed if we close by sq-open-1, OR test wakeup directly:
     // Close while forwarder is parked waiting on open rx (no channel close, no events).

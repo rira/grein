@@ -53,7 +53,10 @@ fn thread_metadata_updated_refreshes_autocomplete_when_active_agent_cwd_changes(
             }],
         },
     );
-    assert_eq!(app.composer.last_autocomplete_cwd.as_deref(), Some("/tmp/new"));
+    assert_eq!(
+        app.composer.last_autocomplete_cwd.as_deref(),
+        Some("/tmp/new")
+    );
     assert_eq!(
         app.pending_actions.pop_back(),
         Some(AppAction::FetchAutocompleteContext {
@@ -79,8 +82,8 @@ fn thread_metadata_updated_refreshes_autocomplete_when_active_agent_cwd_changes(
 #[test]
 fn thread_deleted_clears_matching_pending_modals_and_agent_picker() {
     use crate::app::{
-        AgentPickerModal, OverlayModal, PendingProfileEnterConfirm, PendingThreadDelete, ThreadItem,
-        ThreadStore,
+        AgentPickerModal, OverlayModal, PendingProfileEnterConfirm, PendingThreadDelete,
+        ThreadItem, ThreadStore,
     };
     let mut app = App {
         thread_store: ThreadStore {
@@ -148,9 +151,11 @@ fn sample_cache_key(thread_id: &str) -> crate::app::TranscriptCacheKey {
 
 #[test]
 fn apply_hydrated_session_clears_modals_permissions_selection_snapshot_and_reverts_theme_preview() {
-    use crate::app::{OverlayModal, PendingPermission, RenamePromptState, ThreadItem, ThreadStore, UrgentModal};
-    use crate::render::SettingsModalHitMap;
+    use crate::app::{
+        OverlayModal, PendingPermission, RenamePromptState, ThreadItem, ThreadStore, UrgentModal,
+    };
     use crate::engine_port::{HydratedSession, HydratedThread, PtyScreenSnapshot};
+    use crate::render::SettingsModalHitMap;
     use crate::selection::{PaneSelection, SelectionPane};
     use crate::theme::{SettingsModalTab, ThemePreset};
 
@@ -187,7 +192,9 @@ fn apply_hydrated_session_clears_modals_permissions_selection_snapshot_and_rever
     });
     app.modals
         .urgent_queue
-        .push_back(UrgentModal::Permission(PendingPermission::simple("req-1", "allow?")));
+        .push_back(UrgentModal::Permission(PendingPermission::simple(
+            "req-1", "allow?",
+        )));
     app.interaction.pane_selection = Some(PaneSelection {
         pane: SelectionPane::Transcript,
         thread_id: Some("t1".to_string()),
@@ -220,7 +227,10 @@ fn apply_hydrated_session_clears_modals_permissions_selection_snapshot_and_rever
         },
     );
 
-    assert!(app.modals.urgent_queue.is_empty(), "hydration must clear urgent permissions");
+    assert!(
+        app.modals.urgent_queue.is_empty(),
+        "hydration must clear urgent permissions"
+    );
     assert!(app.modals.active.is_none());
     assert!(app.interaction.settings_modal_hit_map.is_none());
     assert!(app.interaction.pane_selection.is_none());
@@ -231,7 +241,10 @@ fn apply_hydrated_session_clears_modals_permissions_selection_snapshot_and_rever
 
     // QuickSwitcher & Help overlays are also cleared on hydration
     app.open_quick_switcher();
-    assert!(matches!(app.modals.active, Some(OverlayModal::QuickSwitcher(_))));
+    assert!(matches!(
+        app.modals.active,
+        Some(OverlayModal::QuickSwitcher(_))
+    ));
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
@@ -292,8 +305,12 @@ fn thread_deleted_clears_permissions_rename_prompt_quick_switcher_render_cache_a
     perm_t2.thread_id = Some("t2".to_string());
     let mut perm_t1 = PendingPermission::simple("perm-1", "keep?");
     perm_t1.thread_id = Some("t1".to_string());
-    app.modals.urgent_queue.push_back(UrgentModal::Permission(perm_t2));
-    app.modals.urgent_queue.push_back(UrgentModal::Permission(perm_t1));
+    app.modals
+        .urgent_queue
+        .push_back(UrgentModal::Permission(perm_t2));
+    app.modals
+        .urgent_queue
+        .push_back(UrgentModal::Permission(perm_t1));
 
     app.interaction.rename_prompt = Some(RenamePromptState {
         thread_id: "t2".to_string(),
@@ -444,8 +461,12 @@ fn guard3_resume_and_provider_switch_clear_thread_subagents_and_inspection() {
     app.thread_store
         .thread_subagents
         .insert("a2".to_string(), vec![make_sa("sa-2")]);
-    app.interaction.expanded_subagent_groups.insert("a1".to_string());
-    app.interaction.expanded_subagent_groups.insert("a2".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("a1".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("a2".to_string());
     app.inspect_subagent("a1", "sa-1");
     assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
         n,
@@ -558,7 +579,8 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
                 started_at_ms: 100,
                 completed_at_ms: None,
                 activity: Some("reading".to_string()),
-                has_rich_log: true, seq: 0,
+                has_rich_log: true,
+                seq: 0,
                 entries: vec![SubagentTranscriptEntry {
                     kind: SubagentTranscriptEntryKind::Message,
                     title: "Loaded from RPC".to_string(),

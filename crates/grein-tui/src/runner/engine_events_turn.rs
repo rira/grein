@@ -1,5 +1,7 @@
 use crate::app::render_cache::StatusNoticeKind;
-use crate::app::{write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge, DEFAULT_TOAST_TTL};
+use crate::app::{
+    write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge, DEFAULT_TOAST_TTL,
+};
 use crate::engine_port::{PlanEntryStatus, TuiEngineEvent};
 use crate::transcript::TranscriptBlock;
 
@@ -46,7 +48,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
             let was_cancelling = removed_cancel.is_some();
             app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
-            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store
+                .streaming_assistant_threads
+                .remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
@@ -69,20 +73,20 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 {
                     let trimmed_user = content.trim();
                     if trimmed_user.starts_with('/') {
-                        let cmd_head = trimmed_user
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or("/command");
+                        let cmd_head = trimmed_user.split_whitespace().next().unwrap_or("/command");
                         app.set_typed_notice(
                             StatusNoticeKind::Warning,
-                            format!("{cmd_head} completed with no output (agent may not support it)"),
+                            format!(
+                                "{cmd_head} completed with no output (agent may not support it)"
+                            ),
                             None,
                         );
                     }
                 }
             }
             let end_ctx = app
-                .thread_store.thread_context_usage
+                .thread_store
+                .thread_context_usage
                 .get(&thread_id)
                 .map(|u| u.used_tokens);
             let ctx_delta_tokens = match (start_ctx_opt, end_ctx) {
@@ -96,11 +100,10 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 .map(|start| now_epoch_ms().saturating_sub(start));
             let elapsed_ms = elapsed_ms_opt.unwrap_or(0);
             if has_assistant_or_tools
-                && (elapsed_ms >= 500
-                    || tool_count > 0
-                    || billed_tokens.is_some_and(|b| b > 0))
+                && (elapsed_ms >= 500 || tool_count > 0 || billed_tokens.is_some_and(|b| b > 0))
             {
-                app.thread_store.thread_blocks
+                app.thread_store
+                    .thread_blocks
                     .entry(thread_id.clone())
                     .or_default()
                     .push_turn_receipt(elapsed_ms, tool_count, ctx_delta_tokens, billed_tokens);
@@ -135,7 +138,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                     )
                 });
                 if !has_active_step {
-                    app.thread_store.thread_plan_collapsed.insert(thread_id.clone(), true);
+                    app.thread_store
+                        .thread_plan_collapsed
+                        .insert(thread_id.clone(), true);
                 }
             }
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
@@ -144,7 +149,8 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 }
                 blocks.clear_active_user_turns();
             }
-            app.thread_store.thread_statuses
+            app.thread_store
+                .thread_statuses
                 .insert(thread_id.clone(), "idle".to_string());
             with_thread_transcript_mut(app, &thread_id, ensure_paragraph_break);
             sync_thread_blocks_md(app, &thread_id);
@@ -171,7 +177,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             let foreground_local_cancel =
                 was_cancelling && thread_id == app.thread_store.active_thread_id;
             app.purge_permissions_for_thread(&thread_id);
-            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store
+                .streaming_assistant_threads
+                .remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
@@ -200,7 +208,8 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             let has_persistent_error = app
                 .status_notice()
                 .is_some_and(|n| n.kind == StatusNoticeKind::Error && n.expires_at.is_none());
-            if !has_persistent_error || notice_is_cancelling_this_thread || foreground_local_cancel {
+            if !has_persistent_error || notice_is_cancelling_this_thread || foreground_local_cancel
+            {
                 let thread_label = app.display_title_for(&thread_id, &thread_id);
                 app.set_typed_notice(
                     StatusNoticeKind::Warning,
@@ -230,19 +239,20 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                     app.mark_unread_badge(tid, UnreadBadge::Attention);
                 }
             }
-            let notify_body = if app.dopamine.desktop_notifications && !app.interaction.terminal_focused {
-                let target = thread_id
-                    .as_deref()
-                    .map(|tid| app.display_title_for(tid, tid))
-                    .unwrap_or_else(|| "Agent".to_string());
-                let detail = tool_name
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(description.as_str());
-                Some(format!("{target}: {detail}"))
-            } else {
-                None
-            };
+            let notify_body =
+                if app.dopamine.desktop_notifications && !app.interaction.terminal_focused {
+                    let target = thread_id
+                        .as_deref()
+                        .map(|tid| app.display_title_for(tid, tid))
+                        .unwrap_or_else(|| "Agent".to_string());
+                    let detail = tool_name
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(description.as_str());
+                    Some(format!("{target}: {detail}"))
+                } else {
+                    None
+                };
             let perm_meta = app.resolve_permission_context_meta(thread_id.as_deref());
             app.push_permission_with_meta(
                 PendingPermission {
@@ -272,7 +282,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             if matches!(status.as_str(), "idle" | "error") {
                 super::flush_thread_stream_reveal(app, &thread_id);
                 app.clear_stale_cancelling_for_status(&thread_id, &status);
-                app.thread_store.streaming_assistant_threads.remove(&thread_id);
+                app.thread_store
+                    .streaming_assistant_threads
+                    .remove(&thread_id);
                 app.thread_store.thread_active_tool.remove(&thread_id);
                 app.thread_store.thread_active_tools.remove(&thread_id);
                 app.thread_store.thread_turn_started_ms.remove(&thread_id);
@@ -282,7 +294,8 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                     blocks.clear_active_user_turns();
                 }
             } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
-                app.thread_store.thread_turn_started_ms
+                app.thread_store
+                    .thread_turn_started_ms
                     .entry(thread_id.clone())
                     .or_insert_with(now_epoch_ms);
             }
@@ -296,25 +309,35 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             }
             app.thread_store.thread_statuses.insert(thread_id, status);
         }
-        TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot } => {
+        TuiEngineEvent::PtyScreenUpdated {
+            thread_id,
+            snapshot,
+        } => {
             if !snapshot.exited {
                 app.touch_thread_activity(&thread_id);
             }
             if snapshot.exited {
-                app.thread_store.pty_exit_codes
+                app.thread_store
+                    .pty_exit_codes
                     .insert(thread_id.clone(), snapshot.exit_code);
                 let status = if snapshot.exit_code.is_some_and(|c| c != 0) {
                     "error"
                 } else {
                     "idle"
                 };
-                app.thread_store.thread_statuses
+                app.thread_store
+                    .thread_statuses
                     .insert(thread_id.clone(), status.to_string());
             } else {
                 let was_exited = app.thread_store.pty_exit_codes.remove(&thread_id).is_some()
-                    || app.thread_store.pty_screens.get(&thread_id).is_some_and(|s| s.exited);
+                    || app
+                        .thread_store
+                        .pty_screens
+                        .get(&thread_id)
+                        .is_some_and(|s| s.exited);
                 if was_exited {
-                    app.thread_store.thread_statuses
+                    app.thread_store
+                        .thread_statuses
                         .insert(thread_id.clone(), "idle".to_string());
                 }
             }
@@ -324,7 +347,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             exit_code,
         } => {
-            app.thread_store.pty_exit_codes.insert(thread_id.clone(), exit_code);
+            app.thread_store
+                .pty_exit_codes
+                .insert(thread_id.clone(), exit_code);
             if let Some(snap) = app.thread_store.pty_screens.get_mut(&thread_id) {
                 snap.exited = true;
                 snap.exit_code = exit_code;
@@ -334,7 +359,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             } else {
                 "idle"
             };
-            app.thread_store.thread_statuses.insert(thread_id, status.to_string());
+            app.thread_store
+                .thread_statuses
+                .insert(thread_id, status.to_string());
         }
         TuiEngineEvent::PlanUpdated { thread_id, entries } => {
             if entries.is_empty() {
@@ -347,8 +374,11 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                         PlanEntryStatus::InProgress | PlanEntryStatus::Pending
                     )
                 });
-                app.thread_store.thread_plans.insert(thread_id.clone(), entries);
-                app.thread_store.thread_plan_collapsed
+                app.thread_store
+                    .thread_plans
+                    .insert(thread_id.clone(), entries);
+                app.thread_store
+                    .thread_plan_collapsed
                     .insert(thread_id, !has_active_step);
             }
         }
@@ -373,7 +403,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                     .is_some_and(|blk| {
                         matches!(blk, TranscriptBlock::ErrorNotice { message: m } if m == &message)
                     });
-            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store
+                .streaming_assistant_threads
+                .remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
@@ -420,13 +452,15 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&active) {
                 blocks.clear_active_user_turns();
             }
-            app.thread_store.thread_statuses
+            app.thread_store
+                .thread_statuses
                 .insert(active.clone(), "error".to_string());
             with_thread_transcript_mut(app, &active, |buf| {
                 ensure_paragraph_break(buf);
                 buf.push_str(&format!("Error: {message}\n\n"));
             });
-            app.thread_store.thread_blocks
+            app.thread_store
+                .thread_blocks
                 .entry(active.clone())
                 .or_default()
                 .push_error(message);

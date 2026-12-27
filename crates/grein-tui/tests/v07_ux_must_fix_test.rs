@@ -130,7 +130,8 @@ fn mf1_commands_group_guards_and_completion_sync() {
             app.pending_actions
         );
         assert!(app
-            .interaction.status_notice
+            .interaction
+            .status_notice
             .as_deref()
             .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
     }
@@ -139,7 +140,8 @@ fn mf1_commands_group_guards_and_completion_sync() {
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Tree);
     let g1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
@@ -149,7 +151,8 @@ fn mf1_commands_group_guards_and_completion_sync() {
     app.execute_sidebar_command("worktree");
     assert!(app.pending_actions.is_empty(), "{:?}", app.pending_actions);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
     app.execute_sidebar_command("fork pal-child");
@@ -189,19 +192,26 @@ fn mf1_commands_group_guards_and_completion_sync() {
         for cmd in ["/usage", "/context"] {
             app.interaction.status_notice = None;
             assert!(app.execute_slash_command(cmd, false));
-            assert!(app.interaction.status_notice.is_some(), "'{cmd}' on {id} must set status_notice");
+            assert!(
+                app.interaction.status_notice.is_some(),
+                "'{cmd}' on {id} must set status_notice"
+            );
             assert!(
                 app.thread_store.active_transcript_md.is_empty(),
                 "'{cmd}' on {id} must not pollute active_transcript_md"
             );
             assert!(
-                app.thread_store.thread_transcripts
+                app.thread_store
+                    .thread_transcripts
                     .get(id)
                     .is_none_or(|s| s.is_empty()),
                 "'{cmd}' on {id} must not pollute thread_transcripts"
             );
             assert!(
-                app.thread_store.thread_blocks.get(id).is_none_or(|b| b.is_empty()),
+                app.thread_store
+                    .thread_blocks
+                    .get(id)
+                    .is_none_or(|b| b.is_empty()),
                 "'{cmd}' on {id} must not pollute thread_blocks"
             );
         }
@@ -220,7 +230,8 @@ fn mf1_commands_group_guards_and_completion_sync() {
         app.composer.cursor_position = typed.len();
         app.sync_composer_completion();
         let matches: Vec<String> = app
-            .composer.composer_completion
+            .composer
+            .composer_completion
             .as_ref()
             .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
             .unwrap_or_default();
@@ -383,7 +394,8 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Group g1 in tree so right pane previews Group Overview while t1 is active
     let g1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
@@ -404,7 +416,8 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Agent a1 in tree so right pane previews Agent transcript while t1 is active
     let a1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "a1"))
@@ -425,7 +438,8 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Terminal t1 itself -> wheel over right pane sends PtyScroll for t1
     let t1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t1"))

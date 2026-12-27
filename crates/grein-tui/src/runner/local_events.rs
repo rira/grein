@@ -4,8 +4,10 @@ use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{find_config_option, match_config_choice, App, AppAction, UnreadBadge};
 use crate::engine_port::{ThreadMeta, TuiEngineEvent};
 
-use super::dispatch_loop::{cache_snapshot_options, handle_streamed_engine_event, RunnerDispatchState};
 use super::dispatch::RunnerLocalEvent;
+use super::dispatch_loop::{
+    cache_snapshot_options, handle_streamed_engine_event, RunnerDispatchState,
+};
 use super::engine_events::{
     apply_engine_event, apply_resumed_thread, apply_thread_metadata, apply_user_turn_started,
 };
@@ -61,7 +63,9 @@ pub(super) fn clear_thread_queue_tracking(
         }
         !drop
     });
-    dispatch_state.deferred_edits.retain(|_, (tid, _)| tid != thread_id);
+    dispatch_state
+        .deferred_edits
+        .retain(|_, (tid, _)| tid != thread_id);
 }
 
 pub(super) fn prune_queue_id_mapping(
@@ -176,19 +180,25 @@ pub(super) fn process_streamed_engine_event(
         TuiEngineEvent::TurnCompleted { thread_id, .. }
         | TuiEngineEvent::TurnCancelled { thread_id, .. }
         | TuiEngineEvent::ThreadError { thread_id, .. } => {
-            dispatch_state.terminal_since_hydration.insert(thread_id.clone());
+            dispatch_state
+                .terminal_since_hydration
+                .insert(thread_id.clone());
         }
         TuiEngineEvent::UserTurnStarted { thread_id, .. } => {
             dispatch_state.terminal_since_hydration.remove(thread_id);
         }
-        TuiEngineEvent::ThreadStatusChanged { thread_id, status } if !matches!(status.as_str(), "idle" | "error") => {
+        TuiEngineEvent::ThreadStatusChanged { thread_id, status }
+            if !matches!(status.as_str(), "idle" | "error") =>
+        {
             dispatch_state.terminal_since_hydration.remove(thread_id);
         }
         TuiEngineEvent::DaemonReconnected => {
             dispatch_state.hydration_retry_attempts = 0;
             dispatch_state.hydration_retry_at = None;
         }
-        TuiEngineEvent::ThreadDeleted { thread_id, .. } => clear_thread_queue_tracking(dispatch_state, thread_id),
+        TuiEngineEvent::ThreadDeleted { thread_id, .. } => {
+            clear_thread_queue_tracking(dispatch_state, thread_id)
+        }
         _ => {}
     }
     if let TuiEngineEvent::ThreadMetadataUpdated { meta } = event {
@@ -239,12 +249,17 @@ pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, m
     super::engine_events::flush_thread_stream_reveal(app, &target_thread);
     let removed_cancel = app.thread_store.cancelling_threads.remove(&target_thread);
     app.clear_cancelling_notice_for(&target_thread, removed_cancel.as_deref());
-    app.thread_store.streaming_assistant_threads.remove(&target_thread);
+    app.thread_store
+        .streaming_assistant_threads
+        .remove(&target_thread);
     app.thread_store.thread_thoughts.remove(&target_thread);
     app.thread_store.thread_active_tool.remove(&target_thread);
     app.thread_store.thread_active_tools.remove(&target_thread);
-    app.thread_store.thread_turn_started_ms.remove(&target_thread);
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_turn_started_ms
+        .remove(&target_thread);
+    app.thread_store
+        .thread_statuses
         .insert(target_thread.clone(), "error".to_string());
     app.dopamine.turn_metrics.clear_thread(&target_thread);
     if target_thread != app.thread_store.active_thread_id {
@@ -335,7 +350,9 @@ pub(super) fn process_runner_local_event(
                     app.refresh_autocomplete_context_for_active(prev_cwd);
                 }
             } else {
-                app.thread_store.thread_meta.insert(meta.thread_id.clone(), meta);
+                app.thread_store
+                    .thread_meta
+                    .insert(meta.thread_id.clone(), meta);
                 let active = app.thread_store.active_thread_id.clone();
                 app.unfold_ancestors_for(&active);
                 rebuild_nodes(app);
@@ -358,14 +375,19 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::ProfilesListed(profiles) => {
             app.set_profiles(profiles);
         }
-        RunnerLocalEvent::ProviderSwitched { thread_id, provider } => {
+        RunnerLocalEvent::ProviderSwitched {
+            thread_id,
+            provider,
+        } => {
             let label = app
-                .ui_prefs.agent_providers
+                .ui_prefs
+                .agent_providers
                 .iter()
                 .find(|p| p.id.eq_ignore_ascii_case(&provider))
                 .map(|p| p.display_name.clone())
                 .unwrap_or_else(|| provider.clone());
-            app.thread_store.thread_meta
+            app.thread_store
+                .thread_meta
                 .entry(thread_id.clone())
                 .and_modify(|m| m.agent_provider = Some(provider.clone()))
                 .or_insert_with(|| ThreadMeta {
@@ -383,10 +405,16 @@ pub(super) fn process_runner_local_event(
             rebuild_nodes(app);
             app.set_positive_toast(format!("Switched agent to {label}"));
         }
-        RunnerLocalEvent::PtySnapshotLoaded { thread_id, snapshot } => {
+        RunnerLocalEvent::PtySnapshotLoaded {
+            thread_id,
+            snapshot,
+        } => {
             apply_engine_event(
                 app,
-                TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot },
+                TuiEngineEvent::PtyScreenUpdated {
+                    thread_id,
+                    snapshot,
+                },
             );
         }
         RunnerLocalEvent::WorktreeReady { thread_id, path } => {
@@ -490,19 +518,38 @@ pub(super) fn process_runner_local_event(
             super::reconnect_helpers::handle_hydration_failed(app, dispatch_state, err);
         }
         RunnerLocalEvent::ClipboardPasted {
-            token, target, prefer_image, primary, image, text, err,
+            token,
+            target,
+            prefer_image,
+            primary,
+            image,
+            text,
+            err,
         } => {
-            if dispatch_state.paste_deadline.is_some_and(|(active_token, _)| active_token == token) {
+            if dispatch_state
+                .paste_deadline
+                .is_some_and(|(active_token, _)| active_token == token)
+            {
                 dispatch_state.paste_deadline = None;
             }
             if let Some(target) = target {
-                app.apply_clipboard_pasted_for_target(&target, prefer_image, primary, image, text, err);
+                app.apply_clipboard_pasted_for_target(
+                    &target,
+                    prefer_image,
+                    primary,
+                    image,
+                    text,
+                    err,
+                );
             } else {
                 app.apply_clipboard_pasted(prefer_image, primary, image, text, err);
             }
         }
         RunnerLocalEvent::PastedImagePathResolved {
-            target, image, fallback_text, err,
+            target,
+            image,
+            fallback_text,
+            err,
         } => {
             app.apply_pasted_image_path_for_target(&target, image, &fallback_text, err);
         }
@@ -522,7 +569,8 @@ pub(super) fn process_runner_local_event(
             cache_snapshot_options(app, &snapshot);
             let tid = snapshot.thread_id.clone();
             if let Some(opt) = app
-                .thread_store.thread_config_options
+                .thread_store
+                .thread_config_options
                 .get(&tid)
                 .and_then(|opts| find_config_option(opts, &config_id))
                 .cloned()
@@ -573,13 +621,17 @@ pub(super) fn process_runner_local_event(
             app.set_positive_toast(format!("Set {config_id} = {value} ({scope})"));
         }
         RunnerLocalEvent::CommandsFetched { snapshot } => {
-            dispatch_state.agent_options_retries.remove(&snapshot.thread_id);
+            dispatch_state
+                .agent_options_retries
+                .remove(&snapshot.thread_id);
             cache_snapshot_options(app, &snapshot);
             let tid = snapshot.thread_id.clone();
             app.record_agent_commands_note(&tid, &snapshot.available_commands);
         }
         RunnerLocalEvent::AgentOptionsHydrated { snapshot } => {
-            dispatch_state.agent_options_retries.remove(&snapshot.thread_id);
+            dispatch_state
+                .agent_options_retries
+                .remove(&snapshot.thread_id);
             cache_snapshot_options(app, &snapshot);
         }
         RunnerLocalEvent::AgentOptionsFetchFailed { thread_id } => {
@@ -680,7 +732,9 @@ pub(super) fn process_runner_local_event(
         } => {
             if result.started {
                 if !result.queue_id.is_empty() {
-                    if let Some(entries) = dispatch_state.pending_local_user_turns.get_mut(&thread_id) {
+                    if let Some(entries) =
+                        dispatch_state.pending_local_user_turns.get_mut(&thread_id)
+                    {
                         if let Some(entry) = entries.iter_mut().find(|e| {
                             e.queue_id.is_none()
                                 && e.attachment_count == attachment_count
@@ -698,32 +752,27 @@ pub(super) fn process_runner_local_event(
                     &raw_prompt,
                     attachment_count,
                 );
-                cleanup_unconfirmed_local_user_turn(
-                    app,
-                    &thread_id,
-                    &raw_prompt,
-                    attachment_count,
-                );
-                let has_active_turn = app
-                    .thread_store
-                    .thread_blocks
-                    .get(&thread_id)
-                    .is_some_and(|blocks| {
-                        blocks.blocks.iter().any(|b| {
-                            matches!(
-                                b,
-                                crate::transcript::TranscriptBlock::UserTurn {
-                                    status: crate::transcript::UserTurnStatus::Active,
-                                    ..
-                                }
-                            )
-                        })
-                    })
-                    || app
-                        .thread_store
-                        .thread_active_tools
+                cleanup_unconfirmed_local_user_turn(app, &thread_id, &raw_prompt, attachment_count);
+                let has_active_turn =
+                    app.thread_store
+                        .thread_blocks
                         .get(&thread_id)
-                        .is_some_and(|tools| !tools.is_empty());
+                        .is_some_and(|blocks| {
+                            blocks.blocks.iter().any(|b| {
+                                matches!(
+                                    b,
+                                    crate::transcript::TranscriptBlock::UserTurn {
+                                        status: crate::transcript::UserTurnStatus::Active,
+                                        ..
+                                    }
+                                )
+                            })
+                        })
+                        || app
+                            .thread_store
+                            .thread_active_tools
+                            .get(&thread_id)
+                            .is_some_and(|tools| !tools.is_empty());
                 if !has_active_turn
                     && app
                         .thread_store
@@ -777,8 +826,8 @@ pub(super) fn process_runner_local_event(
 }
 
 #[cfg(test)]
-#[path = "local_events_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "local_events_queue_tests.rs"]
 mod queue_tests;
+#[cfg(test)]
+#[path = "local_events_tests.rs"]
+mod tests;

@@ -22,7 +22,13 @@ impl ClipboardPort for RecordingClipboard {
     }
 
     fn read_clipboard(&self) -> Result<String, String> {
-        Ok(self.copies.lock().unwrap().last().cloned().unwrap_or_default())
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn read_primary(&self) -> Result<String, String> {
@@ -93,7 +99,8 @@ fn setup_app(attached_to_daemon: bool, markdown: &str) -> (App, Arc<RecordingCli
     );
     if !markdown.is_empty() {
         app.thread_store.active_transcript_md = markdown.to_string();
-        app.thread_store.thread_transcripts
+        app.thread_store
+            .thread_transcripts
             .insert("t-1".to_string(), markdown.to_string());
     }
     app.pending_actions.clear();
@@ -124,8 +131,9 @@ fn stale_daemon_error_in_session_picker_renders_guidance_and_reloads_on_r_or_ctr
         "{attached_screen}"
     );
     assert!(
-        attached_screen
-            .contains("Press R (or Ctrl+R) to restart daemon & reconnect, or run /:reload --server."),
+        attached_screen.contains(
+            "Press R (or Ctrl+R) to restart daemon & reconnect, or run /:reload --server."
+        ),
         "{attached_screen}"
     );
     assert!(
@@ -142,10 +150,7 @@ fn stale_daemon_error_in_session_picker_renders_guidance_and_reloads_on_r_or_ctr
     // Ctrl+R also triggers ReloadServer when attached.
     let (mut app2, _) = setup_app(true, "");
     app2.open_session_picker("", false);
-    app2.apply_agent_sessions_list_failed(
-        "t-1",
-        "RPC error -32601: Method Not Found".to_string(),
-    );
+    app2.apply_agent_sessions_list_failed("t-1", "RPC error -32601: Method Not Found".to_string());
     assert!(app2.session_picker().unwrap().stale_daemon);
     app2.handle_key_event(ctrl('r'));
     assert!(app2.session_picker().is_none());
@@ -162,7 +167,8 @@ fn stale_daemon_error_in_session_picker_renders_guidance_and_reloads_on_r_or_ctr
     draw_frame_mut(&mut terminal, &mut standalone).unwrap();
     let standalone_screen = render_screen(&terminal);
     assert!(
-        standalone_screen.contains("Running grein daemon is outdated and does not support /:resume."),
+        standalone_screen
+            .contains("Running grein daemon is outdated and does not support /:resume."),
         "{standalone_screen}"
     );
     assert!(
@@ -194,17 +200,15 @@ fn wrapped_uuid_table_cell_drag_highlights_only_cell_and_copies_unbroken_uuid() 
     let scroll_y = app.interaction.last_transcript_scroll_y;
 
     let first_uuid_row = app
-        .interaction.last_rendered_meta
+        .interaction
+        .last_rendered_meta
         .iter()
-        .position(|m| {
-            m.table_row
-                .as_deref()
-                .is_some_and(|tr| !tr.is_continuation)
-        })
+        .position(|m| m.table_row.as_deref().is_some_and(|tr| !tr.is_continuation))
         .expect("header row");
     // Skip header row to find the first body row containing the UUID fragment.
     let body_start_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .enumerate()
         .skip(first_uuid_row + 1)
@@ -213,7 +217,8 @@ fn wrapped_uuid_table_cell_drag_highlights_only_cell_and_copies_unbroken_uuid() 
         .expect("body start row");
     let mut body_end_row = body_start_row;
     while app
-        .interaction.last_rendered_meta
+        .interaction
+        .last_rendered_meta
         .get(body_end_row + 1)
         .and_then(|m| m.table_row.as_deref())
         .is_some_and(|tr| tr.is_continuation)
@@ -291,12 +296,12 @@ fn wrapped_uuid_table_cell_drag_highlights_only_cell_and_copies_unbroken_uuid() 
         vis_y_end,
     )));
     assert!(app.interaction.last_copied_text.is_none());
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(uuid));
-    assert_eq!(clip.copies.lock().unwrap().last().map(String::as_str), Some(uuid));
+    assert_eq!(
+        clip.copies.lock().unwrap().last().map(String::as_str),
+        Some(uuid)
+    );
 }
 
 #[test]
@@ -312,7 +317,8 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
     let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     let scroll_y = app.interaction.last_transcript_scroll_y;
     let body_start_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("550e8400")))
         .expect("body row");
@@ -363,13 +369,14 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
         click_x,
         click_y,
     )));
-    let sel = app.interaction.pane_selection.as_ref().expect("triple-click selection");
+    let sel = app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .expect("triple-click selection");
     assert_eq!(sel.cell_cols, Some((cell0.col_start, cell0.col_end)));
     assert!(app.interaction.last_copied_text.is_none());
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(uuid));
 
     // Dragging across `│` from cell 0 into cell 1 falls back to linear selection.
@@ -390,12 +397,13 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
         cross_x,
         click_y,
     )));
-    let cross_sel = app.interaction.pane_selection.as_ref().expect("cross-col selection");
+    let cross_sel = app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .expect("cross-col selection");
     assert_eq!(cross_sel.cell_cols, None);
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     let copied_cross = app.interaction.last_copied_text.as_deref().unwrap();
     assert!(
         copied_cross.contains('│'),
@@ -406,9 +414,7 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
 #[test]
 fn wrapped_prose_table_cell_joins_with_spaces_on_drag_and_triple_click() {
     let prose = "first second third fourth fifth sixth";
-    let md = format!(
-        "## Assistant\n\n| Key | Notes |\n| --- | --- |\n| k1 | {prose} |\n"
-    );
+    let md = format!("## Assistant\n\n| Key | Notes |\n| --- | --- |\n| k1 | {prose} |\n");
     let (mut app, _) = setup_app(false, &md);
     let mut terminal = Terminal::new(TestBackend::new(56, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -416,13 +422,15 @@ fn wrapped_prose_table_cell_joins_with_spaces_on_drag_and_triple_click() {
     let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     let scroll_y = app.interaction.last_transcript_scroll_y;
     let body_start_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("first")))
         .expect("prose body start row");
     let mut body_end_row = body_start_row;
     while app
-        .interaction.last_rendered_meta
+        .interaction
+        .last_rendered_meta
         .get(body_end_row + 1)
         .and_then(|m| m.table_row.as_deref())
         .is_some_and(|tr| tr.is_continuation)
@@ -483,10 +491,7 @@ fn wrapped_prose_table_cell_joins_with_spaces_on_drag_and_triple_click() {
         click_x,
         click_y,
     )));
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(prose));
 }
 
@@ -505,7 +510,8 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     let scroll_y = app.interaction.last_transcript_scroll_y;
     let body_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("0cfa15b3")))
         .expect("uuid row");
@@ -527,10 +533,7 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, click_uuid_x, click_uuid_y));
     }
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(uuid));
 
     // Double-click wrapped inline code inside table cell 1 -> selects entire `git checkout feature/triage-1p3b`!
@@ -550,16 +553,14 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, click_cmd_x, click_uuid_y));
     }
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some(cmd));
 
     // Double-click inside fenced block (`--workspace`) -> selects single token `--workspace`
     app.interaction.last_click_info = None;
     let fence_row = app
-        .interaction.last_rendered_lines
+        .interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("--workspace")))
         .expect("fence row");
@@ -579,11 +580,11 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, fence_x, fence_y));
     }
-    assert!(app.handle_key_event(KeyEvent::new(
-        KeyCode::Char('c'),
-        KeyModifiers::CONTROL
-    )));
-    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("--workspace"));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert_eq!(
+        app.interaction.last_copied_text.as_deref(),
+        Some("--workspace")
+    );
 
     // 2. Embedded Shell PTY double-click selects full branch/path token
     let pty_text = "branch feature/triage-1p3b-xpu-train";

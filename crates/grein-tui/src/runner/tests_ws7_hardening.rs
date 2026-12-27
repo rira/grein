@@ -10,7 +10,9 @@ use tokio::sync::mpsc;
 use crate::app::{App, AppAction, ThreadItem};
 use crate::clipboard::{encode_osc52, ClipboardWriterBackend, Osc52Backend, MAX_OSC52_RAW_BYTES};
 use crate::diff_card::DiffCard;
-use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort};
+use crate::engine_port::{
+    HydratedSession, HydratedThread, HydratedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+};
 use crate::fuzzy::fuzzy_match_positions;
 use crate::link_opener::prepare_link_target;
 use crate::markdown::is_allowed_link_url;
@@ -69,7 +71,9 @@ fn imp25_osc52_sanitizes_breakout_and_caps_payload_and_notification_text() {
 
     let sink = Arc::new(std::sync::Mutex::new(Vec::new()));
     let backend = Osc52Backend::with_sink(false, Arc::clone(&sink));
-    let err = backend.write(&oversized).expect_err("oversized OSC52 must fail to trigger fallback");
+    let err = backend
+        .write(&oversized)
+        .expect_err("oversized OSC52 must fail to trigger fallback");
     assert!(err.contains("limit"), "{err}");
     assert!(sink.lock().unwrap().is_empty());
 
@@ -232,7 +236,10 @@ fn pinc_stale_hydration_preserves_idle_after_in_flight_terminal_event() {
 
     handle_session_hydrated(&mut app, &mut state, &stale_session, Vec::new());
     assert_eq!(
-        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t1")
+            .map(String::as_str),
         Some("idle")
     );
     assert!(!app.thread_store.streaming_assistant_threads.contains("t1"));
@@ -245,13 +252,20 @@ fn pinc_direct_reconnected_session_keeps_completed_receipt_thread_idle() {
     app.thread_store
         .thread_statuses
         .insert("t1".to_string(), "idle".to_string());
-    let blocks = app.thread_store.thread_blocks.entry("t1".to_string()).or_default();
+    let blocks = app
+        .thread_store
+        .thread_blocks
+        .entry("t1".to_string())
+        .or_default();
     blocks.push_user("hi");
     blocks.push_turn_receipt(1500, 0, None, None);
 
     apply_reconnected_session(&mut app, &stale_streaming_session(), Vec::new());
     assert_eq!(
-        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t1")
+            .map(String::as_str),
         Some("idle")
     );
 }
@@ -300,7 +314,10 @@ async fn crit21_reader_stop_guard_surfaces_reader_panic() {
         panic!("boom");
     });
     let guard = ReaderStopGuard::new(stop, handle);
-    let err = guard.finish().await.expect_err("panic must surface as io::Error");
+    let err = guard
+        .finish()
+        .await
+        .expect_err("panic must surface as io::Error");
     assert!(err.to_string().contains("panicked"), "{err}");
 }
 

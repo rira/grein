@@ -96,7 +96,10 @@ fn turn_cancelled_clears_runtime_finalizes_tools_pushes_marker_and_suppresses_do
     assert!(!app.thread_store.thread_active_tools.contains_key("a1"));
     assert!(!app.thread_store.thread_turn_started_ms.contains_key("a1"));
     assert_eq!(
-        app.thread_store.thread_statuses.get("a1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("a1")
+            .map(String::as_str),
         Some("idle")
     );
 
@@ -149,19 +152,18 @@ fn turn_cancelled_on_background_thread_suppresses_completed_badge_and_gates_empt
     );
 
     assert_eq!(
-        app.thread_store.thread_statuses.get("a2").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("a2")
+            .map(String::as_str),
         Some("idle")
     );
     assert_eq!(app.effective_unread_badge("a2"), None);
-    let has_marker = app
-        .thread_store
-        .thread_blocks
-        .get("a2")
-        .is_some_and(|tb| {
-            tb.blocks
-                .iter()
-                .any(|b| matches!(b, TranscriptBlock::TurnCancelled { .. }))
-        });
+    let has_marker = app.thread_store.thread_blocks.get("a2").is_some_and(|tb| {
+        tb.blocks
+            .iter()
+            .any(|b| matches!(b, TranscriptBlock::TurnCancelled { .. }))
+    });
     assert!(
         !has_marker,
         "sub-200ms cancel with no output/tools should not push TurnCancelled marker"
@@ -183,16 +185,15 @@ fn turn_cancelled_on_background_thread_suppresses_completed_badge_and_gates_empt
         },
     );
     assert_eq!(app.effective_unread_badge("a2"), None);
-    let has_marker_long = app
-        .thread_store
-        .thread_blocks
-        .get("a2")
-        .is_some_and(|tb| {
-            tb.blocks
-                .iter()
-                .any(|b| matches!(b, TranscriptBlock::TurnCancelled { .. }))
-        });
-    assert!(has_marker_long, "long cancel should push TurnCancelled marker");
+    let has_marker_long = app.thread_store.thread_blocks.get("a2").is_some_and(|tb| {
+        tb.blocks
+            .iter()
+            .any(|b| matches!(b, TranscriptBlock::TurnCancelled { .. }))
+    });
+    assert!(
+        has_marker_long,
+        "long cancel should push TurnCancelled marker"
+    );
 }
 
 #[test]
@@ -301,7 +302,12 @@ fn turn_cancelled_transcript_block_renders_without_heavy_cross_and_updates_cache
         .thread_blocks
         .entry("a1".to_string())
         .or_default()
-        .start_tool_call(Some("t1".into()), "bash", Some("cargo test".into()), Some(10));
+        .start_tool_call(
+            Some("t1".into()),
+            "bash",
+            Some("cargo test".into()),
+            Some(10),
+        );
     app.thread_store
         .thread_blocks
         .get_mut("a1")
@@ -323,16 +329,33 @@ fn turn_cancelled_transcript_block_renders_without_heavy_cross_and_updates_cache
     let rendered = app.thread_store.thread_blocks["a1"]
         .render_lines_with_theme(80, &theme)
         .iter()
-        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert!(rendered.contains("⊘ Cancelled · 1.4s"), "{rendered}");
-    assert!(!rendered.contains('\u{2716}'), "must never use heavy cross: {rendered}");
+    assert!(
+        !rendered.contains('\u{2716}'),
+        "must never use heavy cross: {rendered}"
+    );
     let plain = app.thread_store.thread_blocks["a1"].full_plain_text();
     assert!(plain.contains("⊘ Cancelled · 1.4s"), "{plain}");
-    assert!(plain.contains("⊘ bash"), "cancelled tool must use ⊘ glyph in plain text: {plain}");
-    assert!(!plain.contains("✓ bash"), "cancelled tool must not use ✓ glyph in plain text: {plain}");
-    assert!(!plain.contains('\u{2716}'), "plain text must not contain heavy cross: {plain}");
+    assert!(
+        plain.contains("⊘ bash"),
+        "cancelled tool must use ⊘ glyph in plain text: {plain}"
+    );
+    assert!(
+        !plain.contains("✓ bash"),
+        "cancelled tool must not use ✓ glyph in plain text: {plain}"
+    );
+    assert!(
+        !plain.contains('\u{2716}'),
+        "plain text must not contain heavy cross: {plain}"
+    );
 }
 
 #[test]
@@ -501,7 +524,9 @@ fn turn_cancelled_purges_permissions_promotes_next_and_preserves_persistent_erro
         },
     );
     assert_eq!(
-        app.modals.active_permission().map(|p| p.request_id.as_str()),
+        app.modals
+            .active_permission()
+            .map(|p| p.request_id.as_str()),
         Some("req-other")
     );
     assert_eq!(
@@ -517,7 +542,12 @@ fn turn_completed_while_cancelling_closes_unfinished_tools() {
         .thread_blocks
         .entry("a1".to_string())
         .or_default()
-        .start_tool_call(Some("tc-1".into()), "read_file", Some("lib.rs".into()), Some(10));
+        .start_tool_call(
+            Some("tc-1".into()),
+            "read_file",
+            Some("lib.rs".into()),
+            Some(10),
+        );
     app.thread_store
         .cancelling_threads
         .insert("a1".to_string(), "stop".to_string());

@@ -173,10 +173,7 @@ async fn focus_or_create_workspace_root_matches_worktree_subdir_and_preserves_ro
         main_tid
     );
     assert_eq!(
-        engine1
-            .focus_or_create_workspace_root(&wt_a)
-            .await
-            .unwrap(),
+        engine1.focus_or_create_workspace_root(&wt_a).await.unwrap(),
         main_tid
     );
 
@@ -212,7 +209,12 @@ async fn focus_or_create_workspace_root_matches_worktree_subdir_and_preserves_ro
         .unwrap();
     assert_eq!(
         after_cwd.cwd.as_deref(),
-        Some(std::fs::canonicalize(&repo_b_sub).unwrap().to_str().unwrap())
+        Some(
+            std::fs::canonicalize(&repo_b_sub)
+                .unwrap()
+                .to_str()
+                .unwrap()
+        )
     );
     assert_eq!(
         after_cwd.workspace_root.as_deref(),
@@ -313,7 +315,9 @@ async fn nested_shadow_copy_inside_outer_git_repo_resolves_to_shadow_primary_roo
     std::fs::create_dir_all(&shadow_sub).expect("mkdir shadow_sub");
 
     assert_eq!(
-        engine.runtime.resolve_canonical_workspace_root(&shadow_path),
+        engine
+            .runtime
+            .resolve_canonical_workspace_root(&shadow_path),
         canon_plain
     );
     assert_eq!(
@@ -414,7 +418,11 @@ async fn list_workspace_files_discovers_agent_repo_or_worktree_root_never_launch
     let agent_repo = init_git_repo(&temp.path().join("agent-repo"));
     std::fs::create_dir_all(agent_repo.join("src")).unwrap();
     std::fs::write(agent_repo.join("src/server.rs"), "pub fn serve() {}\n").unwrap();
-    std::fs::write(agent_repo.join("Cargo.toml"), "[package]\nname = \"agent\"\n").unwrap();
+    std::fs::write(
+        agent_repo.join("Cargo.toml"),
+        "[package]\nname = \"agent\"\n",
+    )
+    .unwrap();
 
     let wt_dir = temp.path().join("agent-wt");
     assert!(Command::new("git")
@@ -485,7 +493,11 @@ async fn list_workspace_files_discovers_repo_through_symlinked_subdir() {
     let agent_repo = init_git_repo(&temp.path().join("agent-repo"));
     std::fs::create_dir_all(agent_repo.join("src")).unwrap();
     std::fs::write(agent_repo.join("src/server.rs"), "pub fn serve() {}\n").unwrap();
-    std::fs::write(agent_repo.join("Cargo.toml"), "[package]\nname = \"agent\"\n").unwrap();
+    std::fs::write(
+        agent_repo.join("Cargo.toml"),
+        "[package]\nname = \"agent\"\n",
+    )
+    .unwrap();
 
     let linked_sub = temp.path().join("linked-agent-src");
     std::os::unix::fs::symlink(agent_repo.join("src"), &linked_sub).expect("create symlink");

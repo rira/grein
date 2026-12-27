@@ -270,7 +270,8 @@ impl UserPrefsStore {
 
     pub fn set(&self, namespace: &str, key: &str, value: &str) -> Result<()> {
         self.ensure_writable()?;
-        let (namespace, key) = PreferencePolicyRegistry::validate_namespace_and_key(namespace, key)?;
+        let (namespace, key) =
+            PreferencePolicyRegistry::validate_namespace_and_key(namespace, key)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         apply_write(&tx, namespace, key, value)?;
@@ -576,7 +577,11 @@ mod tests {
 
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
         drop(store);
-        let dir_mode = std::fs::metadata(&dir).expect("dir meta").permissions().mode() & 0o777;
+        let dir_mode = std::fs::metadata(&dir)
+            .expect("dir meta")
+            .permissions()
+            .mode()
+            & 0o777;
         let db_mode = std::fs::metadata(&db_path)
             .expect("db meta")
             .permissions()
@@ -634,7 +639,9 @@ mod tests {
         let dir = make_temp_prefs_dir("grein-prefs-sidecars");
         let db_path = dir.join("grein.db");
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
-        store.set_theme("dracula").expect("write pref to create wal/shm");
+        store
+            .set_theme("dracula")
+            .expect("write pref to create wal/shm");
         let wal_path = sidecar_path(&db_path, "-wal");
         let shm_path = sidecar_path(&db_path, "-shm");
         std::fs::set_permissions(&wal_path, std::fs::Permissions::from_mode(0o644))

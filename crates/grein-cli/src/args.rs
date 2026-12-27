@@ -238,7 +238,10 @@ pub enum SettingsCommand {
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
 pub struct SettingsExportArgs {
-    #[arg(value_name = "FILE", help = "Destination file path (omit or '-' for stdout)")]
+    #[arg(
+        value_name = "FILE",
+        help = "Destination file path (omit or '-' for stdout)"
+    )]
     pub file: Option<PathBuf>,
     #[arg(long, value_enum, help = "Output format (toml or json)")]
     pub format: Option<OutputFormatArg>,
@@ -281,13 +284,18 @@ pub struct ThemeArgs {
 pub enum ThemeCommand {
     #[command(about = "Export active resolved theme palette to TOML or JSON")]
     Export(ThemeExportArgs),
-    #[command(about = "Import theme preset or color overrides from TOML or JSON (or '-' for stdin)")]
+    #[command(
+        about = "Import theme preset or color overrides from TOML or JSON (or '-' for stdin)"
+    )]
     Import(ThemeImportArgs),
 }
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
 pub struct ThemeExportArgs {
-    #[arg(value_name = "FILE", help = "Destination file path (omit or '-' for stdout)")]
+    #[arg(
+        value_name = "FILE",
+        help = "Destination file path (omit or '-' for stdout)"
+    )]
     pub file: Option<PathBuf>,
     #[arg(long, value_enum, help = "Output format (toml or json)")]
     pub format: Option<OutputFormatArg>,
@@ -338,13 +346,21 @@ pub enum ProfileCommand {
             help = "Seed profile from a TOML/JSON file (or '-' for stdin)"
         )]
         from: Option<PathBuf>,
-        #[arg(long, value_name = "BACKEND", help = "Isolation backend (host or podman)")]
+        #[arg(
+            long,
+            value_name = "BACKEND",
+            help = "Isolation backend (host or podman)"
+        )]
         isolation: Option<String>,
         #[arg(long, help = "Require confirmation when entering this profile's root")]
         prompt_on_enter: bool,
         #[arg(long, value_name = "TEXT", help = "Short badge label shown in the UI")]
         badge: Option<String>,
-        #[arg(long, value_name = "TONE", help = "Badge tone (info, warning, error, accent)")]
+        #[arg(
+            long,
+            value_name = "TONE",
+            help = "Badge tone (info, warning, error, accent)"
+        )]
         tone: Option<String>,
     },
     #[command(about = "Edit a profile in $VISUAL/$EDITOR")]
@@ -361,7 +377,10 @@ pub enum ProfileCommand {
     Export {
         #[arg(value_name = "NAME", help = "Profile name")]
         name: String,
-        #[arg(value_name = "FILE", help = "Destination file path (omit or '-' for stdout)")]
+        #[arg(
+            value_name = "FILE",
+            help = "Destination file path (omit or '-' for stdout)"
+        )]
         file: Option<PathBuf>,
         #[arg(
             long,
@@ -423,8 +442,15 @@ mod tests {
             }))
         );
 
-        let setup = Cli::try_parse_from(["grein", "terminal", "setup", "ghostty", "--dry-run", "--json"])
-            .expect("parse terminal setup");
+        let setup = Cli::try_parse_from([
+            "grein",
+            "terminal",
+            "setup",
+            "ghostty",
+            "--dry-run",
+            "--json",
+        ])
+        .expect("parse terminal setup");
         assert_eq!(
             setup.command,
             Some(Command::Terminal(TerminalArgs {
@@ -438,7 +464,10 @@ mod tests {
             }))
         );
 
-        assert!(Cli::try_parse_from(["grein", "terminal", "setup", "kitty", "--apply", "--revert"]).is_err());
+        assert!(Cli::try_parse_from([
+            "grein", "terminal", "setup", "kitty", "--apply", "--revert"
+        ])
+        .is_err());
     }
 
     #[test]
@@ -449,8 +478,8 @@ mod tests {
         assert!(default.profile.is_none());
         assert!(default.command.is_none());
 
-        let menu_flag =
-            Cli::try_parse_from(["grein", "--menu", "--sandbox", "-p", "work"]).expect("parse --menu");
+        let menu_flag = Cli::try_parse_from(["grein", "--menu", "--sandbox", "-p", "work"])
+            .expect("parse --menu");
         assert!(menu_flag.menu);
         assert!(menu_flag.sandbox);
         assert_eq!(menu_flag.profile.as_deref(), Some("work"));

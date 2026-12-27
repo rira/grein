@@ -4,9 +4,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    shorten_terminal_cwd, App, AppAction, FocusedPane, SidebarView,
-};
+use grein_tui::app::{shorten_terminal_cwd, App, AppAction, FocusedPane, SidebarView};
 use grein_tui::engine_port::{
     AgentProviderInfo, HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent, TuiEnginePort,
     WorktreeEntry,
@@ -118,17 +116,40 @@ fn build_app_with_group() -> App {
         &mut app,
         TuiEngineEvent::ThreadMetadataUpdated {
             meta: vec![
-                make_meta("r1", None, ThreadKind::Agent, None, Some("rira/grein"), None),
+                make_meta(
+                    "r1",
+                    None,
+                    ThreadKind::Agent,
+                    None,
+                    Some("rira/grein"),
+                    None,
+                ),
                 make_meta("g1", None, ThreadKind::Group, None, None, Some("Backend")),
                 ThreadMeta {
                     agent_provider: Some("codex".to_string()),
-                    ..make_meta("a1", Some("g1"), ThreadKind::Agent, Some("/tmp/repo"), None, None)
+                    ..make_meta(
+                        "a1",
+                        Some("g1"),
+                        ThreadKind::Agent,
+                        Some("/tmp/repo"),
+                        None,
+                        None,
+                    )
                 },
-                make_meta("s1", Some("g1"), ThreadKind::Terminal, Some("/tmp/repo"), None, Some("Dev")),
+                make_meta(
+                    "s1",
+                    Some("g1"),
+                    ThreadKind::Terminal,
+                    Some("/tmp/repo"),
+                    None,
+                    Some("Dev"),
+                ),
             ],
         },
     );
-    app.thread_store.thread_statuses.insert("a1".to_string(), "streaming".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("a1".to_string(), "streaming".to_string());
     app
 }
 
@@ -195,12 +216,47 @@ fn test_option1_agent_pane_header_variants() {
         &mut app,
         TuiEngineEvent::ThreadMetadataUpdated {
             meta: vec![
-                make_meta("r-remote", None, ThreadKind::Agent, Some("/tmp/a"), Some("rira/grein"), None),
-                make_meta("r-named-remote", None, ThreadKind::Agent, Some("/tmp/a"), Some("rira/grein"), Some("Auth")),
-                make_meta("r-cwd", None, ThreadKind::Agent, Some("/tmp/plain-dir"), None, None),
+                make_meta(
+                    "r-remote",
+                    None,
+                    ThreadKind::Agent,
+                    Some("/tmp/a"),
+                    Some("rira/grein"),
+                    None,
+                ),
+                make_meta(
+                    "r-named-remote",
+                    None,
+                    ThreadKind::Agent,
+                    Some("/tmp/a"),
+                    Some("rira/grein"),
+                    Some("Auth"),
+                ),
+                make_meta(
+                    "r-cwd",
+                    None,
+                    ThreadKind::Agent,
+                    Some("/tmp/plain-dir"),
+                    None,
+                    None,
+                ),
                 make_meta("r-fallback", None, ThreadKind::Agent, None, None, None),
-                make_meta("c-named-placeholder", Some("r-remote"), ThreadKind::Agent, None, None, Some("Sub")),
-                make_meta("c-title", Some("r-remote"), ThreadKind::Agent, None, None, None),
+                make_meta(
+                    "c-named-placeholder",
+                    Some("r-remote"),
+                    ThreadKind::Agent,
+                    None,
+                    None,
+                    Some("Sub"),
+                ),
+                make_meta(
+                    "c-title",
+                    Some("r-remote"),
+                    ThreadKind::Agent,
+                    None,
+                    None,
+                    None,
+                ),
             ],
         },
     );
@@ -251,7 +307,8 @@ fn test_option1_agent_pane_header_variants() {
 
     // 6. Preview child with title only
     let idx_title = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "c-title"))
@@ -320,7 +377,8 @@ fn test_group_creation_children_keys_and_slash_commands() {
 
     // Select Group g1 in Tree
     let g1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
@@ -364,7 +422,8 @@ fn test_group_creation_children_keys_and_slash_commands() {
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.to_ascii_lowercase().contains("group")));
     assert!(app.handle_key_event(key(KeyCode::Enter)));
@@ -415,7 +474,8 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
     let g1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
@@ -427,7 +487,10 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(preview.contains("[Backend]"), "{preview}");
     assert!(preview.contains("API Worker"), "{preview}");
     assert!(preview.contains("[Dev]"), "{preview}");
-    assert!(preview.contains("[a] Agent · [s] Shell · [:] Palette"), "{preview}");
+    assert!(
+        preview.contains("[a] Agent · [s] Shell · [:] Palette"),
+        "{preview}"
+    );
     assert!(!preview.contains(" Composer "), "{preview}");
 
     // Enter on Group g1 activates g1 and keeps focus on Tree (never Composer or Terminal)
@@ -470,7 +533,8 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.to_ascii_lowercase().contains("group")));
 
@@ -502,8 +566,12 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     assert!(BindableAction::all().contains(&BindableAction::NewRootTerminal));
 
     let mut app = build_app_with_group();
-    app.ui_prefs.keymap.bind(BindableAction::NewTerminal, "alt+t").unwrap();
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::NewTerminal, "alt+t")
+        .unwrap();
+    app.ui_prefs
+        .keymap
         .bind(BindableAction::NewRootTerminal, "alt+shift+t")
         .unwrap();
 
@@ -683,10 +751,10 @@ impl TuiEnginePort for GroupCapableEngine {
         title: Option<&str>,
         parent_thread_id: Option<&str>,
     ) -> io::Result<HydratedThread> {
-        self.created_groups
-            .lock()
-            .unwrap()
-            .push((title.map(str::to_string), parent_thread_id.map(str::to_string)));
+        self.created_groups.lock().unwrap().push((
+            title.map(str::to_string),
+            parent_thread_id.map(str::to_string),
+        ));
         Ok(HydratedThread {
             id: "g1".to_string(),
             title: "Group 1".to_string(),
@@ -790,10 +858,31 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
         TuiEngineEvent::ThreadMetadataUpdated {
             meta: vec![
                 make_meta("r1", None, ThreadKind::Agent, Some("/tmp/root"), None, None),
-                make_meta("c1", Some("r1"), ThreadKind::Agent, Some("/tmp/child"), None, None),
+                make_meta(
+                    "c1",
+                    Some("r1"),
+                    ThreadKind::Agent,
+                    Some("/tmp/child"),
+                    None,
+                    None,
+                ),
                 make_meta("g1", None, ThreadKind::Group, None, None, Some("Backend")),
-                make_meta("a1", Some("g1"), ThreadKind::Agent, Some("/tmp/grp"), None, None),
-                make_meta("s1", Some("g1"), ThreadKind::Terminal, Some("/tmp/grp-sh"), None, Some("Group Shell")),
+                make_meta(
+                    "a1",
+                    Some("g1"),
+                    ThreadKind::Agent,
+                    Some("/tmp/grp"),
+                    None,
+                    None,
+                ),
+                make_meta(
+                    "s1",
+                    Some("g1"),
+                    ThreadKind::Terminal,
+                    Some("/tmp/grp-sh"),
+                    None,
+                    Some("Group Shell"),
+                ),
             ],
         },
     );
@@ -802,7 +891,8 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
 
     let select_id = |app: &mut App, id: &str| {
         let idx = app
-            .thread_store.tree
+            .thread_store
+            .tree
             .nodes
             .iter()
             .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == id))

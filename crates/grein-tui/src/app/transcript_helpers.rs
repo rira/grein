@@ -14,12 +14,7 @@ pub(crate) fn ensure_paragraph_break(buf: &mut String) {
     }
 }
 
-pub(crate) fn append_stream_chunk_md(
-    app: &mut App,
-    thread_id: &str,
-    is_first: bool,
-    delta: &str,
-) {
+pub(crate) fn append_stream_chunk_md(app: &mut App, thread_id: &str, is_first: bool, delta: &str) {
     if thread_id == app.thread_store.active_thread_id {
         let old_len = app.thread_store.active_transcript_md.len();
         if is_first {
@@ -126,7 +121,11 @@ pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
 
 pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
     app.thread_store.thread_thoughts.remove(&thread_id);
-    if !app.thread_store.thread_turn_started_ms.contains_key(&thread_id) {
+    if !app
+        .thread_store
+        .thread_turn_started_ms
+        .contains_key(&thread_id)
+    {
         app.thread_store
             .thread_turn_started_ms
             .insert(thread_id.clone(), now_epoch_ms());
@@ -140,7 +139,9 @@ pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, con
         .turn_metrics
         .record_turn_start_ctx(&thread_id, base_ctx);
     if !content.is_empty() {
-        app.dopamine.turn_metrics.record_assistant_output(&thread_id);
+        app.dopamine
+            .turn_metrics
+            .record_assistant_output(&thread_id);
     }
     if app
         .thread_store

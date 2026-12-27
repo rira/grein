@@ -230,8 +230,7 @@ fn resolve_urgency_and_phase(
         || matches!(live_phase, Some(LiveThreadPhase::PermissionRequired { .. }))
         || matches!(raw_status, Some("permission_required" | "permission"))
     {
-        let label = match pending_permission
-            .and_then(|p| non_empty_trimmed(p.tool_name.as_deref()))
+        let label = match pending_permission.and_then(|p| non_empty_trimmed(p.tool_name.as_deref()))
         {
             Some(tool) => format!("⚠ approve: {tool}"),
             None => match live_phase {
@@ -355,7 +354,11 @@ fn build_tower_snapshot_inner(
                     .count()
             })
             .unwrap_or(0);
-        let queued_turns = input.thread_queued_turns.get(&thread.id).copied().unwrap_or(0);
+        let queued_turns = input
+            .thread_queued_turns
+            .get(&thread.id)
+            .copied()
+            .unwrap_or(0);
         let queue_paused = input.thread_queue_paused.contains(&thread.id);
         let pending_permission = input.pending_permissions.get(&thread.id).cloned();
         let live_phase = input.live_phases.get(&thread.id);
@@ -387,11 +390,8 @@ fn build_tower_snapshot_inner(
             None => true,
         };
         if filter == TowerFilter::Recent {
-            if !is_always_visible_in_recent(
-                phase_tone,
-                queued_turns,
-                pending_permission.is_some(),
-            ) && !is_recent
+            if !is_always_visible_in_recent(phase_tone, queued_turns, pending_permission.is_some())
+                && !is_recent
             {
                 snapshot.hidden_quiet_count += 1;
                 continue;
@@ -436,7 +436,11 @@ fn build_tower_snapshot_inner(
             diff_added: meta.map_or(0, |m| m.git_added),
             diff_deleted: meta.map_or(0, |m| m.git_deleted),
             diff_dirty: meta.map_or(0, |m| m.git_dirty),
-            billed_tokens: input.thread_billed_tokens.get(&thread.id).copied().unwrap_or(0),
+            billed_tokens: input
+                .thread_billed_tokens
+                .get(&thread.id)
+                .copied()
+                .unwrap_or(0),
             context_used: context.map(|c| c.used_tokens),
             context_window: context.map(|c| c.window_tokens),
             pending_permission,
@@ -493,11 +497,26 @@ mod tests {
     #[test]
     fn collect_group_descendants_handles_nested_groups_and_cycles() {
         let mut meta = HashMap::new();
-        meta.insert("g1".to_string(), make_meta("g1", Some("a_cycle"), ThreadKind::Group));
-        meta.insert("g2".to_string(), make_meta("g2", Some("g1"), ThreadKind::Group));
-        meta.insert("a1".to_string(), make_meta("a1", Some("g1"), ThreadKind::Agent));
-        meta.insert("a2".to_string(), make_meta("a2", Some("g2"), ThreadKind::Agent));
-        meta.insert("t1".to_string(), make_meta("t1", Some("a2"), ThreadKind::Terminal));
+        meta.insert(
+            "g1".to_string(),
+            make_meta("g1", Some("a_cycle"), ThreadKind::Group),
+        );
+        meta.insert(
+            "g2".to_string(),
+            make_meta("g2", Some("g1"), ThreadKind::Group),
+        );
+        meta.insert(
+            "a1".to_string(),
+            make_meta("a1", Some("g1"), ThreadKind::Agent),
+        );
+        meta.insert(
+            "a2".to_string(),
+            make_meta("a2", Some("g2"), ThreadKind::Agent),
+        );
+        meta.insert(
+            "t1".to_string(),
+            make_meta("t1", Some("a2"), ThreadKind::Terminal),
+        );
         meta.insert(
             "a_cycle".to_string(),
             make_meta("a_cycle", Some("t1"), ThreadKind::Agent),
@@ -532,7 +551,10 @@ mod tests {
         ];
 
         let mut meta = HashMap::new();
-        meta.insert("t-group".to_string(), make_meta("t-group", None, ThreadKind::Group));
+        meta.insert(
+            "t-group".to_string(),
+            make_meta("t-group", None, ThreadKind::Group),
+        );
         let mut dirty_meta = make_meta("t-idle-dirty", None, ThreadKind::Agent);
         dirty_meta.git_dirty = 3;
         meta.insert("t-idle-dirty".to_string(), dirty_meta);

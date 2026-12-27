@@ -103,7 +103,8 @@ fn build_split_test_app() -> App {
 
 fn select_thread_in_tree(app: &mut App, thread_id: &str) {
     let idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == thread_id))
@@ -122,7 +123,8 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
 
     let m0 = PinSlotPickerModal::for_split(&st, "a2", "Agent Beta");
     assert_eq!(m0.options.len(), 2);
-    st.pin_with_assignment("a2", m0.options[1].assignment).unwrap();
+    st.pin_with_assignment("a2", m0.options[1].assignment)
+        .unwrap();
     assert_eq!(st.layout, SplitLayout::TwoEqual);
     let slots = st.compute_split_rects(area);
     assert_eq!(slots.len(), 2);
@@ -133,7 +135,8 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
 
     let m1 = PinSlotPickerModal::for_split(&st, "s1", "Shell One");
     assert_eq!(m1.options.len(), 4);
-    st.pin_with_assignment("s1", m1.options[2].assignment).unwrap();
+    st.pin_with_assignment("s1", m1.options[2].assignment)
+        .unwrap();
     assert_eq!(st.layout, SplitLayout::ThreeLeftTwoRightOne);
     let slots = st.compute_split_rects(area);
     assert_eq!(slots.len(), 3);
@@ -186,7 +189,8 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
     assert!(app.pin_slot_picker().is_none());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Cannot pin group folders")));
 
@@ -216,7 +220,10 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     {
         let modal = app.pin_slot_picker().unwrap();
         assert_eq!(modal.options.len(), 4);
-        assert!(modal.options[0].ascii_preview.iter().any(|l| l.contains("NEW")));
+        assert!(modal.options[0]
+            .ascii_preview
+            .iter()
+            .any(|l| l.contains("NEW")));
     }
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(app.pin_slot_picker().unwrap().selected_index, 2);
@@ -239,7 +246,8 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
     assert!(app.pin_slot_picker().is_none());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Maximum 3") || n.contains("more than 3")));
 
@@ -319,8 +327,14 @@ fn anti_duplication_and_focus_cycling_with_w_ctrl_g_w_and_bindable_actions() {
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Bound FocusNextPane / FocusPrevPane work directly in WRITE mode
-    app.ui_prefs.keymap.bind(BindableAction::FocusNextPane, "alt+w").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::FocusPrevPane, "alt+q").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::FocusNextPane, "alt+w")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::FocusPrevPane, "alt+q")
+        .unwrap();
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT)));
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.active_thread_id(), "s1");
@@ -464,10 +478,26 @@ fn two_to_three_options_preserve_existing_stage_and_pin_halves() {
     assert!(modal.options[0].ascii_preview[3].contains("#1"));
 
     let expected = [
-        (0, SplitLayout::ThreeLeftOneRightTwo, vec![Some("s0"), Some("p2"), Some("p1")]),
-        (1, SplitLayout::ThreeLeftOneRightTwo, vec![Some("s0"), Some("p1"), Some("p2")]),
-        (2, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p2"), Some("s0"), Some("p1")]),
-        (3, SplitLayout::ThreeLeftTwoRightOne, vec![Some("s0"), Some("p2"), Some("p1")]),
+        (
+            0,
+            SplitLayout::ThreeLeftOneRightTwo,
+            vec![Some("s0"), Some("p2"), Some("p1")],
+        ),
+        (
+            1,
+            SplitLayout::ThreeLeftOneRightTwo,
+            vec![Some("s0"), Some("p1"), Some("p2")],
+        ),
+        (
+            2,
+            SplitLayout::ThreeLeftTwoRightOne,
+            vec![Some("p2"), Some("s0"), Some("p1")],
+        ),
+        (
+            3,
+            SplitLayout::ThreeLeftTwoRightOne,
+            vec![Some("s0"), Some("p2"), Some("p1")],
+        ),
     ];
     for (opt_idx, layout, want) in expected {
         let mut st = base_right_pin.clone();
@@ -498,10 +528,26 @@ fn two_to_three_options_preserve_existing_stage_and_pin_halves() {
     assert!(modal_left.options[3].ascii_preview[3].contains("NEW"));
 
     let expected_left = [
-        (0, SplitLayout::ThreeLeftOneRightTwo, vec![Some("p1"), Some("p2"), Some("s0")]),
-        (1, SplitLayout::ThreeLeftOneRightTwo, vec![Some("p1"), Some("s0"), Some("p2")]),
-        (2, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p2"), Some("p1"), Some("s0")]),
-        (3, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p1"), Some("p2"), Some("s0")]),
+        (
+            0,
+            SplitLayout::ThreeLeftOneRightTwo,
+            vec![Some("p1"), Some("p2"), Some("s0")],
+        ),
+        (
+            1,
+            SplitLayout::ThreeLeftOneRightTwo,
+            vec![Some("p1"), Some("s0"), Some("p2")],
+        ),
+        (
+            2,
+            SplitLayout::ThreeLeftTwoRightOne,
+            vec![Some("p2"), Some("p1"), Some("s0")],
+        ),
+        (
+            3,
+            SplitLayout::ThreeLeftTwoRightOne,
+            vec![Some("p1"), Some("p2"), Some("s0")],
+        ),
     ];
     for (opt_idx, layout, want) in expected_left {
         let mut st = base_left_pin.clone();

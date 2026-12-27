@@ -216,11 +216,7 @@ pub(super) fn process_queue_or_race_local_event(
             err,
         } => {
             super::dispatch_loop::handle_queued_prompt_edit_failed(
-                app,
-                thread_id,
-                queue_id,
-                prompt,
-                err,
+                app, thread_id, queue_id, prompt, err,
             );
         }
         RunnerLocalEvent::RacesListed(races) => {

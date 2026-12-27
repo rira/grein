@@ -7,8 +7,7 @@ use grein_tui::app::{App, AppAction, FocusedPane, SidebarMode, SidebarView, Thre
 use grein_tui::engine_port::{ThreadMeta, TuiEngineEvent, WorktreeEntry};
 use grein_tui::render::compute_sidebar_width;
 use grein_tui::runner::{
-    apply_engine_event, apply_hydrated_session, draw_frame_mut, now_epoch_ms,
-    sync_thread_blocks_md,
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, now_epoch_ms, sync_thread_blocks_md,
 };
 use grein_tui::theme::SettingsModalTab;
 use grein_tui::transcript::{ThreadTranscript, TranscriptBlock};
@@ -164,7 +163,10 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = buffer_text(&terminal);
-    assert!(screen.contains("*3 +128 -45"), "expected sidebar row diff stats:\n{screen}");
+    assert!(
+        screen.contains("*3 +128 -45"),
+        "expected sidebar row diff stats:\n{screen}"
+    );
     assert!(
         screen.contains("*3 modified · +128 -45"),
         "expected ⎇ Diff header diff stats:\n{screen}"
@@ -177,8 +179,14 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
     let wt_add_x = find_substr_col(&wt_row, "+128").expect("wt +128");
     let wt_del_x = find_substr_col(&wt_row, "-45").expect("wt -45");
     let buf2 = terminal.backend().buffer();
-    assert_eq!(buf2[(wt_add_x, wt_row_y)].fg, app.ui_prefs.theme_palette.diff_add);
-    assert_eq!(buf2[(wt_del_x, wt_row_y)].fg, app.ui_prefs.theme_palette.diff_del);
+    assert_eq!(
+        buf2[(wt_add_x, wt_row_y)].fg,
+        app.ui_prefs.theme_palette.diff_add
+    );
+    assert_eq!(
+        buf2[(wt_del_x, wt_row_y)].fg,
+        app.ui_prefs.theme_palette.diff_del
+    );
 
     let diff_hdr = buffer_row(&terminal, 0);
     let dh_add_x = find_substr_col(&diff_hdr, "+128").expect("diff header +128");
@@ -193,7 +201,8 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
     seed_two_threads(&mut app);
 
     // /:commands uses JoinNote and must render as ↳ ..., never as a ━━ ᛇ Joined card
-    app.thread_store.thread_blocks
+    app.thread_store
+        .thread_blocks
         .entry("t-main".to_string())
         .or_default()
         .push_join_note("Agent commands:\n/review — Review changes");
@@ -254,9 +263,12 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
     assert!(tr.full_plain_text().contains("━━ ᛇ Joined clean-branch ━━"));
 
     // Persisted DecisionLandmark system turns rehydrate into JoinLandmark across restarts/reconnects
-    let landmark_with_stats =
-        DecisionLandmark::new(ThreadId::now_v7(), "feat/rehydrate", "Merged schema updates")
-            .format_with_diff_stats(Some((19, 4)));
+    let landmark_with_stats = DecisionLandmark::new(
+        ThreadId::now_v7(),
+        "feat/rehydrate",
+        "Merged schema updates",
+    )
+    .format_with_diff_stats(Some((19, 4)));
     let landmark_no_stats =
         DecisionLandmark::new(ThreadId::now_v7(), "docs-fix", "Updated docs").to_turn_content();
     let mut rehydrated = App::new();
@@ -329,13 +341,15 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         anchors: Vec::new(),
     }];
     app.thread_store.active_thread_id = "t-1".to_string();
-    app.thread_store.thread_context_usage
+    app.thread_store
+        .thread_context_usage
         .insert("t-1".to_string(), ContextUsage::new(10_000, 200_000));
 
     // Submit prompt -> records baseline 10_000 tokens
     app.submit_composer_prompt("Inspect auth");
     // Force elapsed >= 4.2s
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(4_200));
 
     // Duplicate ToolInvoked with same call_id must count only once
@@ -482,7 +496,8 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         .filter(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
         .count();
     app.submit_composer_prompt("Empty turn");
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(2_000));
     apply_engine_event(
         &mut app,

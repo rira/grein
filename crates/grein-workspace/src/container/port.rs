@@ -25,7 +25,8 @@ pub enum ContainerError {
 }
 
 pub trait ContainerCommandRunner: Send + Sync {
-    fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError>;
+    fn run(&self, program: &str, args: &[String])
+        -> Result<ContainerCommandOutput, ContainerError>;
 
     fn run_with_env(
         &self,

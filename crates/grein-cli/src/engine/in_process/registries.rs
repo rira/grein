@@ -173,7 +173,10 @@ pub(super) struct ThreadLockRegistry {
 }
 
 impl ThreadLockRegistry {
-    pub(super) fn get_or_insert(&self, thread_id: &str) -> Result<Arc<AsyncMutex<()>>, EngineError> {
+    pub(super) fn get_or_insert(
+        &self,
+        thread_id: &str,
+    ) -> Result<Arc<AsyncMutex<()>>, EngineError> {
         let mut guard = self
             .locks
             .lock()
@@ -185,12 +188,18 @@ impl ThreadLockRegistry {
         ))
     }
 
-    pub(super) async fn acquire(&self, thread_id: &str) -> Result<OwnedMutexGuard<()>, EngineError> {
+    pub(super) async fn acquire(
+        &self,
+        thread_id: &str,
+    ) -> Result<OwnedMutexGuard<()>, EngineError> {
         let mutex = self.get_or_insert(thread_id)?;
         Ok(mutex.lock_owned().await)
     }
 
-    pub(super) fn try_acquire(&self, thread_id: &str) -> Result<Option<OwnedMutexGuard<()>>, EngineError> {
+    pub(super) fn try_acquire(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<OwnedMutexGuard<()>>, EngineError> {
         let mutex = self.get_or_insert(thread_id)?;
         Ok(mutex.try_lock_owned().ok())
     }
@@ -240,18 +249,12 @@ impl Default for InFlightTurnRegistry {
 
 impl InFlightTurnRegistry {
     pub(super) fn grace_timeout(&self) -> Duration {
-        *self
-            .grace_timeout
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        *self.grace_timeout.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     #[cfg(test)]
     pub(super) fn set_grace_timeout(&self, dur: Duration) {
-        *self
-            .grace_timeout
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = dur;
+        *self.grace_timeout.lock().unwrap_or_else(|p| p.into_inner()) = dur;
     }
 
     pub(super) fn register(

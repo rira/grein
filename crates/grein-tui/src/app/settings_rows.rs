@@ -10,20 +10,80 @@ type ChromeToggleRow = (
 );
 
 pub(super) const CHROME_TOGGLE_ROWS: &[ChromeToggleRow] = &[
-    ("Compact hints", "footer", |p| p.compact_hints, |p| &mut p.compact_hints),
-    ("Git branch", "footer", |p| p.show_git_branch, |p| &mut p.show_git_branch),
-    ("Provider", "footer", |p| p.show_provider, |p| &mut p.show_provider),
+    (
+        "Compact hints",
+        "footer",
+        |p| p.compact_hints,
+        |p| &mut p.compact_hints,
+    ),
+    (
+        "Git branch",
+        "footer",
+        |p| p.show_git_branch,
+        |p| &mut p.show_git_branch,
+    ),
+    (
+        "Provider",
+        "footer",
+        |p| p.show_provider,
+        |p| &mut p.show_provider,
+    ),
     ("Mode", "footer", |p| p.show_mode, |p| &mut p.show_mode),
     ("Model", "footer", |p| p.show_model, |p| &mut p.show_model),
-    ("Effort", "footer", |p| p.show_effort, |p| &mut p.show_effort),
-    ("Context usage", "footer", |p| p.show_context_usage, |p| &mut p.show_context_usage),
-    ("Subagents", "footer", |p| p.show_footer_subagents, |p| &mut p.show_footer_subagents),
-    ("Hide 0 subagents", "footer", |p| p.hide_zero_subagents, |p| &mut p.hide_zero_subagents),
-    ("Subagent strip", "pane", |p| p.show_subagents, |p| &mut p.show_subagents),
-    ("Project / repo", "header", |p| p.header_show_project, |p| &mut p.header_show_project),
-    ("Git branch", "header", |p| p.header_show_branch, |p| &mut p.header_show_branch),
-    ("Model / mode", "header", |p| p.header_show_model_mode, |p| &mut p.header_show_model_mode),
-    ("Turn completion receipt", "transcript", |p| p.show_turn_receipts, |p| &mut p.show_turn_receipts),
+    (
+        "Effort",
+        "footer",
+        |p| p.show_effort,
+        |p| &mut p.show_effort,
+    ),
+    (
+        "Context usage",
+        "footer",
+        |p| p.show_context_usage,
+        |p| &mut p.show_context_usage,
+    ),
+    (
+        "Subagents",
+        "footer",
+        |p| p.show_footer_subagents,
+        |p| &mut p.show_footer_subagents,
+    ),
+    (
+        "Hide 0 subagents",
+        "footer",
+        |p| p.hide_zero_subagents,
+        |p| &mut p.hide_zero_subagents,
+    ),
+    (
+        "Subagent strip",
+        "pane",
+        |p| p.show_subagents,
+        |p| &mut p.show_subagents,
+    ),
+    (
+        "Project / repo",
+        "header",
+        |p| p.header_show_project,
+        |p| &mut p.header_show_project,
+    ),
+    (
+        "Git branch",
+        "header",
+        |p| p.header_show_branch,
+        |p| &mut p.header_show_branch,
+    ),
+    (
+        "Model / mode",
+        "header",
+        |p| p.header_show_model_mode,
+        |p| &mut p.header_show_model_mode,
+    ),
+    (
+        "Turn completion receipt",
+        "transcript",
+        |p| p.show_turn_receipts,
+        |p| &mut p.show_turn_receipts,
+    ),
 ];
 
 fn checkbox_value(checked: bool, tag: &str) -> String {
@@ -197,10 +257,12 @@ pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static
 
     if app.ui_prefs.agent_providers.len() > 1 {
         let current = app
-            .ui_prefs.agent_providers
+            .ui_prefs
+            .agent_providers
             .iter()
             .find(|p| {
-                app.ui_prefs.default_agent_provider
+                app.ui_prefs
+                    .default_agent_provider
                     .as_deref()
                     .is_some_and(|id| p.id == id)
             })
@@ -208,12 +270,17 @@ pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static
             .map(|p| p.display_name.clone())
             .or_else(|| app.ui_prefs.default_agent_provider.clone())
             .unwrap_or_else(|| "none".to_string());
-        rows.push((SettingRowId::DefaultAgentProvider, "Default agent provider", current));
+        rows.push((
+            SettingRowId::DefaultAgentProvider,
+            "Default agent provider",
+            current,
+        ));
     }
 
     if app.ui_prefs.profiles.len() > 1 {
         let current = app
-            .ui_prefs.profiles
+            .ui_prefs
+            .profiles
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(&app.ui_prefs.default_profile) || p.is_default)
             .map(|p| p.name.clone())
@@ -230,7 +297,6 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
         .map(|(_, label, value)| (label, value))
         .collect()
 }
-
 
 impl App {
     fn push_sidebar_pct_pref(&mut self, key: &str, value: u16) {
@@ -250,7 +316,9 @@ impl App {
             SettingRowId::SidebarFixedWidth => {
                 let pct = match op {
                     SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_fixed_pct(),
-                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_fixed_pct(delta),
+                    SidebarStepperOp::Step(delta) => {
+                        self.ui_prefs.sidebar_layout.step_fixed_pct(delta)
+                    }
                     SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_fixed_pct(),
                 };
                 self.push_sidebar_pct_pref("sidebar_fixed_pct", pct);
@@ -258,7 +326,9 @@ impl App {
             SettingRowId::SidebarDynamicMinPct => {
                 let (min_pct, max_changed) = match op {
                     SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_min_pct(),
-                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_min_pct(delta),
+                    SidebarStepperOp::Step(delta) => {
+                        self.ui_prefs.sidebar_layout.step_min_pct(delta)
+                    }
                     SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_min_pct(),
                 };
                 self.push_sidebar_pct_pref("sidebar_min_pct", min_pct);
@@ -272,7 +342,9 @@ impl App {
             SettingRowId::SidebarDynamicMaxPct => {
                 let (max_pct, min_changed) = match op {
                     SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_max_pct(),
-                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_max_pct(delta),
+                    SidebarStepperOp::Step(delta) => {
+                        self.ui_prefs.sidebar_layout.step_max_pct(delta)
+                    }
                     SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_max_pct(),
                 };
                 self.push_sidebar_pct_pref("sidebar_max_pct", max_pct);
@@ -290,21 +362,30 @@ impl App {
     }
 
     pub(crate) fn adjust_setting_at(&mut self, idx: usize, delta: i16) -> bool {
-        let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
+        let Some(row_id) = settings_modal_row_specs(self)
+            .get(idx)
+            .map(|(id, _, _)| *id)
+        else {
             return false;
         };
         self.apply_sidebar_stepper_row(row_id, SidebarStepperOp::Step(delta))
     }
 
     pub(crate) fn reset_setting_at(&mut self, idx: usize) -> bool {
-        let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
+        let Some(row_id) = settings_modal_row_specs(self)
+            .get(idx)
+            .map(|(id, _, _)| *id)
+        else {
             return false;
         };
         self.apply_sidebar_stepper_row(row_id, SidebarStepperOp::Reset)
     }
 
     pub(crate) fn toggle_setting_at(&mut self, idx: usize) {
-        let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
+        let Some(row_id) = settings_modal_row_specs(self)
+            .get(idx)
+            .map(|(id, _, _)| *id)
+        else {
             return;
         };
         self.toggle_setting_by_id(row_id);
@@ -372,7 +453,10 @@ impl App {
                 };
                 self.ui_prefs.keymap_profile = next_profile.clone();
                 let provider = resolve_provider(self.ui_prefs.keymap_profile.as_deref());
-                self.ui_prefs.keymap = self.ui_prefs.keymap.with_provider_preserving_custom(&*provider);
+                self.ui_prefs.keymap = self
+                    .ui_prefs
+                    .keymap
+                    .with_provider_preserving_custom(&*provider);
                 self.pending_actions
                     .push_back(AppAction::SaveKeymapProfile {
                         profile: next_profile,
@@ -393,7 +477,8 @@ impl App {
                 } else {
                     "off"
                 };
-                self.interaction.status_notice = Some(format!("Interactive shell for ! commands: {state_label}"));
+                self.interaction.status_notice =
+                    Some(format!("Interactive shell for ! commands: {state_label}"));
             }
             SettingRowId::DesktopNotifications => {
                 self.dopamine.desktop_notifications = !self.dopamine.desktop_notifications;
@@ -411,7 +496,8 @@ impl App {
                 } else {
                     "off"
                 };
-                self.interaction.status_notice = Some(format!("Desktop notifications: {state_label}"));
+                self.interaction.status_notice =
+                    Some(format!("Desktop notifications: {state_label}"));
             }
             SettingRowId::MouseCapture => {
                 let next = !self.ui_prefs.mouse_capture;
@@ -444,8 +530,10 @@ impl App {
                     key: "tool_approval_policy".to_string(),
                     value: next.to_string(),
                 });
-                self.interaction.status_notice =
-                    Some(format!("Tool approvals: {}", tool_approval_policy_label(next)));
+                self.interaction.status_notice = Some(format!(
+                    "Tool approvals: {}",
+                    tool_approval_policy_label(next)
+                ));
             }
             SettingRowId::StreamStyle => {
                 let next = self.ui_prefs.stream_style.next();
@@ -457,15 +545,15 @@ impl App {
                     key: "stream_style".to_string(),
                     value: next.as_str().to_string(),
                 });
-                self.interaction.status_notice =
-                    Some(format!("Streaming style: {}", next.label()));
+                self.interaction.status_notice = Some(format!("Streaming style: {}", next.label()));
             }
             SettingRowId::DefaultAgentProvider => {
                 if self.ui_prefs.agent_providers.len() <= 1 {
                     return;
                 }
                 let available: Vec<(String, String, bool)> = self
-                    .ui_prefs.agent_providers
+                    .ui_prefs
+                    .agent_providers
                     .iter()
                     .filter(|p| p.available)
                     .map(|p| (p.id.clone(), p.display_name.clone(), p.is_default))
@@ -476,13 +564,12 @@ impl App {
                     return;
                 }
                 let current_pos = available.iter().position(|(id, _, is_def)| {
-                    self.ui_prefs.default_agent_provider
+                    self.ui_prefs
+                        .default_agent_provider
                         .as_deref()
                         .map_or(*is_def, |pref| pref == id)
                 });
-                let next_pos = current_pos
-                    .map(|i| (i + 1) % available.len())
-                    .unwrap_or(0);
+                let next_pos = current_pos.map(|i| (i + 1) % available.len()).unwrap_or(0);
                 let (id, name, _) = available[next_pos].clone();
                 self.ui_prefs.default_agent_provider = Some(id.clone());
                 for p in &mut self.ui_prefs.agent_providers {

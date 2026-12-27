@@ -186,9 +186,12 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
     let now = Instant::now();
     let cache = PATH_CACHE.get_or_init(|| Mutex::new(new_lru_cache(PATH_CACHE_CAPACITY)));
     let cached = cache.lock().ok().and_then(|mut guard| {
-        guard
-            .get(&path_key)
-            .map(|slot| (Arc::clone(&slot.executables), now.duration_since(slot.cached_at) < PATH_CACHE_TTL))
+        guard.get(&path_key).map(|slot| {
+            (
+                Arc::clone(&slot.executables),
+                now.duration_since(slot.cached_at) < PATH_CACHE_TTL,
+            )
+        })
     });
 
     if let Some((execs, true)) = cached {
@@ -583,7 +586,8 @@ impl ShellPathProvider {
                     } else {
                         exact_cmds.push((cmd, exec));
                     }
-                } else if !cmd_prefix.is_empty() && strip_prefix_ci(&exec.name, cmd_prefix).is_some()
+                } else if !cmd_prefix.is_empty()
+                    && strip_prefix_ci(&exec.name, cmd_prefix).is_some()
                 {
                     let cmd = if has_bang {
                         format!("!{}", exec.name)
@@ -594,11 +598,7 @@ impl ShellPathProvider {
                 }
             }
 
-            for (cmd, exec) in exact_builtins
-                .into_iter()
-                .chain(exact_cmds)
-                .chain(ci_cmds)
-            {
+            for (cmd, exec) in exact_builtins.into_iter().chain(exact_cmds).chain(ci_cmds) {
                 if seen.insert(cmd.clone()) {
                     out.push(PopupCandidate {
                         command: cmd,
@@ -641,7 +641,8 @@ impl CompletionProvider for ShellPathProvider {
         if matches.len() >= MAX_MATCHES {
             return;
         }
-        let is_shell = req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
+        let is_shell =
+            req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
         if !is_shell || req.prefix.is_empty() {
             return;
         }
@@ -676,7 +677,10 @@ mod tests {
     #[test]
     fn expand_tilde_with_home_handles_bare_subpath_missing_home_and_non_tilde() {
         let home = Path::new("/home/alice");
-        assert_eq!(expand_tilde_with_home("~", Some(home)), Some(home.to_path_buf()));
+        assert_eq!(
+            expand_tilde_with_home("~", Some(home)),
+            Some(home.to_path_buf())
+        );
         assert_eq!(
             expand_tilde_with_home("~/", Some(home)),
             Some(home.to_path_buf())

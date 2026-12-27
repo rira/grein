@@ -37,7 +37,8 @@ impl App {
     ) {
         let resolved = match pane {
             SelectionPane::Terminal => self
-                .interaction.frozen_pty_snapshot
+                .interaction
+                .frozen_pty_snapshot
                 .as_ref()
                 .filter(|(tid, _)| tid == display_thread_id)
                 .map(|(_, s)| s)
@@ -53,9 +54,12 @@ impl App {
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
             | SelectionPane::TraceInspector
-            | SelectionPane::SideQuestion => {
-                crate::selection::resolve_double_click_selection(lines, meta, content_row, local_col)
-            }
+            | SelectionPane::SideQuestion => crate::selection::resolve_double_click_selection(
+                lines,
+                meta,
+                content_row,
+                local_col,
+            ),
         };
 
         let Some((start, end, cell_cols)) = resolved else {
@@ -132,7 +136,8 @@ impl App {
                     first_row -= 1;
                 }
                 let mut last_row = content_row;
-                while let Some(next_tr) = meta.get(last_row + 1).and_then(|m| m.table_row.as_deref())
+                while let Some(next_tr) =
+                    meta.get(last_row + 1).and_then(|m| m.table_row.as_deref())
                 {
                     if !next_tr.is_continuation
                         || !next_tr
@@ -171,7 +176,8 @@ impl App {
 
         let end_col = match pane {
             SelectionPane::Terminal => self
-                .interaction.frozen_pty_snapshot
+                .interaction
+                .frozen_pty_snapshot
                 .as_ref()
                 .filter(|(tid, _)| tid == display_thread_id)
                 .map(|(_, s)| s)
@@ -186,12 +192,10 @@ impl App {
             | SelectionPane::WorktreeDiff
             | SelectionPane::SubagentInspector
             | SelectionPane::TraceInspector
-            | SelectionPane::SideQuestion => {
-                lines.get(content_row).and_then(|line| {
-                    let is_hard_ended = !meta.get(content_row + 1).is_some_and(|m| m.soft_wrapped);
-                    Self::line_trimmed_end_col(line, is_hard_ended)
-                })
-            }
+            | SelectionPane::SideQuestion => lines.get(content_row).and_then(|line| {
+                let is_hard_ended = !meta.get(content_row + 1).is_some_and(|m| m.soft_wrapped);
+                Self::line_trimmed_end_col(line, is_hard_ended)
+            }),
         };
 
         let start_col = if pane == SelectionPane::Terminal {
@@ -231,7 +235,9 @@ impl App {
     fn effective_split_hits(&self) -> Vec<SplitPaneHit> {
         let stage_preview_active = self.is_stage_preview_active();
         let expected_count = self.split.visible_pane_count(stage_preview_active);
-        if !self.split.rendered_panes.is_empty() && self.split.rendered_panes.len() == expected_count {
+        if !self.split.rendered_panes.is_empty()
+            && self.split.rendered_panes.len() == expected_count
+        {
             return self.split.rendered_panes.clone();
         }
         let Some(area) = self.interaction.last_frame_area else {
@@ -266,15 +272,12 @@ impl App {
                 let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
                 let is_race_stage = show_race_on_stage && slot.slot_id == stage_slot_id;
                 let is_snapshots_stage = show_snapshots_on_stage && slot.slot_id == stage_slot_id;
-                let tid = if is_subagent_stage
-                    || is_trace_stage
-                    || is_race_stage
-                    || is_snapshots_stage
-                {
-                    None
-                } else {
-                    slot.thread_id.clone()
-                };
+                let tid =
+                    if is_subagent_stage || is_trace_stage || is_race_stage || is_snapshots_stage {
+                        None
+                    } else {
+                        slot.thread_id.clone()
+                    };
                 let kind = if is_subagent_stage {
                     SplitPaneKind::SubagentInspector
                 } else if is_trace_stage {
@@ -293,9 +296,8 @@ impl App {
                 };
                 let inner_w = slot.rect.width.saturating_sub(2);
                 let inner_h = slot.rect.height.saturating_sub(2);
-                let content_inner = (inner_w > 0 && inner_h > 0).then(|| {
-                    Rect::new(slot.rect.x + 1, slot.rect.y + 1, inner_w, inner_h)
-                });
+                let content_inner = (inner_w > 0 && inner_h > 0)
+                    .then(|| Rect::new(slot.rect.x + 1, slot.rect.y + 1, inner_w, inner_h));
                 let scroll_y = if is_subagent_stage {
                     self.interaction.subagent_inspector_scroll.scroll_y
                 } else if is_trace_stage {
@@ -423,7 +425,10 @@ impl App {
         }
         sel.cell_cols =
             resolve_table_cell_cols_for_pane(sel.pane, &hit.rendered_meta, sel.anchor, sel.focus);
-        let click_count = self.interaction.last_click_info.map(|(_, _, _, count)| count);
+        let click_count = self
+            .interaction
+            .last_click_info
+            .map(|(_, _, _, count)| count);
         if !sel.drag_moved {
             self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
@@ -470,7 +475,13 @@ impl App {
         true
     }
 
-    fn handle_split_scroll(&mut self, pos: Position, tree_inner: Option<Rect>, hits: &[SplitPaneHit], is_up: bool) -> bool {
+    fn handle_split_scroll(
+        &mut self,
+        pos: Position,
+        tree_inner: Option<Rect>,
+        hits: &[SplitPaneHit],
+        is_up: bool,
+    ) -> bool {
         let delta: isize = if is_up { 3 } else { -3 };
         if let Some(hit) = hits.iter().find(|h| h.outer_rect.contains(pos)) {
             match hit.kind {
@@ -496,10 +507,12 @@ impl App {
                 }
                 SplitPaneKind::WorktreeDiff => {
                     if is_up {
-                        self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(3);
+                        self.worktree_panel.worktree_diff_scroll =
+                            self.worktree_panel.worktree_diff_scroll.saturating_sub(3);
                     } else {
                         self.worktree_panel.worktree_diff_scroll = self
-                            .worktree_panel.worktree_diff_scroll
+                            .worktree_panel
+                            .worktree_diff_scroll
                             .saturating_add(3)
                             .min(self.worktree_panel.worktree_diff_max_scroll);
                     }
@@ -708,7 +721,11 @@ impl App {
         }
         let rects = self.effective_pane_rects();
         let hits = self.effective_split_hits();
-        let is_dragging = self.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging);
+        let is_dragging = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.dragging);
 
         if is_dragging {
             match mouse.kind {
@@ -734,7 +751,9 @@ impl App {
             && self.interaction.focused_pane == FocusedPane::Terminal
             && self.active_is_terminal()
             && !self.is_terminal_exited(&self.thread_store.active_thread_id)
-            && !mouse.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+            && !mouse
+                .modifiers
+                .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
         {
             if let Some(hit) = hits.iter().find(|h| {
                 h.kind == SplitPaneKind::Terminal

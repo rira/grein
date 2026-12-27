@@ -300,7 +300,11 @@ fn test_legacy_threads_schema_migration_adds_metadata_columns_idempotently(
     conn.execute(
         "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at)
          VALUES (?1, ?2, ?3, ?2, 'idle', 2)",
-        rusqlite::params![thread_id.to_string(), root_id.to_string(), anchor_id.to_string()],
+        rusqlite::params![
+            thread_id.to_string(),
+            root_id.to_string(),
+            anchor_id.to_string()
+        ],
     )?;
 
     let storage = SqliteDagStorage::new(conn)?;
@@ -416,12 +420,8 @@ fn test_create_thread_with_parent_and_reparent_child_threads(
     assert_eq!(root_node.content, "");
     storage.insert_node(&root_node)?;
 
-    let root_tid = storage.create_thread_with_parent(
-        root_node.id,
-        AnchorId::new_v7(),
-        Some("Main"),
-        None,
-    )?;
+    let root_tid =
+        storage.create_thread_with_parent(root_node.id, AnchorId::new_v7(), Some("Main"), None)?;
     let mid_tid = storage.create_thread_with_parent(
         root_node.id,
         AnchorId::new_v7(),
@@ -1404,7 +1404,8 @@ fn test_replace_thread_root_atomic_swap_and_rollback() -> Result<(), Box<dyn std
 }
 
 #[test]
-fn test_sqlite_schema_indexes_and_concurrent_wal_writes() -> Result<(), Box<dyn std::error::Error>> {
+fn test_sqlite_schema_indexes_and_concurrent_wal_writes() -> Result<(), Box<dyn std::error::Error>>
+{
     let storage = SqliteDagStorage::in_memory()?;
     let tables_and_indexes: Vec<String> = {
         // Verify required indexes exist via a fresh legacy DB migration too.
@@ -1437,8 +1438,8 @@ fn test_sqlite_schema_indexes_and_concurrent_wal_writes() -> Result<(), Box<dyn 
         file_storage.insert_node(&root)?;
 
         let check_conn = rusqlite::Connection::open(&db_path)?;
-        let mut stmt =
-            check_conn.prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")?;
+        let mut stmt = check_conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")?;
         let indexes: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;

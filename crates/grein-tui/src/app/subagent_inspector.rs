@@ -257,12 +257,13 @@ impl App {
         match snapshot {
             Some(mut snap) => {
                 if snap.seq > 0 {
-                    let existing_authoritative_seq = (!self.interaction.subagent_snapshot_is_provisional)
-                        .then_some(self.interaction.inspected_subagent_snapshot.as_ref())
-                        .flatten()
-                        .filter(|s| s.thread_id == thread_id && s.subagent_id == subagent_id)
-                        .map(|s| s.seq)
-                        .unwrap_or(0);
+                    let existing_authoritative_seq =
+                        (!self.interaction.subagent_snapshot_is_provisional)
+                            .then_some(self.interaction.inspected_subagent_snapshot.as_ref())
+                            .flatten()
+                            .filter(|s| s.thread_id == thread_id && s.subagent_id == subagent_id)
+                            .map(|s| s.seq)
+                            .unwrap_or(0);
                     if existing_authoritative_seq > snap.seq {
                         return;
                     }
@@ -274,11 +275,7 @@ impl App {
                     for (d_seq, d_entries, d_rich) in buffered {
                         if d_seq > snap.seq {
                             super::subagent_merge::merge_entries_into_snapshot(
-                                &mut snap,
-                                d_seq,
-                                d_entries,
-                                false,
-                                d_rich,
+                                &mut snap, d_seq, d_entries, false, d_rich,
                             );
                         }
                     }
@@ -351,7 +348,9 @@ impl App {
     }
 
     pub fn scroll_subagent_inspector_down(&mut self, lines: usize) {
-        self.interaction.subagent_inspector_scroll.scroll_down(lines);
+        self.interaction
+            .subagent_inspector_scroll
+            .scroll_down(lines);
     }
 
     pub fn scroll_subagent_inspector_to_top(&mut self) {
@@ -359,7 +358,9 @@ impl App {
     }
 
     pub fn scroll_subagent_inspector_to_bottom(&mut self) {
-        self.interaction.subagent_inspector_scroll.scroll_to_bottom();
+        self.interaction
+            .subagent_inspector_scroll
+            .scroll_to_bottom();
     }
 
     pub fn exit_subagent_inspector(&mut self) {
@@ -375,9 +376,13 @@ impl App {
             )
         });
         if cursor_on_subagent {
-            if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
-                matches!(n, TreeNode::Thread(t) if t.id == parent_id)
-            }) {
+            if let Some(parent_idx) = self
+                .thread_store
+                .tree
+                .nodes
+                .iter()
+                .position(|n| matches!(n, TreeNode::Thread(t) if t.id == parent_id))
+            {
                 self.thread_store.tree.select_index(parent_idx);
             }
         }
@@ -421,7 +426,9 @@ impl App {
                         }
                     } else if self.interaction.focused_pane == FocusedPane::Tree {
                         let _ = self.split.focus_slot(slot);
-                        if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
+                        if let Some(tid) =
+                            self.split.thread_at_slot(slot.index()).map(str::to_string)
+                        {
                             if self.thread_store.threads.iter().any(|t| t.id == tid) {
                                 self.switch_thread_preserving_tree_selection(tid);
                             }
@@ -464,8 +471,7 @@ impl App {
         }
 
         match (key.code, ctrl, alt, shift) {
-            (KeyCode::PageUp, false, false, false)
-            | (KeyCode::Char('u' | 'U'), true, false, _) => {
+            (KeyCode::PageUp, false, false, false) | (KeyCode::Char('u' | 'U'), true, false, _) => {
                 let step = self.half_page_scroll_lines();
                 self.scroll_subagent_inspector_up(step);
                 self.sync_focus_out();
@@ -520,4 +526,3 @@ impl App {
         true
     }
 }
-

@@ -128,8 +128,14 @@ fn help_modal_auto_generates_os_aware_keybinds_aligns_scroll_and_keybinds_cmd() 
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mac_screen = render_screen(&mut app, 110, 30);
     assert_eq!(app.modals.help().unwrap().max_scroll, 0, "{mac_screen}");
-    assert!(mac_screen.contains("Opt+P"), "MacOs help should format Alt as Opt:\n{mac_screen}");
-    assert!(mac_screen.contains("Cmd+C"), "MacOs help should show Cmd+C:\n{mac_screen}");
+    assert!(
+        mac_screen.contains("Opt+P"),
+        "MacOs help should format Alt as Opt:\n{mac_screen}"
+    );
+    assert!(
+        mac_screen.contains("Cmd+C"),
+        "MacOs help should show Cmd+C:\n{mac_screen}"
+    );
     assert!(
         mac_screen.contains("Esc, q, or ? to close"),
         "Help footer must not advertise Enter to close:\n{mac_screen}"
@@ -142,10 +148,16 @@ fn help_modal_auto_generates_os_aware_keybinds_aligns_scroll_and_keybinds_cmd() 
     app.ui_prefs.keymap.set_preset(KeymapPreset::Standard);
     let std_screen = render_screen(&mut app, 110, 30);
     assert_eq!(app.modals.help().unwrap().max_scroll, 0, "{std_screen}");
-    assert!(std_screen.contains("Alt+P"), "Standard help should format Alt+P:\n{std_screen}");
+    assert!(
+        std_screen.contains("Alt+P"),
+        "Standard help should format Alt+P:\n{std_screen}"
+    );
 
     // 2. Binding an action without default chords (e.g. NewAgent -> F2) dynamically appears in Help
-    app.ui_prefs.keymap.bind(BindableAction::NewAgent, "f2").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::NewAgent, "f2")
+        .unwrap();
     let custom_screen = render_screen(&mut app, 110, 30);
     assert!(
         custom_screen.contains("F2") && custom_screen.contains("Create new root agent thread"),
@@ -174,7 +186,10 @@ fn help_modal_auto_generates_os_aware_keybinds_aligns_scroll_and_keybinds_cmd() 
         ":keybinds must pre-filter Help to keybindings"
     );
     let keybinds_screen = render_screen(&mut app, 110, 30);
-    assert!(keybinds_screen.contains("Keybindings & Commands ("), "{keybinds_screen}");
+    assert!(
+        keybinds_screen.contains("Keybindings & Commands ("),
+        "{keybinds_screen}"
+    );
     assert!(keybinds_screen.contains("Ctrl+G"), "{keybinds_screen}");
 
     app.modals.active = None;
@@ -197,7 +212,11 @@ fn typed_status_notice_narrow_mouse_off_dynamic_hints_and_unicode_truncation() {
     let theme = app.ui_prefs.theme_palette.clone();
 
     // 1. Typed StatusNotice controls styling without string sniffing
-    app.set_typed_notice(StatusNoticeKind::Error, "Custom oops without magic words", None);
+    app.set_typed_notice(
+        StatusNoticeKind::Error,
+        "Custom oops without magic words",
+        None,
+    );
     assert_eq!(
         app.status_notice(),
         Some(StatusNotice {
@@ -219,7 +238,10 @@ fn typed_status_notice_narrow_mouse_off_dynamic_hints_and_unicode_truncation() {
         selected_text: Some("abc".to_string()),
     });
     let (err_row, err_fgs) = status_row(&mut app, 100, 20);
-    assert!(err_row.contains("Custom oops without magic words"), "{err_row}");
+    assert!(
+        err_row.contains("Custom oops without magic words"),
+        "{err_row}"
+    );
     assert!(!err_row.contains("Selection active"), "{err_row}");
     let err_idx = err_row.find("Custom oops").unwrap();
     let err_col = err_row[..err_idx].chars().count();
@@ -284,9 +306,15 @@ fn typed_status_notice_narrow_mouse_off_dynamic_hints_and_unicode_truncation() {
 
     // 4. Dynamic Help chord in WRITE status hints when Help is bound
     app.ui_prefs.chrome_visibility.compact_hints = false;
-    app.ui_prefs.keymap.bind(BindableAction::Help, "f5").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::Help, "f5")
+        .unwrap();
     let (hint_row, _) = status_row(&mut app, 140, 20);
-    assert!(hint_row.contains("F5 help"), "Expected dynamic F5 help hint:\n{hint_row}");
+    assert!(
+        hint_row.contains("F5 help"),
+        "Expected dynamic F5 help hint:\n{hint_row}"
+    );
     app.ui_prefs.keymap.unbind(BindableAction::Help);
 
     // 5. Safe Unicode truncation of sidebar rows with CJK/emoji titles when overflow is off
@@ -310,7 +338,10 @@ fn typed_status_notice_narrow_mouse_off_dynamic_hints_and_unicode_truncation() {
     app.thread_store.active_thread_id = "t-other".to_string();
     app.set_focus(FocusedPane::Composer);
     let uni_screen = render_screen(&mut app, 80, 14);
-    assert!(uni_screen.contains("…│"), "Truncated Unicode sidebar row should end with ellipsis right before border:\n{uni_screen}");
+    assert!(
+        uni_screen.contains("…│"),
+        "Truncated Unicode sidebar row should end with ellipsis right before border:\n{uni_screen}"
+    );
     for line in uni_screen.lines() {
         assert_eq!(line.chars().count(), 80, "Line cell count mismatch: {line}");
     }
@@ -372,7 +403,8 @@ fn active_view_only_dynamic_sidebar_width_and_worktree_footer_alignment() {
     app.worktree_panel.worktrees[0].branch = Some("main".to_string());
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     let wt_compact = compute_sidebar_width(&app, 120);
-    app.thread_store.threads[0].title = "Very long agent thread title that should only affect Grein".to_string();
+    app.thread_store.threads[0].title =
+        "Very long agent thread title that should only affect Grein".to_string();
     let wt_with_long_grein = compute_sidebar_width(&app, 120);
     assert_eq!(
         wt_compact, wt_with_long_grein,
@@ -432,7 +464,9 @@ fn expire_toast_clears_notice_on_else_branch_and_slash_tip_uses_info_kind() {
     assert!(app.toast.notice.is_some());
     // Overwrite status_notice out-of-band so expire_toast_if_needed hits the else branch
     app.interaction.status_notice = Some("Different notice".to_string());
-    assert!(!app.expire_toast_if_needed(Instant::now() + DEFAULT_TOAST_TTL + Duration::from_secs(1)));
+    assert!(
+        !app.expire_toast_if_needed(Instant::now() + DEFAULT_TOAST_TTL + Duration::from_secs(1))
+    );
     assert!(
         app.toast.notice.is_none(),
         "expire_toast_if_needed else branch must clear stale toast.notice"

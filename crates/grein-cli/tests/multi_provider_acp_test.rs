@@ -10,9 +10,7 @@ use grein_acp::{
     AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
-use grein_cli::bootstrap::registry::{
-    AgentPlugin, LifecyclePlugin, PluginRegistryBuilder,
-};
+use grein_cli::bootstrap::registry::{AgentPlugin, LifecyclePlugin, PluginRegistryBuilder};
 use grein_cli::bootstrap::{build_engine_dependencies, engine_deps_for_storage, BootstrapConfig};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::discovery::AcpAgentKind;
@@ -238,7 +236,8 @@ impl AgentDriver for StubProviderDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("{}:{prompt}", self.provider_label), parent_tool_use_id: None,
+                text: format!("{}:{prompt}", self.provider_label),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -521,8 +520,7 @@ impl MultiProviderFixture {
             },
         ];
 
-        let engine =
-            Arc::new(InProcessEngine::with_dependencies(deps).expect("with_dependencies"));
+        let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("with_dependencies"));
         assert!(alpha_observer.emitter_attached.load(Ordering::SeqCst));
         assert!(beta_observer.emitter_attached.load(Ordering::SeqCst));
 
@@ -620,10 +618,7 @@ async fn test_list_agent_providers_and_bootstrap_registry_injection() {
     assert_eq!(providers[0].id, "alpha");
     assert!(providers[0].is_default);
     assert!(providers[0].available);
-    assert_eq!(
-        providers[0].executable.as_deref(),
-        Some("/opt/bin/alpha")
-    );
+    assert_eq!(providers[0].executable.as_deref(), Some("/opt/bin/alpha"));
 
     let gamma = providers.iter().find(|p| p.id == "gamma").expect("gamma");
     assert!(!gamma.available);
@@ -713,7 +708,12 @@ async fn test_sibling_threads_concurrent_providers_isolated_defaults_and_shutdow
     // Sibling inheriting parent cwd when cwd is omitted.
     let sib_b_inherit_cwd = fx
         .engine
-        .create_agent_thread(Some("Beta Inherit"), None, Some(&sib_b.thread_id), Some("beta"))
+        .create_agent_thread(
+            Some("Beta Inherit"),
+            None,
+            Some(&sib_b.thread_id),
+            Some("beta"),
+        )
         .await
         .expect("sib inherit cwd");
 
@@ -722,15 +722,30 @@ async fn test_sibling_threads_concurrent_providers_isolated_defaults_and_shutdow
     assert_eq!(sib_b_inherit_cwd.agent_provider.as_deref(), Some("beta"));
 
     let meta = fx.engine.thread_metadata().await.expect("thread_metadata");
-    let m_a = meta.iter().find(|m| m.thread_id == sib_a.thread_id).unwrap();
-    let m_b = meta.iter().find(|m| m.thread_id == sib_b.thread_id).unwrap();
+    let m_a = meta
+        .iter()
+        .find(|m| m.thread_id == sib_a.thread_id)
+        .unwrap();
+    let m_b = meta
+        .iter()
+        .find(|m| m.thread_id == sib_b.thread_id)
+        .unwrap();
     let m_bi = meta
         .iter()
         .find(|m| m.thread_id == sib_b_inherit_cwd.thread_id)
         .unwrap();
-    assert_eq!(m_a.parent_thread_id.as_deref(), Some(main.thread_id.as_str()));
-    assert_eq!(m_b.parent_thread_id.as_deref(), Some(main.thread_id.as_str()));
-    assert_eq!(m_bi.parent_thread_id.as_deref(), Some(sib_b.thread_id.as_str()));
+    assert_eq!(
+        m_a.parent_thread_id.as_deref(),
+        Some(main.thread_id.as_str())
+    );
+    assert_eq!(
+        m_b.parent_thread_id.as_deref(),
+        Some(main.thread_id.as_str())
+    );
+    assert_eq!(
+        m_bi.parent_thread_id.as_deref(),
+        Some(sib_b.thread_id.as_str())
+    );
     assert_eq!(m_a.inherited_turn_count, 0);
     assert_eq!(m_b.inherited_turn_count, 0);
     assert_eq!(m_a.agent_provider.as_deref(), Some("alpha"));
@@ -769,7 +784,11 @@ async fn test_sibling_threads_concurrent_providers_isolated_defaults_and_shutdow
         .await
         .expect("fork inherit");
     assert_eq!(fork_alpha.agent_provider.as_deref(), Some("alpha"));
-    let fork_alpha_opts = fx.engine.agent_options(&fork_alpha.thread_id).await.unwrap();
+    let fork_alpha_opts = fx
+        .engine
+        .agent_options(&fork_alpha.thread_id)
+        .await
+        .unwrap();
     assert_eq!(fork_alpha_opts.config_options[0].current_value, "alpha-pro");
 
     // Forking from alpha with explicit beta uses beta and MUST NOT inherit alpha's default_config!
@@ -816,22 +835,20 @@ async fn test_sibling_threads_concurrent_providers_isolated_defaults_and_shutdow
         assert!(!beta_rec.prompts.iter().any(|(_, p)| p == "hello-alpha"));
     }
 
-    assert!(
-        fx.alpha_observer
-            .registered
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(tid, _)| tid == &sib_a.thread_id)
-    );
-    assert!(
-        fx.beta_observer
-            .registered
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(tid, _)| tid == &sib_b.thread_id)
-    );
+    assert!(fx
+        .alpha_observer
+        .registered
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(tid, _)| tid == &sib_a.thread_id));
+    assert!(fx
+        .beta_observer
+        .registered
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(tid, _)| tid == &sib_b.thread_id));
 
     // Shutdown shuts down ALL provider drivers & observers.
     fx.engine.shutdown().await;
@@ -877,13 +894,12 @@ async fn test_switch_thread_provider_persists_resets_session_and_reroutes_turns(
         .expect("switch provider");
     assert_eq!(switched, "beta");
 
-    assert!(
-        fx.alpha_records
-            .lock()
-            .unwrap()
-            .closed_sessions
-            .contains(&old_sid)
-    );
+    assert!(fx
+        .alpha_records
+        .lock()
+        .unwrap()
+        .closed_sessions
+        .contains(&old_sid));
     let updated_row = fx.storage.get_thread(tid).unwrap().unwrap();
     assert_eq!(updated_row.agent_provider.as_deref(), Some("beta"));
     assert_eq!(updated_row.acp_session_id, None);
@@ -891,10 +907,9 @@ async fn test_switch_thread_provider_persists_resets_session_and_reroutes_turns(
     let mut saw_meta_update = false;
     while let Ok(ev) = rx.try_recv() {
         if let TuiEngineEvent::ThreadMetadataUpdated { meta } = ev {
-            if meta
-                .iter()
-                .any(|m| m.thread_id == thread.thread_id && m.agent_provider.as_deref() == Some("beta"))
-            {
+            if meta.iter().any(|m| {
+                m.thread_id == thread.thread_id && m.agent_provider.as_deref() == Some("beta")
+            }) {
                 saw_meta_update = true;
             }
         }
@@ -910,14 +925,13 @@ async fn test_switch_thread_provider_persists_resets_session_and_reroutes_turns(
         .expect("beta turn");
 
     assert_eq!(fx.alpha_records.lock().unwrap().prompts.len(), 1);
-    assert!(
-        fx.beta_records
-            .lock()
-            .unwrap()
-            .prompts
-            .iter()
-            .any(|(_, p)| p == "turn-on-beta")
-    );
+    assert!(fx
+        .beta_records
+        .lock()
+        .unwrap()
+        .prompts
+        .iter()
+        .any(|(_, p)| p == "turn-on-beta"));
 
     // Terminal thread cannot switch provider.
     let term = fx
@@ -1017,12 +1031,7 @@ async fn test_default_provider_preference_unix_socket_rpcs_stale_fallback_and_tu
     assert_eq!(sock_providers[0].id, "beta");
 
     let sock_sib = client
-        .create_agent_thread(
-            Some("SockChild"),
-            None,
-            Some(&rpc_sib_id),
-            Some("beta"),
-        )
+        .create_agent_thread(Some("SockChild"), None, Some(&rpc_sib_id), Some("beta"))
         .await
         .expect("sock create child");
     assert_eq!(sock_sib.agent_provider.as_deref(), Some("beta"));
@@ -1060,7 +1069,10 @@ async fn test_default_provider_preference_unix_socket_rpcs_stale_fallback_and_tu
                         "id": id,
                         "error": {"code": -32601, "message": "Method not found"}
                     });
-                    if write.write_all(format!("{resp}\n").as_bytes()).await.is_err()
+                    if write
+                        .write_all(format!("{resp}\n").as_bytes())
+                        .await
+                        .is_err()
                         || write.flush().await.is_err()
                     {
                         break;
@@ -1069,7 +1081,9 @@ async fn test_default_provider_preference_unix_socket_rpcs_stale_fallback_and_tu
             });
         }
     });
-    let stale_client = UnixSocketEngineClient::connect(&stale_socket).await.unwrap();
+    let stale_client = UnixSocketEngineClient::connect(&stale_socket)
+        .await
+        .unwrap();
     let stale_list = stale_client
         .list_agent_providers()
         .await
@@ -1120,7 +1134,10 @@ async fn test_default_provider_preference_unix_socket_rpcs_stale_fallback_and_tu
             }
         }
     }
-    assert!(saw_child_created, "expected TuiEngineEvent::ThreadCreated for tui_child");
+    assert!(
+        saw_child_created,
+        "expected TuiEngineEvent::ThreadCreated for tui_child"
+    );
 
     fx.engine.shutdown().await;
 }

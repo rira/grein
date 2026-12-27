@@ -475,12 +475,8 @@ impl App {
             }
             _ => {
                 if let Some(p) = self.modals.palette_mut() {
-                    let outcome = apply_edit_key_to(
-                        &mut p.input.buffer,
-                        &mut p.input.cursor,
-                        key,
-                        true,
-                    );
+                    let outcome =
+                        apply_edit_key_to(&mut p.input.buffer, &mut p.input.cursor, key, true);
                     if outcome.text_changed() {
                         p.match_idx = 0;
                     }

@@ -46,7 +46,9 @@ fn current_target_os() -> TargetOs {
 }
 
 fn is_cmd_exe_safe_arg(arg: &str) -> bool {
-    !arg.contains(['&', '|', '<', '>', '^', '%', '!', '"', '(', ')', ';', '\n', '\r'])
+    !arg.contains([
+        '&', '|', '<', '>', '^', '%', '!', '"', '(', ')', ';', '\n', '\r',
+    ])
 }
 
 pub(super) fn plan_open_commands_for(

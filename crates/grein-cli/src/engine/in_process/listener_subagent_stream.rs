@@ -71,9 +71,7 @@ pub(super) fn extract_initial_prompt(args: &Value, title: &str) -> Option<String
         }
     }
     let trimmed_title = title.trim();
-    if !trimmed_title.is_empty()
-        && !matches!(trimmed_title, "Agent" | "Task" | "invoke_subagent")
-    {
+    if !trimmed_title.is_empty() && !matches!(trimmed_title, "Agent" | "Task" | "invoke_subagent") {
         return Some(trimmed_title.to_string());
     }
     None
@@ -261,10 +259,10 @@ mod tests {
     };
     use serde_json::json;
 
+    use super::super::super::{EngineDependencies, InProcessEngine};
     use super::super::{
         ListenerToolContext, ListenerToolTracker, ToolCallInput, ToolCallUpdateInput,
     };
-    use super::super::super::{EngineDependencies, InProcessEngine};
     use crate::subagent_watch::retention::{
         Layer1SubagentStore, MAX_LAYER1_ENTRY_CHARS, MAX_LAYER1_TRANSCRIPT_ENTRIES,
     };
@@ -316,7 +314,10 @@ mod tests {
             )
             .expect("thought 2 coalesced");
         assert_eq!(u2.seq, 3);
-        assert!(!u2.replace, "coalesced delta must emit incremental replace=false");
+        assert!(
+            !u2.replace,
+            "coalesced delta must emit incremental replace=false"
+        );
         assert_eq!(u2.entries.len(), 1);
         assert_eq!(u2.entries[0].detail.as_deref(), Some("second"));
 
@@ -507,7 +508,10 @@ mod tests {
                 tx_events.push((thread_id, subagent_id, seq, entries, replace, has_rich_log));
             }
         }
-        assert!(tx_events.len() >= 7, "expected streamed events: {tx_events:?}");
+        assert!(
+            tx_events.len() >= 7,
+            "expected streamed events: {tx_events:?}"
+        );
         for window in tx_events.windows(2) {
             assert!(window[1].2 > window[0].2, "seq must be strictly monotonic");
         }
@@ -535,7 +539,8 @@ mod tests {
         assert!(snap
             .entries
             .iter()
-            .any(|e| e.kind == SubagentTranscriptEntryKind::Status && e.detail.as_deref() == Some("Halfway done")));
+            .any(|e| e.kind == SubagentTranscriptEntryKind::Status
+                && e.detail.as_deref() == Some("Halfway done")));
         assert!(snap
             .entries
             .iter()
@@ -633,10 +638,10 @@ mod tests {
             .await
             .expect("other snap");
         assert!(
-            !other_snap
-                .entries
-                .iter()
-                .any(|e| e.detail.as_deref().is_some_and(|d| d.contains("must not leak"))),
+            !other_snap.entries.iter().any(|e| e
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("must not leak"))),
             "finished subagent pid must not fall back to unrelated single active subagent"
         );
     }
@@ -727,4 +732,3 @@ mod tests {
         observer.shutdown();
     }
 }
-

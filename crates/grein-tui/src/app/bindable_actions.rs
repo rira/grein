@@ -99,12 +99,13 @@ impl App {
                 let source_thread_id = self.selected_or_active_thread_id();
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
-                    self.pending_actions.push_back(AppAction::CreateAgentThread {
-                        title: None,
-                        cwd: None,
-                        parent_thread_id: Some(source_thread_id),
-                        agent_provider: None,
-                    });
+                    self.pending_actions
+                        .push_back(AppAction::CreateAgentThread {
+                            title: None,
+                            cwd: None,
+                            parent_thread_id: Some(source_thread_id),
+                            agent_provider: None,
+                        });
                 } else {
                     self.pending_actions.push_back(AppAction::ForkBranch {
                         source_thread_id,
@@ -118,7 +119,8 @@ impl App {
                 }
                 let thread_id = self.selected_or_active_thread_id();
                 if self.is_group_thread(&thread_id) {
-                    self.interaction.status_notice = Some("Group folders do not use worktrees".to_string());
+                    self.interaction.status_notice =
+                        Some("Group folders do not use worktrees".to_string());
                 } else {
                     self.interaction.status_notice = Some("Allocating worktree...".to_string());
                     self.pending_actions
@@ -302,11 +304,13 @@ impl App {
                             });
                         }
                     } else {
-                        self.interaction.status_notice = Some("Usage: :sidebar min <10..50%>".to_string());
+                        self.interaction.status_notice =
+                            Some("Usage: :sidebar min <10..50%>".to_string());
                         return;
                     }
                 } else {
-                    self.interaction.status_notice = Some("Usage: :sidebar min <10..50%>".to_string());
+                    self.interaction.status_notice =
+                        Some("Usage: :sidebar min <10..50%>".to_string());
                     return;
                 }
             }
@@ -323,11 +327,13 @@ impl App {
                             value: clamped.to_string(),
                         });
                     } else {
-                        self.interaction.status_notice = Some("Usage: :sidebar max <min..60%>".to_string());
+                        self.interaction.status_notice =
+                            Some("Usage: :sidebar max <min..60%>".to_string());
                         return;
                     }
                 } else {
-                    self.interaction.status_notice = Some("Usage: :sidebar max <min..60%>".to_string());
+                    self.interaction.status_notice =
+                        Some("Usage: :sidebar max <min..60%>".to_string());
                     return;
                 }
             }
@@ -337,7 +343,8 @@ impl App {
                     Some("off" | "false" | "0" | "no") => false,
                     None => !self.ui_prefs.sidebar_layout.overflow,
                     _ => {
-                        self.interaction.status_notice = Some("Usage: :sidebar overflow <on|off>".to_string());
+                        self.interaction.status_notice =
+                            Some("Usage: :sidebar overflow <on|off>".to_string());
                         return;
                     }
                 };
@@ -511,7 +518,8 @@ impl App {
     pub(super) fn execute_keymap_command(&mut self, rest: &str) {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
-            self.interaction.status_notice = Some(self.ui_prefs.keymap.preset.current_status_notice());
+            self.interaction.status_notice =
+                Some(self.ui_prefs.keymap.preset.current_status_notice());
             return;
         }
         let next_profile = if trimmed.eq_ignore_ascii_case("auto") {
@@ -528,7 +536,10 @@ impl App {
         };
         self.ui_prefs.keymap_profile = next_profile.clone();
         let provider = resolve_provider(self.ui_prefs.keymap_profile.as_deref());
-        self.ui_prefs.keymap = self.ui_prefs.keymap.with_provider_preserving_custom(&*provider);
+        self.ui_prefs.keymap = self
+            .ui_prefs
+            .keymap
+            .with_provider_preserving_custom(&*provider);
         self.pending_actions
             .push_back(AppAction::SaveKeymapProfile {
                 profile: next_profile,
@@ -572,7 +583,9 @@ impl App {
             && self.interaction.focused_pane == FocusedPane::Tree
         {
             self.worktree_panel.worktree_diff_scroll = if up {
-                self.worktree_panel.worktree_diff_scroll.saturating_sub(lines)
+                self.worktree_panel
+                    .worktree_diff_scroll
+                    .saturating_sub(lines)
             } else {
                 self.worktree_panel
                     .worktree_diff_scroll

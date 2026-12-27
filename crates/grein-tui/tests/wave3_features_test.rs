@@ -12,7 +12,9 @@ use grein_tui::engine_port::{
 };
 use grein_tui::keymap::{BindableAction, Keymap};
 use grein_tui::render::fuzzy_match_positions;
-use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events};
+use grein_tui::runner::{
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events,
+};
 use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
@@ -69,7 +71,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                .to_string(),
             branch: Some("feat/auth".to_string()),
             head_short: Some("2222222".to_string()),
             is_primary: false,
@@ -131,14 +134,20 @@ fn setup_app() -> App {
                     thread_id: "t-agent".to_string(),
                     parent_thread_id: Some("t-main".to_string()),
                     kind: ThreadKind::Agent,
-                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
+                    cwd: Some(
+                        "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                            .to_string(),
+                    ),
                     ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
                     parent_thread_id: Some("t-agent".to_string()),
                     kind: ThreadKind::Terminal,
-                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
+                    cwd: Some(
+                        "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                            .to_string(),
+                    ),
                     ..ThreadMeta::default()
                 },
             ],
@@ -206,7 +215,11 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
 
     // 2. Tier 1 slash command + dynamic ACP command
     type_str(&mut app, "/comp");
-    let ac = app.composer.composer_completion.as_ref().expect("slash completion");
+    let ac = app
+        .composer
+        .composer_completion
+        .as_ref()
+        .expect("slash completion");
     assert_eq!(ac.active().unwrap().full_text, "/compact");
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "/compact");
@@ -216,21 +229,26 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     app.composer.cursor_position = 0;
     type_str(&mut app, "inspect @key");
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
         Some("@crates/grein-tui/src/keymap.rs")
     );
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.composer_input(), "inspect @crates/grein-tui/src/keymap.rs");
+    assert_eq!(
+        app.composer_input(),
+        "inspect @crates/grein-tui/src/keymap.rs"
+    );
 
     // Tier 2 transcript identifier + recent prompt + Tier 3 dictionary word with cycling & ghost rendering
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
     type_str(&mut app, "sync_");
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -245,7 +263,11 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     type_str(&mut app, "Imple");
     let initial = app.composer.composer_completion.as_ref().unwrap();
     let total = initial.matches.len();
-    assert!(total >= 2, "expected multiple matches for Imple: {:?}", initial.matches);
+    assert!(
+        total >= 2,
+        "expected multiple matches for Imple: {:?}",
+        initial.matches
+    );
     let first_text = initial.active().unwrap().full_text.clone();
     assert_eq!(first_text, "Implement");
 
@@ -253,7 +275,10 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("Implement"), "ghost text missing:\n{screen}");
+    assert!(
+        screen.contains("Implement"),
+        "ghost text missing:\n{screen}"
+    );
     assert!(
         screen.contains(&format!("Tab accept · 1/{total}")),
         "title counter hint missing:\n{screen}"
@@ -288,13 +313,35 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
 
     // Ctrl+N -> next, Ctrl+P -> prev
     app.handle_key_event(ctrl('n'));
-    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(
+        app.composer
+            .composer_completion
+            .as_ref()
+            .unwrap()
+            .selected_idx,
+        1
+    );
     app.handle_key_event(ctrl('p'));
-    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(
+        app.composer
+            .composer_completion
+            .as_ref()
+            .unwrap()
+            .selected_idx,
+        0
+    );
     app.handle_key_event(ctrl('n'));
-    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(
+        app.composer
+            .composer_completion
+            .as_ref()
+            .unwrap()
+            .selected_idx,
+        1
+    );
     let second_suffix = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .unwrap()
         .active()
@@ -487,7 +534,8 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
     assert_eq!(app.active_thread_id(), "t-term");
     app.set_focus(FocusedPane::Tree);
     let agent_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t-agent"))
@@ -539,7 +587,9 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
             thread_id: "t-agent".to_string(),
-            target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            target_path:
+                "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                    .to_string(),
         })
     );
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
@@ -582,7 +632,10 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
             title: None,
-            cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
+            cwd: Some(
+                "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                    .to_string()
+            ),
         })
     );
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
@@ -660,7 +713,10 @@ fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_heigh
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Ansi);
     draw_frame_mut(&mut short_term, &mut app).unwrap();
     let ansi_screen = render_screen(&short_term);
-    assert!(ansi_screen.contains("ANSI") && ansi_screen.contains("term"), "{ansi_screen}");
+    assert!(
+        ansi_screen.contains("ANSI") && ansi_screen.contains("term"),
+        "{ansi_screen}"
+    );
 }
 
 #[tokio::test]
@@ -690,7 +746,11 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
         async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
             Ok(())
         }
-        async fn fork_thread(&self, _source_thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+        async fn fork_thread(
+            &self,
+            _source_thread_id: &str,
+            _anchor_id: &str,
+        ) -> io::Result<String> {
             Ok("t-fork".to_string())
         }
         async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
@@ -709,14 +769,18 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
             Ok(vec!["refactor workspace scanner".to_string()])
         }
         async fn list_workspace_files(&self, root: Option<&str>) -> io::Result<Vec<String>> {
-            self.file_roots.lock().unwrap().push(root.map(str::to_string));
+            self.file_roots
+                .lock()
+                .unwrap()
+                .push(root.map(str::to_string));
             Ok(vec!["crates/grein-tui/src/app/completion.rs".to_string()])
         }
         async fn list_worktrees(&self) -> io::Result<Vec<WorktreeEntry>> {
             Ok(vec![WorktreeEntry {
                 repo_root: "/repos/alpha".to_string(),
                 repo_name: "repo-a".to_string(),
-                path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new".to_string(),
+                path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new"
+                    .to_string(),
                 branch: Some("feat/new".to_string()),
                 head_short: None,
                 is_primary: false,
@@ -809,6 +873,12 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
 
     assert_eq!(
         engine.create_root_calls.lock().unwrap().as_slice(),
-        &[(None, Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new".to_string()))]
+        &[(
+            None,
+            Some(
+                "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new"
+                    .to_string()
+            )
+        )]
     );
 }

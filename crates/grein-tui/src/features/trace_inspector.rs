@@ -287,11 +287,7 @@ pub fn apply_spans_loaded(
     trace.clamp_selected_row(row_count);
 }
 
-pub fn apply_span_updated(
-    trace: &mut TraceInspectorState,
-    thread_id: &str,
-    span: ExecutionSpan,
-) {
+pub fn apply_span_updated(trace: &mut TraceInspectorState, thread_id: &str, span: ExecutionSpan) {
     if trace.thread_id != thread_id {
         return;
     }
@@ -413,9 +409,9 @@ pub fn collapse_or_close_drilldown(trace: &mut TraceInspectorState) {
             } else {
                 trace.user_toggled_turns = true;
                 trace.expanded_turns.remove(&span.trace_id);
-                if let Some(hdr_idx) = rows.iter().position(|r| {
-                    matches!(r, TraceDisplayRow::TurnHeader(t) if t.trace_id == span.trace_id)
-                }) {
+                if let Some(hdr_idx) = rows.iter().position(
+                    |r| matches!(r, TraceDisplayRow::TurnHeader(t) if t.trace_id == span.trace_id),
+                ) {
                     trace.selected_row = hdr_idx;
                 }
             }
@@ -659,7 +655,11 @@ pub fn handle_trace_key_with_target(
             };
         }
         (KeyCode::Char('e'), false, false, false) => {
-            effects.extend(export_default_effects(trace, workspace_base_dir, now_epoch_ms()));
+            effects.extend(export_default_effects(
+                trace,
+                workspace_base_dir,
+                now_epoch_ms(),
+            ));
         }
         (KeyCode::Char('f'), false, false, false) => {
             effects.extend(rewind_and_fork_selected_effects(trace, snapshots));

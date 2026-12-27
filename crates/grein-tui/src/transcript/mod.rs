@@ -357,7 +357,10 @@ impl ThreadTranscript {
                 if !tool_name.trim().is_empty() {
                     *existing_name = tool_name;
                 }
-                if let Some(sum) = summary.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                if let Some(sum) = summary
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                {
                     *existing_summary = Some(sum);
                 }
                 if started_at_ms.is_some() && existing_started.is_none() {
@@ -528,7 +531,8 @@ impl ThreadTranscript {
     }
 
     pub fn push_join_note(&mut self, text: impl Into<String>) {
-        self.blocks.push(TranscriptBlock::JoinNote { text: text.into() });
+        self.blocks
+            .push(TranscriptBlock::JoinNote { text: text.into() });
     }
 
     pub fn push_join_landmark(
@@ -560,10 +564,8 @@ impl ThreadTranscript {
     }
 
     pub fn push_turn_cancelled(&mut self, reason: Option<String>, elapsed_ms: u64) {
-        self.blocks.push(TranscriptBlock::TurnCancelled {
-            reason,
-            elapsed_ms,
-        });
+        self.blocks
+            .push(TranscriptBlock::TurnCancelled { reason, elapsed_ms });
     }
 
     pub fn cancel_unfinished_tools(&mut self) -> usize {
@@ -638,9 +640,7 @@ impl ThreadTranscript {
                     collapsed,
                     ..
                 } => {
-                    *collapsed
-                        && exit_code.is_some()
-                        && shell_output_line_count(stdout, stderr) > 0
+                    *collapsed && exit_code.is_some() && shell_output_line_count(stdout, stderr) > 0
                 }
                 _ => false,
             });

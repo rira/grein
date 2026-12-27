@@ -34,7 +34,11 @@ fn resolve_contained_snapshot_path_rejects_symlink_expected_dir_and_allows_missi
 
     let temp = TempDir::new().expect("tempdir");
     let ws = temp.path().join("ws");
-    let (real_snaps, real_base, snaps_base) = (temp.path().join("real-snaps"), temp.path().join("real-base"), temp.path().join("snaps-base"));
+    let (real_snaps, real_base, snaps_base) = (
+        temp.path().join("real-snaps"),
+        temp.path().join("real-base"),
+        temp.path().join("snaps-base"),
+    );
     fs::create_dir_all(&ws).expect("mkdir ws");
     fs::create_dir_all(&real_snaps).expect("mkdir real snaps");
     fs::create_dir_all(&real_base).expect("mkdir real base");
@@ -42,7 +46,9 @@ fn resolve_contained_snapshot_path_rejects_symlink_expected_dir_and_allows_missi
     let isolator = ShadowCopyIsolator::new().with_snapshots_base_dir(&snaps_base);
     let actual_ws = fs::canonicalize(&ws).expect("canon ws");
     let expected_dir = isolator.snapshots_dir_for_workspace(&actual_ws);
-    let canon_dir = fs::canonicalize(&real_base).expect("canon").join(expected_dir.strip_prefix(&snaps_base).expect("strip"));
+    let canon_dir = fs::canonicalize(&real_base)
+        .expect("canon")
+        .join(expected_dir.strip_prefix(&snaps_base).expect("strip"));
     let missing_handle = SnapshotHandle {
         snapshot_id: "snap-missing".to_string(),
         backend_is_git: false,

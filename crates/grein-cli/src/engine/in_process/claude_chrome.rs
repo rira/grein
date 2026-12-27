@@ -283,13 +283,19 @@ mod tests {
         );
 
         let env = test_env(&home);
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Unset);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Unset
+        );
 
         write_json(
             &cwd.join(".claude").join("settings.local.json"),
             r#"{"claudeInChromeDefaultEnabled": true}"#,
         );
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
     }
 
     #[test]
@@ -309,7 +315,10 @@ mod tests {
 
         let mut env = test_env(&home);
         env.claude_config_dir = Some(cfg_dir.clone());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Unset);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Unset
+        );
 
         fs::remove_file(cfg_dir.join("settings.json")).expect("remove settings");
         write_json(
@@ -320,13 +329,19 @@ mod tests {
             &home.join(".claude.json"),
             r#"{"claudeInChromeDefaultEnabled": true}"#,
         );
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Unset);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Unset
+        );
 
         write_json(
             &cfg_dir.join(".claude.json"),
             r#"{"claudeInChromeDefaultEnabled": true}"#,
         );
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
     }
 
     #[test]
@@ -348,7 +363,10 @@ mod tests {
         let mut env = test_env(&home);
         env.managed_settings_path = Some(managed);
         env.claude_env_override = Some("1".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Unset);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Unset
+        );
     }
 
     #[test]
@@ -362,7 +380,10 @@ mod tests {
         let mut env = test_env(&home);
         env.managed_settings_path = Some(managed.clone());
         env.grein_override = Some("1".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
 
         write_json(&managed, r#"{"claudeInChromeDefaultEnabled": true}"#);
         env.grein_override = Some("0".to_string());
@@ -375,9 +396,15 @@ mod tests {
         assert!(!session_options_for_chrome_mode(mode).is_empty());
 
         env.grein_override = Some(" YES ".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
         env.grein_override = Some("Off".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Disable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Disable
+        );
     }
 
     #[test]
@@ -392,14 +419,20 @@ mod tests {
 
         let mut env = test_env(&home);
         env.claude_env_override = Some("true".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
 
         write_json(
             &cwd.join(".claude").join("settings.local.json"),
             r#"{"claudeInChromeDefaultEnabled": true}"#,
         );
         env.claude_env_override = Some("false".to_string());
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Unset);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Unset
+        );
     }
 
     #[test]
@@ -424,7 +457,10 @@ mod tests {
         env.grein_override = Some("maybe".to_string());
         env.claude_env_override = Some("".to_string());
         env.claude_config_dir = Some(PathBuf::from("   "));
-        assert_eq!(resolve_claude_chrome_mode(&cwd, &env), ClaudeChromeMode::Enable);
+        assert_eq!(
+            resolve_claude_chrome_mode(&cwd, &env),
+            ClaudeChromeMode::Enable
+        );
     }
 
     #[test]

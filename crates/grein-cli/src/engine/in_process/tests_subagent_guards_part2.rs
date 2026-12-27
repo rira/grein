@@ -79,11 +79,15 @@ async fn sweep_idle_and_expired_subagents_evicts_expired_ttl_and_reconciles_idle
             if thread_id == &t1.thread_id && subagent_id == "sa-exp-stale"
     )));
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&t1.thread_id, "sa-idle-run"),
+        engine
+            .runtime
+            .layer1_subagent_status(&t1.thread_id, "sa-idle-run"),
         Some(SubagentStatus::Failed)
     );
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&t2.thread_id, "sa-busy-run"),
+        engine
+            .runtime
+            .layer1_subagent_status(&t2.thread_id, "sa-busy-run"),
         Some(SubagentStatus::Running)
     );
 }
@@ -207,10 +211,14 @@ async fn observer_completed_subagent_pruned_on_start_solicited_and_not_resurrect
             parent_tool_use_id: None,
         })
         .unwrap();
-    ev_tx.send(prompt_completed("s-obs-no-resurrect", "end_turn")).unwrap();
+    ev_tx
+        .send(prompt_completed("s-obs-no-resurrect", "end_turn"))
+        .unwrap();
     done_rx1.await.unwrap().expect("turn 1 done");
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-obs-term"),
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-obs-term"),
         Some(SubagentStatus::Running)
     );
 
@@ -224,11 +232,21 @@ async fn observer_completed_subagent_pruned_on_start_solicited_and_not_resurrect
     while rx.try_recv().is_ok() {}
 
     let done_rx2 = begin_solicited(&cmd_tx, leaf).await;
-    ev_tx.send(prompt_completed("s-obs-no-resurrect", "end_turn")).unwrap();
+    ev_tx
+        .send(prompt_completed("s-obs-no-resurrect", "end_turn"))
+        .unwrap();
     done_rx2.await.unwrap().expect("turn 2 done");
 
-    assert_eq!(engine.runtime.layer1_subagent_status(&main.thread_id, "sa-obs-term"), None);
-    assert_eq!(watcher.subagent_status(&main.thread_id, "sa-obs-term"), None);
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-obs-term"),
+        None
+    );
+    assert_eq!(
+        watcher.subagent_status(&main.thread_id, "sa-obs-term"),
+        None
+    );
     let mut turn2_events = Vec::new();
     while let Ok(ev) = rx.try_recv() {
         turn2_events.push(ev);
@@ -269,35 +287,51 @@ async fn reconcile_parent_idle_false_preserves_fresh_observer_managed_subagent_i
     let main = engine.ensure_main_thread().await.expect("main");
 
     let obs_snap = running_snap("sa-fresh-obs", "FreshObs");
-    engine.runtime.record_layer1_subagent(&main.thread_id, obs_snap.clone());
+    engine
+        .runtime
+        .record_layer1_subagent(&main.thread_id, obs_snap.clone());
     watcher.register_subagent(&main.thread_id, obs_snap);
     watcher.ingest_tool_output(
         &main.thread_id,
         "sa-fresh-obs",
         "Created the following subagent:\n{\"conversationId\":\"c-fresh\"}",
     );
-    engine.runtime.record_layer1_subagent(&main.thread_id, running_snap("sa-l1-only", "L1Only"));
+    engine
+        .runtime
+        .record_layer1_subagent(&main.thread_id, running_snap("sa-l1-only", "L1Only"));
 
     tokio::time::sleep(Duration::from_millis(45)).await;
     std::fs::write(&child_log, "{\"step_index\":1}\n{\"step_index\":2}\n").unwrap();
 
     engine.runtime.reconcile_parent_idle(&main.thread_id, false);
-    assert_eq!(watcher.subagent_status(&main.thread_id, "sa-fresh-obs"), Some(SubagentStatus::Running));
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-fresh-obs"),
+        watcher.subagent_status(&main.thread_id, "sa-fresh-obs"),
+        Some(SubagentStatus::Running)
+    );
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-fresh-obs"),
         Some(SubagentStatus::Running),
         "active observer-managed subagent must not be flipped stale in layer1_subagents"
     );
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-l1-only"),
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-l1-only"),
         Some(SubagentStatus::Failed),
         "layer1-only subagent must still reconcile stale"
     );
 
     engine.runtime.reconcile_parent_idle(&main.thread_id, true);
-    assert_eq!(watcher.subagent_status(&main.thread_id, "sa-fresh-obs"), Some(SubagentStatus::Failed));
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-fresh-obs"),
+        watcher.subagent_status(&main.thread_id, "sa-fresh-obs"),
+        Some(SubagentStatus::Failed)
+    );
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-fresh-obs"),
         Some(SubagentStatus::Failed)
     );
 }
@@ -305,7 +339,8 @@ async fn reconcile_parent_idle_false_preserves_fresh_observer_managed_subagent_i
 #[tokio::test]
 async fn fail_active_subagents_and_cancel_do_not_overwrite_completed_background_claude_subagent() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let observer = crate::subagent_watch::ClaudeSubagentObserver::unattached(temp.path().join("projects"));
+    let observer =
+        crate::subagent_watch::ClaudeSubagentObserver::unattached(temp.path().join("projects"));
     let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
     let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
     deps.subagent_observer = observer.clone();
@@ -360,22 +395,36 @@ async fn fail_active_subagents_and_cancel_do_not_overwrite_completed_background_
         .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
-        while observer.subagent_status(&main.thread_id, "sa-bg-done") != Some(SubagentStatus::Running) {
+        while observer.subagent_status(&main.thread_id, "sa-bg-done")
+            != Some(SubagentStatus::Running)
+        {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .expect("background subagent registered");
 
-    observer.mark_terminal(&main.thread_id, "sa-bg-done", SubagentStatus::Completed, Some("done".into()));
+    observer.mark_terminal(
+        &main.thread_id,
+        "sa-bg-done",
+        SubagentStatus::Completed,
+        Some("done".into()),
+    );
     while rx.try_recv().is_ok() {}
 
-    ev_tx.send(prompt_completed("s-bg-done", "cancelled")).unwrap();
+    ev_tx
+        .send(prompt_completed("s-bg-done", "cancelled"))
+        .unwrap();
     done_rx.await.unwrap().expect("turn cancelled cleanly");
 
-    assert_eq!(observer.subagent_status(&main.thread_id, "sa-bg-done"), Some(SubagentStatus::Completed));
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-bg-done"),
+        observer.subagent_status(&main.thread_id, "sa-bg-done"),
+        Some(SubagentStatus::Completed)
+    );
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-bg-done"),
         Some(SubagentStatus::Completed)
     );
     let transcript = engine
@@ -384,7 +433,10 @@ async fn fail_active_subagents_and_cancel_do_not_overwrite_completed_background_
         .expect("subagent_transcript")
         .expect("transcript present");
     assert!(
-        !transcript.entries.iter().any(|e| e.kind == SubagentTranscriptEntryKind::Error),
+        !transcript
+            .entries
+            .iter()
+            .any(|e| e.kind == SubagentTranscriptEntryKind::Error),
         "must not append spurious Error transcript entry: {:?}",
         transcript.entries
     );

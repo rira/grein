@@ -3,13 +3,9 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    active_shell_label, shell_label_from_env, App, AppAction, FocusedPane,
-};
+use grein_tui::app::{active_shell_label, shell_label_from_env, App, AppAction, FocusedPane};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, PtyCell, PtyScreenSnapshot, ThreadMeta,
     TuiEngineEvent, TuiEnginePort,
@@ -152,7 +148,8 @@ fn test_dynamic_shell_label_from_env_and_status_bar() {
         "Idle status bar must reflect WRITE mode and compact hint:\n{idle_screen}"
     );
 
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);
@@ -236,10 +233,12 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
             bytes: b"\x1bk".to_vec(),
         })
     );
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
         .bind(grein_tui::keymap::BindableAction::ScrollUp, "alt+k")
         .unwrap();
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
         .bind(grein_tui::keymap::BindableAction::ScrollDown, "alt+j")
         .unwrap();
     assert!(app.handle_key_event(alt(KeyCode::Char('k'))));
@@ -314,7 +313,10 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
     let shell_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
     let status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
     let full = render_screen(&terminal);
-    assert!(status.contains("WRITE · SHELL") && status.contains("Ctrl+G manage"), "{status}");
+    assert!(
+        status.contains("WRITE · SHELL") && status.contains("Ctrl+G manage"),
+        "{status}"
+    );
     assert!(shell_footer.contains("[scroll -5]"), "{shell_footer}");
     assert!(!status.contains("[scroll -5]"), "{status}");
     assert!(!status.contains("/home/user/projects/grein"), "{status}");
@@ -358,9 +360,9 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
                     id: "t-term".to_string(),
                     title: "Shell".to_string(),
                     turns: Vec::new(),
-                                  custom_name: None,
-                                  agent_provider: None,
-                                  ..HydratedThread::default()
+                    custom_name: None,
+                    agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -413,11 +415,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
             snap.cwd = Some("/tmp/repo".to_string());
             Ok(snap)
         }
-        async fn pty_scroll(
-            &self,
-            thread_id: &str,
-            delta: isize,
-        ) -> io::Result<PtyScreenSnapshot> {
+        async fn pty_scroll(&self, thread_id: &str, delta: isize) -> io::Result<PtyScreenSnapshot> {
             let mut g = self.state.lock().unwrap();
             g.scrolls.push((thread_id.to_string(), delta));
             if delta >= 0 {
@@ -441,8 +439,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
             g.exited = false;
             g.exit_code = None;
             g.scrollback_offset = 0;
-            let mut snap =
-                make_snapshot_from_lines(&["RESTARTED_SHELL"], rows.max(1), cols.max(1));
+            let mut snap = make_snapshot_from_lines(&["RESTARTED_SHELL"], rows.max(1), cols.max(1));
             snap.exited = false;
             snap.exit_code = None;
             snap.cwd = Some("/tmp/repo".to_string());
@@ -487,7 +484,11 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
         },
     );
     assert_eq!(
-        unit_app.thread_store.thread_statuses.get("t-term").map(String::as_str),
+        unit_app
+            .thread_store
+            .thread_statuses
+            .get("t-term")
+            .map(String::as_str),
         Some("error")
     );
     unit_app.pending_actions.clear();
@@ -511,7 +512,11 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
     );
     assert!(!unit_app.is_terminal_exited("t-term"));
     assert_ne!(
-        unit_app.thread_store.thread_statuses.get("t-term").map(String::as_str),
+        unit_app
+            .thread_store
+            .thread_statuses
+            .get("t-term")
+            .map(String::as_str),
         Some("error")
     );
 
@@ -616,9 +621,9 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
                     role: "Assistant".to_string(),
                     content: body,
                 }],
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -664,7 +669,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
 
     app.handle_key_event(key(KeyCode::Char('/')));
     assert!(app.interaction.transcript_search.editing);
-    assert_eq!(app.interaction.transcript_search.direction, SearchDirection::Forward);
+    assert_eq!(
+        app.interaction.transcript_search.direction,
+        SearchDirection::Forward
+    );
     for ch in "needle".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
@@ -695,7 +703,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
             }
         }
     }
-    assert!(found_accent_active, "Active search match must have theme.accent bg");
+    assert!(
+        found_accent_active,
+        "Active search match must have theme.accent bg"
+    );
 
     // Confirm with Enter, then 'n' jumps to match 2 (line 20) & match 3 (line 42) and scrolls viewport
     app.handle_key_event(key(KeyCode::Enter));
@@ -731,7 +742,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     let streamed_screen = render_screen(&terminal);
     assert_eq!(app.interaction.transcript_search.matches.len(), 4);
     assert_eq!(app.interaction.transcript_search.current_index, Some(1));
-    assert!(streamed_screen.contains("/needle [2/4]"), "{streamed_screen}");
+    assert!(
+        streamed_screen.contains("/needle [2/4]"),
+        "{streamed_screen}"
+    );
 
     // Esc clears search
     app.handle_key_event(key(KeyCode::Esc));
@@ -752,7 +766,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.interaction.transcript_search.current_index.is_some());
     app.handle_key_event(key(KeyCode::Char('n')));
-    assert!(app.pending_actions.is_empty(), "'n' during search must not CreateRoot");
+    assert!(
+        app.pending_actions.is_empty(),
+        "'n' during search must not CreateRoot"
+    );
     assert_eq!(app.thread_store.threads.len(), initial_threads);
     app.handle_key_event(key(KeyCode::Char('N')));
     app.handle_key_event(key(KeyCode::Esc));
@@ -771,7 +788,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
         app.set_focus(pane);
         assert!(app.handle_key_event(key(KeyCode::Char('/'))));
         assert!(app.interaction.transcript_search.editing);
-        assert_eq!(app.interaction.transcript_search.direction, SearchDirection::Forward);
+        assert_eq!(
+            app.interaction.transcript_search.direction,
+            SearchDirection::Forward
+        );
         app.handle_key_event(key(KeyCode::Esc));
         assert!(!app.interaction.transcript_search.is_visible());
     }
@@ -781,7 +801,7 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
         id: "t-term".to_string(),
         title: "Shell".to_string(),
         anchors: Vec::new(),
-                                         custom_name: None,
+        custom_name: None,
     });
     app.thread_store.thread_meta.insert(
         "t-term".to_string(),
@@ -884,13 +904,17 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // compute_ordered_thread_entries remains full while compute_ordered_thread_entries_with_folds hides folded subtrees
     assert_eq!(
-        compute_ordered_thread_entries(&app.thread_store.threads, &app.thread_store.thread_meta).len(),
+        compute_ordered_thread_entries(&app.thread_store.threads, &app.thread_store.thread_meta)
+            .len(),
         6
     );
     let mut collapsed = BTreeSet::new();
     collapsed.insert("b1".to_string());
-    let folded_entries =
-        compute_ordered_thread_entries_with_folds(&app.thread_store.threads, &app.thread_store.thread_meta, &collapsed);
+    let folded_entries = compute_ordered_thread_entries_with_folds(
+        &app.thread_store.threads,
+        &app.thread_store.thread_meta,
+        &collapsed,
+    );
     assert_eq!(folded_entries.len(), 4);
     assert_eq!(folded_entries[1].hidden_descendants, 2);
     assert!(folded_entries[1].has_children);
@@ -915,7 +939,12 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // 'h' on already-folded b1 jumps selection to parent r1
     app.handle_key_event(key(KeyCode::Char('h')));
-    let selected_id = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
+    let selected_id = match app
+        .thread_store
+        .tree
+        .nodes
+        .get(app.thread_store.tree.selected_index().unwrap())
+    {
         Some(TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
@@ -948,7 +977,12 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    let sel_after_right = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
+    let sel_after_right = match app
+        .thread_store
+        .tree
+        .nodes
+        .get(app.thread_store.tree.selected_index().unwrap())
+    {
         Some(TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
@@ -988,7 +1022,8 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
     assert!(!app.thread_store.collapsed_threads.contains("b1"));
     app.thread_store.collapsed_threads.insert("r1".to_string());
     app.set_focus(FocusedPane::Tree);
-    app.ui_prefs.keymap
+    app.ui_prefs
+        .keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     app.handle_key_event(alt(KeyCode::Char('t')));
@@ -1022,9 +1057,9 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                 id: "g1-new".to_string(),
                 title: "Created Child".to_string(),
                 turns: Vec::new(),
-                        custom_name: None,
-                        agent_provider: None,
-                        ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             },
         },
     );
@@ -1032,7 +1067,8 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
     assert!(!app.thread_store.collapsed_threads.contains("r1"));
     assert!(!app.thread_store.collapsed_threads.contains("b1"));
     assert!(app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .any(|n| matches!(n, TreeNode::Thread(t) if t.id == "g1-new")));
@@ -1055,7 +1091,10 @@ fn test_help_modal_documents_search_folding_pty_scroll_restart_and_git_badge() {
         "h/←/Space",
         "Esc, q, or ? to close",
     ] {
-        assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
+        assert!(
+            help.contains(expected),
+            "Help modal missing {expected:?}:\n{help}"
+        );
     }
     let _ = active_shell_label();
 }
@@ -1160,7 +1199,10 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
     let term_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
     let term_status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
     assert!(term_footer.contains("⎇ feat/dirty*"), "{term_footer}");
-    assert!(!term_status.contains("wt-dirty"), "Status bar must not duplicate cwd: {term_status}");
+    assert!(
+        !term_status.contains("wt-dirty"),
+        "Status bar must not duplicate cwd: {term_status}"
+    );
 }
 
 #[test]
@@ -1203,8 +1245,22 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         TuiEngineEvent::ThreadMetadataUpdated {
             meta: vec![
                 meta_entry("t-agent", None, ThreadKind::Agent, None, None, 0),
-                meta_entry("t-agent-2", Some("t-agent"), ThreadKind::Agent, None, None, 0),
-                meta_entry("t-term", Some("t-agent"), ThreadKind::Terminal, None, None, 0),
+                meta_entry(
+                    "t-agent-2",
+                    Some("t-agent"),
+                    ThreadKind::Agent,
+                    None,
+                    None,
+                    0,
+                ),
+                meta_entry(
+                    "t-term",
+                    Some("t-agent"),
+                    ThreadKind::Terminal,
+                    None,
+                    None,
+                    0,
+                ),
             ],
         },
     );
@@ -1222,7 +1278,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     // Busy agent keeps MANAGE action hints when in MANAGE Tree mode (no WRITE Esc-cancel clobber)
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-agent".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_tree_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
@@ -1231,7 +1288,9 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
             && busy_tree_status.contains("[↵]write [a]gent [f]ork [s]hell"),
         "Busy agent in MANAGE must keep MANAGE hints:\n{busy_tree_status}"
     );
-    app.thread_store.thread_statuses.insert("t-agent".to_string(), "idle".to_string());
+    app.thread_store
+        .thread_statuses
+        .insert("t-agent".to_string(), "idle".to_string());
 
     // Terminal focused renders WRITE · SHELL + Ctrl+G manage; Tree focused renders MANAGE · GREIN
     app.set_focus(FocusedPane::Composer);
@@ -1240,7 +1299,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let term_focused_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
     assert!(
-        term_focused_status.contains("WRITE · SHELL") && term_focused_status.contains("Ctrl+G manage"),
+        term_focused_status.contains("WRITE · SHELL")
+            && term_focused_status.contains("Ctrl+G manage"),
         "{term_focused_status}"
     );
 
@@ -1341,7 +1401,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     app.modals.help_mut().unwrap().scroll_offset = 5;
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert_eq!(
-        app.modals.help().map_or(0, |h| h.scroll_offset), 0,
+        app.modals.help().map_or(0, |h| h.scroll_offset),
+        0,
         "Help modal body must fit within 110x30 without vertical scroll overflow"
     );
     let help = render_screen(&terminal);
@@ -1351,7 +1412,10 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         "s, p, w, :, /, ?, z, o",
         "Esc, q, or ? to close",
     ] {
-        assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
+        assert!(
+            help.contains(expected),
+            "Help modal missing {expected:?}:\n{help}"
+        );
     }
     assert!(
         !help.contains("Scroll") || help.contains("Esc, q, or ? to close"),

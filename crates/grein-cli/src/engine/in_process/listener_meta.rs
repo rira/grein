@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use grein_acp::{AcpConfigOption as AcpRawConfigOption, AcpSlashCommand, AcpUsage, ToolInvocationRequest};
+use grein_acp::{
+    AcpConfigOption as AcpRawConfigOption, AcpSlashCommand, AcpUsage, ToolInvocationRequest,
+};
 use grein_core::model::{ThreadId, ThreadStatus};
 use grein_core::port::dto::{AgentConfigOption, AgentSlashCommand, EngineStreamEvent};
 
@@ -57,10 +59,11 @@ impl ListenerContext {
             }
         }
         if let Some(config_options) = emit_opts {
-            self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                thread_id: self.thread_id.clone(),
-                config_options,
-            });
+            self.runtime
+                .emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                    thread_id: self.thread_id.clone(),
+                    config_options,
+                });
         }
         if let Some((model, mode, effort)) = emit_meta {
             self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
@@ -177,10 +180,11 @@ impl ListenerContext {
             });
         }
         if let Some(config_options) = updated_opts {
-            self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                thread_id: self.thread_id.clone(),
-                config_options,
-            });
+            self.runtime
+                .emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                    thread_id: self.thread_id.clone(),
+                    config_options,
+                });
         }
     }
 
@@ -243,10 +247,11 @@ impl ListenerContext {
                         .runtime
                         .storage
                         .update_thread_status(&self.tid, ThreadStatus::Streaming);
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id: self.thread_id.clone(),
-                        status: "waiting".to_string(),
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                            thread_id: self.thread_id.clone(),
+                            status: "waiting".to_string(),
+                        });
                 }
             }
             self.arm_unsolicited_quiet();
@@ -378,7 +383,9 @@ impl ListenerContext {
             }
         }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);
-        self.runtime.span_collector.on_stream_closed(&self.thread_id);
+        self.runtime
+            .span_collector
+            .on_stream_closed(&self.thread_id);
     }
 
     pub(super) fn push_stream_text(&mut self, text: String) {
@@ -396,10 +403,11 @@ impl ListenerContext {
                         .runtime
                         .storage
                         .update_thread_status(&self.tid, ThreadStatus::Streaming);
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id: self.thread_id.clone(),
-                        status: "streaming".to_string(),
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                            thread_id: self.thread_id.clone(),
+                            status: "streaming".to_string(),
+                        });
                 }
                 accumulated_text.push_str(&text);
             }
@@ -415,10 +423,11 @@ impl ListenerContext {
                         .runtime
                         .storage
                         .update_thread_status(&self.tid, ThreadStatus::Streaming);
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id: self.thread_id.clone(),
-                        status: "streaming".to_string(),
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                            thread_id: self.thread_id.clone(),
+                            status: "streaming".to_string(),
+                        });
                 }
                 let timeout = self.runtime.quiet_timeout();
                 *quiet_deadline = Some(tokio::time::Instant::now() + timeout);
@@ -437,7 +446,12 @@ pub(super) fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: Threa
     let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
         return false;
     };
-    let Some(raw) = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw) = thread
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return false;
     };
     let path = Path::new(raw);

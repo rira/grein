@@ -156,8 +156,13 @@ fn queued_strip_renders_above_composer_without_interleaving_active_transcript() 
         "Queued Strip must render between active transcript and Composer:\n{screen}"
     );
     assert!(
-        !app.thread_store.active_transcript_md.contains("Check unit tests")
-            && !app.thread_store.active_transcript_md.contains("Update docs"),
+        !app.thread_store
+            .active_transcript_md
+            .contains("Check unit tests")
+            && !app
+                .thread_store
+                .active_transcript_md
+                .contains("Update docs"),
         "queued prompts must NOT interleave into active transcript markdown"
     );
 }
@@ -180,7 +185,9 @@ fn enter_queues_when_busy_ctrl_enter_steers_and_shift_ctrl_j_alt_insert_newlines
     assert!(app.composer_input().is_empty());
     let actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
     assert!(
-        !actions.iter().any(|a| matches!(a, AppAction::CancelTurn { .. })),
+        !actions
+            .iter()
+            .any(|a| matches!(a, AppAction::CancelTurn { .. })),
         "Enter while busy must queue instead of cancelling: {actions:?}"
     );
     assert!(
@@ -246,7 +253,10 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
     assert!(app.composer_input().is_empty());
     assert!(app.handle_key_event(key(KeyCode::Up, KeyModifiers::NONE)));
     assert_eq!(
-        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        app.composer
+            .editing_queued
+            .as_ref()
+            .map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
         Some(("a1", "q-2"))
     );
     assert_eq!(app.composer_input(), "second queued prompt");
@@ -255,7 +265,10 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
     assert!(app.composer.editing_queued.is_none());
     assert!(app.composer_input().is_empty());
-    assert_eq!(app.thread_store.thread_queued_turns.get("a1").map(Vec::len), Some(2));
+    assert_eq!(
+        app.thread_store.thread_queued_turns.get("a1").map(Vec::len),
+        Some(2)
+    );
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
@@ -268,7 +281,10 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
         modifiers: KeyModifiers::NONE,
     }));
     assert_eq!(
-        app.composer.editing_queued.as_ref().map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
+        app.composer
+            .editing_queued
+            .as_ref()
+            .map(|e| (e.thread_id.as_str(), e.queue_id.as_str())),
         Some(("a1", "q-1"))
     );
     assert_eq!(app.composer_input(), "first queued prompt");
@@ -508,7 +524,10 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
             })
         }
         async fn resume_turn_queue(&self, thread_id: &str) -> io::Result<()> {
-            self.calls.lock().unwrap().push(format!("resume:{thread_id}"));
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("resume:{thread_id}"));
             Ok(())
         }
         async fn steer_thread_turn(
@@ -550,16 +569,24 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
 
     // 1. EnqueuePrompt via Enter while busy
     for ch in "queued item".chars() {
-        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+        key_tx
+            .send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .unwrap();
     }
-    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    key_tx
+        .send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
     wait_call(&engine, "enqueue:a1:queued item").await;
 
     // 2. PopQueuedPrompt via /:unqueue (also resolves local-pending-* -> q-1)
     for ch in "/:unqueue".chars() {
-        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+        key_tx
+            .send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .unwrap();
     }
-    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    key_tx
+        .send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
     wait_call(&engine, "remove:a1:q-1").await;
     // Allow QueuedPromptPopped local event to populate composer before Ctrl+Enter
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -578,18 +605,28 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
     });
     tokio::time::sleep(Duration::from_millis(20)).await;
     for ch in "/:resume-queue".chars() {
-        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+        key_tx
+            .send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .unwrap();
     }
-    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    key_tx
+        .send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
     wait_call(&engine, "resume:a1").await;
 
     // Quit cleanly (thread a1 is busy, so confirm with 'y')
     for ch in "/:quit".chars() {
-        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+        key_tx
+            .send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .unwrap();
     }
-    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    key_tx
+        .send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
-    key_tx.send(Event::Key(key(KeyCode::Char('y'), KeyModifiers::NONE))).unwrap();
+    key_tx
+        .send(Event::Key(key(KeyCode::Char('y'), KeyModifiers::NONE)))
+        .unwrap();
 
     runner.await.unwrap().unwrap();
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use grein_core::model::{AnchorId, AuthorRole, ConversationNode, NodeId, ThreadId};
 use grein_core::port::dto::TuiEngineEvent;
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::driver::GitCliInspector;
+use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::port::GitInspectorPort;
 
 use super::super::types::parse_typed_id;
@@ -212,8 +212,7 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
     let db_path = temp.path().join("lineage.db");
 
     let engine =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("open");
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
 
     // Rename Main sets custom_name while keeping title untouched; blank clears back to None.
@@ -249,10 +248,7 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .rename_thread(&root2.thread_id, "Secondary Root")
         .await
         .expect("rename root2");
-    assert_eq!(
-        renamed_root2.custom_name.as_deref(),
-        Some("Secondary Root")
-    );
+    assert_eq!(renamed_root2.custom_name.as_deref(), Some("Secondary Root"));
     assert_eq!(renamed_root2.title, "Root 2");
     let root2_child = engine
         .fork_thread_with_title(Some(&root2.thread_id), Some("Root2 Child"))
@@ -260,10 +256,12 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .expect("fork root2 child");
 
     drop(engine);
-    let reopened =
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-            .expect("reopen");
-    let ensured = reopened.ensure_main_thread().await.expect("ensure_main_thread");
+    let reopened = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+        .expect("reopen");
+    let ensured = reopened
+        .ensure_main_thread()
+        .await
+        .expect("ensure_main_thread");
     assert_eq!(ensured.custom_name.as_deref(), Some("Primary Root"));
     assert_eq!(ensured.title, "Main");
 
@@ -282,7 +280,10 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
     let m_main = meta.iter().find(|m| m.thread_id == main.thread_id).unwrap();
     let m_b5 = meta.iter().find(|m| m.thread_id == b5.thread_id).unwrap();
     let m_b6 = meta.iter().find(|m| m.thread_id == b6.thread_id).unwrap();
-    let m_root2 = meta.iter().find(|m| m.thread_id == root2.thread_id).unwrap();
+    let m_root2 = meta
+        .iter()
+        .find(|m| m.thread_id == root2.thread_id)
+        .unwrap();
     let m_r2c = meta
         .iter()
         .find(|m| m.thread_id == root2_child.thread_id)
@@ -297,8 +298,14 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .clone()
         .expect("Root 2 must belong to a ProfileRoot group");
     assert_ne!(main_group_id, root2_group_id);
-    assert_eq!(m_b5.parent_thread_id.as_deref(), Some(main.thread_id.as_str()));
-    assert_eq!(m_b6.parent_thread_id.as_deref(), Some(b5.thread_id.as_str()));
+    assert_eq!(
+        m_b5.parent_thread_id.as_deref(),
+        Some(main.thread_id.as_str())
+    );
+    assert_eq!(
+        m_b6.parent_thread_id.as_deref(),
+        Some(b5.thread_id.as_str())
+    );
     assert_eq!(m_root2.inherited_turn_count, 0);
     assert_eq!(
         m_r2c.parent_thread_id.as_deref(),
@@ -306,7 +313,10 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
     );
 
     // Deleting intermediate parent b5 reparents b6 to main.
-    reopened.delete_thread(&b5.thread_id).await.expect("delete b5");
+    reopened
+        .delete_thread(&b5.thread_id)
+        .await
+        .expect("delete b5");
     let meta_after_mid = reopened.thread_metadata().await.expect("meta mid");
     let m_b6_after = meta_after_mid
         .iter()
@@ -339,10 +349,18 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .expect("delete main");
     let remaining = reopened.list_threads().await.expect("remaining");
     assert_eq!(remaining.len(), 4);
-    assert!(!remaining.iter().any(|t| t.title == "Main" || t.title == "Primary Root"));
+    assert!(!remaining
+        .iter()
+        .any(|t| t.title == "Main" || t.title == "Primary Root"));
     let meta_final = reopened.thread_metadata().await.expect("meta final");
-    let m_b6_final = meta_final.iter().find(|m| m.thread_id == b6.thread_id).unwrap();
-    assert_eq!(m_b6_final.parent_thread_id.as_deref(), Some(main_group_id.as_str()));
+    let m_b6_final = meta_final
+        .iter()
+        .find(|m| m.thread_id == b6.thread_id)
+        .unwrap();
+    assert_eq!(
+        m_b6_final.parent_thread_id.as_deref(),
+        Some(main_group_id.as_str())
+    );
 }
 
 #[tokio::test]
@@ -521,10 +539,7 @@ async fn test_compute_thread_metadata_deduplicates_git_status_per_unique_path() 
     total_calls.store(0, Ordering::SeqCst);
     calls_per_path.lock().unwrap().clear();
 
-    let meta = engine
-        .thread_metadata()
-        .await
-        .expect("thread_metadata");
+    let meta = engine.thread_metadata().await.expect("thread_metadata");
 
     assert_eq!(meta.len(), 6);
     assert_eq!(
@@ -540,8 +555,14 @@ async fn test_compute_thread_metadata_deduplicates_git_status_per_unique_path() 
     assert_eq!(main_meta.git_branch.as_deref(), Some("main"));
     assert_eq!(main_meta.git_dirty, 2);
 
-    let t1_meta = meta.iter().find(|m| m.thread_id == term1.thread_id).unwrap();
-    let t2_meta = meta.iter().find(|m| m.thread_id == term2.thread_id).unwrap();
+    let t1_meta = meta
+        .iter()
+        .find(|m| m.thread_id == term1.thread_id)
+        .unwrap();
+    let t2_meta = meta
+        .iter()
+        .find(|m| m.thread_id == term2.thread_id)
+        .unwrap();
     assert_eq!(t1_meta.git_branch.as_deref(), Some("feat/sub"));
     assert_eq!(t1_meta.git_dirty, 5);
     assert_eq!(t2_meta.git_branch.as_deref(), Some("feat/sub"));
@@ -722,10 +743,7 @@ async fn test_list_recent_user_prompts_and_workspace_files_in_process() {
         .expect("limit 0")
         .is_empty());
     assert_eq!(
-        engine
-            .list_recent_user_prompts(10)
-            .await
-            .expect("prompts"),
+        engine.list_recent_user_prompts(10).await.expect("prompts"),
         vec!["alpha", "beta"]
     );
     assert_eq!(
@@ -781,16 +799,26 @@ async fn test_create_root_thread_in_cwd_persists_cwd_and_rejects_invalid_paths()
         .create_root_thread_in_cwd(Some("Missing"), Some("/nonexistent/grein_nope_root"))
         .await
         .expect_err("missing dir must fail");
-    assert!(matches!(err_missing, super::super::EngineError::InvalidParams(_)));
+    assert!(matches!(
+        err_missing,
+        super::super::EngineError::InvalidParams(_)
+    ));
 
     let err_file = engine
         .create_root_thread_in_cwd(Some("File"), Some(&not_a_dir.to_string_lossy()))
         .await
         .expect_err("file path must fail");
-    assert!(matches!(err_file, super::super::EngineError::InvalidParams(_)));
+    assert!(matches!(
+        err_file,
+        super::super::EngineError::InvalidParams(_)
+    ));
 
     assert_eq!(
-        engine.list_threads().await.expect("list after invalid").len(),
+        engine
+            .list_threads()
+            .await
+            .expect("list after invalid")
+            .len(),
         count_before
     );
     assert_eq!(

@@ -469,10 +469,7 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
         let desc_match = matcher.match_text(&entry.description, tok);
         let sec_match = matcher.match_text(entry.section, tok);
         let kw_match = matcher.match_text(entry.keywords, tok);
-        if key_match.is_none()
-            && desc_match.is_none()
-            && sec_match.is_none()
-            && kw_match.is_none()
+        if key_match.is_none() && desc_match.is_none() && sec_match.is_none() && kw_match.is_none()
         {
             return None;
         }

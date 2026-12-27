@@ -310,7 +310,11 @@ impl AgentDriver for SubmitOnlyStub {
     ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, AgentDriverError> {
         unreachable!()
     }
-    async fn submit_prompt(&self, _session_id: &str, _prompt: &str) -> Result<(), AgentDriverError> {
+    async fn submit_prompt(
+        &self,
+        _session_id: &str,
+        _prompt: &str,
+    ) -> Result<(), AgentDriverError> {
         Ok(())
     }
     async fn respond_permission(

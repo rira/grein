@@ -1,11 +1,11 @@
 use std::path::Path;
 
+use super::chrome::display_width;
 use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
 use crate::layout::{compute_layout_with_strips_and_composer_options, ChromeLayout};
 use crate::theme::{ThemePalette, ThemePreset};
-use crate::ui::tree::TreeNode;
 use crate::ui::build_sidebar_tree_layout_from_app;
-use super::chrome::display_width;
+use crate::ui::tree::TreeNode;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
@@ -70,7 +70,11 @@ fn xterm256_to_rgb(idx: u8) -> (u8, u8, u8) {
         ANSI16[idx as usize]
     } else if idx < 232 {
         let c = idx - 16;
-        (CUBE[(c / 36) as usize], CUBE[((c % 36) / 6) as usize], CUBE[(c % 6) as usize])
+        (
+            CUBE[(c / 36) as usize],
+            CUBE[((c % 36) / 6) as usize],
+            CUBE[(c % 6) as usize],
+        )
     } else {
         let v = 8 + (idx - 232) * 10;
         (v, v, v)
@@ -265,7 +269,11 @@ fn sidebar_row_badges_width(
         0
     };
     let merged_w = if !state.is_group_thread(thread_id)
-        && state.thread_store.thread_meta.get(thread_id).is_some_and(|m| m.merged)
+        && state
+            .thread_store
+            .thread_meta
+            .get(thread_id)
+            .is_some_and(|m| m.merged)
     {
         9
     } else {
@@ -274,7 +282,8 @@ fn sidebar_row_badges_width(
     let provider_w = (!state.is_terminal_thread(thread_id) && !state.is_group_thread(thread_id))
         .then(|| {
             state
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(thread_id)
                 .and_then(|m| m.agent_provider.as_deref())
                 .map(str::trim)
@@ -307,7 +316,11 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                     let depth = state.thread_store.tree.node_depth_at(node_idx);
                     let root_w = if depth == 0 {
                         root_count += 1;
-                        if root_count <= 9 { 2 } else { 0 }
+                        if root_count <= 9 {
+                            2
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     };
@@ -324,11 +337,18 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                         };
                         state.sidebar_row_label_width_with_home(&synth, depth, home_dir)
                     };
-                    let hidden = state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
+                    let hidden = state
+                        .thread_store
+                        .tree_hidden_counts
+                        .get(&t.id)
+                        .copied()
+                        .unwrap_or(0);
                     let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                     max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
                 }
-                TreeNode::Subagent { .. } | TreeNode::SubagentGroup { .. } | TreeNode::Anchor(_) => {}
+                TreeNode::Subagent { .. }
+                | TreeNode::SubagentGroup { .. }
+                | TreeNode::Anchor(_) => {}
             }
         }
     } else {
@@ -345,7 +365,11 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                 TreeNode::Thread(t) => {
                     let root_w = if depth == 0 {
                         root_count += 1;
-                        if root_count <= 9 { 2 } else { 0 }
+                        if root_count <= 9 {
+                            2
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     };
@@ -360,7 +384,9 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                     let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                     max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
                 }
-                TreeNode::Subagent { .. } | TreeNode::SubagentGroup { .. } | TreeNode::Anchor(_) => {}
+                TreeNode::Subagent { .. }
+                | TreeNode::SubagentGroup { .. }
+                | TreeNode::Anchor(_) => {}
             }
         }
     }
@@ -402,7 +428,10 @@ fn worktree_display_label_char_len(entry: &crate::engine_port::WorktreeEntry) ->
     }
 }
 
-fn entry_matches_sidebar_filter(entry: &crate::engine_port::WorktreeEntry, query_lower: &str) -> bool {
+fn entry_matches_sidebar_filter(
+    entry: &crate::engine_port::WorktreeEntry,
+    query_lower: &str,
+) -> bool {
     entry.repo_name.to_ascii_lowercase().contains(query_lower)
         || entry
             .branch
@@ -434,15 +463,23 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
         let repo_root = &state.worktree_panel.worktrees[idx].repo_root;
         let repo_name = &state.worktree_panel.worktrees[idx].repo_name;
         let mut end = idx + 1;
-        while end < state.worktree_panel.worktrees.len() && state.worktree_panel.worktrees[end].repo_root == *repo_root {
+        while end < state.worktree_panel.worktrees.len()
+            && state.worktree_panel.worktrees[end].repo_root == *repo_root
+        {
             end += 1;
         }
         let group = &state.worktree_panel.worktrees[idx..end];
         let repo_matches = !q_lower.is_empty() && repo_name.to_ascii_lowercase().contains(&q_lower);
-        let collapsed = state.worktree_panel.collapsed_worktree_repos.contains(repo_root);
+        let collapsed = state
+            .worktree_panel
+            .collapsed_worktree_repos
+            .contains(repo_root);
         let mut count = 0usize;
         for entry in group {
-            if !q_lower.is_empty() && !repo_matches && !entry_matches_sidebar_filter(entry, &q_lower) {
+            if !q_lower.is_empty()
+                && !repo_matches
+                && !entry_matches_sidebar_filter(entry, &q_lower)
+            {
                 continue;
             }
             count += 1;
@@ -501,9 +538,11 @@ pub(super) fn compute_sidebar_width_with_home(
             desired.clamp(min_floor, max_allowed)
         }
         SidebarMode::Dynamic => {
-            let min_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.min_pct as u32) / 100) as u16)
+            let min_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.min_pct as u32) / 100)
+                as u16)
                 .clamp(min_floor, max_allowed);
-            let max_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.max_pct as u32) / 100) as u16)
+            let max_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.max_pct as u32) / 100)
+                as u16)
                 .clamp(min_cols, max_allowed);
             let content_w = match state.worktree_panel.sidebar_view {
                 crate::app::SidebarView::Grein => max_grein_sidebar_row_width(state, home_dir),
@@ -539,7 +578,8 @@ pub(super) fn compute_app_layout_with_home(
 ) -> ChromeLayout {
     let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
     let queued_rows = crate::render::queued_strip::queued_strip_height(state, composer_hidden);
-    let composer_extra_rows = u16::from(!composer_hidden && !state.composer.pending_attachments.is_empty());
+    let composer_extra_rows =
+        u16::from(!composer_hidden && !state.composer.pending_attachments.is_empty());
     let mut layout = compute_layout_with_strips_and_composer_options(
         area,
         subagent_rows,
@@ -550,8 +590,8 @@ pub(super) fn compute_app_layout_with_home(
         composer_hidden,
     );
     if !state.ui_prefs.sidebar_hidden && area.width >= 20 {
-        let tree_w =
-            compute_sidebar_width_with_home(state, area.width, home_dir).min(area.width.saturating_sub(10));
+        let tree_w = compute_sidebar_width_with_home(state, area.width, home_dir)
+            .min(area.width.saturating_sub(10));
         let right_w = area.width.saturating_sub(tree_w);
         let right_x = area.x + tree_w;
         layout.tree_area.width = tree_w;

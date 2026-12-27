@@ -5,9 +5,7 @@ use std::time::Duration;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ImageAttachment;
 use grein_tui::app::{App, FocusedPane};
-use grein_tui::engine_port::{
-    HydratedSession, HydratedThread, TuiEngineEvent, TuiEnginePort,
-};
+use grein_tui::engine_port::{HydratedSession, HydratedThread, TuiEngineEvent, TuiEnginePort};
 use grein_tui::render::{render_app, render_app_mut};
 use grein_tui::runner::run_with_engine_events;
 use ratatui::backend::TestBackend;
@@ -61,7 +59,11 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
         "Composer border must not contain literal ' Composer ' title:\n{screen}"
     );
 
-    let c_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+    let c_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner");
     let buf = terminal.backend().buffer();
     let prompt_row = buffer_row_text(buf, c_inner.y, 90);
     assert!(
@@ -69,7 +71,10 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
         "expected 'ᛇ ' prompt glyph flush with text start, got: {prompt_row}"
     );
     assert_eq!(buf[(c_inner.x, c_inner.y)].symbol(), "ᛇ");
-    assert_eq!(buf[(c_inner.x, c_inner.y)].fg, app.ui_prefs.theme_palette.accent);
+    assert_eq!(
+        buf[(c_inner.x, c_inner.y)].fg,
+        app.ui_prefs.theme_palette.accent
+    );
     assert!(buf[(c_inner.x, c_inner.y)]
         .modifier
         .contains(Modifier::BOLD));
@@ -96,7 +101,11 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
     app.composer.input_buffer = "inspect".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let c_inner_att = app.interaction.pane_rects.composer_inner.expect("composer_inner");
+    let c_inner_att = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner");
     let att_buf = terminal.backend().buffer();
     let chip_row = buffer_row_text(att_buf, c_inner_att.y, 90);
     let text_row = buffer_row_text(att_buf, c_inner_att.y + 1, 90);
@@ -136,7 +145,9 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
     app.submit_composer_prompt("/:help");
     app.submit_composer_prompt("!git status");
     app.submit_composer_prompt("/:resume");
-    if app.is_help_active() { app.modals.active = None; }
+    if app.is_help_active() {
+        app.modals.active = None;
+    }
     app.modals.active = None;
     app.thread_store.thread_statuses.clear();
     app.pending_actions.clear();
@@ -228,7 +239,10 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
     assert_eq!(app.composer.input_buffer, "first line\nsecond line");
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(app.composer.input_buffer, "draft top\ndraft bottom");
-    assert_eq!(app.composer.cursor_position, app.composer.input_buffer.len());
+    assert_eq!(
+        app.composer.cursor_position,
+        app.composer.input_buffer.len()
+    );
 }
 
 struct DelayedAutocompleteEngine {
@@ -304,7 +318,9 @@ async fn fetch_autocomplete_context_seeds_history_without_clobbering_active_reca
     let mut initial_app = App::new();
     initial_app.submit_composer_prompt("/:help");
     initial_app.submit_composer_prompt("in-session latest");
-    if initial_app.is_help_active() { initial_app.modals.active = None; }
+    if initial_app.is_help_active() {
+        initial_app.modals.active = None;
+    }
     initial_app.composer.input_buffer = "live draft".to_string();
     initial_app.composer.cursor_position = initial_app.composer.input_buffer.len();
     initial_app.pending_actions.clear();

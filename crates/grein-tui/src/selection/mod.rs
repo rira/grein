@@ -91,7 +91,10 @@ pub struct PaneRects {
     pub composer_inner: Option<Rect>,
 }
 
-fn normalize_bounds(start: (usize, usize), end: (usize, usize)) -> ((usize, usize), (usize, usize)) {
+fn normalize_bounds(
+    start: (usize, usize),
+    end: (usize, usize),
+) -> ((usize, usize), (usize, usize)) {
     if start <= end {
         (start, end)
     } else {
@@ -179,12 +182,7 @@ pub fn extract_lines_selection(
 
     if let Some((cell_idx, _, _)) = resolve_same_table_cell(meta, start, (last_row, end.1)) {
         let mut out = String::new();
-        for (row, line) in lines
-            .iter()
-            .enumerate()
-            .take(last_row + 1)
-            .skip(first_row)
-        {
+        for (row, line) in lines.iter().enumerate().take(last_row + 1).skip(first_row) {
             let Some(cell) = meta
                 .get(row)
                 .and_then(|m| m.table_row.as_deref())
@@ -194,7 +192,11 @@ pub fn extract_lines_selection(
             };
             let slice = match cell.content_cols {
                 Some((cs, ce)) => {
-                    let row_start = if row == first_row { start.1.max(cs) } else { cs };
+                    let row_start = if row == first_row {
+                        start.1.max(cs)
+                    } else {
+                        cs
+                    };
                     let row_end = if row == end.0 { end.1.min(ce) } else { ce };
                     extract_single_line_cols(line, row_start, row_end, None)
                 }
@@ -214,12 +216,7 @@ pub fn extract_lines_selection(
     let mut emitted_any = false;
     let mut logical_line_has_content = false;
 
-    for (row, line) in lines
-        .iter()
-        .enumerate()
-        .take(last_row + 1)
-        .skip(first_row)
-    {
+    for (row, line) in lines.iter().enumerate().take(last_row + 1).skip(first_row) {
         let row_meta = meta.get(row);
         if row_meta.is_some_and(|m| m.is_fence_chrome) {
             continue;
@@ -262,7 +259,8 @@ pub fn extract_lines_selection(
 }
 
 fn is_blank_pty_cell(cell: &PtyCell) -> bool {
-    !cell.is_wide_continuation && (cell.contents.is_empty() || cell.contents.chars().all(|c| c == ' '))
+    !cell.is_wide_continuation
+        && (cell.contents.is_empty() || cell.contents.chars().all(|c| c == ' '))
 }
 
 fn pty_row_effective_len(row: &[PtyCell], is_wrapped: bool) -> usize {
@@ -339,12 +337,7 @@ pub fn extract_pty_selection(
     let last_row = end.0.min(cells.len() - 1);
     let mut out = String::new();
 
-    for (r, row) in cells
-        .iter()
-        .enumerate()
-        .take(last_row + 1)
-        .skip(first_row)
-    {
+    for (r, row) in cells.iter().enumerate().take(last_row + 1).skip(first_row) {
         let is_wrapped = row_wrapped.get(r).copied().unwrap_or(false);
         let raw_start = if r == first_row { start.1 } else { 0 };
         let raw_end = if r == end.0 {
@@ -502,7 +495,11 @@ fn char_at_display_col(text: &str, col: usize) -> Option<char> {
     None
 }
 
-fn table_cell_at(meta: &[LineMeta], row: usize, col: usize) -> Option<(usize, &crate::markdown::TableCellMeta)> {
+fn table_cell_at(
+    meta: &[LineMeta],
+    row: usize,
+    col: usize,
+) -> Option<(usize, &crate::markdown::TableCellMeta)> {
     meta.get(row)?
         .table_row
         .as_deref()?
@@ -536,9 +533,11 @@ fn content_span_for_row(
     if total_w == 0 {
         return None;
     }
-    let cs = m
-        .gutter_prefix_cols
-        .max(if m.soft_wrapped { m.hanging_indent_cols } else { 0 });
+    let cs = m.gutter_prefix_cols.max(if m.soft_wrapped {
+        m.hanging_indent_cols
+    } else {
+        0
+    });
     (cs < total_w).then_some((cs, total_w - 1, m.soft_wrapped, m.joined_by_space))
 }
 
@@ -555,15 +554,12 @@ pub fn resolve_double_click_selection(
     let table_info = table_cell_at(meta, row, col).map(|(idx, c)| (idx, c.col_start, c.col_end));
     let cell_cols = table_info.map(|(_, cs, ce)| (cs, ce));
 
-    if let Some(code_range) = meta
-        .get(row)
-        .and_then(|m| {
-            m.inline_code_ranges
-                .iter()
-                .find(|r| col >= r.col_start && col <= r.col_end)
-                .copied()
-        })
-    {
+    if let Some(code_range) = meta.get(row).and_then(|m| {
+        m.inline_code_ranges
+            .iter()
+            .find(|r| col >= r.col_start && col <= r.col_end)
+            .copied()
+    }) {
         let range_on_row = |r_idx: usize| -> Option<(usize, usize)> {
             let m = meta.get(r_idx)?;
             if let Some((ci, cs, ce)) = table_info {
@@ -628,8 +624,8 @@ pub fn resolve_double_click_selection(
         return None;
     }
 
-    let is_word_token = char_at_display_col(&eff, col)
-        .is_some_and(|ch| WordRunClass::of(ch) == WordRunClass::Word);
+    let is_word_token =
+        char_at_display_col(&eff, col).is_some_and(|ch| WordRunClass::of(ch) == WordRunClass::Word);
     if !is_word_token {
         return Some(((row, ws), (row, we), cell_cols));
     }
@@ -645,10 +641,11 @@ pub fn resolve_double_click_selection(
         let Some((pcs, pce, _, _)) = content_span_for_row(lines, meta, prev, table_info) else {
             break;
         };
-        if meta
-            .get(prev)
-            .is_some_and(|m| m.inline_code_ranges.iter().any(|r| pce >= r.col_start && pce <= r.col_end))
-        {
+        if meta.get(prev).is_some_and(|m| {
+            m.inline_code_ranges
+                .iter()
+                .any(|r| pce >= r.col_start && pce <= r.col_end)
+        }) {
             break;
         }
         let prev_eff = plain_text_effective(lines, meta, prev)?;
@@ -667,7 +664,9 @@ pub fn resolve_double_click_selection(
     }
 
     let mut end = (row, we);
-    while end.0 + 1 < lines.len() && end.1 == content_span_for_row(lines, meta, end.0, table_info)?.1 {
+    while end.0 + 1 < lines.len()
+        && end.1 == content_span_for_row(lines, meta, end.0, table_info)?.1
+    {
         let next = end.0 + 1;
         let Some((ncs, nce, is_cont, joined_by_space)) =
             content_span_for_row(lines, meta, next, table_info)
@@ -677,10 +676,11 @@ pub fn resolve_double_click_selection(
         if !is_cont || joined_by_space {
             break;
         }
-        if meta
-            .get(next)
-            .is_some_and(|m| m.inline_code_ranges.iter().any(|r| ncs >= r.col_start && ncs <= r.col_end))
-        {
+        if meta.get(next).is_some_and(|m| {
+            m.inline_code_ranges
+                .iter()
+                .any(|r| ncs >= r.col_start && ncs <= r.col_end)
+        }) {
             break;
         }
         let next_eff = plain_text_effective(lines, meta, next)?;

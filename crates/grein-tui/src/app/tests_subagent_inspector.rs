@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -123,9 +121,10 @@ fn render_screen(app: &mut App, w: u16, h: u16) -> String {
 #[test]
 fn guard2_sticky_bottom_auto_follow_pauses_on_up_and_resumes_on_end_g_or_bottom() {
     let mut app = build_app_with_threads(&["a1"]);
-    app.thread_store
-        .thread_subagents
-        .insert("a1".to_string(), vec![make_sa("sa-1", "Explorer", SubagentStatus::Running)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_sa("sa-1", "Explorer", SubagentStatus::Running)],
+    );
     rebuild_tree_nodes(&mut app);
 
     app.inspect_subagent("a1", "sa-1");
@@ -135,7 +134,10 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_up_and_resumes_on_end_g_or_bottom(
     let _ = render_screen(&mut app, 100, 16);
     let initial_max = app.interaction.subagent_inspector_scroll.max_scroll;
     assert!(initial_max > 0);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, initial_max);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        initial_max
+    );
     assert!(app.interaction.subagent_inspector_scroll.auto_follow);
 
     app.apply_subagent_transcript_loaded("a1", "sa-1", Some(make_rich_snapshot("a1", "sa-1", 40)));
@@ -152,7 +154,10 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_up_and_resumes_on_end_g_or_bottom(
     app.apply_subagent_transcript_loaded("a1", "sa-1", Some(make_rich_snapshot("a1", "sa-1", 55)));
     let _ = render_screen(&mut app, 100, 16);
     assert!(!app.interaction.subagent_inspector_scroll.auto_follow);
-    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, paused_scroll);
+    assert_eq!(
+        app.interaction.subagent_inspector_scroll.scroll_y,
+        paused_scroll
+    );
 
     app.handle_key_event(key(KeyCode::End));
     assert!(app.interaction.subagent_inspector_scroll.auto_follow);
@@ -189,9 +194,10 @@ fn guard2_sticky_bottom_auto_follow_pauses_on_up_and_resumes_on_end_g_or_bottom(
 #[test]
 fn single_pane_suppresses_composer_ignores_write_keys_and_esc_exits_to_parent() {
     let mut app = build_app_with_threads(&["a1"]);
-    app.thread_store
-        .thread_subagents
-        .insert("a1".to_string(), vec![make_sa("sa-1", "Explorer", SubagentStatus::Running)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_sa("sa-1", "Explorer", SubagentStatus::Running)],
+    );
     rebuild_tree_nodes(&mut app);
 
     app.inspect_subagent("a1", "sa-1");
@@ -226,16 +232,19 @@ fn single_pane_suppresses_composer_ignores_write_keys_and_esc_exits_to_parent() 
 #[test]
 fn split_three_pin_stage_automounts_on_subagent_inspect_and_demounts_on_pinned_refocus() {
     let mut app = build_app_with_threads(&["a1", "a2", "a3"]);
-    app.thread_store
-        .thread_subagents
-        .insert("a1".to_string(), vec![make_sa("sa-1", "PinOneWorker", SubagentStatus::Running)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_sa("sa-1", "PinOneWorker", SubagentStatus::Running)],
+    );
     rebuild_tree_nodes(&mut app);
 
     app.execute_sidebar_command(":pin a1 1");
     app.execute_sidebar_command(":pin a2 2");
     app.execute_sidebar_command(":pin a3 3");
     assert_eq!(app.split.pinned.len(), 3);
-    assert!(app.split.is_four_grid_stage_demounted(app.is_stage_preview_active()));
+    assert!(app
+        .split
+        .is_four_grid_stage_demounted(app.is_stage_preview_active()));
     let _ = render_screen(&mut app, 140, 32);
     assert_eq!(app.split.rendered_panes.len(), 3);
 
@@ -254,7 +263,9 @@ fn split_three_pin_stage_automounts_on_subagent_inspect_and_demounts_on_pinned_r
         Some(("a1".to_string(), "sa-1".to_string()))
     );
     assert!(app.is_stage_preview_active());
-    assert!(!app.split.is_four_grid_stage_demounted(app.is_stage_preview_active()));
+    assert!(!app
+        .split
+        .is_four_grid_stage_demounted(app.is_stage_preview_active()));
 
     let screen = render_screen(&mut app, 140, 32);
     assert_eq!(app.split.rendered_panes.len(), 4);
@@ -386,11 +397,13 @@ fn hydration_lists_subagents_and_subagent_updated_refreshes_inspected_without_sp
     let refresh_count = app
         .pending_actions
         .iter()
-        .filter(|a| matches!(
-            a,
-            AppAction::FetchSubagentTranscript { thread_id, subagent_id }
-                if thread_id == "a1" && subagent_id == "sa-1"
-        ))
+        .filter(|a| {
+            matches!(
+                a,
+                AppAction::FetchSubagentTranscript { thread_id, subagent_id }
+                    if thread_id == "a1" && subagent_id == "sa-1"
+            )
+        })
         .count();
     assert_eq!(refresh_count, 1);
 }
@@ -405,19 +418,25 @@ fn dismiss_terminal_subagent_local_clears_expanded_group_when_only_running_remai
             make_sa("sa-done", "Done", SubagentStatus::Completed),
         ],
     );
-    app.interaction.expanded_subagent_groups.insert("a1".to_string());
+    app.interaction
+        .expanded_subagent_groups
+        .insert("a1".to_string());
     assert!(app.dismiss_terminal_subagent_local("a1", "sa-done"));
     assert!(!app.interaction.expanded_subagent_groups.contains("a1"));
-    assert_eq!(app.thread_store.thread_subagents.get("a1").map(Vec::len), Some(1));
+    assert_eq!(
+        app.thread_store.thread_subagents.get("a1").map(Vec::len),
+        Some(1)
+    );
 }
 
 #[test]
 fn dismiss_inspected_terminal_subagent_in_tree_split_mode_preserves_tree_cursor() {
     let mut app = build_app_with_threads(&["a1", "a2", "a3"]);
     app.execute_sidebar_command(":pin a1 1");
-    app.thread_store
-        .thread_subagents
-        .insert("a3".to_string(), vec![make_sa("sa-done", "Worker", SubagentStatus::Completed)]);
+    app.thread_store.thread_subagents.insert(
+        "a3".to_string(),
+        vec![make_sa("sa-done", "Worker", SubagentStatus::Completed)],
+    );
     rebuild_tree_nodes(&mut app);
     app.toggle_subagent_group_expand("a3");
     let sa_idx = app
@@ -425,7 +444,9 @@ fn dismiss_inspected_terminal_subagent_in_tree_split_mode_preserves_tree_cursor(
         .tree
         .nodes
         .iter()
-        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"))
+        .position(
+            |n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-done"),
+        )
         .unwrap();
     app.thread_store.tree.select_index(sa_idx);
     app.inspect_subagent("a3", "sa-done");

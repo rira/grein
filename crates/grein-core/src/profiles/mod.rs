@@ -579,7 +579,8 @@ impl ProfileConfig {
         if self.isolation.backend == IsolationBackend::Podman {
             let podman = self.isolation.podman.as_ref().ok_or_else(|| {
                 CoreError::SyncError(
-                    "podman isolation backend requires [isolation.podman] configuration".to_string(),
+                    "podman isolation backend requires [isolation.podman] configuration"
+                        .to_string(),
                 )
             })?;
             validate_container_image("podman isolation", &podman.image)?;
@@ -645,7 +646,10 @@ impl ProfileConfig {
                 }
             }
             validate_mounts(&format!("mcp_servers.{server_name}"), &server.mounts)?;
-            validate_key_map(&format!("mcp_servers.{server_name}.headers"), &server.headers)?;
+            validate_key_map(
+                &format!("mcp_servers.{server_name}.headers"),
+                &server.headers,
+            )?;
             validate_key_map(&format!("mcp_servers.{server_name}.env"), &server.env)?;
             validate_env_keys(
                 &format!("mcp_servers.{server_name}.env_from_host"),

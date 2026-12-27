@@ -445,7 +445,11 @@ fn test_cross_span_match_and_defensive_highlight_inputs() {
 
 #[test]
 fn test_reverse_search_without_anchor_and_reopen_resets_query() {
-    let lines = vec![Line::from("one"), Line::from("two"), Line::from("one again")];
+    let lines = vec![
+        Line::from("one"),
+        Line::from("two"),
+        Line::from("one again"),
+    ];
     let mut state = TranscriptSearchState::default();
     state.open(SearchDirection::Reverse);
     state.query = "one".to_string();
@@ -465,4 +469,3 @@ fn test_reverse_search_without_anchor_and_reopen_resets_query() {
     assert!(state.matches.is_empty());
     assert_eq!(state.current_index, None);
 }
-

@@ -78,7 +78,10 @@ fn test_poll_os_cwd_fallback_detects_cd_without_osc7() {
     assert_eq!(session.snapshot().cwd, None);
     assert_eq!(session.poll_os_cwd(), None);
 
-    let cd_cmd = format!("cd '{}' && printf '\\nCD_DONE_OK\\n'\n", dir2.path().display());
+    let cd_cmd = format!(
+        "cd '{}' && printf '\\nCD_DONE_OK\\n'\n",
+        dir2.path().display()
+    );
     session.write_bytes(cd_cmd.as_bytes()).expect("write cd");
     signal.wait_for(&session, Duration::from_secs(5), |s| {
         s.plain_text()
@@ -135,10 +138,7 @@ fn test_poll_os_cwd_preserves_osc7_until_actual_cd() {
         s.cwd.as_deref() == Some("/tmp/osc7-virtual")
     });
     assert_eq!(session.poll_os_cwd(), None);
-    assert_eq!(
-        session.snapshot().cwd.as_deref(),
-        Some("/tmp/osc7-virtual")
-    );
+    assert_eq!(session.snapshot().cwd.as_deref(), Some("/tmp/osc7-virtual"));
 
     let cd_cmd = format!("cd '{}' && printf '\\nREAL_CD\\n'\n", dir2.path().display());
     session.write_bytes(cd_cmd.as_bytes()).expect("write cd");
@@ -151,7 +151,10 @@ fn test_poll_os_cwd_preserves_osc7_until_actual_cd() {
         if let Some(cwd) = session.poll_os_cwd() {
             break cwd;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for poll_os_cwd");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for poll_os_cwd"
+        );
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(polled, canon_dir2);
@@ -176,9 +179,9 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
     let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
         s.exited
             && s.plain_text().lines().any(|line| {
-                line.trim()
-                    .strip_prefix("GC_PID=")
-                    .is_some_and(|rest| !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit()))
+                line.trim().strip_prefix("GC_PID=").is_some_and(|rest| {
+                    !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit())
+                })
             })
     });
     let gc_pid: libc::pid_t = snap
@@ -233,9 +236,9 @@ fn test_drop_kills_sighup_immune_grandchild_holding_slave_open() {
     let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
         s.exited
             && s.plain_text().lines().any(|line| {
-                line.trim()
-                    .strip_prefix("GC_PID=")
-                    .is_some_and(|rest| !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit()))
+                line.trim().strip_prefix("GC_PID=").is_some_and(|rest| {
+                    !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit())
+                })
             })
     });
     let gc_pid: libc::pid_t = snap
@@ -248,7 +251,11 @@ fn test_drop_kills_sighup_immune_grandchild_holding_slave_open() {
         })
         .expect("GC_PID printed in PTY output");
     assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
-    assert_eq!(snap.exit_code, Some(0), "exited_status_nowait must surface exit code 0 before Drop");
+    assert_eq!(
+        snap.exit_code,
+        Some(0),
+        "exited_status_nowait must surface exit code 0 before Drop"
+    );
     // Linux keeps slave PTY open while a grandchild holds it; macOS raises POLLHUP on session-leader exit
     // and reap_child_on_eof may already kill the orphan process group before Drop runs.
     #[cfg(target_os = "linux")]

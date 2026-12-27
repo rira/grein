@@ -153,7 +153,11 @@ async fn focus_workspace_route(
                         .focus_or_create_workspace_for_mode_and_profile(path, kind, profile_id)
                         .await?
                 }
-                None => engine.focus_or_create_workspace_for_mode(path, kind).await?,
+                None => {
+                    engine
+                        .focus_or_create_workspace_for_mode(path, kind)
+                        .await?
+                }
             }
         }
     };

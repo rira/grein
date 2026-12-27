@@ -172,7 +172,8 @@ impl AgentDriver for StartupCancelStubDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"), parent_tool_use_id: None,
+                text: format!("ok:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -284,10 +285,7 @@ async fn bug3_startup_cancel_pre_registration_and_post_clear_windows() {
 
     timeout(Duration::from_secs(2), async {
         loop {
-            if matches!(
-                rx.recv().await,
-                Some(TuiEngineEvent::TurnCancelled { .. })
-            ) {
+            if matches!(rx.recv().await, Some(TuiEngineEvent::TurnCancelled { .. })) {
                 break;
             }
         }
@@ -301,12 +299,21 @@ async fn bug3_startup_cancel_pre_registration_and_post_clear_windows() {
         "submit_prompt must not run when cancel_turn happens right after enqueue"
     );
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
 
     // 3c: Immediate steer_thread_turn right after enqueue_thread_turn (before tokio::spawn runs) cancels first and runs steer turn.
-    engine.resume_turn_queue(&main.thread_id).await.expect("resume");
+    engine
+        .resume_turn_queue(&main.thread_id)
+        .await
+        .expect("resume");
     let enq_steer = engine
         .enqueue_thread_turn(&main.thread_id, "cancelled-by-immediate-steer", &[])
         .await
@@ -553,7 +560,8 @@ async fn bug4_startup_cancel_cleans_partial_acp_session_and_tracks_pod_scope() {
 
     let eng2 = Arc::clone(&engine2);
     let m2 = main2.thread_id.clone();
-    let prep_turn = tokio::spawn(async move { eng2.send_turn_for_thread(&m2, "prep cancel").await });
+    let prep_turn =
+        tokio::spawn(async move { eng2.send_turn_for_thread(&m2, "prep cancel").await });
     timeout(Duration::from_secs(2), prep_entered.notified())
         .await
         .expect("entered prepare_spawn");

@@ -3,7 +3,9 @@ use std::path::Path;
 use grein_acp::{SecurityPolicy, SecurityPolicyPatch};
 use grein_core::profiles::{ProfileConfig, ProfilePolicyConfig};
 
-use crate::engine::{profile_policy_patch as engine_profile_policy_patch, DefaultPolicyResolver, PolicyResolverPort};
+use crate::engine::{
+    profile_policy_patch as engine_profile_policy_patch, DefaultPolicyResolver, PolicyResolverPort,
+};
 
 pub fn build_runtime_policy(mode: &str, cwd: &Path) -> SecurityPolicy {
     DefaultPolicyResolver.build_runtime_policy(mode, cwd)

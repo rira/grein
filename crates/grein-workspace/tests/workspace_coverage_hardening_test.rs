@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use common::init_git_repo_with_file;
-use grein_workspace::allocator::{ThreadId, WorktreeAllocator, WorktreeMode, WorkspaceError};
+use grein_workspace::allocator::{ThreadId, WorkspaceError, WorktreeAllocator, WorktreeMode};
 use grein_workspace::diff::compute_directory_diff;
 use grein_workspace::environment::{detect_environment, EnvironmentDetector, WorkspaceEnvironment};
 use grein_workspace::git::{GitError, GitRepository, MergeResult};
@@ -39,9 +39,7 @@ fn allocator_teardown_keep_discard_dirty_autoprune_and_exclude_newline() {
     let tid_shared = ThreadId::new("shared-prune");
     assert_eq!(tid_shared.as_str(), "shared-prune");
     assert_eq!(tid_shared.to_string(), "shared-prune");
-    let mut shared_session = allocator
-        .open_session(tid_shared)
-        .expect("open shared");
+    let mut shared_session = allocator.open_session(tid_shared).expect("open shared");
     assert_eq!(shared_session.branch_name(), "worktree-shared-prune");
     assert_eq!(
         shared_session.worktree_dir(),
@@ -109,7 +107,10 @@ fn allocator_teardown_keep_discard_dirty_autoprune_and_exclude_newline() {
 
     let io_ws_err: WorkspaceError = std::io::Error::other("disk full").into();
     assert!(io_ws_err.to_string().contains("I/O error:"));
-    assert_eq!(WorkspaceError::InvalidPath.to_string(), "Invalid worktree path");
+    assert_eq!(
+        WorkspaceError::InvalidPath.to_string(),
+        "Invalid worktree path"
+    );
     assert_eq!(
         WorkspaceError::MergeConflict(vec!["a.rs".into(), "b.rs".into()]).to_string(),
         "Merge conflict in files: a.rs, b.rs"
@@ -147,13 +148,12 @@ fn diff_added_deleted_non_nul_invalid_utf8_and_shadow_recreate() {
     fs::write(primary.join("deleted.txt"), "old1\nold2\n").expect("write deleted");
     fs::write(shadow_dir.join("added.txt"), "new1\n").expect("write added");
     fs::write(primary.join("bad_utf8.dat"), [0xff_u8, 0xfe, 0x80]).expect("write invalid utf8 1");
-    fs::write(shadow_dir.join("bad_utf8.dat"), [0xff_u8, 0xfe, 0x81]).expect("write invalid utf8 2");
+    fs::write(shadow_dir.join("bad_utf8.dat"), [0xff_u8, 0xfe, 0x81])
+        .expect("write invalid utf8 2");
 
     let diff = compute_directory_diff(&primary, &shadow_dir).expect("compute diff");
     assert!(diff.contains("--- a/added.txt\n+++ b/added.txt\n@@ -0,0 +1 @@\n+new1\n"));
-    assert!(
-        diff.contains("--- a/deleted.txt\n+++ b/deleted.txt\n@@ -1,2 +0,0 @@\n-old1\n-old2\n")
-    );
+    assert!(diff.contains("--- a/deleted.txt\n+++ b/deleted.txt\n@@ -1,2 +0,0 @@\n-old1\n-old2\n"));
     assert!(diff.contains("Binary files a/bad_utf8.dat and b/bad_utf8.dat differ\n"));
 
     let missing_diff =
@@ -275,14 +275,10 @@ fn pty_session_edge_cases_resize_zero_empty_write_and_post_exit_poll() {
     assert_eq!(session.poll_os_cwd(), None);
 
     let missing_cwd = Path::new("/nonexistent/grein/pty/cwd/path");
-    assert!(InteractivePtySession::spawn(
-        missing_cwd,
-        24,
-        80,
-        Some("/bin/sh"),
-        Arc::new(|| {})
-    )
-    .is_err());
+    assert!(
+        InteractivePtySession::spawn(missing_cwd, 24, 80, Some("/bin/sh"), Arc::new(|| {}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -316,14 +312,9 @@ fn shell_pty_and_interactive_session_concurrent_stress_test() {
                             st.1.notify_all();
                         })
                     };
-                    let session = InteractivePtySession::spawn(
-                        &cwd,
-                        24,
-                        80,
-                        Some("/bin/sh"),
-                        signal_cb,
-                    )
-                    .expect("concurrent interactive pty spawn");
+                    let session =
+                        InteractivePtySession::spawn(&cwd, 24, 80, Some("/bin/sh"), signal_cb)
+                            .expect("concurrent interactive pty spawn");
                     session.write_bytes(b"exit 0\n").expect("exit shell");
                     let deadline = Instant::now() + Duration::from_secs(5);
                     let mut guard = signal_state.0.lock().expect("lock");
@@ -564,9 +555,8 @@ fn shell_respects_user_shell_env_var_isolated() {
         assert_eq!(pty_out.exit_code, 0);
         assert_eq!(pty_out.stdout.trim(), expected_shell.as_ref());
 
-        let pipe_out =
-            run_shell_command_blocking(dir.path(), cmd, Duration::from_secs(5), 1024)
-                .expect("pipe runs with SHELL");
+        let pipe_out = run_shell_command_blocking(dir.path(), cmd, Duration::from_secs(5), 1024)
+            .expect("pipe runs with SHELL");
         assert_eq!(pipe_out.exit_code, 0);
         assert_eq!(pipe_out.stdout.trim(), expected_shell.as_ref());
         return;
@@ -632,7 +622,9 @@ fn shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated() {
         );
         assert_eq!(alias_out.stdout.trim(), "GIT_OK update");
         assert!(
-            !alias_out.stderr.contains("cannot set terminal process group"),
+            !alias_out
+                .stderr
+                .contains("cannot set terminal process group"),
             "unexpected job control warning: {:?}",
             alias_out.stderr
         );
@@ -654,9 +646,17 @@ fn shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated() {
             4096,
         )
         .expect("default !cmd with SHELL=bash runs");
-        assert_eq!(default_bang_out.exit_code, 0, "stderr: {}", default_bang_out.stderr);
+        assert_eq!(
+            default_bang_out.exit_code, 0,
+            "stderr: {}",
+            default_bang_out.stderr
+        );
         assert_eq!(default_bang_out.stdout.trim(), "GIT_OK update");
-        assert!(default_bang_out.stderr.trim().is_empty(), "stderr: {:?}", default_bang_out.stderr);
+        assert!(
+            default_bang_out.stderr.trim().is_empty(),
+            "stderr: {:?}",
+            default_bang_out.stderr
+        );
 
         let unknown_out = run_shell_command_with_pty_and_options_blocking(
             dir.path(),
@@ -670,7 +670,9 @@ fn shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated() {
         assert_eq!(unknown_out.exit_code, 127, "stderr: {}", unknown_out.stderr);
         assert!(!unknown_out.timed_out);
         assert!(
-            !unknown_out.stderr.contains("cannot set terminal process group"),
+            !unknown_out
+                .stderr
+                .contains("cannot set terminal process group"),
             "unexpected job control warning: {:?}",
             unknown_out.stderr
         );
@@ -719,8 +721,8 @@ fn relative_dot_git_discovery_in_nested_subdir_isolated() {
             status.git_repo_detected,
             "EnvironmentDetector::detect(\".\") must find ancestor .git from nested subdir"
         );
-        let discovered =
-            GitRepository::discover(".").expect("GitRepository::discover(\".\") must find ancestor .git");
+        let discovered = GitRepository::discover(".")
+            .expect("GitRepository::discover(\".\") must find ancestor .git");
         assert!(discovered.root().join(".git").exists());
         return;
     }

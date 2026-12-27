@@ -156,7 +156,11 @@ impl App {
         }
     }
 
-    pub fn apply_snapshots_loaded(&mut self, thread_id: &str, mut snapshots: Vec<WorkspaceSnapshot>) {
+    pub fn apply_snapshots_loaded(
+        &mut self,
+        thread_id: &str,
+        mut snapshots: Vec<WorkspaceSnapshot>,
+    ) {
         sort_snapshots_newest_first(&mut snapshots);
         self.interaction
             .thread_snapshots
@@ -246,8 +250,7 @@ impl App {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let expected = if !list.is_empty() {
-            selected_snapshot_id(tl, list)
-                .and_then(|id| resolve_diff_pair(list, id, tl.diff_mode))
+            selected_snapshot_id(tl, list).and_then(|id| resolve_diff_pair(list, id, tl.diff_mode))
         } else if tl.diff_mode == SnapshotDiffMode::VsLive {
             tl.selected_snapshot_id.map(|id| (id, None))
         } else {
@@ -354,7 +357,11 @@ impl App {
         thread_id: Option<&str>,
         preselect: Option<SnapshotId>,
     ) {
-        if !self.interaction.stage_views.is_enabled(StageViewId::Snapshots) {
+        if !self
+            .interaction
+            .stage_views
+            .is_enabled(StageViewId::Snapshots)
+        {
             self.set_typed_notice(
                 StatusNoticeKind::Warning,
                 "Snapshots Timeline is disabled in stage view settings",

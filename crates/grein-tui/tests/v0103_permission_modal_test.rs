@@ -1,6 +1,4 @@
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_tui::app::{App, PendingPermission};
 use grein_tui::engine_port::{PermissionOption, TuiEngineEvent};
 use grein_tui::runner::{apply_engine_event, draw_frame_mut};
@@ -106,7 +104,10 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
     assert!(screen.contains("1. Allow once"), "{screen}");
     assert!(screen.contains("2. Allow always"), "{screen}");
     assert!(screen.contains("3. Reject once (Deny once)"), "{screen}");
-    assert!(screen.contains("4. Reject always (Deny always)"), "{screen}");
+    assert!(
+        screen.contains("4. Reject always (Deny always)"),
+        "{screen}"
+    );
     assert!(
         !screen.contains("(allow_once)") && !screen.contains("(reject_once)"),
         "raw snake_case option kinds must be humanized:\n{screen}"
@@ -163,10 +164,16 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
     app.handle_key_event(key_mod(KeyCode::Char('b'), KeyModifiers::CONTROL));
     assert_eq!(app.modals.permission_scroll_offset, 0);
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.modals.permission_scroll_offset, app.modals.permission_max_scroll);
+    assert_eq!(
+        app.modals.permission_scroll_offset,
+        app.modals.permission_max_scroll
+    );
     let at_bottom = render_screen(&mut app, 80, 24);
     assert!(at_bottom.contains("print('line_50')"), "{at_bottom}");
-    assert!(at_bottom.contains("4. Reject always (Deny always)"), "{at_bottom}");
+    assert!(
+        at_bottom.contains("4. Reject always (Deny always)"),
+        "{at_bottom}"
+    );
     app.handle_key_event(key(KeyCode::Home));
     assert_eq!(app.modals.permission_scroll_offset, 0);
 }

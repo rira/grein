@@ -220,7 +220,9 @@ impl ThreadUseCasePort for EngineClient {
         cwd: &Path,
         kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
-        self.inner.focus_or_create_workspace_for_mode(cwd, kind).await
+        self.inner
+            .focus_or_create_workspace_for_mode(cwd, kind)
+            .await
     }
     async fn focus_or_create_workspace_for_mode_and_profile(
         &self,

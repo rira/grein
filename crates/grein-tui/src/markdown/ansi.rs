@@ -496,7 +496,10 @@ mod tests {
         assert_eq!(line_text(&line), "hib_ul");
         assert_eq!(line.spans[0].style.fg, Some(Color::Yellow));
         assert_eq!(line.spans[1].style.fg, Some(Color::Rgb(12, 34, 56)));
-        assert!(line.spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(line.spans[1]
+            .style
+            .add_modifier
+            .contains(Modifier::UNDERLINED));
 
         let tokyo = ThemePalette::from_preset(crate::theme::ThemePreset::TokyoNight);
         let themed_stderr = render_ansi_text_with_theme("[stderr]\nboom", &tokyo);

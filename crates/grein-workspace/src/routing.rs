@@ -151,8 +151,7 @@ impl RoutingWorkspaceIsolator {
             self.shadow_snapshot =
                 Arc::new(existing_shadow_snap.clone().with_snapshots_base_dir(dir));
         } else {
-            self.shadow_snapshot =
-                Arc::new(ShadowCopyIsolator::new().with_snapshots_base_dir(dir));
+            self.shadow_snapshot = Arc::new(ShadowCopyIsolator::new().with_snapshots_base_dir(dir));
         }
         self
     }
@@ -213,7 +212,11 @@ impl WorkspaceIsolationPort for RoutingWorkspaceIsolator {
             Some(hint) if Self::is_git_workspace(hint) => {
                 (Some(hint), None, resolve_primary_repo_root(hint))
             }
-            Some(hint) => (None, Some(hint), ShadowCopyIsolator::resolve_primary_dir(hint)),
+            Some(hint) => (
+                None,
+                Some(hint),
+                ShadowCopyIsolator::resolve_primary_dir(hint),
+            ),
             None => (None, None, None),
         };
 
@@ -688,7 +691,9 @@ mod tests {
 
         let listed = isolator.list_worktrees(std::slice::from_ref(&shadow_dir), None);
         assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|w| w.path == non_git_root && w.is_primary));
+        assert!(listed
+            .iter()
+            .any(|w| w.path == non_git_root && w.is_primary));
         assert!(listed
             .iter()
             .any(|w| w.path == shadow_dir && w.is_grein_managed && w.dirty_count == 1));
@@ -707,7 +712,9 @@ mod tests {
         );
 
         let missing = temp.path().join("does-not-exist");
-        assert!(isolator.open_thread_worktree(&missing, "t-missing", None).is_err());
+        assert!(isolator
+            .open_thread_worktree(&missing, "t-missing", None)
+            .is_err());
         assert_eq!(
             isolator.diff_preview(&missing, 20),
             "Worktree directory not found\n"
@@ -729,10 +736,11 @@ mod tests {
                 thread_id: &str,
                 _current_cwd: Option<&Path>,
             ) -> Result<PathBuf, WorkspaceError> {
-                self.calls
-                    .lock()
-                    .unwrap()
-                    .push(format!("open:{}:{}", workspace_root.display(), thread_id));
+                self.calls.lock().unwrap().push(format!(
+                    "open:{}:{}",
+                    workspace_root.display(),
+                    thread_id
+                ));
                 Ok(workspace_root.join(thread_id))
             }
 
@@ -773,10 +781,8 @@ mod tests {
 
         let git_stub = Arc::new(RecordingIsolator::default());
         let shadow_stub = Arc::new(RecordingIsolator::default());
-        let isolator = RoutingWorkspaceIsolator::with_collaborators(
-            git_stub.clone(),
-            shadow_stub.clone(),
-        );
+        let isolator =
+            RoutingWorkspaceIsolator::with_collaborators(git_stub.clone(), shadow_stub.clone());
 
         let _ = isolator
             .open_thread_worktree(&git_root, "t1", None)

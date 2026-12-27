@@ -200,9 +200,7 @@ async fn deferred_pop_on_local_pending_in_flight_dedupe_draft_guard_and_pruning(
     state
         .local_to_server_queue_ids
         .insert("local-b".into(), ("t1".into(), "srv-b".into()));
-    state
-        .deferred_pops
-        .insert("local-c".into(), "t1".into());
+    state.deferred_pops.insert("local-c".into(), "t1".into());
     process_streamed_engine_event(
         &mut app,
         TuiEngineEvent::ThreadDeleted {
@@ -287,7 +285,10 @@ fn turn_enqueue_confirmed_not_started_resets_optimistic_streaming_when_no_active
     let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
     app.submit_composer_prompt("hello");
     assert_eq!(
-        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t1")
+            .map(String::as_str),
         Some("streaming")
     );
 
@@ -307,7 +308,10 @@ fn turn_enqueue_confirmed_not_started_resets_optimistic_streaming_when_no_active
     );
 
     assert_eq!(
-        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        app.thread_store
+            .thread_statuses
+            .get("t1")
+            .map(String::as_str),
         Some("idle")
     );
     assert!(!app.thread_store.thread_turn_started_ms.contains_key("t1"));
@@ -407,10 +411,11 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
             queue_id: &str,
             prompt: &str,
         ) -> std::io::Result<()> {
-            self.edits
-                .lock()
-                .unwrap()
-                .push((thread_id.to_string(), queue_id.to_string(), prompt.to_string()));
+            self.edits.lock().unwrap().push((
+                thread_id.to_string(),
+                queue_id.to_string(),
+                prompt.to_string(),
+            ));
             if *self.not_found.lock().unwrap() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::NotFound,
@@ -446,15 +451,23 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
     let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
 
     app.submit_composer_prompt("original");
-    let lid = app.thread_store.thread_queued_turns["t1"][0].queue_id.clone();
+    let lid = app.thread_store.thread_queued_turns["t1"][0]
+        .queue_id
+        .clone();
     assert!(app.begin_edit_queued_prompt("t1", &lid));
     app.composer.input_buffer = "edited".to_string();
     app.submit_composer_prompt("edited");
-    assert_eq!(app.thread_store.thread_queued_turns["t1"][0].content, "edited");
+    assert_eq!(
+        app.thread_store.thread_queued_turns["t1"][0].content,
+        "edited"
+    );
 
     crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-    assert!(edits.lock().unwrap().is_empty(), "must defer edit until server queue_id arrives");
+    assert!(
+        edits.lock().unwrap().is_empty(),
+        "must defer edit until server queue_id arrives"
+    );
 
     while let Ok(ev) = local_ev_rx.try_recv() {
         process_runner_local_event(&mut app, ev, &mut e_rx, &mut state);
@@ -463,7 +476,11 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     assert_eq!(
         *edits.lock().unwrap(),
-        vec![("t1".to_string(), "q-srv-edit".to_string(), "edited".to_string())]
+        vec![(
+            "t1".to_string(),
+            "q-srv-edit".to_string(),
+            "edited".to_string()
+        )]
     );
 
     *not_found.lock().unwrap() = true;

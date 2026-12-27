@@ -1,6 +1,4 @@
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::app::{
     palette_command_specs, resolve_composer_arg_candidates, App, AppAction, FocusedPane,
@@ -186,8 +184,16 @@ fn vertical_divider_mouse_drag_updates_two_equal_and_four_grid_and_defers_pty_re
     let target_x = start_x + 16;
 
     app.pending_actions.clear();
-    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), start_x, start_y)));
-    assert!(app.handle_mouse_event(mouse(MouseEventKind::Drag(MouseButton::Left), target_x, start_y)));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        start_x,
+        start_y
+    )));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        target_x,
+        start_y
+    )));
     assert!(
         app.split.ratios.col_x > DEFAULT_SPLIT_RATIO_PERMILLE,
         "expected col_x > 500 during drag, got {:?}",
@@ -201,7 +207,11 @@ fn vertical_divider_mouse_drag_updates_two_equal_and_four_grid_and_defers_pty_re
         app.pending_actions
     );
 
-    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), target_x, start_y)));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        target_x,
+        start_y
+    )));
     assert!(
         app.pending_actions
             .iter()
@@ -244,12 +254,10 @@ fn vertical_divider_mouse_drag_updates_two_equal_and_four_grid_and_defers_pty_re
     assert!(grid_app.split.ratios.col_x < DEFAULT_SPLIT_RATIO_PERMILLE);
     assert_eq!(grid_app.split.ratios.left_y, DEFAULT_SPLIT_RATIO_PERMILLE);
     assert_eq!(grid_app.split.ratios.right_y, DEFAULT_SPLIT_RATIO_PERMILLE);
-    assert!(
-        !grid_app
-            .pending_actions
-            .iter()
-            .any(|a| matches!(a, AppAction::PtyResize { .. }))
-    );
+    assert!(!grid_app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::PtyResize { .. })));
     assert!(grid_app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         g_target_x,
@@ -395,11 +403,7 @@ fn four_grid_independent_row_dividers_magnetic_snap_breakout_and_cross_section_d
         dest_x,
         dest_y
     )));
-    assert!(app.handle_mouse_event(mouse(
-        MouseEventKind::Up(MouseButton::Left),
-        dest_x,
-        dest_y
-    )));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), dest_x, dest_y)));
     assert!(app.split.ratios.col_x > prev_col);
     assert!(app.split.ratios.left_y > prev_y);
     assert_eq!(app.split.ratios.left_y, app.split.ratios.right_y);
@@ -458,7 +462,11 @@ fn double_click_on_divider_resets_single_seam_or_all_on_cross_section() {
     assert_eq!(app.split.ratios.col_x, 650);
 
     // Opening Help modal mid-drag clears active_divider_drag cleanly
-    app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), cross.rect.x, cross.rect.y));
+    app.handle_mouse_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        cross.rect.x,
+        cross.rect.y,
+    ));
     assert!(app.split.active_divider_drag.is_some());
     app.handle_key_event(alt(KeyCode::Char('p')));
     assert!(app.split.active_divider_drag.is_none());
@@ -511,7 +519,11 @@ fn keyboard_alt_shift_arrows_and_alt_zero_resize_snap_breakout_reset_and_pty_pas
             _ => None,
         })
         .collect();
-    assert_eq!(writes.len(), 2, "expected PTY passthrough bytes: {writes:?}");
+    assert_eq!(
+        writes.len(),
+        2,
+        "expected PTY passthrough bytes: {writes:?}"
+    );
 
     // 2. TwoEqual: Left/Right adjust col_x; Up/Down is a no-op
     let mut two_app = build_resize_test_app();
@@ -528,7 +540,14 @@ fn keyboard_alt_shift_arrows_and_alt_zero_resize_snap_breakout_reset_and_pty_pas
         .iter()
         .any(|a| matches!(a, AppAction::PtyResize { thread_id, .. } if thread_id == "s1")));
     assert!(two_app.handle_key_event(alt_shift(KeyCode::Up)));
-    assert_eq!(two_app.split.ratios, SplitRatios { col_x: 550, left_y: 500, right_y: 500 });
+    assert_eq!(
+        two_app.split.ratios,
+        SplitRatios {
+            col_x: 550,
+            left_y: 500,
+            right_y: 500
+        }
+    );
     assert!(two_app.handle_key_event(alt_shift(KeyCode::Left)));
     assert_eq!(two_app.split.ratios.col_x, 500);
 
@@ -550,7 +569,10 @@ fn keyboard_alt_shift_arrows_and_alt_zero_resize_snap_breakout_reset_and_pty_pas
     let mut grid_app = build_resize_test_app();
     setup_mounted_four_grid(&mut grid_app);
     draw_frame_mut(&mut term, &mut grid_app).unwrap();
-    assert_eq!(grid_app.split.effective_layout(false), SplitLayout::FourGrid);
+    assert_eq!(
+        grid_app.split.effective_layout(false),
+        SplitLayout::FourGrid
+    );
 
     let stage_slot = grid_app.split.stage_slot_id();
     assert_eq!(grid_app.split.focused_pane, stage_slot);
@@ -707,10 +729,15 @@ fn resize_slash_commands_autocomplete_palette_and_help_modal_fit_110x30() {
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert!(comp_matches.iter().any(|m| m == "reset"), "{comp_matches:?}");
+    assert!(
+        comp_matches.iter().any(|m| m == "reset"),
+        "{comp_matches:?}"
+    );
 
     app.open_command_palette("resize ");
-    let (_, _, _, pal_cands) = app.palette_arg_candidates().expect("palette arg candidates");
+    let (_, _, _, pal_cands) = app
+        .palette_arg_candidates()
+        .expect("palette arg candidates");
     assert!(pal_cands.iter().any(|c| c == "align"), "{pal_cands:?}");
     app.handle_key_event(key(KeyCode::Esc));
 

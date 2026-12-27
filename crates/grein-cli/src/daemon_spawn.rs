@@ -258,7 +258,8 @@ fn read_log_tail(log_path: &Path) -> String {
     if file.seek(SeekFrom::Start(start_pos)).is_err() {
         return String::new();
     }
-    let mut buf = Vec::with_capacity(usize::try_from(len.min(max_bytes)).unwrap_or(LOG_TAIL_MAX_BYTES));
+    let mut buf =
+        Vec::with_capacity(usize::try_from(len.min(max_bytes)).unwrap_or(LOG_TAIL_MAX_BYTES));
     if file.take(max_bytes).read_to_end(&mut buf).is_err() {
         return String::new();
     }
@@ -423,7 +424,8 @@ pub(crate) fn migrate_legacy_workspaces_into_global_db(storage: &SqliteStorage, 
     let anchor_str = anchor.to_string_lossy();
 
     let legacy_db = workspace_db_path(&anchor);
-    if let Err(err) = storage.migrate_legacy_workspace_db(&legacy_db, Some(&anchor_str), &legacy_key)
+    if let Err(err) =
+        storage.migrate_legacy_workspace_db(&legacy_db, Some(&anchor_str), &legacy_key)
     {
         tracing::warn!(
             path = %legacy_db.display(),
@@ -504,16 +506,15 @@ mod tests {
             "#!/bin/sh\necho 'simulated boot failure' >&2\nexit 1\n",
         );
 
-        let err = ensure_background_daemon_running_with_exe(
-            &script,
-            &socket_path,
-            &db_path,
-            &log_path,
-        )
-        .expect_err("early exit must error");
+        let err =
+            ensure_background_daemon_running_with_exe(&script, &socket_path, &db_path, &log_path)
+                .expect_err("early exit must error");
 
         let msg = err.to_string();
-        assert!(msg.contains("simulated boot failure"), "unexpected error: {msg}");
+        assert!(
+            msg.contains("simulated boot failure"),
+            "unexpected error: {msg}"
+        );
         let probe = open_spawn_lock_file(&lock_path).expect("reopen persistent lock");
         assert!(
             try_flock_exclusive(&probe).expect("flock probe"),
@@ -629,13 +630,8 @@ mod tests {
             UnixListener::bind(&sock_for_thread).expect("bind simulated daemon socket")
         });
 
-        ensure_background_daemon_running_with_exe(
-            &script,
-            &socket_path,
-            &db_path,
-            &log_path,
-        )
-        .expect("spawn must succeed once socket accepts connections");
+        ensure_background_daemon_running_with_exe(&script, &socket_path, &db_path, &log_path)
+            .expect("spawn must succeed once socket accepts connections");
 
         let _listener = binder.join().expect("binder thread");
         let recorded = fs::read_to_string(&info_path).expect("read spawn info");
@@ -672,7 +668,12 @@ mod tests {
         let legacy_a_db = workspace_db_path(&canon_a);
         fs::create_dir_all(legacy_a_db.parent().unwrap()).expect("mkdir legacy_a");
         let legacy_a = SqliteStorage::open(&legacy_a_db).expect("open legacy a");
-        let root_a = ConversationNode::new(NodeId::new(), None::<NodeId>, AuthorRole::User, "a-msg".into());
+        let root_a = ConversationNode::new(
+            NodeId::new(),
+            None::<NodeId>,
+            AuthorRole::User,
+            "a-msg".into(),
+        );
         legacy_a.insert_node(&root_a).expect("insert a node");
         let anchor_a_id = AnchorId::new();
         legacy_a
@@ -694,7 +695,12 @@ mod tests {
         let dotgrein_db = canon_a.join(".grein").join("session.db");
         fs::create_dir_all(dotgrein_db.parent().unwrap()).expect("mkdir dotgrein");
         let dotgrein = SqliteStorage::open(&dotgrein_db).expect("open dotgrein");
-        let root_d = ConversationNode::new(NodeId::new(), None::<NodeId>, AuthorRole::User, "d-msg".into());
+        let root_d = ConversationNode::new(
+            NodeId::new(),
+            None::<NodeId>,
+            AuthorRole::User,
+            "d-msg".into(),
+        );
         dotgrein.insert_node(&root_d).expect("insert d node");
         let anchor_d_id = AnchorId::new();
         dotgrein
@@ -713,7 +719,9 @@ mod tests {
             .expect("create dotgrein thread");
         drop(dotgrein);
 
-        let corrupt_db = legacy_workspaces_dir().join("corrupt-0123456789abcdef").join("session.db");
+        let corrupt_db = legacy_workspaces_dir()
+            .join("corrupt-0123456789abcdef")
+            .join("session.db");
         fs::create_dir_all(corrupt_db.parent().unwrap()).expect("mkdir corrupt");
         fs::write(&corrupt_db, b"not a sqlite database").expect("write corrupt");
 
@@ -723,8 +731,13 @@ mod tests {
         // Second call must be idempotent.
         migrate_legacy_workspaces_into_global_db(&global_storage, &workspace_a);
 
-        let threads = global_storage.list_threads().expect("list migrated threads");
-        let t_a = threads.iter().find(|t| t.id == tid_a).expect("t-a migrated");
+        let threads = global_storage
+            .list_threads()
+            .expect("list migrated threads");
+        let t_a = threads
+            .iter()
+            .find(|t| t.id == tid_a)
+            .expect("t-a migrated");
         assert_eq!(t_a.cwd.as_deref(), Some(canon_a.to_string_lossy().as_ref()));
         assert_eq!(
             t_a.workspace_root.as_deref(),

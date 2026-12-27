@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use grein_acp::{AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent, StdioAgentDriverFactory};
+use grein_acp::{
+    AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent, StdioAgentDriverFactory,
+};
 use grein_core::model::{NodeId, ThreadId};
 use grein_core::port::dto::SubagentStatus;
 use grein_core::storage::sqlite::SqliteStorage;
@@ -61,7 +63,9 @@ async fn late_invoke_subagent_tool_call_update_does_not_resurrect_cancelled_laye
     tokio::time::sleep(Duration::from_millis(30)).await;
     engine.runtime.reconcile_parent_idle(&main.thread_id, true);
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-inv-cancel"),
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-inv-cancel"),
         Some(SubagentStatus::Failed)
     );
 
@@ -81,7 +85,9 @@ async fn late_invoke_subagent_tool_call_update_does_not_resurrect_cancelled_laye
         .unwrap();
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(
-        engine.runtime.layer1_subagent_status(&main.thread_id, "sa-inv-cancel"),
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-inv-cancel"),
         Some(SubagentStatus::Failed),
         "late InvokeSubagent completion must not resurrect Failed subagent back to Running"
     );

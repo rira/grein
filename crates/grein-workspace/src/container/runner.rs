@@ -33,7 +33,11 @@ impl SystemContainerCommandRunner {
 }
 
 impl ContainerCommandRunner for SystemContainerCommandRunner {
-    fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError> {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
         self.run_with_env(program, args, &[])
     }
 
@@ -73,9 +77,10 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
             ProcessError::Spawn(io_err) => {
                 ContainerError::Io(format!("failed to spawn `{program}`: {io_err}"))
             }
-            ProcessError::Timeout(_) => {
-                ContainerError::Io(format!("command `{program}` timed out after {:?}", self.timeout))
-            }
+            ProcessError::Timeout(_) => ContainerError::Io(format!(
+                "command `{program}` timed out after {:?}",
+                self.timeout
+            )),
             ProcessError::Wait(io_err) => {
                 ContainerError::Io(format!("failed waiting for `{program}`: {io_err}"))
             }

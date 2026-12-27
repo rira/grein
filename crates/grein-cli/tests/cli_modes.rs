@@ -120,7 +120,10 @@ fn test_default_paths_use_xdg_state_and_runtime_dirs() {
 
     let sock = grein_cli::daemon::default_socket_path();
     assert_eq!(sock, grein_core::paths::global_daemon_socket_path());
-    assert_eq!(sock.file_name().and_then(|n| n.to_str()), Some("daemon.sock"));
+    assert_eq!(
+        sock.file_name().and_then(|n| n.to_str()),
+        Some("daemon.sock")
+    );
     assert_eq!(
         sock.parent(),
         Some(grein_core::paths::runtime_base_dir().as_path())
@@ -469,10 +472,7 @@ fn test_doctor_json_subcommand() {
         serde_json::from_str(&stdout).expect("doctor --json output must be valid JSON");
     assert_eq!(report["ok"], true);
     let checks = report["checks"].as_array().expect("checks array");
-    let names: Vec<&str> = checks
-        .iter()
-        .filter_map(|c| c["name"].as_str())
-        .collect();
+    let names: Vec<&str> = checks.iter().filter_map(|c| c["name"].as_str()).collect();
     for expected in [
         "git",
         "shell",
@@ -499,9 +499,18 @@ fn test_doctor_json_subcommand() {
     let expected_state = state_base.clone();
     let expected_db = state_base.join("session.db");
     let expected_sock = grein_core::paths::global_daemon_socket_path_with_base(&runtime_base);
-    assert!(ws_detail.contains(&expected_state.display().to_string()), "{ws_detail}");
-    assert!(ws_detail.contains(&expected_db.display().to_string()), "{ws_detail}");
-    assert!(ws_detail.contains(&expected_sock.display().to_string()), "{ws_detail}");
+    assert!(
+        ws_detail.contains(&expected_state.display().to_string()),
+        "{ws_detail}"
+    );
+    assert!(
+        ws_detail.contains(&expected_db.display().to_string()),
+        "{ws_detail}"
+    );
+    assert!(
+        ws_detail.contains(&expected_sock.display().to_string()),
+        "{ws_detail}"
+    );
     assert!(
         !prefs_db.exists(),
         "doctor must not eagerly create prefs.db when absent"
@@ -541,10 +550,9 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
         .args(["--only", "theme"])
         .assert()
         .success();
-    let exported_json: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(&theme_json).expect("read exported json"),
-    )
-    .expect("parse exported json");
+    let exported_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&theme_json).expect("read exported json"))
+            .expect("parse exported json");
     assert_eq!(exported_json["preferences"]["theme"]["name"], "nord");
     assert_eq!(exported_json["preferences"]["theme"]["accent"], "#112233");
     assert!(exported_json["preferences"].get("keybinding").is_none());
@@ -552,7 +560,15 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
 
     // Export --only keybinding to stdout.
     let kb_assert = run_grein()
-        .args(["settings", "export", "-", "--format", "toml", "--only", "keybinding"])
+        .args([
+            "settings",
+            "export",
+            "-",
+            "--format",
+            "toml",
+            "--only",
+            "keybinding",
+        ])
         .assert()
         .success();
     let kb_toml = String::from_utf8(kb_assert.get_output().stdout.clone()).expect("utf8");
@@ -589,8 +605,11 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
 
     // Scoped --only ui --replace replaces only ui section.
     let ui_toml = temp_dir.path().join("ui.toml");
-    std::fs::write(&ui_toml, "[theme]\nname = \"ignored\"\n[ui]\ncompact = \"true\"\n")
-        .expect("write ui.toml");
+    std::fs::write(
+        &ui_toml,
+        "[theme]\nname = \"ignored\"\n[ui]\ncompact = \"true\"\n",
+    )
+    .expect("write ui.toml");
     run_grein()
         .args(["settings", "import"])
         .arg(&ui_toml)
@@ -699,10 +718,7 @@ fn test_theme_export_import_preserves_keybindings_and_ui() {
         .success();
     let all_json: serde_json::Value =
         serde_json::from_slice(&exported_all.get_output().stdout).expect("parse all json");
-    assert_eq!(
-        all_json["preferences"]["theme"]["name"],
-        "catppuccin-mocha"
-    );
+    assert_eq!(all_json["preferences"]["theme"]["name"], "catppuccin-mocha");
     assert_eq!(all_json["preferences"]["theme"]["accent"], "#ff5599");
     assert_eq!(all_json["preferences"]["keybinding"]["quit"], "q");
     assert_eq!(all_json["preferences"]["ui"]["sidebar_width"], "40");

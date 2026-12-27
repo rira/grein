@@ -2,8 +2,8 @@ mod plist;
 
 use std::path::PathBuf;
 
-use grein_tui::terminal::{TerminalEnv, TerminalKind};
 use ::plist::{Dictionary, Value};
+use grein_tui::terminal::{TerminalEnv, TerminalKind};
 
 use crate::terminal::port::{
     ChangeAction, ConfigFsPort, InstallStatus, OsFamily, PlannedChange, RevertReceipt, SetupPlan,

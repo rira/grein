@@ -52,12 +52,19 @@ pub(super) fn save_attachments_to_state_dir(
     use std::io::Write;
     let dir = state_dir.join("attachments");
     grein_core::paths::ensure_private_dir(&dir).map_err(|e| {
-        EngineError::Storage(format!("failed to create attachments dir {}: {e}", dir.display()))
+        EngineError::Storage(format!(
+            "failed to create attachments dir {}: {e}",
+            dir.display()
+        ))
     })?;
     let mut paths = Vec::with_capacity(attachments.len());
     for att in attachments {
         let bytes = decode_base64(&att.data_base64)?;
-        let file_path = dir.join(format!("{}.{}", NodeId::new().0, image_extension_for_mime(&att.mime_type)));
+        let file_path = dir.join(format!(
+            "{}.{}",
+            NodeId::new().0,
+            image_extension_for_mime(&att.mime_type)
+        ));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -66,10 +73,16 @@ pub(super) fn save_attachments_to_state_dir(
             opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         let mut file = opts.open(&file_path).map_err(|e| {
-            EngineError::Storage(format!("failed to create attachment {}: {e}", file_path.display()))
+            EngineError::Storage(format!(
+                "failed to create attachment {}: {e}",
+                file_path.display()
+            ))
         })?;
         file.write_all(&bytes).map_err(|e| {
-            EngineError::Storage(format!("failed to write attachment {}: {e}", file_path.display()))
+            EngineError::Storage(format!(
+                "failed to write attachment {}: {e}",
+                file_path.display()
+            ))
         })?;
         paths.push(file_path);
     }
@@ -86,21 +99,38 @@ impl AgentTurnService {
         submit_handle: &mut tokio::task::JoinHandle<Result<(), grein_acp::AgentDriverError>>,
         done_rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>,
     ) -> Result<TurnDispatchResult, EngineError> {
-        let try_recv_done = |rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>| match rx.try_recv() {
-            Ok(Ok(leaf_id)) => Some(Ok(TurnDispatchResult { node_id: leaf_id.0.to_string() })),
-            Ok(Err(err)) => Some(Err(err)),
-            Err(_) => None,
-        };
+        let try_recv_done =
+            |rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>| match rx.try_recv() {
+                Ok(Ok(leaf_id)) => Some(Ok(TurnDispatchResult {
+                    node_id: leaf_id.0.to_string(),
+                })),
+                Ok(Err(err)) => Some(Err(err)),
+                Err(_) => None,
+            };
         if let Some(res) = try_recv_done(done_rx) {
             return res;
         }
         submit_handle.abort();
         if let Ok(mut state) = self.runtime.lock() {
-            EngineRuntime::prune_pending_permissions_locked(&mut state, Some(thread_id), Some(&session_handle.session_id));
+            EngineRuntime::prune_pending_permissions_locked(
+                &mut state,
+                Some(thread_id),
+                Some(&session_handle.session_id),
+            );
         }
         let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
-        let already_emitted = if session_handle.cmd_tx.send(SessionListenerCmd::CancelSolicited { ack_tx: abort_ack_tx }).is_ok() {
-            tokio::time::timeout(Duration::from_millis(500), abort_ack_rx).await.ok().and_then(Result::ok).unwrap_or(false)
+        let already_emitted = if session_handle
+            .cmd_tx
+            .send(SessionListenerCmd::CancelSolicited {
+                ack_tx: abort_ack_tx,
+            })
+            .is_ok()
+        {
+            tokio::time::timeout(Duration::from_millis(500), abort_ack_rx)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(false)
         } else {
             false
         };
@@ -108,11 +138,19 @@ impl AgentTurnService {
             return res;
         }
         if !already_emitted {
-            self.runtime.invalidate_wedged_session(thread_id, &session_handle.session_id, session_handle.driver_gen).await;
+            self.runtime
+                .invalidate_wedged_session(
+                    thread_id,
+                    &session_handle.session_id,
+                    session_handle.driver_gen,
+                )
+                .await;
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
-        Ok(TurnDispatchResult { node_id: user_node_id.0.to_string() })
+        Ok(TurnDispatchResult {
+            node_id: user_node_id.0.to_string(),
+        })
     }
 
     pub(super) async fn resolve_permission(
@@ -129,11 +167,10 @@ impl AgentTurnService {
                 decision.request_id
             )));
         };
-        let policy_gate = record
-            .policy_gate
-            .as_ref()
-            .cloned()
-            .or_else(|| self.runtime.resolve_policy_port_for_thread_str(&record.thread_id));
+        let policy_gate = record.policy_gate.as_ref().cloned().or_else(|| {
+            self.runtime
+                .resolve_policy_port_for_thread_str(&record.thread_id)
+        });
         if let Some(policy) = policy_gate.as_ref() {
             if let Some(recorded) = policy_decision_to_record(&decision) {
                 policy.record_decision(
@@ -150,7 +187,12 @@ impl AgentTurnService {
             .respond_permission(record.json_rpc_id, Some(&option_id))
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
-        self.runtime.span_collector.on_permission_resolved(&record.thread_id, &decision.request_id, decision.allow, decision.scope);
+        self.runtime.span_collector.on_permission_resolved(
+            &record.thread_id,
+            &decision.request_id,
+            decision.allow,
+            decision.scope,
+        );
         if decision.allow {
             self.send_permission_listener_cmd(
                 &record.thread_id,
@@ -189,10 +231,11 @@ impl AgentTurnService {
             stop_reason: Some("cancelled".to_string()),
             billed_tokens: None,
         });
-        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "idle".to_string(),
-        });
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: thread_id.to_string(),
+                status: "idle".to_string(),
+            });
         self.runtime.reconcile_parent_idle(thread_id, true);
         TurnDispatchResult {
             node_id: user_node_id.0.to_string(),
@@ -268,12 +311,7 @@ impl AgentTurnService {
         }
         if session_info.is_none() && in_flight.is_none() && listener_cmd_tx.is_none() {
             if let Some(tid) = parse_typed_id::<ThreadId>(thread_id) {
-                if let Some(thread) = self
-                    .runtime
-                    .storage
-                    .get_thread(&tid)
-                    .map_err(storage_err)?
-                {
+                if let Some(thread) = self.runtime.storage.get_thread(&tid).map_err(storage_err)? {
                     if !matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
                         let canonical_id = tid.0.to_string();
                         self.runtime

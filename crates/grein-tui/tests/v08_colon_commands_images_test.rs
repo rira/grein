@@ -238,7 +238,9 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
             .thread_statuses
             .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
-        if app.is_help_active() { app.modals.active = None; }
+        if app.is_help_active() {
+            app.modals.active = None;
+        }
         app.modals.active = None;
         app.submit_composer_prompt(slash);
         assert!(
@@ -261,11 +263,26 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
     }
 
     for (slash, expected_tip) in [
-        ("/clear", "Sent /clear to agent (tip: use /:clear for Grein's command)"),
-        ("/resume", "Sent /resume to agent (tip: use /:resume for Grein's command)"),
-        ("/btw hi", "Sent /btw to agent (tip: use /:btw for Grein's command)"),
-        ("/ask hi", "Sent /ask to agent (tip: use /:ask for Grein's command)"),
-        ("/model", "Sent /model to agent (tip: use /:model for Grein's command)"),
+        (
+            "/clear",
+            "Sent /clear to agent (tip: use /:clear for Grein's command)",
+        ),
+        (
+            "/resume",
+            "Sent /resume to agent (tip: use /:resume for Grein's command)",
+        ),
+        (
+            "/btw hi",
+            "Sent /btw to agent (tip: use /:btw for Grein's command)",
+        ),
+        (
+            "/ask hi",
+            "Sent /ask to agent (tip: use /:ask for Grein's command)",
+        ),
+        (
+            "/model",
+            "Sent /model to agent (tip: use /:model for Grein's command)",
+        ),
     ] {
         app.thread_store
             .thread_statuses
@@ -314,7 +331,9 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
 
     app.submit_composer_prompt("/:help");
     assert!(app.is_help_active());
-    if app.is_help_active() { app.modals.active = None; }
+    if app.is_help_active() {
+        app.modals.active = None;
+    }
 
     // !cmd shell escape still queues RunShell
     app.pending_actions.clear();
@@ -373,14 +392,21 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     );
 
     // Seed state on t-1
-    app.thread_store.active_transcript_md = "# User: hi\n\n## Section\n\n## Agent (agy)\nhello\n\n".to_string();
-    app.thread_store.thread_transcripts
-        .insert("t-1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.active_transcript_md =
+        "# User: hi\n\n## Section\n\n## Agent (agy)\nhello\n\n".to_string();
+    app.thread_store.thread_transcripts.insert(
+        "t-1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     let mut blocks = ThreadTranscript::new();
     blocks.push_user("hi");
-    app.thread_store.thread_blocks.insert("t-1".to_string(), blocks);
-    app.thread_store.thread_blocks_synced_md
-        .insert("t-1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store
+        .thread_blocks
+        .insert("t-1".to_string(), blocks);
+    app.thread_store.thread_blocks_synced_md.insert(
+        "t-1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
@@ -389,7 +415,8 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
             priority: None,
         }],
     );
-    app.thread_store.thread_context_usage
+    app.thread_store
+        .thread_context_usage
         .insert("t-1".to_string(), ContextUsage::new(1000, 10_000));
     app.composer.pending_attachments.push(ImageAttachment {
         mime_type: "image/png".to_string(),
@@ -463,7 +490,8 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     app.submit_composer_prompt("/:cd");
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Usage: /:cd")));
 
@@ -520,7 +548,8 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     // Typing /:th suggests /:theme
     type_str(&mut app, "/:th");
     let matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -532,7 +561,8 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/:cl");
     let cl_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -542,7 +572,8 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     );
     type_str(&mut app, "e");
     let cle_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -553,11 +584,15 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/:c");
     let c_colon_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert!(c_colon_matches.contains(&"/:cd".to_string()), "{c_colon_matches:?}");
+    assert!(
+        c_colon_matches.contains(&"/:cd".to_string()),
+        "{c_colon_matches:?}"
+    );
     assert!(
         c_colon_matches.contains(&"/:clear".to_string()),
         "{c_colon_matches:?}"
@@ -568,7 +603,8 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/c");
     let slash_c_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -594,14 +630,12 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     app.composer.cursor_position = 0;
     type_str(&mut app, "/r");
     let slash_r_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert_eq!(
-        slash_r_matches,
-        vec!["/review".to_string()]
-    );
+    assert_eq!(slash_r_matches, vec!["/review".to_string()]);
 
     // All newly added static aliases complete under /:
     for (prefix, expected) in [
@@ -619,7 +653,8 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         app.composer.cursor_position = 0;
         type_str(&mut app, prefix);
         let got: Vec<String> = app
-            .composer.composer_completion
+            .composer
+            .composer_completion
             .as_ref()
             .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
             .unwrap_or_default();
@@ -652,13 +687,15 @@ fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
 
     // 1. Ctrl+V when read_clipboard returns empty string attaches image
     let mut app = App::with_services(
-        TuiServices::default().with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
+        TuiServices::default()
+            .with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
     );
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('v')));
     assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Attached image/png (4 KB)")));
 
@@ -731,7 +768,8 @@ async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
         label: None,
     };
     let app = App::with_services(
-        TuiServices::default().with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
+        TuiServices::default()
+            .with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
     );
     let (key_tx, key_rx) = mpsc::unbounded_channel();
     let backend = TestBackend::new(100, 30);
@@ -777,7 +815,10 @@ async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
     assert_eq!(guard.attachment_turns[0].0, "t-1");
     assert_eq!(guard.attachment_turns[0].1, "inspect");
     assert_eq!(guard.attachment_turns[0].2, vec![png_att]);
-    assert_eq!(guard.cwd_calls, vec![("t-1".to_string(), "/tmp/next-dir".to_string())]);
+    assert_eq!(
+        guard.cwd_calls,
+        vec![("t-1".to_string(), "/tmp/next-dir".to_string())]
+    );
     assert_eq!(guard.reset_calls, vec!["t-1".to_string()]);
     assert!(guard.prompts.is_empty());
 }
@@ -814,25 +855,32 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
         title_row.contains('╭') && !title_row.contains(" Composer "),
         "expected Composer top border without title on row 25, got: {title_row}"
     );
-    assert!(chip_row.contains("[img 1 · PNG"), "expected chip on row 26, got: {chip_row}");
+    assert!(
+        chip_row.contains("[img 1 · PNG"),
+        "expected chip on row 26, got: {chip_row}"
+    );
     assert!(
         text_row.contains("ᛇ describe screenshot"),
         "expected typed prompt with grein glyph below chip row on row 27, got: {text_row}"
     );
-    assert!(bottom_row.contains('╰'), "expected Composer bottom border on row 28, got: {bottom_row}");
+    assert!(
+        bottom_row.contains('╰'),
+        "expected Composer bottom border on row 28, got: {bottom_row}"
+    );
 
     // Also verify render_app_mut caches composer_inner and offsets cursor y by +1
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let c_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner cached");
+    let c_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner cached");
     assert_eq!(c_inner.y, 26);
     assert_eq!(c_inner.height, 2);
 
     let cursor = terminal.get_cursor_position().unwrap();
     assert_eq!(cursor.y, c_inner.y + 1);
-    assert_eq!(
-        cursor.x,
-        c_inner.x + 2 + "describe screenshot".len() as u16
-    );
+    assert_eq!(cursor.x, c_inner.x + 2 + "describe screenshot".len() as u16);
 
     // Worktree autocomplete popup aligns immediately above expanded Composer without covering chips
     app.worktree_panel.worktree_autocomplete_open = true;
@@ -853,7 +901,11 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
     // Tiny terminal height gracefully falls back without panicking or hiding prompt/cursor
     let mut tiny_term = Terminal::new(TestBackend::new(80, 7)).unwrap();
     tiny_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let tiny_inner = app.interaction.pane_rects.composer_inner.expect("tiny composer_inner");
+    let tiny_inner = app
+        .interaction
+        .pane_rects
+        .composer_inner
+        .expect("tiny composer_inner");
     let tiny_cursor = tiny_term.get_cursor_position().unwrap();
     assert!(tiny_inner.contains(tiny_cursor));
 }
@@ -952,7 +1004,10 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
             next_active_thread_id: "t-1".to_string(),
         },
     );
-    assert!(!app.thread_store.thread_pending_attachments.contains_key("t-2"));
+    assert!(!app
+        .thread_store
+        .thread_pending_attachments
+        .contains_key("t-2"));
     assert_eq!(app.composer.pending_attachments, vec![png_att]);
 
     // Delete active t-1 with next_active = t-3 -> restores t-3's webp_att
@@ -965,7 +1020,10 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
     );
     assert_eq!(app.active_thread_id(), "t-3");
     assert_eq!(app.composer.pending_attachments, vec![webp_att]);
-    assert!(!app.thread_store.thread_pending_attachments.contains_key("t-1"));
+    assert!(!app
+        .thread_store
+        .thread_pending_attachments
+        .contains_key("t-1"));
 
     // apply_hydrated_session clears both pending_attachments and thread_pending_attachments
     app.switch_thread("t-3");

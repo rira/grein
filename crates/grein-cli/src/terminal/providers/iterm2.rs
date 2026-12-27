@@ -270,7 +270,8 @@ mod tests {
             json["Profiles"][0]["Keyboard Map"]["0xd-0x40000"]["Text"],
             "[13;5u"
         );
-        let without_ctrl_enter = ITERM2_DYNAMIC_PROFILE.replace("\"0xd-0x40000\"", "\"0xd-0x99999\"");
+        let without_ctrl_enter =
+            ITERM2_DYNAMIC_PROFILE.replace("\"0xd-0x40000\"", "\"0xd-0x99999\"");
         assert!(!has_expected_profile(&without_ctrl_enter));
     }
 }

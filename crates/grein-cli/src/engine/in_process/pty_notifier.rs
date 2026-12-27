@@ -119,7 +119,11 @@ impl EngineRuntime {
         }
     }
 
-    fn is_pty_session_current(&self, thread_id: &str, session: &Arc<dyn TerminalPtyHandle>) -> bool {
+    fn is_pty_session_current(
+        &self,
+        thread_id: &str,
+        session: &Arc<dyn TerminalPtyHandle>,
+    ) -> bool {
         self.active_pty_sessions.lock().ok().is_some_and(|map| {
             map.get(thread_id)
                 .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(session)))
@@ -151,11 +155,12 @@ impl EngineRuntime {
                     self.pty_cwd_track
                         .lock()
                         .map(|mut track| {
-                            let entry = track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
-                                session_ptr,
-                                last_cwd_poll: None,
-                                last_synced_cwd: None,
-                            });
+                            let entry =
+                                track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
+                                    session_ptr,
+                                    last_cwd_poll: None,
+                                    last_synced_cwd: None,
+                                });
                             if entry.session_ptr != session_ptr {
                                 entry.session_ptr = session_ptr;
                                 entry.last_cwd_poll = None;
@@ -220,10 +225,9 @@ impl EngineRuntime {
                     cwd_updated = true;
                 }
                 if let Ok(map) = self.active_pty_sessions.lock() {
-                    if map
-                        .get(&thread_id)
-                        .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(&session)))
-                    {
+                    if map.get(&thread_id).is_some_and(|cur| {
+                        std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(&session))
+                    }) {
                         if let Ok(mut track) = self.pty_cwd_track.lock() {
                             if let Some(entry) = track.get_mut(&thread_id) {
                                 if entry.session_ptr == session_ptr {

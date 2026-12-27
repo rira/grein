@@ -116,7 +116,10 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     assert!(screen.contains("1. Allow once"), "{screen}");
     assert!(screen.contains("2. Allow always"), "{screen}");
     assert!(screen.contains("3. Reject once (Deny once)"), "{screen}");
-    assert!(screen.contains("4. Reject always (Deny always)"), "{screen}");
+    assert!(
+        screen.contains("4. Reject always (Deny always)"),
+        "{screen}"
+    );
     assert!(
         !screen.contains("(allow_once)") && !screen.contains("(allow_always)"),
         "raw snake_case option kinds must be humanized:\n{screen}"
@@ -137,10 +140,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
 
     // Out-of-bounds digit does not submit
     app.handle_key_event(key(KeyCode::Char('9')));
-    assert_eq!(
-        app.active_permission().unwrap().request_id,
-        "req-1"
-    );
+    assert_eq!(app.active_permission().unwrap().request_id, "req-1");
 
     // Enter submits highlighted option (index 1 -> allow_always) after 400ms grace
     app.expire_active_permission_grace_for_test();
@@ -415,7 +415,8 @@ fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
     app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("mode")));
 
@@ -471,7 +472,8 @@ fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
     app.handle_key_event(key(KeyCode::Char('/')));
     app.handle_key_event(key(KeyCode::Char(':')));
     assert!(app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .and_then(|c| c.active())
         .is_some());

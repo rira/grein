@@ -34,7 +34,9 @@ fn queued_strip_height_and_rendering_handles_overflow_attachments_and_pause() {
     app.thread_store
         .thread_queued_turns
         .insert("t-1".to_string(), items);
-    app.thread_store.thread_queue_paused.insert("t-1".to_string());
+    app.thread_store
+        .thread_queue_paused
+        .insert("t-1".to_string());
 
     // 1 header + 3 visible + 1 overflow = 5 rows
     assert_eq!(queued_strip_height(&app, false), 5);
@@ -73,5 +75,8 @@ fn queued_strip_height_and_rendering_handles_overflow_attachments_and_pause() {
         })
         .unwrap();
     let r2 = row_text(terminal.backend().buffer(), 2, 80);
-    assert!(r2.contains("editing"), "editing row should show indicator: {r2}");
+    assert!(
+        r2.contains("editing"),
+        "editing row should show indicator: {r2}"
+    );
 }

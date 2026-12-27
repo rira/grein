@@ -175,7 +175,13 @@ impl ClaudeSubagentObserver {
         poll_interval: Duration,
         stale_quiet_threshold: Duration,
     ) -> Arc<Self> {
-        Self::with_timings_inner(projects_root, emit, true, poll_interval, stale_quiet_threshold)
+        Self::with_timings_inner(
+            projects_root,
+            emit,
+            true,
+            poll_interval,
+            stale_quiet_threshold,
+        )
     }
 
     fn with_timings_inner(
@@ -224,11 +230,7 @@ impl Drop for ClaudeSubagentObserver {
 
 impl ClaudeShared {
     fn emit_event(&self, event: EngineStreamEvent) {
-        let emitter = self
-            .emit
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let emitter = self.emit.lock().unwrap_or_else(|p| p.into_inner()).clone();
         (emitter)(event);
     }
 
@@ -308,8 +310,11 @@ impl ClaudeShared {
             if guard.shut_down || guard.entries.is_empty() {
                 return;
             }
-            let active_threads: HashSet<&str> =
-                guard.entries.values().map(|e| e.thread_id.as_str()).collect();
+            let active_threads: HashSet<&str> = guard
+                .entries
+                .values()
+                .map(|e| e.thread_id.as_str())
+                .collect();
             let targets: Vec<(String, String, Option<String>)> = active_threads
                 .into_iter()
                 .filter_map(|tid| {
@@ -791,7 +796,9 @@ impl SubagentObserverPort for ClaudeSubagentObserver {
             let check_candidates = || {
                 let mut stale = Vec::new();
                 for (key, linked_path_opt, gen_id, last_activity_at) in candidates {
-                    let elapsed_mem = now.duration_since(last_activity_at).unwrap_or(Duration::ZERO);
+                    let elapsed_mem = now
+                        .duration_since(last_activity_at)
+                        .unwrap_or(Duration::ZERO);
                     let last_update = if elapsed_mem >= threshold {
                         if let Some(path) = linked_path_opt.as_deref() {
                             fs::metadata(path)

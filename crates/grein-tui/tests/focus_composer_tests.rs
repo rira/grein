@@ -45,11 +45,7 @@ fn test_pane_focus_default_and_variants() {
         "Composer must be default active pane"
     );
 
-    let all_variants = [
-        PaneFocus::Composer,
-        PaneFocus::Sessions,
-        PaneFocus::Chat,
-    ];
+    let all_variants = [PaneFocus::Composer, PaneFocus::Sessions, PaneFocus::Chat];
 
     for i in 0..all_variants.len() {
         for j in (i + 1)..all_variants.len() {

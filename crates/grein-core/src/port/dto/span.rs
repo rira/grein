@@ -75,9 +75,7 @@ impl FromStr for SpanKind {
             "wait_permission" => Ok(Self::WaitPermission),
             "phase" => Ok(Self::Phase),
             "shell" => Ok(Self::Shell),
-            other => Err(CoreError::Validation(format!(
-                "Unknown span kind: {other}"
-            ))),
+            other => Err(CoreError::Validation(format!("Unknown span kind: {other}"))),
         }
     }
 }
@@ -203,7 +201,9 @@ pub fn encode_spans_ndjson(
     Ok(out)
 }
 
-pub fn decode_spans_ndjson(raw: &str) -> std::result::Result<Vec<ExecutionSpan>, serde_json::Error> {
+pub fn decode_spans_ndjson(
+    raw: &str,
+) -> std::result::Result<Vec<ExecutionSpan>, serde_json::Error> {
     let mut spans = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -232,7 +232,9 @@ pub fn summarize_subagent_children(children: &[&ExecutionSpan]) -> String {
     }
 
     let has_active = children.iter().any(|child| !child.phase.is_terminal());
-    let has_failed = children.iter().any(|child| child.phase == SpanPhase::Failed);
+    let has_failed = children
+        .iter()
+        .any(|child| child.phase == SpanPhase::Failed);
     let has_cancelled = children
         .iter()
         .any(|child| child.phase == SpanPhase::Cancelled);
@@ -492,8 +494,7 @@ mod tests {
         let r3 = sample_span("t-4", SpanKind::Tool, "Read", SpanPhase::Completed);
         let e2 = sample_span("t-5", SpanKind::Tool, "Edit", SpanPhase::Running);
 
-        let active_summary =
-            summarize_subagent_children(&[&phase_done, &r1, &e1, &r2, &r3, &e2]);
+        let active_summary = summarize_subagent_children(&[&phase_done, &r1, &e1, &r2, &r3, &e2]);
         assert_eq!(active_summary, "Read(3) · Edit(2) …");
 
         let e2_done = sample_span("t-5", SpanKind::Tool, "Edit", SpanPhase::Completed);

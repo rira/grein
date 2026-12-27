@@ -113,13 +113,7 @@ pub(super) fn evict_claude_expired_locked(
         .entries
         .iter()
         .filter(|(_, e)| {
-            is_terminal_expired(
-                &e.snapshot,
-                e.completed_at_ms,
-                now_ms,
-                done_ttl,
-                stale_ttl,
-            )
+            is_terminal_expired(&e.snapshot, e.completed_at_ms, now_ms, done_ttl, stale_ttl)
         })
         .map(|(k, _)| k.clone())
         .collect();
@@ -132,10 +126,7 @@ pub(super) fn evict_claude_expired_locked(
     removed
 }
 
-pub(super) fn dismiss_claude_subagent_locked(
-    guard: &mut ClaudeObserverState,
-    key: &str,
-) -> bool {
+pub(super) fn dismiss_claude_subagent_locked(guard: &mut ClaudeObserverState, key: &str) -> bool {
     let Some(entry) = guard.entries.get(key) else {
         return false;
     };
@@ -496,10 +487,9 @@ fn apply_entry_or_coalesce(
             if cur_chars >= MAX_LAYER1_ENTRY_CHARS {
                 return DeltaOutcome::Appended;
             }
-            let needs_sep = last
-                .detail
-                .as_deref()
-                .is_some_and(|d| !d.is_empty() && !d.ends_with('\n') && !new_text.starts_with('\n'));
+            let needs_sep = last.detail.as_deref().is_some_and(|d| {
+                !d.is_empty() && !d.ends_with('\n') && !new_text.starts_with('\n')
+            });
             let added_chars = usize::from(needs_sep) + new_text.chars().count();
             if cur_chars.saturating_add(added_chars) > MAX_LAYER1_ENTRY_CHARS {
                 return DeltaOutcome::Appended;
@@ -560,9 +550,7 @@ fn find_matching_claude_subagent(
         .iter()
         .copied()
         .filter(|(_, e)| {
-            e.hint_agent_id
-                .as_deref()
-                .is_none_or(|h| h == agent_id)
+            e.hint_agent_id.as_deref().is_none_or(|h| h == agent_id)
                 && file_not_before_subagent(modified_at, e.snapshot.started_at_ms)
         })
         .collect();

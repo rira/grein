@@ -267,10 +267,7 @@ fn replace_thread_root_missing_thread_rolls_back_new_root() {
         .replace_thread_root(&missing_tid, &new_root, &replacement)
         .expect_err("missing thread must error");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
-    assert!(storage
-        .get_node(new_root.id.0)
-        .expect("get node")
-        .is_none());
+    assert!(storage.get_node(new_root.id.0).expect("get node").is_none());
 }
 
 #[test]
@@ -291,10 +288,7 @@ fn replace_thread_root_missing_thread_returns_thread_not_found_before_parent_nod
         .replace_thread_root(&missing_tid, &new_root, &replacement)
         .expect_err("missing thread must return ThreadNotFound");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
-    assert!(storage
-        .get_node(new_root.id.0)
-        .expect("get node")
-        .is_none());
+    assert!(storage.get_node(new_root.id.0).expect("get node").is_none());
 }
 
 #[test]
@@ -312,8 +306,14 @@ fn replace_thread_root_with_new_id_reparents_children() {
 
     let new_root = ConversationNode::new_root(AuthorRole::System, "new root");
     let new_tid = ThreadId::new_v7();
-    let replacement = Thread::new(new_tid, new_root.id, anchor_id, new_root.id, ThreadStatus::Idle)
-        .with_title("New");
+    let replacement = Thread::new(
+        new_tid,
+        new_root.id,
+        anchor_id,
+        new_root.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("New");
 
     storage
         .replace_thread_root(&old_tid, &new_root, &replacement)
@@ -351,7 +351,10 @@ fn replace_thread_root_with_new_id_reparents_parent_references() {
         .replace_thread_root(&fx.parent_tid, &new_parent_root, &parent_replacement)
         .expect("cross-id replace parent");
 
-    assert!(storage.get_thread(fx.parent_tid).expect("get old").is_none());
+    assert!(storage
+        .get_thread(fx.parent_tid)
+        .expect("get old")
+        .is_none());
     assert_eq!(
         storage
             .get_thread(fx.child_tid)
@@ -434,8 +437,5 @@ fn insert_anchor_rejects_line_number_exceeding_i64_max() {
         .insert_anchor(&anchor_id, &anchor)
         .expect_err("line_number > i64::MAX must fail with CoreError::Validation");
     assert!(matches!(err, CoreError::Validation(_)));
-    assert!(storage
-        .get_anchor(anchor_id)
-        .expect("get anchor")
-        .is_none());
+    assert!(storage.get_anchor(anchor_id).expect("get anchor").is_none());
 }

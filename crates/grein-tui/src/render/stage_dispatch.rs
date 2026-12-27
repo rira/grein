@@ -37,12 +37,11 @@ pub(super) fn single_pane_overlay_flags(
     let showing_trace_inspector = !showing_worktrees_diff
         && !showing_subagent_inspector
         && state.is_trace_inspector_visible();
-    let showing_stage_view = (!showing_worktrees_diff
-        && !showing_subagent_inspector
-        && !showing_trace_inspector)
-        .then(|| state.active_stage_view())
-        .flatten()
-        .is_some_and(|view| view != StageViewId::ControlTower);
+    let showing_stage_view =
+        (!showing_worktrees_diff && !showing_subagent_inspector && !showing_trace_inspector)
+            .then(|| state.active_stage_view())
+            .flatten()
+            .is_some_and(|view| view != StageViewId::ControlTower);
     let any_inspector_or_stage_view =
         showing_subagent_inspector || showing_trace_inspector || showing_stage_view;
     SinglePaneOverlayFlags {
@@ -115,14 +114,7 @@ pub(super) fn try_render_stage_overlay(
 ) -> Option<StageOverlayRender> {
     if ctx.showing_worktrees_diff {
         let diff_res = if ctx.slot_id.is_none() {
-            render_worktree_diff_pane(
-                f,
-                ctx.area,
-                state,
-                theme,
-                ctx.capture_lines,
-                ctx.home_dir,
-            )
+            render_worktree_diff_pane(f, ctx.area, state, theme, ctx.capture_lines, ctx.home_dir)
         } else {
             render_worktree_diff_pane_opts(
                 f,

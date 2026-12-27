@@ -18,7 +18,8 @@ use super::super::types::{
     CLOSE_SESSION_TIMEOUT,
 };
 use super::{
-    ActiveAcpSession, DriverCapabilities, DriverSlot, EngineDependencies, EngineRuntime, EngineState,
+    ActiveAcpSession, DriverCapabilities, DriverSlot, EngineDependencies, EngineRuntime,
+    EngineState,
 };
 use crate::subagent_watch::SubagentObserverPort;
 
@@ -78,10 +79,7 @@ impl AcpProviderRuntime {
     }
 
     fn scope_gate(&self, scope_key: &str) -> Arc<AsyncMutex<()>> {
-        let mut guard = self
-            .scope_gates
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.scope_gates.lock().unwrap_or_else(|p| p.into_inner());
         Arc::clone(
             guard
                 .entry(scope_key.to_string())
@@ -127,7 +125,10 @@ impl AcpProviderRuntime {
         let mut guard = self.acp_drivers.lock().await;
         if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
-                return (Some((Arc::clone(&slot.driver), slot.generation)), Vec::new());
+                return (
+                    Some((Arc::clone(&slot.driver), slot.generation)),
+                    Vec::new(),
+                );
             }
             let dead_gen = slot.generation;
             guard.remove(scope_key);
@@ -192,23 +193,21 @@ impl AcpProviderRuntime {
             }
         }
 
-        let driver = tokio::time::timeout(
-            ACP_HANDSHAKE_TIMEOUT,
-            self.driver_factory.spawn(spawn_cfg),
-        )
-        .await
-        .map_err(|_| {
-            EngineError::Transport(format!(
-                "timed out spawning ACP agent `{}`",
-                spawn_cfg.command
-            ))
-        })?
-        .map_err(|e| {
-            EngineError::Transport(format!(
-                "failed to spawn ACP agent `{}`: {e}",
-                spawn_cfg.command
-            ))
-        })?;
+        let driver =
+            tokio::time::timeout(ACP_HANDSHAKE_TIMEOUT, self.driver_factory.spawn(spawn_cfg))
+                .await
+                .map_err(|_| {
+                    EngineError::Transport(format!(
+                        "timed out spawning ACP agent `{}`",
+                        spawn_cfg.command
+                    ))
+                })?
+                .map_err(|e| {
+                    EngineError::Transport(format!(
+                        "failed to spawn ACP agent `{}`: {e}",
+                        spawn_cfg.command
+                    ))
+                })?;
         let init_res = match tokio::time::timeout(ACP_HANDSHAKE_TIMEOUT, driver.initialize()).await
         {
             Ok(Ok(res)) => res,
@@ -280,7 +279,10 @@ impl AcpProviderRuntime {
         state: &Mutex<EngineState>,
     ) -> Vec<String> {
         let mut guard = self.acp_drivers.lock().await;
-        if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
+        if guard
+            .get(scope_key)
+            .is_some_and(|s| s.generation == generation)
+        {
             guard.remove(scope_key);
         }
         drop(guard);
@@ -337,11 +339,8 @@ impl AcpProviderRuntime {
                 .map(|s| Arc::clone(&s.driver))
         };
         if let Some(driver) = driver_opt {
-            let _ = tokio::time::timeout(
-                CLOSE_SESSION_TIMEOUT,
-                driver.close_session(session_id),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.close_session(session_id)).await;
         }
     }
 
@@ -378,7 +377,10 @@ impl AcpProviderRuntime {
         drop(gate_guard);
         drop(gate);
         if let Ok(mut gates) = self.scope_gates.lock() {
-            if gates.get(scope_key).is_some_and(|g| Arc::strong_count(g) == 1) {
+            if gates
+                .get(scope_key)
+                .is_some_and(|g| Arc::strong_count(g) == 1)
+            {
                 gates.remove(scope_key);
             }
         }

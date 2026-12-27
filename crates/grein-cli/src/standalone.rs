@@ -150,8 +150,7 @@ fn in_memory_engine() -> Result<InProcessEngine, StandaloneError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let mut deps = crate::engine::EngineDependencies::for_storage(Arc::new(storage), cwd, None);
     deps.workspace_routing_factory = Some(crate::bootstrap::workspace_routing_factory());
-    InProcessEngine::with_dependencies(deps)
-        .map_err(|e| StandaloneError::Storage(e.to_string()))
+    InProcessEngine::with_dependencies(deps).map_err(|e| StandaloneError::Storage(e.to_string()))
 }
 
 pub async fn run_standalone_with_channel(
@@ -398,7 +397,10 @@ mod tests {
             .as_str()
             .expect("node_id string");
         let rpc_fork = client
-            .json_rpc("session.fork_thread", json!({"parent_node_id": rpc_node_id}))
+            .json_rpc(
+                "session.fork_thread",
+                json!({"parent_node_id": rpc_node_id}),
+            )
             .await
             .expect("json-rpc fork_thread");
         let rpc_thread_raw = rpc_fork["result"]["thread_id"]

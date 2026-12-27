@@ -137,10 +137,9 @@ pub(super) fn spawn_read_image_path(
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let res = tokio::task::spawn_blocking(move || {
-            crate::app::read_image_from_path_blocking(&path)
-        })
-        .await;
+        let res =
+            tokio::task::spawn_blocking(move || crate::app::read_image_from_path_blocking(&path))
+                .await;
         let event = match res {
             Ok(Ok(image)) => RunnerLocalEvent::PastedImagePathResolved {
                 target,

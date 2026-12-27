@@ -138,8 +138,14 @@ impl EngineRuntime {
         }
 
         if let Ok(Some(latest)) = self.storage.latest_snapshot_for_thread(&tid) {
-            if self.is_redundant_pre_tool_capture(&cwd, &latest, &captured.handle).await {
-                let _ = self.worktree_snapshot.delete_snapshot(&cwd, &captured.handle).await;
+            if self
+                .is_redundant_pre_tool_capture(&cwd, &latest, &captured.handle)
+                .await
+            {
+                let _ = self
+                    .worktree_snapshot
+                    .delete_snapshot(&cwd, &captured.handle)
+                    .await;
                 return;
             }
         }

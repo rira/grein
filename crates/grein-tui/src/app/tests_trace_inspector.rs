@@ -42,25 +42,83 @@ fn make_span(
 #[test]
 fn rows_order_turns_newest_first_and_expand_subagent_children() {
     let spans = vec![
-        make_span("turn1", "tr-1", None, SpanKind::Turn, "Turn 1", 100, Some(200)),
-        make_span("tool1", "tr-1", Some("turn1"), SpanKind::Tool, "read_file", 110, Some(150)),
-        make_span("turn2", "tr-2", None, SpanKind::Turn, "Turn 2", 300, Some(500)),
-        make_span("sub1", "tr-2", Some("turn2"), SpanKind::Subagent, "Researcher", 310, Some(480)),
-        make_span("sub-tool", "tr-2", Some("sub1"), SpanKind::Tool, "grep", 320, Some(400)),
-        make_span("wait1", "tr-2", Some("turn2"), SpanKind::WaitPermission, "approve edit", 485, Some(495)),
+        make_span(
+            "turn1",
+            "tr-1",
+            None,
+            SpanKind::Turn,
+            "Turn 1",
+            100,
+            Some(200),
+        ),
+        make_span(
+            "tool1",
+            "tr-1",
+            Some("turn1"),
+            SpanKind::Tool,
+            "read_file",
+            110,
+            Some(150),
+        ),
+        make_span(
+            "turn2",
+            "tr-2",
+            None,
+            SpanKind::Turn,
+            "Turn 2",
+            300,
+            Some(500),
+        ),
+        make_span(
+            "sub1",
+            "tr-2",
+            Some("turn2"),
+            SpanKind::Subagent,
+            "Researcher",
+            310,
+            Some(480),
+        ),
+        make_span(
+            "sub-tool",
+            "tr-2",
+            Some("sub1"),
+            SpanKind::Tool,
+            "grep",
+            320,
+            Some(400),
+        ),
+        make_span(
+            "wait1",
+            "tr-2",
+            Some("turn2"),
+            SpanKind::WaitPermission,
+            "approve edit",
+            485,
+            Some(495),
+        ),
     ];
     let mut exp_turns = HashSet::from(["tr-2".to_string()]);
     let mut exp_subs = HashSet::new();
     let collapsed = build_trace_display_rows(&spans, &exp_turns, &exp_subs);
-    assert!(matches!(collapsed[0], TraceDisplayRow::TurnHeader(ref t) if t.trace_id == "tr-2" && t.turn_number == 2));
-    assert!(matches!(collapsed[1], TraceDisplayRow::SpanRow { ref span, depth: 0, has_children: true, is_expanded: false, collapsed_summary: Some(_), .. } if span.span_id == "sub1"));
-    assert!(matches!(collapsed[2], TraceDisplayRow::SpanRow { ref span, depth: 0, .. } if span.span_id == "wait1"));
-    assert!(matches!(collapsed[3], TraceDisplayRow::TurnHeader(ref t) if t.trace_id == "tr-1" && t.turn_number == 1 && !t.is_expanded));
+    assert!(
+        matches!(collapsed[0], TraceDisplayRow::TurnHeader(ref t) if t.trace_id == "tr-2" && t.turn_number == 2)
+    );
+    assert!(
+        matches!(collapsed[1], TraceDisplayRow::SpanRow { ref span, depth: 0, has_children: true, is_expanded: false, collapsed_summary: Some(_), .. } if span.span_id == "sub1")
+    );
+    assert!(
+        matches!(collapsed[2], TraceDisplayRow::SpanRow { ref span, depth: 0, .. } if span.span_id == "wait1")
+    );
+    assert!(
+        matches!(collapsed[3], TraceDisplayRow::TurnHeader(ref t) if t.trace_id == "tr-1" && t.turn_number == 1 && !t.is_expanded)
+    );
 
     exp_subs.insert("sub1".to_string());
     exp_turns.insert("tr-1".to_string());
     let expanded = build_trace_display_rows(&spans, &exp_turns, &exp_subs);
-    assert!(matches!(expanded[2], TraceDisplayRow::SpanRow { ref span, depth: 1, .. } if span.span_id == "sub-tool"));
+    assert!(
+        matches!(expanded[2], TraceDisplayRow::SpanRow { ref span, depth: 1, .. } if span.span_id == "sub-tool")
+    );
 }
 
 #[test]
@@ -78,8 +136,24 @@ fn open_load_live_update_and_key_navigation_work() {
         vec![
             make_span("s1", "tr-1", None, SpanKind::Turn, "Turn 1", 10, Some(20)),
             make_span("s2", "tr-2", None, SpanKind::Turn, "Turn 2", 30, None),
-            make_span("s3", "tr-2", Some("s2"), SpanKind::Subagent, "Explore", 35, None),
-            make_span("s4", "tr-2", Some("s3"), SpanKind::Tool, "read", 40, Some(45)),
+            make_span(
+                "s3",
+                "tr-2",
+                Some("s2"),
+                SpanKind::Subagent,
+                "Explore",
+                35,
+                None,
+            ),
+            make_span(
+                "s4",
+                "tr-2",
+                Some("s3"),
+                SpanKind::Tool,
+                "read",
+                40,
+                Some(45),
+            ),
         ],
     );
     let trace = app.interaction.trace_inspector.as_ref().unwrap();
@@ -88,7 +162,14 @@ fn open_load_live_update_and_key_navigation_work() {
     assert!(!trace.expanded_turns.contains("tr-1"));
 
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
-    assert_eq!(app.interaction.trace_inspector.as_ref().unwrap().selected_row, 1);
+    assert_eq!(
+        app.interaction
+            .trace_inspector
+            .as_ref()
+            .unwrap()
+            .selected_row,
+        1
+    );
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)));
     assert!(app
         .interaction
@@ -98,9 +179,21 @@ fn open_load_live_update_and_key_navigation_work() {
         .expanded_subagents
         .contains("s3"));
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(app.interaction.trace_inspector.as_ref().unwrap().drilldown_open);
+    assert!(
+        app.interaction
+            .trace_inspector
+            .as_ref()
+            .unwrap()
+            .drilldown_open
+    );
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(!app.interaction.trace_inspector.as_ref().unwrap().drilldown_open);
+    assert!(
+        !app.interaction
+            .trace_inspector
+            .as_ref()
+            .unwrap()
+            .drilldown_open
+    );
     assert!(app.is_trace_inspector_visible());
 
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE)));
@@ -121,7 +214,15 @@ fn trace_command_rejects_invalid_export_paths_and_jumps_to_subagent() {
         "t1",
         vec![
             make_span("s1", "tr-1", None, SpanKind::Turn, "Turn 1", 10, Some(20)),
-            make_span("subagent:sa-s2", "tr-1", Some("s1"), SpanKind::Subagent, "Explore", 12, Some(18)),
+            make_span(
+                "subagent:sa-s2",
+                "tr-1",
+                Some("s1"),
+                SpanKind::Subagent,
+                "Explore",
+                12,
+                Some(18),
+            ),
         ],
     );
 
@@ -188,9 +289,33 @@ fn scroll_down_does_not_reenable_auto_follow_and_live_update_preserves_drilldown
     app.apply_execution_spans_loaded(
         "t1",
         vec![
-            make_span("turn1", "tr-1", None, SpanKind::Turn, "Turn 1", 100, Some(200)),
-            make_span("tool1", "tr-1", Some("turn1"), SpanKind::Tool, "Read", 110, Some(150)),
-            make_span("tool2", "tr-1", Some("turn1"), SpanKind::Tool, "Edit", 160, Some(190)),
+            make_span(
+                "turn1",
+                "tr-1",
+                None,
+                SpanKind::Turn,
+                "Turn 1",
+                100,
+                Some(200),
+            ),
+            make_span(
+                "tool1",
+                "tr-1",
+                Some("turn1"),
+                SpanKind::Tool,
+                "Read",
+                110,
+                Some(150),
+            ),
+            make_span(
+                "tool2",
+                "tr-1",
+                Some("turn1"),
+                SpanKind::Tool,
+                "Edit",
+                160,
+                Some(190),
+            ),
         ],
     );
 
@@ -206,9 +331,22 @@ fn scroll_down_does_not_reenable_auto_follow_and_live_update_preserves_drilldown
     // Select tool2 (row 2) and open drilldown card
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
-    assert_eq!(app.interaction.trace_inspector.as_ref().unwrap().selected_row, 2);
+    assert_eq!(
+        app.interaction
+            .trace_inspector
+            .as_ref()
+            .unwrap()
+            .selected_row,
+        2
+    );
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(app.interaction.trace_inspector.as_ref().unwrap().drilldown_open);
+    assert!(
+        app.interaction
+            .trace_inspector
+            .as_ref()
+            .unwrap()
+            .drilldown_open
+    );
 
     // Live new turn arrives above tr-1: selected_row must track tool2 and keep drilldown open
     app.apply_execution_span_updated(
@@ -258,7 +396,11 @@ fn has_focused_copyable_selection_matches_trace_inspector_in_single_and_split_mo
         selected_text: None,
     });
 
-    for pane in [FocusedPane::Transcript, FocusedPane::Composer, FocusedPane::Tree] {
+    for pane in [
+        FocusedPane::Transcript,
+        FocusedPane::Composer,
+        FocusedPane::Tree,
+    ] {
         app.interaction.focused_pane = pane;
         assert!(app.has_focused_copyable_selection(), "failed for {pane:?}");
     }
@@ -315,7 +457,15 @@ fn jump_to_subagent_from_pinned_thread_trace_focuses_stage_subagent_inspector() 
         "t1",
         vec![
             make_span("s1", "tr-1", None, SpanKind::Turn, "Turn 1", 10, Some(20)),
-            make_span("subagent:sa-1", "tr-1", Some("s1"), SpanKind::Subagent, "Explore", 12, Some(18)),
+            make_span(
+                "subagent:sa-1",
+                "tr-1",
+                Some("s1"),
+                SpanKind::Subagent,
+                "Explore",
+                12,
+                Some(18),
+            ),
         ],
     );
     assert!(app.handle_key_trace_inspector(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
@@ -337,7 +487,15 @@ fn resolve_trace_export_path_validates_case_quotes_dots_tilde_and_empty_home() {
     app.open_trace_inspector("t1");
     app.apply_execution_spans_loaded(
         "t1",
-        vec![make_span("s1", "tr-1", None, SpanKind::Turn, "Turn 1", 10, Some(20))],
+        vec![make_span(
+            "s1",
+            "tr-1",
+            None,
+            SpanKind::Turn,
+            "Turn 1",
+            10,
+            Some(20),
+        )],
     );
 
     app.execute_trace_command("EXPORT foo.ndjson", true);
@@ -361,15 +519,23 @@ fn resolve_trace_export_path_validates_case_quotes_dots_tilde_and_empty_home() {
         Some("quoted.ndjson")
     );
     assert_eq!(
-        app.resolve_trace_export_path_with_home("~/a.ndjson", "t1", Some("/home/u")).unwrap(),
+        app.resolve_trace_export_path_with_home("~/a.ndjson", "t1", Some("/home/u"))
+            .unwrap(),
         std::path::PathBuf::from("/home/u/a.ndjson")
     );
-    for bad in ["~", ".", "..", "dir/.", "dir/..", "dir\\.", "dir\\..", "dir/"] {
+    for bad in [
+        "~", ".", "..", "dir/.", "dir/..", "dir\\.", "dir\\..", "dir/",
+    ] {
         assert!(
-            app.resolve_trace_export_path_with_home(bad, "t1", Some("/home/u")).is_err(),
+            app.resolve_trace_export_path_with_home(bad, "t1", Some("/home/u"))
+                .is_err(),
             "expected error for {bad:?}"
         );
     }
-    assert!(app.resolve_trace_export_path_with_home("~/a.ndjson", "t1", Some("")).is_err());
-    assert!(app.resolve_trace_export_path_with_home("~/a.ndjson", "t1", None).is_err());
+    assert!(app
+        .resolve_trace_export_path_with_home("~/a.ndjson", "t1", Some(""))
+        .is_err());
+    assert!(app
+        .resolve_trace_export_path_with_home("~/a.ndjson", "t1", None)
+        .is_err());
 }

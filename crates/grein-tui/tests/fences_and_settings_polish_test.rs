@@ -135,12 +135,12 @@ fn user_turn_leading_code_fence_places_prompt_above_aligned_block() {
     let mut unlabeled = ThreadTranscript::new();
     unlabeled.push_user("```\necho hi\n```");
     let lines = unlabeled.render_lines_with_theme(40, &palette);
-    assert_eq!(
-        lines_text(&lines),
-        vec!["❯", "╭─── ⧉", "echo hi", "╰───"]
-    );
+    assert_eq!(lines_text(&lines), vec!["❯", "╭─── ⧉", "echo hi", "╰───"]);
     assert_eq!(lines[0].spans[0].style.fg, Some(palette.user_accent));
-    assert!(lines[0].spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(lines[0].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
     assert_eq!(lines[1].spans[0].style.fg, Some(palette.muted));
     assert_eq!(lines[2].spans[0].style.fg, Some(palette.inline_code));
 
@@ -205,7 +205,9 @@ fn raw_markdown_user_fence_fallback_roundtrips_and_renders_cleanly() {
         let texts = lines_text(&lines);
         assert_eq!(texts[0], "❯", "for md:\n{md}");
         assert_eq!(texts[1], "╭─ console ─ ⧉", "for md:\n{md}");
-        assert!(texts.contains(&"$ echo ok".to_string()) || texts.contains(&"$ echo hi".to_string()));
+        assert!(
+            texts.contains(&"$ echo ok".to_string()) || texts.contains(&"$ echo hi".to_string())
+        );
         assert!(texts.contains(&"╰───".to_string()));
         assert!(!texts.iter().any(|l| l.contains("```console")));
     }
@@ -216,8 +218,17 @@ fn raw_markdown_user_fence_fallback_roundtrips_and_renders_cleanly() {
     assert!(app.thread_store.threads[0].anchors.is_empty());
     app.apply_agent_response("First chunk");
     app.apply_agent_response("Second chunk");
-    assert_eq!(app.thread_store.active_transcript_md.matches("## Agent (agy)").count(), 1);
-    assert!(app.thread_store.active_transcript_md.contains("First chunk\nSecond chunk"));
+    assert_eq!(
+        app.thread_store
+            .active_transcript_md
+            .matches("## Agent (agy)")
+            .count(),
+        1
+    );
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("First chunk\nSecond chunk"));
 }
 
 #[test]
@@ -236,19 +247,20 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
     app.handle_key_event(key(KeyCode::Char('e')));
     app.handle_key_event(ctrl('u'));
     assert_eq!(
-        app.theme_picker()
-            .and_then(|p| p.color_input.as_deref()),
+        app.theme_picker().and_then(|p| p.color_input.as_deref()),
         Some("")
     );
     app.handle_key_event(ctrl('v'));
     assert_eq!(
-        app.theme_picker()
-            .and_then(|p| p.color_input.as_deref()),
+        app.theme_picker().and_then(|p| p.color_input.as_deref()),
         Some("#12abef")
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some("#12abef")
     );
     assert_eq!(
@@ -262,13 +274,15 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
     app.handle_key_event(ctrl('u'));
     handle_event(&mut app, Event::Paste("  #ff00aa\n".to_string())).unwrap();
     assert_eq!(
-        app.theme_picker()
-            .and_then(|p| p.color_input.as_deref()),
+        app.theme_picker().and_then(|p| p.color_input.as_deref()),
         Some("#ff00aa")
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("inline_code")
+            .map(String::as_str),
         Some("#ff00aa")
     );
 }
@@ -295,8 +309,14 @@ fn settings_modal_confirming_saved_preset_preserves_custom_overrides() {
     assert!(app.theme_picker().is_none());
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
     assert_eq!(app.ui_prefs.theme_overrides, overrides);
-    assert_eq!(app.ui_prefs.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
-    assert_eq!(app.ui_prefs.theme_palette.inline_code, Color::Rgb(0xff, 0x00, 0xaa));
+    assert_eq!(
+        app.ui_prefs.theme_palette.user_text,
+        Color::Rgb(0xa6, 0xe3, 0xa1)
+    );
+    assert_eq!(
+        app.ui_prefs.theme_palette.inline_code,
+        Color::Rgb(0xff, 0x00, 0xaa)
+    );
     assert!(
         !app.pending_actions
             .iter()
@@ -356,19 +376,27 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let color_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert!(color_matches.iter().any(|m| m == "/:color"), "{color_matches:?}");
-    assert!(color_matches.iter().any(|m| m == "/:colors"), "{color_matches:?}");
+    assert!(
+        color_matches.iter().any(|m| m == "/:color"),
+        "{color_matches:?}"
+    );
+    assert!(
+        color_matches.iter().any(|m| m == "/:colors"),
+        "{color_matches:?}"
+    );
 
     app.handle_key_event(ctrl('u'));
     for ch in "/:set".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let setting_matches: Vec<String> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -390,7 +418,8 @@ fn help_modal_documents_v07_shortcuts_and_fits_110x30_in_both_keymaps() {
         app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let screen = render_screen(&mut app, 110, 30);
         assert_eq!(
-            app.modals.help().map_or(0, |h| h.max_scroll), 0,
+            app.modals.help().map_or(0, |h| h.max_scroll),
+            0,
             "help modal must fit 110x30 without overflow for {preset:?}:\n{screen}"
         );
         for expected in [

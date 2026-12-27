@@ -88,8 +88,6 @@ pub(crate) fn parse_term_args(rest: &str) -> (bool, Option<String>) {
 }
 
 impl App {
-
-
     pub fn execute_slash_command(&mut self, trimmed: &str, from_palette: bool) -> bool {
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let head = parts.next().unwrap_or("");
@@ -152,7 +150,8 @@ impl App {
                     "code" => self.copy_transcript_content(CopyMode::CodeBlock),
                     "all" => self.copy_transcript_content(CopyMode::All),
                     _ => {
-                        self.interaction.status_notice = Some("Usage: /copy [code|all]".to_string());
+                        self.interaction.status_notice =
+                            Some("Usage: /copy [code|all]".to_string());
                     }
                 }
                 true
@@ -181,15 +180,15 @@ impl App {
                 let (set_default, query) = parse_config_arg(rest);
                 let active_id = self.thread_store.active_thread_id.clone();
                 if query.is_empty() {
-                    self.pending_actions
-                        .push_back(AppAction::OpenConfigPicker {
-                            thread_id: active_id,
-                            config_id: target_config_id.to_string(),
-                        });
+                    self.pending_actions.push_back(AppAction::OpenConfigPicker {
+                        thread_id: active_id,
+                        config_id: target_config_id.to_string(),
+                    });
                     return true;
                 }
                 if let Some(opt) = self
-                    .thread_store.thread_config_options
+                    .thread_store
+                    .thread_config_options
                     .get(&active_id)
                     .and_then(|opts| find_config_option(opts, target_config_id))
                     .cloned()
@@ -234,7 +233,8 @@ impl App {
                         Some(self.thread_store.active_thread_id.clone())
                     }
                 } else {
-                    self.thread_store.threads
+                    self.thread_store
+                        .threads
                         .iter()
                         .find(|t| t.id == rest || t.title == rest)
                         .map(|t| t.id.clone())
@@ -258,12 +258,13 @@ impl App {
                 };
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
-                    self.pending_actions.push_back(AppAction::CreateAgentThread {
-                        title,
-                        cwd: None,
-                        parent_thread_id: Some(source_thread_id),
-                        agent_provider: None,
-                    });
+                    self.pending_actions
+                        .push_back(AppAction::CreateAgentThread {
+                            title,
+                            cwd: None,
+                            parent_thread_id: Some(source_thread_id),
+                            agent_provider: None,
+                        });
                 } else {
                     self.pending_actions.push_back(AppAction::ForkBranch {
                         source_thread_id,
@@ -296,7 +297,8 @@ impl App {
                     if from_palette {
                         self.begin_inline_rename();
                     } else {
-                        self.interaction.status_notice = Some("Usage: /rename <new title>".to_string());
+                        self.interaction.status_notice =
+                            Some("Usage: /rename <new title>".to_string());
                     }
                 } else {
                     let thread_id = if from_palette {
@@ -357,7 +359,8 @@ impl App {
                     self.thread_store.active_thread_id.clone()
                 };
                 if self.is_group_thread(&target_thread) {
-                    self.interaction.status_notice = Some("Group folders do not use worktrees".to_string());
+                    self.interaction.status_notice =
+                        Some("Group folders do not use worktrees".to_string());
                     return true;
                 }
                 if rest.is_empty() {
@@ -565,15 +568,18 @@ impl App {
             self.thread_store.active_thread_id.clone()
         };
         if self.is_group_thread(&target_id) {
-            self.interaction.status_notice = Some("Group folders do not track context usage".to_string());
+            self.interaction.status_notice =
+                Some("Group folders do not track context usage".to_string());
             return;
         }
         if self.is_terminal_thread(&target_id) {
-            self.interaction.status_notice = Some("Shell terminals do not track context usage".to_string());
+            self.interaction.status_notice =
+                Some("Shell terminals do not track context usage".to_string());
             return;
         }
         let msg = match self
-            .thread_store.thread_context_usage
+            .thread_store
+            .thread_context_usage
             .get(&target_id)
             .copied()
             .filter(|u| u.window_tokens > 0)

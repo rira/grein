@@ -212,7 +212,8 @@ mod tests {
             assert_eq!(trigger.as_str(), wire);
             assert_eq!(trigger.to_string(), wire);
             assert_eq!(
-                wire.parse::<SnapshotTrigger>().expect("parse snapshot trigger"),
+                wire.parse::<SnapshotTrigger>()
+                    .expect("parse snapshot trigger"),
                 trigger
             );
             let json = serde_json::to_string(&trigger).expect("serialize trigger");
@@ -231,7 +232,8 @@ mod tests {
             assert_eq!(backend.as_str(), wire);
             assert_eq!(backend.to_string(), wire);
             assert_eq!(
-                wire.parse::<SnapshotBackend>().expect("parse snapshot backend"),
+                wire.parse::<SnapshotBackend>()
+                    .expect("parse snapshot backend"),
                 backend
             );
             let json = serde_json::to_string(&backend).expect("serialize backend");

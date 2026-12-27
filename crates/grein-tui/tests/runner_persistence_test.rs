@@ -87,7 +87,8 @@ fn test_sqlite_empty_transcript_save_and_missing_or_dangling_active_thread_recov
     // 1. Empty transcript & headerless markdown must not create threads or active_thread_id
     let mut empty_app = App::new();
     empty_app.persist_state_to_sqlite(&db_path);
-    empty_app.thread_store.active_transcript_md = "Just plain markdown without turn headers".to_string();
+    empty_app.thread_store.active_transcript_md =
+        "Just plain markdown without turn headers".to_string();
     empty_app.persist_state_to_sqlite(&db_path);
 
     {
@@ -268,19 +269,38 @@ fn test_sqlite_diverging_trunk_rewrite_prefix_truncation_and_full_replace() {
 
     let mut reloaded_div = App::new();
     reloaded_div.load_state_from_sqlite(&db_path);
-    assert!(reloaded_div.thread_store.active_transcript_md.contains("Q2-edited"));
-    assert!(reloaded_div.thread_store.active_transcript_md.contains("A2-edited"));
-    assert!(!reloaded_div.thread_store.active_transcript_md.contains("# User: Q2\n"));
+    assert!(reloaded_div
+        .thread_store
+        .active_transcript_md
+        .contains("Q2-edited"));
+    assert!(reloaded_div
+        .thread_store
+        .active_transcript_md
+        .contains("A2-edited"));
+    assert!(!reloaded_div
+        .thread_store
+        .active_transcript_md
+        .contains("# User: Q2\n"));
 
     // 2. Prefix truncation (turns.len() = 2 < existing_trunk.len() = 4) moves active_leaf_id back
-    reloaded_div.thread_store.active_transcript_md = "# User: Q1\n\n## Agent (agy)\nA1\n\n".to_string();
+    reloaded_div.thread_store.active_transcript_md =
+        "# User: Q1\n\n## Agent (agy)\nA1\n\n".to_string();
     reloaded_div.persist_state_to_sqlite(&db_path);
 
     let mut reloaded_trunc = App::new();
     reloaded_trunc.load_state_from_sqlite(&db_path);
-    assert!(reloaded_trunc.thread_store.active_transcript_md.contains("Q1"));
-    assert!(reloaded_trunc.thread_store.active_transcript_md.contains("A1"));
-    assert!(!reloaded_trunc.thread_store.active_transcript_md.contains("Q2-edited"));
+    assert!(reloaded_trunc
+        .thread_store
+        .active_transcript_md
+        .contains("Q1"));
+    assert!(reloaded_trunc
+        .thread_store
+        .active_transcript_md
+        .contains("A1"));
+    assert!(!reloaded_trunc
+        .thread_store
+        .active_transcript_md
+        .contains("Q2-edited"));
 
     // 3. Complete divergence (common_len = 0) creates fresh root chain on same thread
     reloaded_trunc.thread_store.active_transcript_md =
@@ -289,9 +309,18 @@ fn test_sqlite_diverging_trunk_rewrite_prefix_truncation_and_full_replace() {
 
     let mut reloaded_fresh = App::new();
     reloaded_fresh.load_state_from_sqlite(&db_path);
-    assert!(reloaded_fresh.thread_store.active_transcript_md.contains("Fresh Q1"));
-    assert!(reloaded_fresh.thread_store.active_transcript_md.contains("Fresh A1"));
-    assert!(!reloaded_fresh.thread_store.active_transcript_md.contains("# User: Q1\n"));
+    assert!(reloaded_fresh
+        .thread_store
+        .active_transcript_md
+        .contains("Fresh Q1"));
+    assert!(reloaded_fresh
+        .thread_store
+        .active_transcript_md
+        .contains("Fresh A1"));
+    assert!(!reloaded_fresh
+        .thread_store
+        .active_transcript_md
+        .contains("# User: Q1\n"));
 
     let _ = std::fs::remove_file(&db_path);
 }
@@ -328,7 +357,10 @@ fn test_sqlite_fallback_title_uses_first_user_content_or_active_session() {
     let mut app_user = App::new();
     app_user.load_state_from_sqlite(&db_user);
     assert_eq!(app_user.thread_store.threads.len(), 1);
-    assert_eq!(app_user.thread_store.threads[0].title, "First user prompt title");
+    assert_eq!(
+        app_user.thread_store.threads[0].title,
+        "First user prompt title"
+    );
 
     // Whitespace-only active_thread_title also falls back to first_user_content
     {
@@ -337,7 +369,10 @@ fn test_sqlite_fallback_title_uses_first_user_content_or_active_session() {
     }
     let mut app_ws = App::new();
     app_ws.load_state_from_sqlite(&db_user);
-    assert_eq!(app_ws.thread_store.threads[0].title, "First user prompt title");
+    assert_eq!(
+        app_ws.thread_store.threads[0].title,
+        "First user prompt title"
+    );
     let _ = std::fs::remove_file(&db_user);
 
     // 2. Unnamed active trunk with Assistant-only node falls back to "Active Session"
@@ -364,7 +399,8 @@ fn test_sqlite_fallback_title_uses_first_user_content_or_active_session() {
 
     // 3. Persisting with empty thread title writes "Active Session" when no title set
     let mut empty_title_app = App::new();
-    empty_title_app.thread_store.active_transcript_md = "## Agent (agy)\nOnly assistant\n\n".to_string();
+    empty_title_app.thread_store.active_transcript_md =
+        "## Agent (agy)\nOnly assistant\n\n".to_string();
     empty_title_app.thread_store.threads.push(ThreadItem {
         id: ThreadId::now_v7().to_string(),
         title: "   ".to_string(),
@@ -376,7 +412,10 @@ fn test_sqlite_fallback_title_uses_first_user_content_or_active_session() {
     empty_title_app.persist_state_to_sqlite(&db_empty_title);
     let mut reloaded_empty = App::new();
     reloaded_empty.load_state_from_sqlite(&db_empty_title);
-    assert_eq!(reloaded_empty.thread_store.threads[0].title, "Active Session");
+    assert_eq!(
+        reloaded_empty.thread_store.threads[0].title,
+        "Active Session"
+    );
 
     let _ = std::fs::remove_file(&db_asst);
     let _ = std::fs::remove_file(&db_empty_title);

@@ -92,81 +92,172 @@ struct TraceRow<'a> {
 
 pub(super) fn empty_render_result() -> TracePaneRenderResult {
     TracePaneRenderResult {
-        scroll_y: 0, max_scroll: 0, inner_rect: None,
-        lines: Arc::new(Vec::new()), meta: Arc::new(Vec::new()),
+        scroll_y: 0,
+        max_scroll: 0,
+        inner_rect: None,
+        lines: Arc::new(Vec::new()),
+        meta: Arc::new(Vec::new()),
     }
 }
 
 pub(super) fn group_turns<'a>(spans: &'a [ExecutionSpan], now_ms: u64) -> Vec<TurnGroup<'a>> {
     let mut by_trace: HashMap<&'a str, Vec<&'a ExecutionSpan>> = HashMap::new();
     for span in spans {
-        by_trace.entry(span.trace_id.as_str()).or_default().push(span);
+        by_trace
+            .entry(span.trace_id.as_str())
+            .or_default()
+            .push(span);
     }
-    let mut groups: Vec<TurnGroup<'a>> = by_trace.into_iter().map(|(trace_id, mut trace_spans)| {
-        trace_spans.sort_by(|a, b| a.started_at_ms.cmp(&b.started_at_ms).then_with(|| a.span_id.cmp(&b.span_id)));
-        let turn_span = trace_spans.iter().copied().find(|s| s.kind == SpanKind::Turn);
-        let start_ms = turn_span.map(|s| s.started_at_ms).or_else(|| trace_spans.iter().map(|s| s.started_at_ms).min()).unwrap_or(0);
-        let max_end_ms = trace_spans.iter().map(|s| s.ended_at_ms.unwrap_or(now_ms)).max().unwrap_or(start_ms);
-        let turn_end_ms = turn_span.map(|s| s.ended_at_ms.unwrap_or(now_ms)).unwrap_or(max_end_ms);
-        let duration_ms = turn_span.map(|s| s.duration_ms(now_ms)).unwrap_or_else(|| max_end_ms.saturating_sub(start_ms));
-        let span_ms = turn_end_ms.max(max_end_ms).saturating_sub(start_ms).max(1);
-        let input_tokens = turn_span.and_then(|s| s.input_tokens).unwrap_or_else(|| {
-            trace_spans
+    let mut groups: Vec<TurnGroup<'a>> = by_trace
+        .into_iter()
+        .map(|(trace_id, mut trace_spans)| {
+            trace_spans.sort_by(|a, b| {
+                a.started_at_ms
+                    .cmp(&b.started_at_ms)
+                    .then_with(|| a.span_id.cmp(&b.span_id))
+            });
+            let turn_span = trace_spans
                 .iter()
-                .filter(|s| s.kind != SpanKind::Turn)
-                .filter_map(|s| s.input_tokens)
-                .fold(0u64, u64::saturating_add)
-        });
-        let output_tokens = turn_span.and_then(|s| s.output_tokens).unwrap_or_else(|| {
-            trace_spans
+                .copied()
+                .find(|s| s.kind == SpanKind::Turn);
+            let start_ms = turn_span
+                .map(|s| s.started_at_ms)
+                .or_else(|| trace_spans.iter().map(|s| s.started_at_ms).min())
+                .unwrap_or(0);
+            let max_end_ms = trace_spans
                 .iter()
-                .filter(|s| s.kind != SpanKind::Turn)
-                .filter_map(|s| s.output_tokens)
-                .fold(0u64, u64::saturating_add)
-        });
-        let subagent_count = trace_spans.iter().filter(|s| s.kind == SpanKind::Subagent).count();
-        let wait_count = trace_spans.iter().filter(|s| s.kind == SpanKind::WaitPermission).count();
-        let subagent_ids: HashSet<&str> = trace_spans
-            .iter()
-            .filter(|s| s.kind == SpanKind::Subagent)
-            .map(|s| s.span_id.as_str())
-            .collect();
-        let (mut children_by_parent, mut direct_children): (HashMap<&'a str, Vec<&'a ExecutionSpan>>, Vec<&'a ExecutionSpan>) = (HashMap::new(), Vec::new());
-        for &span in &trace_spans {
-            if span.kind == SpanKind::Turn { continue; }
-            match span.parent_span_id.as_deref() {
-                Some(pid) if pid != span.span_id && subagent_ids.contains(pid) => {
-                    children_by_parent.entry(pid).or_default().push(span)
+                .map(|s| s.ended_at_ms.unwrap_or(now_ms))
+                .max()
+                .unwrap_or(start_ms);
+            let turn_end_ms = turn_span
+                .map(|s| s.ended_at_ms.unwrap_or(now_ms))
+                .unwrap_or(max_end_ms);
+            let duration_ms = turn_span
+                .map(|s| s.duration_ms(now_ms))
+                .unwrap_or_else(|| max_end_ms.saturating_sub(start_ms));
+            let span_ms = turn_end_ms.max(max_end_ms).saturating_sub(start_ms).max(1);
+            let input_tokens = turn_span.and_then(|s| s.input_tokens).unwrap_or_else(|| {
+                trace_spans
+                    .iter()
+                    .filter(|s| s.kind != SpanKind::Turn)
+                    .filter_map(|s| s.input_tokens)
+                    .fold(0u64, u64::saturating_add)
+            });
+            let output_tokens = turn_span.and_then(|s| s.output_tokens).unwrap_or_else(|| {
+                trace_spans
+                    .iter()
+                    .filter(|s| s.kind != SpanKind::Turn)
+                    .filter_map(|s| s.output_tokens)
+                    .fold(0u64, u64::saturating_add)
+            });
+            let subagent_count = trace_spans
+                .iter()
+                .filter(|s| s.kind == SpanKind::Subagent)
+                .count();
+            let wait_count = trace_spans
+                .iter()
+                .filter(|s| s.kind == SpanKind::WaitPermission)
+                .count();
+            let subagent_ids: HashSet<&str> = trace_spans
+                .iter()
+                .filter(|s| s.kind == SpanKind::Subagent)
+                .map(|s| s.span_id.as_str())
+                .collect();
+            let (mut children_by_parent, mut direct_children): (
+                HashMap<&'a str, Vec<&'a ExecutionSpan>>,
+                Vec<&'a ExecutionSpan>,
+            ) = (HashMap::new(), Vec::new());
+            for &span in &trace_spans {
+                if span.kind == SpanKind::Turn {
+                    continue;
                 }
-                _ => direct_children.push(span),
+                match span.parent_span_id.as_deref() {
+                    Some(pid) if pid != span.span_id && subagent_ids.contains(pid) => {
+                        children_by_parent.entry(pid).or_default().push(span)
+                    }
+                    _ => direct_children.push(span),
+                }
             }
-        }
-        TurnGroup { trace_id, turn_number: 0, turn_span, start_ms, span_ms, duration_ms, input_tokens, output_tokens, subagent_count, wait_count, direct_children, children_by_parent }
-    }).collect();
-    groups.sort_by(|a, b| a.start_ms.cmp(&b.start_ms).then_with(|| a.trace_id.cmp(b.trace_id)));
-    for (idx, group) in groups.iter_mut().enumerate() { group.turn_number = idx + 1; }
+            TurnGroup {
+                trace_id,
+                turn_number: 0,
+                turn_span,
+                start_ms,
+                span_ms,
+                duration_ms,
+                input_tokens,
+                output_tokens,
+                subagent_count,
+                wait_count,
+                direct_children,
+                children_by_parent,
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        a.start_ms
+            .cmp(&b.start_ms)
+            .then_with(|| a.trace_id.cmp(b.trace_id))
+    });
+    for (idx, group) in groups.iter_mut().enumerate() {
+        group.turn_number = idx + 1;
+    }
     groups.reverse();
     groups
 }
 
-fn flatten_visible_rows<'a>(turns: &'a [TurnGroup<'a>], expanded_turns: &HashSet<String>, expanded_subagents: &HashSet<String>) -> Vec<TraceRow<'a>> {
+fn flatten_visible_rows<'a>(
+    turns: &'a [TurnGroup<'a>],
+    expanded_turns: &HashSet<String>,
+    expanded_subagents: &HashSet<String>,
+) -> Vec<TraceRow<'a>> {
     let mut rows = Vec::new();
     for turn in turns {
-        rows.push(TraceRow { kind: TraceRowKind::Turn(turn), target_span: turn.turn_span.or_else(|| turn.direct_children.first().copied()) });
-        if !expanded_turns.contains(turn.trace_id) { continue; }
+        rows.push(TraceRow {
+            kind: TraceRowKind::Turn(turn),
+            target_span: turn
+                .turn_span
+                .or_else(|| turn.direct_children.first().copied()),
+        });
+        if !expanded_turns.contains(turn.trace_id) {
+            continue;
+        }
         let child_count = turn.direct_children.len();
         for (idx, &child) in turn.direct_children.iter().enumerate() {
             let is_last = idx + 1 == child_count;
-            let sub_children = turn.children_by_parent.get(child.span_id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            let sub_expanded = child.kind == SpanKind::Subagent && expanded_subagents.contains(&child.span_id);
+            let sub_children = turn
+                .children_by_parent
+                .get(child.span_id.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let sub_expanded =
+                child.kind == SpanKind::Subagent && expanded_subagents.contains(&child.span_id);
             rows.push(TraceRow {
-                kind: TraceRowKind::Span(SpanRowView { span: child, turn_start_ms: turn.start_ms, turn_span_ms: turn.span_ms, depth: 0, is_last, parent_is_last: false, subagent_children: sub_children, subagent_expanded: sub_expanded }),
+                kind: TraceRowKind::Span(SpanRowView {
+                    span: child,
+                    turn_start_ms: turn.start_ms,
+                    turn_span_ms: turn.span_ms,
+                    depth: 0,
+                    is_last,
+                    parent_is_last: false,
+                    subagent_children: sub_children,
+                    subagent_expanded: sub_expanded,
+                }),
                 target_span: Some(child),
             });
             if sub_expanded {
                 for (n_idx, &nested) in sub_children.iter().enumerate() {
                     rows.push(TraceRow {
-                        kind: TraceRowKind::Span(SpanRowView { span: nested, turn_start_ms: turn.start_ms, turn_span_ms: turn.span_ms, depth: 1, is_last: n_idx + 1 == sub_children.len(), parent_is_last: is_last, subagent_children: &[], subagent_expanded: false }),
+                        kind: TraceRowKind::Span(SpanRowView {
+                            span: nested,
+                            turn_start_ms: turn.start_ms,
+                            turn_span_ms: turn.span_ms,
+                            depth: 1,
+                            is_last: n_idx + 1 == sub_children.len(),
+                            parent_is_last: is_last,
+                            subagent_children: &[],
+                            subagent_expanded: false,
+                        }),
                         target_span: Some(nested),
                     });
                 }
@@ -176,11 +267,17 @@ fn flatten_visible_rows<'a>(turns: &'a [TurnGroup<'a>], expanded_turns: &HashSet
     rows
 }
 
-fn find_turn_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], trace_id: &str) -> Option<&'a WorkspaceSnapshot> {
+fn find_turn_snapshot<'a>(
+    snapshots: &'a [WorkspaceSnapshot],
+    trace_id: &str,
+) -> Option<&'a WorkspaceSnapshot> {
     crate::app::snapshots::find_snapshot_for_turn_in(snapshots, trace_id)
 }
 
-fn find_span_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], span: &ExecutionSpan) -> Option<&'a WorkspaceSnapshot> {
+fn find_span_snapshot<'a>(
+    snapshots: &'a [WorkspaceSnapshot],
+    span: &ExecutionSpan,
+) -> Option<&'a WorkspaceSnapshot> {
     crate::app::snapshots::find_snapshot_for_span_in(snapshots, span)
 }
 
@@ -207,22 +304,61 @@ fn push_drilldown_card_lines(
 
     out.push(WrappableLine::plain(Line::from(vec![
         Span::styled("   ╭─ ", rail),
-        Span::styled(format!("{} · {}", span.kind.as_str(), span.name), value.add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{} · {}", span.kind.as_str(), span.name),
+            value.add_modifier(Modifier::BOLD),
+        ),
         Span::styled(" · ", label),
-        Span::styled(span.phase.as_str().to_string(), Style::default().fg(phase_color(span.phase, theme)).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            span.phase.as_str().to_string(),
+            Style::default()
+                .fg(phase_color(span.phase, theme))
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(format!(" · {dur}"), label),
     ])));
 
     if span.input_tokens.is_some() || span.output_tokens.is_some() {
-        let tok = format!("{} in / {} out", format_tokens_compact(span.input_tokens.unwrap_or(0)), format_tokens_compact(span.output_tokens.unwrap_or(0)));
-        out.push(rail_row(rail, vec![Span::styled("Tokens:    ", label), Span::styled(tok, value)]));
+        let tok = format!(
+            "{} in / {} out",
+            format_tokens_compact(span.input_tokens.unwrap_or(0)),
+            format_tokens_compact(span.output_tokens.unwrap_or(0))
+        );
+        out.push(rail_row(
+            rail,
+            vec![Span::styled("Tokens:    ", label), Span::styled(tok, value)],
+        ));
     }
     if let Some(code) = span.exit_code {
-        let code_color = if code == 0 { theme.success } else { theme.error };
-        out.push(rail_row(rail, vec![Span::styled("Exit code: ", label), Span::styled(code.to_string(), Style::default().fg(code_color).add_modifier(Modifier::BOLD))]));
+        let code_color = if code == 0 {
+            theme.success
+        } else {
+            theme.error
+        };
+        out.push(rail_row(
+            rail,
+            vec![
+                Span::styled("Exit code: ", label),
+                Span::styled(
+                    code.to_string(),
+                    Style::default().fg(code_color).add_modifier(Modifier::BOLD),
+                ),
+            ],
+        ));
     }
-    if let Some(trimmed) = span.error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-        out.push(rail_row(rail, vec![Span::styled("Error:     ", label), Span::styled(trimmed.to_string(), Style::default().fg(theme.error))]));
+    if let Some(trimmed) = span
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        out.push(rail_row(
+            rail,
+            vec![
+                Span::styled("Error:     ", label),
+                Span::styled(trimmed.to_string(), Style::default().fg(theme.error)),
+            ],
+        ));
     }
 
     let mut has_detail = false;
@@ -233,28 +369,54 @@ fn push_drilldown_card_lines(
             out.push(rail_row(rail, vec![Span::styled(line_text, value)]));
         }
         if omitted > 0 {
-            out.push(rail_row(rail, vec![Span::styled(format!("… +{omitted} more lines · [y] copy full detail"), rail)]));
+            out.push(rail_row(
+                rail,
+                vec![Span::styled(
+                    format!("… +{omitted} more lines · [y] copy full detail"),
+                    rail,
+                )],
+            ));
         }
     }
 
     let link_style = rail.add_modifier(Modifier::UNDERLINED);
     let mut file_idx = 0usize;
     for path in &span.file_paths {
-        let Some(url) = file_url_for_path(path, thread_cwd) else { continue };
-        let prefix_label = if file_idx == 0 { "File:      " } else { "           " };
+        let Some(url) = file_url_for_path(path, thread_cwd) else {
+            continue;
+        };
+        let prefix_label = if file_idx == 0 {
+            "File:      "
+        } else {
+            "           "
+        };
         file_idx += 1;
         let col_start = str_display_width("   │ ") + str_display_width(prefix_label);
         let link_w = str_display_width(&url);
-        let mut wline = rail_row(rail, vec![Span::styled(prefix_label, label), Span::styled(url.clone(), link_style)]);
+        let mut wline = rail_row(
+            rail,
+            vec![
+                Span::styled(prefix_label, label),
+                Span::styled(url.clone(), link_style),
+            ],
+        );
         if link_w > 0 {
             *next_link_id = next_link_id.saturating_add(1);
-            wline.link_ranges.push(LinkRange { id: *next_link_id, col_start, col_end: col_start + link_w - 1, url: Arc::<str>::from(url) });
+            wline.link_ranges.push(LinkRange {
+                id: *next_link_id,
+                col_start,
+                col_end: col_start + link_w - 1,
+                url: Arc::<str>::from(url),
+            });
         }
         out.push(wline);
     }
 
     if let Some(snap) = snapshot {
-        out.push(rail_row(rail, super::snapshots_pane::format_checkpoint_rail_spans(snap, theme)));
+        out.push(rail_row(
+            rail,
+            super::snapshots_pane::format_checkpoint_rail_spans(snap, theme),
+        ));
     }
 
     let footer_hint = match (snapshot.is_some(), has_detail) {
@@ -263,27 +425,52 @@ fn push_drilldown_card_lines(
         (false, true) => " [s] timeline · [y] copy full detail · Enter close",
         (false, false) => " [s] timeline · Enter close",
     };
-    out.push(WrappableLine::plain(Line::from(vec![Span::styled("   ╰─", rail), Span::styled(footer_hint, label)])));
+    out.push(WrappableLine::plain(Line::from(vec![
+        Span::styled("   ╰─", rail),
+        Span::styled(footer_hint, label),
+    ])));
 }
 
-fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) -> (Vec<WrappableLine>, Option<(usize, usize)>) {
+fn build_trace_body_lines(
+    input: &TracePaneRenderInput<'_>,
+    inner_width: usize,
+) -> (Vec<WrappableLine>, Option<(usize, usize)>) {
     if input.loading && input.spans.is_empty() {
-        return (vec![
-            WrappableLine::plain(Line::raw("")),
-            WrappableLine::plain(Line::from(Span::styled("  ● Loading execution trace spans...", Style::default().fg(input.theme.accent)))),
-        ], None);
+        return (
+            vec![
+                WrappableLine::plain(Line::raw("")),
+                WrappableLine::plain(Line::from(Span::styled(
+                    "  ● Loading execution trace spans...",
+                    Style::default().fg(input.theme.accent),
+                ))),
+            ],
+            None,
+        );
     }
     if input.spans.is_empty() {
-        return (vec![
-            WrappableLine::plain(Line::raw("")),
-            WrappableLine::plain(Line::from(Span::styled("  No execution spans recorded yet.", theme_text_style(input.theme).add_modifier(Modifier::BOLD)))),
-            WrappableLine::plain(Line::from(Span::styled("  Spans record automatically as turns, tools, and subagents execute.", Style::default().fg(input.theme.muted)))),
-        ], None);
+        return (
+            vec![
+                WrappableLine::plain(Line::raw("")),
+                WrappableLine::plain(Line::from(Span::styled(
+                    "  No execution spans recorded yet.",
+                    theme_text_style(input.theme).add_modifier(Modifier::BOLD),
+                ))),
+                WrappableLine::plain(Line::from(Span::styled(
+                    "  Spans record automatically as turns, tools, and subagents execute.",
+                    Style::default().fg(input.theme.muted),
+                ))),
+            ],
+            None,
+        );
     }
 
     let turns = group_turns(input.spans, input.now_ms);
     let rows = flatten_visible_rows(&turns, input.expanded_turns, input.expanded_subagents);
-    let clamped_selected = if rows.is_empty() { 0 } else { input.selected_row.min(rows.len() - 1) };
+    let clamped_selected = if rows.is_empty() {
+        0
+    } else {
+        input.selected_row.min(rows.len() - 1)
+    };
     let mut out = Vec::with_capacity(rows.len() + 16);
     let mut selected_raw_range = None;
     let mut next_link_id = 0u32;
@@ -293,12 +480,20 @@ fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) 
         let start_raw = out.len();
         match &row.kind {
             TraceRowKind::Turn(turn) => out.push(render_turn_header_line(
-                turn, input.expanded_turns.contains(turn.trace_id), is_selected,
-                find_turn_snapshot(input.snapshots, turn.trace_id).is_some(), inner_width, input.theme,
+                turn,
+                input.expanded_turns.contains(turn.trace_id),
+                is_selected,
+                find_turn_snapshot(input.snapshots, turn.trace_id).is_some(),
+                inner_width,
+                input.theme,
             )),
             TraceRowKind::Span(view) => out.push(render_span_waterfall_line(
-                view, is_selected, find_span_snapshot(input.snapshots, view.span).is_some(),
-                input.now_ms, inner_width, input.theme,
+                view,
+                is_selected,
+                find_span_snapshot(input.snapshots, view.span).is_some(),
+                input.now_ms,
+                inner_width,
+                input.theme,
             )),
         }
         if is_selected && input.drilldown_open {
@@ -307,7 +502,15 @@ fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) 
                     TraceRowKind::Turn(turn) => find_turn_snapshot(input.snapshots, turn.trace_id),
                     TraceRowKind::Span(view) => find_span_snapshot(input.snapshots, view.span),
                 };
-                push_drilldown_card_lines(span, row_snap, input.thread_cwd.as_deref(), input.now_ms, input.theme, &mut next_link_id, &mut out);
+                push_drilldown_card_lines(
+                    span,
+                    row_snap,
+                    input.thread_cwd.as_deref(),
+                    input.now_ms,
+                    input.theme,
+                    &mut next_link_id,
+                    &mut out,
+                );
             }
         }
         if is_selected {
@@ -360,21 +563,52 @@ pub fn render_state_trace_pane(
     )
 }
 
-pub fn render_trace_pane(f: &mut Frame, area: Rect, input: TracePaneRenderInput<'_>) -> TracePaneRenderResult {
-    if area.width == 0 || area.height == 0 { return empty_render_result(); }
+pub fn render_trace_pane(
+    f: &mut Frame,
+    area: Rect,
+    input: TracePaneRenderInput<'_>,
+) -> TracePaneRenderResult {
+    if area.width == 0 || area.height == 0 {
+        return empty_render_result();
+    }
     let turns = group_turns(input.spans, input.now_ms);
     let total_duration_ms: u64 = turns.iter().map(|t| t.duration_ms).sum();
-    let (title, right_title) = format_header_title(input.thread_title, turns.len(), total_duration_ms, area.width.saturating_sub(2) as usize, input.theme);
-    let mut block = rounded_block_styled(input.theme, input.borders, themed_border_style(input.theme, input.is_focused)).title(title);
-    if let Some(right_badge) = right_title { block = block.title_top(right_badge.right_aligned()); }
+    let (title, right_title) = format_header_title(
+        input.thread_title,
+        turns.len(),
+        total_duration_ms,
+        area.width.saturating_sub(2) as usize,
+        input.theme,
+    );
+    let mut block = rounded_block_styled(
+        input.theme,
+        input.borders,
+        themed_border_style(input.theme, input.is_focused),
+    )
+    .title(title);
+    if let Some(right_badge) = right_title {
+        block = block.title_top(right_badge.right_aligned());
+    }
     if area.width >= 30 && area.height >= 4 {
-        let (mode_label, mode_color) = if input.auto_follow { (" FOLLOW", input.theme.accent) } else { (" PAUSED", input.theme.warning) };
-        let footer = Line::from(vec![Span::styled(mode_label, Style::default().fg(mode_color).add_modifier(Modifier::BOLD)), Span::styled(" · Esc back ", Style::default().fg(input.theme.muted))]);
+        let (mode_label, mode_color) = if input.auto_follow {
+            (" FOLLOW", input.theme.accent)
+        } else {
+            (" PAUSED", input.theme.warning)
+        };
+        let footer = Line::from(vec![
+            Span::styled(
+                mode_label,
+                Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" · Esc back ", Style::default().fg(input.theme.muted)),
+        ]);
         block = block.title_bottom(footer.right_aligned());
     }
     let inner = block.inner(area);
     f.render_widget(block, area);
-    if inner.width == 0 || inner.height == 0 { return empty_render_result(); }
+    if inner.width == 0 || inner.height == 0 {
+        return empty_render_result();
+    }
 
     let width = inner.width as usize;
     let (raw_lines, selected_raw_range) = build_trace_body_lines(&input, width);
@@ -416,7 +650,20 @@ pub fn render_trace_pane(f: &mut Frame, area: Rect, input: TracePaneRenderInput<
     }
     let start = scroll_y.min(wrapped.len());
     let end = start.saturating_add(viewport_h).min(wrapped.len());
-    f.render_widget(Paragraph::new(wrapped[start..end].to_vec()).scroll((0, 0)), inner);
-    let (lines, meta) = if input.capture_lines { (Arc::new(wrapped), Arc::new(meta)) } else { (Arc::new(Vec::new()), Arc::new(Vec::new())) };
-    TracePaneRenderResult { scroll_y, max_scroll, inner_rect: Some(inner), lines, meta }
+    f.render_widget(
+        Paragraph::new(wrapped[start..end].to_vec()).scroll((0, 0)),
+        inner,
+    );
+    let (lines, meta) = if input.capture_lines {
+        (Arc::new(wrapped), Arc::new(meta))
+    } else {
+        (Arc::new(Vec::new()), Arc::new(Vec::new()))
+    };
+    TracePaneRenderResult {
+        scroll_y,
+        max_scroll,
+        inner_rect: Some(inner),
+        lines,
+        meta,
+    }
 }

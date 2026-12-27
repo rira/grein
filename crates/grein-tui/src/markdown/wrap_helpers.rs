@@ -121,10 +121,17 @@ pub(crate) fn next_grapheme_len(s: &str) -> usize {
 }
 
 pub(in crate::markdown) fn spans_display_width(spans: &[Span<'_>]) -> usize {
-    spans.iter().map(|s| str_display_width(s.content.as_ref())).sum()
+    spans
+        .iter()
+        .map(|s| str_display_width(s.content.as_ref()))
+        .sum()
 }
 
-pub(in crate::markdown) fn push_merged_span(target: &mut Vec<Span<'static>>, text: &str, style: Style) {
+pub(in crate::markdown) fn push_merged_span(
+    target: &mut Vec<Span<'static>>,
+    text: &str,
+    style: Style,
+) {
     if text.is_empty() {
         return;
     }
@@ -179,7 +186,13 @@ pub(super) fn append_chunks_to_line(
                     );
                 }
                 if let Some((id, url)) = &chunk.link {
-                    push_or_extend_link_range(&mut t.cur_link_ranges, *id, url, *cur_w, *cur_w + w - 1);
+                    push_or_extend_link_range(
+                        &mut t.cur_link_ranges,
+                        *id,
+                        url,
+                        *cur_w,
+                        *cur_w + w - 1,
+                    );
                 }
             }
             *cur_w += w;

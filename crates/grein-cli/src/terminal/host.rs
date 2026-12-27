@@ -36,7 +36,10 @@ impl TerminalSetupHost {
         self.installers.iter().map(|p| p.kind()).collect()
     }
 
-    pub fn status(&self, env: &TerminalEnv) -> Result<Vec<TerminalStatusEntry>, TerminalSetupError> {
+    pub fn status(
+        &self,
+        env: &TerminalEnv,
+    ) -> Result<Vec<TerminalStatusEntry>, TerminalSetupError> {
         let active = self.active_terminal(env);
         let mut entries = Vec::with_capacity(self.installers.len());
         for installer in &self.installers {

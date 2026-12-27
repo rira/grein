@@ -9,7 +9,8 @@ use super::dispatch_loop::RunnerDispatchState;
 use super::reconnect;
 
 pub(super) const MAX_HYDRATION_RETRIES: u8 = 5;
-const HYDRATION_BACKOFF_MS: [u64; MAX_HYDRATION_RETRIES as usize] = [500, 1_000, 2_000, 4_000, 8_000];
+const HYDRATION_BACKOFF_MS: [u64; MAX_HYDRATION_RETRIES as usize] =
+    [500, 1_000, 2_000, 4_000, 8_000];
 
 pub(super) fn apply_thread_cwd_changed(app: &mut App, thread_id: String, resolved: String) {
     if let Some(meta) = app.thread_store.thread_meta.get_mut(&thread_id) {
@@ -30,9 +31,7 @@ pub(super) fn handle_hydration_failed(
     dispatch_state: &mut RunnerDispatchState,
     err: String,
 ) {
-    let attempts = dispatch_state
-        .hydration_retry_attempts
-        .saturating_add(1);
+    let attempts = dispatch_state.hydration_retry_attempts.saturating_add(1);
     dispatch_state.hydration_in_flight = false;
     if attempts <= MAX_HYDRATION_RETRIES {
         let delay_ms = HYDRATION_BACKOFF_MS

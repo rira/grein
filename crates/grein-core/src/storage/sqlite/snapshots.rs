@@ -231,7 +231,11 @@ impl SqliteStorage {
              ORDER BY created_at_ms DESC, id DESC
              LIMIT ?2"
         );
-        query_snapshots(&conn, &sql, params![thread_id.to_string(), MAX_LIST_SNAPSHOTS_LIMIT])
+        query_snapshots(
+            &conn,
+            &sql,
+            params![thread_id.to_string(), MAX_LIST_SNAPSHOTS_LIMIT],
+        )
     }
 
     pub fn list_snapshots_for_workspace(
@@ -245,7 +249,11 @@ impl SqliteStorage {
              ORDER BY created_at_ms DESC, id DESC
              LIMIT ?2"
         );
-        query_snapshots(&conn, &sql, params![workspace_root, MAX_LIST_SNAPSHOTS_LIMIT])
+        query_snapshots(
+            &conn,
+            &sql,
+            params![workspace_root, MAX_LIST_SNAPSHOTS_LIMIT],
+        )
     }
 
     pub fn latest_snapshot_for_thread(

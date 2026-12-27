@@ -37,8 +37,8 @@ pub(crate) const MIN_PTY_COLS: u16 = 2;
 #[cfg(unix)]
 use self::unix::{
     build_pty_command, create_wake_pipe, lock_pty_spawn, open_pty_pair, reset_child_signals,
-    resolve_shell, send_signal_to_process_group, set_nonblocking, set_pty_winsize,
-    try_write_to_fd, write_all_to_fd, ChildProcess,
+    resolve_shell, send_signal_to_process_group, set_nonblocking, set_pty_winsize, try_write_to_fd,
+    write_all_to_fd, ChildProcess,
 };
 
 pub use state::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};

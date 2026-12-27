@@ -82,7 +82,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                .to_string(),
             branch: Some("feat/auth".to_string()),
             head_short: Some("2222222".to_string()),
             is_primary: false,
@@ -96,7 +97,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2"
+                .to_string(),
             branch: None,
             head_short: Some("deadbeef".to_string()),
             is_primary: false,
@@ -301,10 +303,16 @@ fn test_ctrl_g_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
             assert!(app.handle_key_event(ctrl('g')));
         }
         assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-        assert!(app.ui_prefs.sidebar_hidden, "z in MANAGE must hide sidebar from {pane:?}");
+        assert!(
+            app.ui_prefs.sidebar_hidden,
+            "z in MANAGE must hide sidebar from {pane:?}"
+        );
         assert!(app.handle_key_event(ctrl('g')));
         assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-        assert!(!app.ui_prefs.sidebar_hidden, "Ctrl+G z must restore sidebar from {pane:?}");
+        assert!(
+            !app.ui_prefs.sidebar_hidden,
+            "Ctrl+G z must restore sidebar from {pane:?}"
+        );
     }
 
     // Preserve Worktrees view when /:zoom hides & restores sidebar
@@ -353,16 +361,18 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert!(screen.contains("[2]"), "{screen}");
     assert!(screen.contains("detached@deadbeef"), "{screen}");
     assert!(screen.contains("develop (primary)"), "{screen}");
-    assert!(!screen.contains("● main"), "Primary must NOT get ● when thread is in feat-auth:\n{screen}");
+    assert!(
+        !screen.contains("● main"),
+        "Primary must NOT get ● when thread is in feat-auth:\n{screen}"
+    );
     assert!(
         !screen.contains("● detached@deadbeef"),
         "Sibling prefix feat-auth-v2 must NOT get ●:\n{screen}"
     );
 
     // Verify theme styling (Grein muted, Worktrees accent+bold) and dirty badge color
-    let palette = grein_tui::theme::ThemePalette::from_preset(
-        grein_tui::theme::ThemePreset::TokyoNight,
-    );
+    let palette =
+        grein_tui::theme::ThemePalette::from_preset(grein_tui::theme::ThemePreset::TokyoNight);
     let buf = terminal.backend().buffer();
     let mut worktrees_tab_accent_bold = false;
     let mut grein_tab_muted = false;
@@ -393,7 +403,10 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         }
     }
     assert!(grein_tab_muted, "Inactive Grein tab must use theme.muted");
-    assert!(worktrees_tab_accent_bold, "Active Worktrees tab must use theme.accent+Bold");
+    assert!(
+        worktrees_tab_accent_bold,
+        "Active Worktrees tab must use theme.accent+Bold"
+    );
     assert!(dirty_themed, "Dirty badge *3 must use theme.dirty");
 
     // Navigation & folding: 0=repo-a header, 1=main, 2=feat/auth, 3=detached@deadbeef, 4=repo-b header, 5=develop
@@ -406,7 +419,10 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     app.handle_key_event(key(KeyCode::Char('h')));
     assert_eq!(app.worktree_panel.worktree_selected_idx, 0);
     app.handle_key_event(key(KeyCode::Char('h')));
-    assert!(app.worktree_panel.collapsed_worktree_repos.contains("/repos/alpha"));
+    assert!(app
+        .worktree_panel
+        .collapsed_worktree_repos
+        .contains("/repos/alpha"));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let folded = render_screen(&terminal);
     assert!(folded.contains("▸ repo-a (3)"), "{folded}");
@@ -414,7 +430,10 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
 
     // 'l' unfolds repo-a
     app.handle_key_event(key(KeyCode::Char('l')));
-    assert!(!app.worktree_panel.collapsed_worktree_repos.contains("/repos/alpha"));
+    assert!(!app
+        .worktree_panel
+        .collapsed_worktree_repos
+        .contains("/repos/alpha"));
 
     // Inline '/' filter intercepts ahead of transcript search
     app.handle_key_event(key(KeyCode::Char('/')));
@@ -425,9 +444,15 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let filtered_screen = render_screen(&terminal);
     assert!(filtered_screen.contains("/auth"), "{filtered_screen}");
-    assert!(filtered_screen.contains("▾ repo-a (2)"), "{filtered_screen}");
+    assert!(
+        filtered_screen.contains("▾ repo-a (2)"),
+        "{filtered_screen}"
+    );
     assert!(!filtered_screen.contains("repo-b"), "{filtered_screen}");
-    assert!(!filtered_screen.contains("main (primary)"), "{filtered_screen}");
+    assert!(
+        !filtered_screen.contains("main (primary)"),
+        "{filtered_screen}"
+    );
 
     // Enter exits filter editing while keeping filtered list
     app.handle_key_event(key(KeyCode::Enter));
@@ -471,10 +496,15 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
             thread_id: "t-auth".to_string(),
-            target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            target_path:
+                "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                    .to_string(),
         })
     );
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Switching worktree..."));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Switching worktree...")
+    );
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     // Enter on a worktree attaches and returns to Grein + WRITE; Ctrl+G then Tab re-enters MANAGE Worktrees for s/w/n/d
@@ -514,7 +544,10 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
             title: None,
-            cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
+            cwd: Some(
+                "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                    .to_string()
+            ),
         })
     );
     assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
@@ -541,7 +574,8 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.modals.worktree_delete(),
         Some(&PendingWorktreeDelete {
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2"
+                .to_string(),
             label: "detached@deadbeef".to_string(),
             dirty_count: 0,
             attached_count: 0,
@@ -569,7 +603,8 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.modals.worktree_delete(),
         Some(&PendingWorktreeDelete {
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                .to_string(),
             label: "feat/auth".to_string(),
             dirty_count: 3,
             attached_count: 2,
@@ -610,7 +645,8 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RemoveWorktree {
-            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+                .to_string(),
             force: true,
         })
     );
@@ -676,7 +712,10 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
         popup_screen.contains("Worktrees (Tab complete · Enter attach)"),
         "{popup_screen}"
     );
-    assert!(popup_screen.contains("+ New isolated worktree"), "{popup_screen}");
+    assert!(
+        popup_screen.contains("+ New isolated worktree"),
+        "{popup_screen}"
+    );
     assert!(popup_screen.contains("repo-a"), "{popup_screen}");
     assert!(popup_screen.contains("feat/auth"), "{popup_screen}");
     assert!(popup_screen.contains("*3"), "{popup_screen}");
@@ -826,9 +865,9 @@ impl TuiEnginePort for MockWorktreeEngine {
                 id: "t-main".to_string(),
                 title: "Main".to_string(),
                 turns: Vec::new(),
-                              custom_name: None,
-                              agent_provider: None,
-                              ..HydratedThread::default()
+                custom_name: None,
+                agent_provider: None,
+                ..HydratedThread::default()
             }],
         })
     }
@@ -862,7 +901,8 @@ impl TuiEnginePort for MockWorktreeEngine {
     async fn ensure_thread_worktree(&self, thread_id: &str) -> io::Result<String> {
         let mut g = self.state.lock().unwrap();
         g.ensure_calls.push(thread_id.to_string());
-        let new_path = "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/new-wt".to_string();
+        let new_path =
+            "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/new-wt".to_string();
         g.worktrees.push(WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),

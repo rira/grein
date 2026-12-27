@@ -137,7 +137,9 @@ fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
     assert!(!err_line.contains("Selection active"), "{err_line}");
 
     app.interaction.status_notice = None;
-    app.interaction.transcript_search.open(SearchDirection::Forward);
+    app.interaction
+        .transcript_search
+        .open(SearchDirection::Forward);
     let search_line = render_bar(&app);
     assert!(!search_line.contains("Selection active"), "{search_line}");
 
@@ -277,7 +279,10 @@ fn mid_buffer_cursors_render_at_cursor_offsets_for_help_settings_search_and_work
         let row: String = (0..100u16).map(|x| buf[(x, y)].symbol()).collect();
         row.contains("Filter: a█bc")
     });
-    assert!(has_mid_cursor, "expected mid-buffer 'Filter: a█bc' cursor in Help modal");
+    assert!(
+        has_mid_cursor,
+        "expected mid-buffer 'Filter: a█bc' cursor in Help modal"
+    );
 
     // 2. Settings color input places terminal cursor at settings_color_cursor
     let mut settings_app = AppState::default();
@@ -359,9 +364,7 @@ fn mid_buffer_cursors_render_at_cursor_offsets_for_help_settings_search_and_work
     let ch_buf = ch_term.backend().buffer();
     let query_slash_x = (0..100u16)
         .find(|&x| {
-            ch_buf[(x, 0)].symbol() == "/"
-                && x + 1 < 100
-                && ch_buf[(x + 1, 0)].symbol() == "f"
+            ch_buf[(x, 0)].symbol() == "/" && x + 1 < 100 && ch_buf[(x + 1, 0)].symbol() == "f"
         })
         .unwrap();
     assert_eq!(ch_pos.x, query_slash_x + 3);
@@ -404,9 +407,11 @@ fn help_modal_popup_area_matches_rendered_narrow_popup_and_click_outside_dismiss
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
         term.draw(|f| super::render_app_mut(f, &mut app)).unwrap();
         let rendered_rect = find_rendered_popup_rect(term.backend().buffer());
-        let expected_rect =
-            super::quick_switcher_modal::help_modal_popup_area(Rect::new(0, 0, width, height), &app)
-                .expect("help_modal_popup_area");
+        let expected_rect = super::quick_switcher_modal::help_modal_popup_area(
+            Rect::new(0, 0, width, height),
+            &app,
+        )
+        .expect("help_modal_popup_area");
         assert_eq!(
             expected_rect, rendered_rect,
             "narrow width ({width}x{height}, query={query:?}) help_modal_popup_area mismatch"
@@ -534,8 +539,10 @@ fn format_subagent_elapsed_freezes_on_terminal_and_strip_renders_running_only() 
     ];
     let theme = ThemePalette::default();
     let mut term = Terminal::new(TestBackend::new(80, 5)).unwrap();
-    term.draw(|f| super::chrome::render_subagent_strip(f, Rect::new(0, 0, 80, 5), &subagents, &theme))
-        .unwrap();
+    term.draw(|f| {
+        super::chrome::render_subagent_strip(f, Rect::new(0, 0, 80, 5), &subagents, &theme)
+    })
+    .unwrap();
     let buf = term.backend().buffer();
     let mut rendered = String::new();
     for y in 0..5 {

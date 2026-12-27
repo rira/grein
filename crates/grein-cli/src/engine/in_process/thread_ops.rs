@@ -2,9 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grein_core::blackboard::DecisionLandmark;
-use grein_core::model::{
-    AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus,
-};
+use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus};
 use grein_core::port::dto::{ContextUsage, EngineStreamEvent};
 use tokio::sync::oneshot;
 
@@ -99,8 +97,7 @@ impl ThreadService {
             .is_root_or_group_parent(thread.parent_thread_id)?;
         let should_replace_root = !parent_is_internal
             && parent_is_root_or_group
-            && (is_first_agent
-                || parent_node.as_ref().is_some_and(|n| n.parent_id.is_none()));
+            && (is_first_agent || parent_node.as_ref().is_some_and(|n| n.parent_id.is_none()));
 
         let reset_leaf_id = if should_replace_root {
             let root_node = ConversationNode::new(
@@ -245,9 +242,10 @@ impl ThreadService {
                 candidate.display()
             ))
         })?;
-        let resolved_str = canonical.to_str().map(ToOwned::to_owned).ok_or_else(|| {
-            EngineError::InvalidParams("cwd is not valid UTF-8".to_string())
-        })?;
+        let resolved_str = canonical
+            .to_str()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| EngineError::InvalidParams("cwd is not valid UTF-8".to_string()))?;
 
         let prev_canonical = match thread
             .cwd
@@ -283,7 +281,9 @@ impl ThreadService {
                     .lock()?
                     .active_acp_sessions
                     .contains_key(thread_id);
-                self.runtime.reset_thread_acp_session(tid, thread_id).await?;
+                self.runtime
+                    .reset_thread_acp_session(tid, thread_id)
+                    .await?;
                 if had_active {
                     self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
                         thread_id: thread_id.to_string(),
@@ -552,17 +552,23 @@ mod tests {
         let engine = InProcessEngine::in_memory().expect("in_memory");
         let main = engine.ensure_main_thread().await.expect("main");
 
-        engine.runtime.span_collector.on_stream_event(&EngineStreamEvent::UserTurnStarted {
-            thread_id: main.thread_id.clone(),
-            queue_id: None,
-            user_node_id: "u-reset".into(),
-            content: "hello".into(),
-            attachment_count: 0,
-        });
-        engine.runtime.span_collector.on_stream_event(&EngineStreamEvent::TurnCompleted {
-            thread_id: main.thread_id.clone(),
-            billed_tokens: None,
-        });
+        engine
+            .runtime
+            .span_collector
+            .on_stream_event(&EngineStreamEvent::UserTurnStarted {
+                thread_id: main.thread_id.clone(),
+                queue_id: None,
+                user_node_id: "u-reset".into(),
+                content: "hello".into(),
+                attachment_count: 0,
+            });
+        engine
+            .runtime
+            .span_collector
+            .on_stream_event(&EngineStreamEvent::TurnCompleted {
+                thread_id: main.thread_id.clone(),
+                billed_tokens: None,
+            });
         assert!(
             !engine
                 .runtime
@@ -594,8 +600,8 @@ mod tests {
         use crate::engine::{InProcessEngine, ThreadUseCasePort};
         use grein_core::model::{AnchorId, RaceId, SnapshotId};
         use grein_core::port::dto::{
-            RaceSnapshot, RaceStatus, RacerSnapshot, RacerStatus, SnapshotBackend,
-            SnapshotTrigger, WorkspaceSnapshot,
+            RaceSnapshot, RaceStatus, RacerSnapshot, RacerStatus, SnapshotBackend, SnapshotTrigger,
+            WorkspaceSnapshot,
         };
         use grein_core::storage::sqlite::SqliteStorage;
 

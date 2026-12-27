@@ -1,8 +1,6 @@
 use crossterm::event::KeyCode;
 use grein_core::model::ThreadId;
-use grein_core::{
-    SnapshotDiffSummary, SnapshotTrigger, SpanKind, ThreadKind,
-};
+use grein_core::{SnapshotDiffSummary, SnapshotTrigger, SpanKind, ThreadKind};
 
 use super::tests_snapshots::{ctrl_key, key, make_meta, make_snapshot, make_span, make_thread};
 use super::{AnchorItem, App, AppAction, FocusedPane, ThreadItem, TreeAction};
@@ -65,7 +63,11 @@ fn snapshot_events_created_pruned_deleted_and_hydrated() {
         vec![s2.id]
     );
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s2.id)
     );
 
@@ -111,15 +113,35 @@ fn snapshots_pin_toggle_disarms_consumes_unbound_keys_blocks_paste_and_clamps_di
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
-    let s1 = make_snapshot(tid, None, None, None, SnapshotTrigger::TurnStart, Some("first"), 100);
+    let s1 = make_snapshot(
+        tid,
+        None,
+        None,
+        None,
+        SnapshotTrigger::TurnStart,
+        Some("first"),
+        100,
+    );
     app.apply_snapshots_loaded(&t_str, vec![s1.clone()]);
     app.open_snapshots_timeline(Some(&t_str), None);
     app.pending_actions.clear();
 
     assert!(app.handle_key_event(key(KeyCode::Char('f'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_some());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetSnapshotPinned {
@@ -147,12 +169,24 @@ fn snapshots_pin_toggle_disarms_consumes_unbound_keys_blocks_paste_and_clamps_di
 
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     app.pending_actions.clear();
 
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     app.pending_actions.clear();
 
     app.apply_snapshot_diff_loaded(SnapshotDiffSummary {
@@ -166,20 +200,40 @@ fn snapshots_pin_toggle_disarms_consumes_unbound_keys_blocks_paste_and_clamps_di
     });
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(app.handle_key_event(ctrl_key(KeyCode::Char('f'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y,
         2
     );
     assert!(app.handle_key_event(key(KeyCode::PageDown)));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y,
         2
     );
 
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(app.handle_key_event(key(KeyCode::Char('x'))));
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .armed_action
+        .is_none());
     assert_eq!(
         app.interaction.status_notice.as_deref(),
         Some("Snapshots timeline is read-only — press Esc to return")
@@ -226,13 +280,16 @@ fn activating_active_anchor_or_folding_group_closes_snapshots_timeline() {
     );
     app.thread_store.active_thread_id = a_str.clone();
     rebuild_tree_nodes(&mut app);
-    app.thread_store.tree.nodes.push(crate::ui::tree::TreeNode::Anchor(
-        crate::ui::tree::AnchorNode {
-            id: "anc-1".to_string(),
-            thread_id: a_str.clone(),
-            label: "Intro".to_string(),
-        },
-    ));
+    app.thread_store
+        .tree
+        .nodes
+        .push(crate::ui::tree::TreeNode::Anchor(
+            crate::ui::tree::AnchorNode {
+                id: "anc-1".to_string(),
+                thread_id: a_str.clone(),
+                label: "Intro".to_string(),
+            },
+        ));
 
     app.open_snapshots_timeline(Some(&a_str), None);
     assert!(app.is_snapshots_visible());
@@ -276,8 +333,24 @@ fn trace_inspector_bare_span_id_lookup_matches_tool_snapshot() {
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
-    let snap_turn = make_snapshot(tid, Some("tr-1"), None, None, SnapshotTrigger::TurnStart, Some("turn"), 100);
-    let snap_tool = make_snapshot(tid, Some("tr-1"), Some("call-bare-1"), None, SnapshotTrigger::PreEdit, Some("edit"), 150);
+    let snap_turn = make_snapshot(
+        tid,
+        Some("tr-1"),
+        None,
+        None,
+        SnapshotTrigger::TurnStart,
+        Some("turn"),
+        100,
+    );
+    let snap_tool = make_snapshot(
+        tid,
+        Some("tr-1"),
+        Some("call-bare-1"),
+        None,
+        SnapshotTrigger::PreEdit,
+        Some("edit"),
+        150,
+    );
     app.apply_snapshots_loaded(&t_str, vec![snap_turn, snap_tool.clone()]);
 
     app.open_trace_inspector(&t_str);
@@ -285,8 +358,22 @@ fn trace_inspector_bare_span_id_lookup_matches_tool_snapshot() {
         &t_str,
         vec![
             make_span("turn1", "tr-1", None, SpanKind::Turn, "Turn 1", 100),
-            make_span("call-bare-1", "tr-1", Some("turn1"), SpanKind::Tool, "Edit", 120),
-            make_span("call-no-snap", "tr-1", Some("turn1"), SpanKind::Tool, "Read", 130),
+            make_span(
+                "call-bare-1",
+                "tr-1",
+                Some("turn1"),
+                SpanKind::Tool,
+                "Edit",
+                120,
+            ),
+            make_span(
+                "call-no-snap",
+                "tr-1",
+                Some("turn1"),
+                SpanKind::Tool,
+                "Read",
+                130,
+            ),
         ],
     );
     app.pending_actions.clear();
@@ -317,16 +404,40 @@ fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
-    let s1 = make_snapshot(tid, None, None, None, SnapshotTrigger::Manual, Some("s1"), 100);
-    let s2 = make_snapshot(tid, None, None, None, SnapshotTrigger::Manual, Some("s2"), 200);
+    let s1 = make_snapshot(
+        tid,
+        None,
+        None,
+        None,
+        SnapshotTrigger::Manual,
+        Some("s1"),
+        100,
+    );
+    let s2 = make_snapshot(
+        tid,
+        None,
+        None,
+        None,
+        SnapshotTrigger::Manual,
+        Some("s2"),
+        200,
+    );
     app.apply_snapshots_loaded(&t_str, vec![s1.clone()]);
     app.open_snapshots_timeline(Some(&t_str), None);
     app.pending_actions.clear();
 
-    app.interaction.snapshots_timeline.as_mut().unwrap().selected_snapshot_id = None;
+    app.interaction
+        .snapshots_timeline
+        .as_mut()
+        .unwrap()
+        .selected_snapshot_id = None;
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s1.id)
     );
     assert!(app.has_active_animation());
@@ -349,13 +460,23 @@ fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
         truncated: false,
     });
     assert!(!app.has_active_animation());
-    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_preview.is_some());
+    assert!(app
+        .interaction
+        .snapshots_timeline
+        .as_ref()
+        .unwrap()
+        .diff_preview
+        .is_some());
 
     app.apply_snapshot_created(s2.clone());
     app.pending_actions.clear();
     app.apply_snapshots_pruned(&t_str, &[s1.id]);
     assert_eq!(
-        app.interaction.snapshots_timeline.as_ref().unwrap().selected_snapshot_id,
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .selected_snapshot_id,
         Some(s2.id)
     );
     assert!(matches!(
@@ -384,5 +505,12 @@ fn diff_auto_refetch_failure_keeps_pane_open_and_animates_loading() {
     });
     app.apply_snapshots_layout(Some(0), 0, Vec::new(), Some(1), Some(0), Some(3));
     app.scroll_snapshots_timeline_down(10);
-    assert_eq!(app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y, 1);
+    assert_eq!(
+        app.interaction
+            .snapshots_timeline
+            .as_ref()
+            .unwrap()
+            .diff_scroll_y,
+        1
+    );
 }

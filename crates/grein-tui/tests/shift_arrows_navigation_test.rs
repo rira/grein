@@ -184,7 +184,11 @@ fn test_keymap_shift_arrow_variants_aliases_and_one_to_one_defaults() {
         ("sibling_prev", BindableAction::PrevSibling),
         ("sibling_next", BindableAction::NextSibling),
     ] {
-        assert_eq!(alias.parse::<BindableAction>().unwrap(), expected, "{alias}");
+        assert_eq!(
+            alias.parse::<BindableAction>().unwrap(),
+            expected,
+            "{alias}"
+        );
         assert!(!expected.description().is_empty());
         assert!(BindableAction::all().contains(&expected));
         assert!(!expected.is_composer_completion());
@@ -211,7 +215,9 @@ fn test_keymap_shift_arrow_variants_aliases_and_one_to_one_defaults() {
         km.match_write_key(shift(KeyCode::Right)),
         Some(BindableAction::TreeChild)
     );
-    assert!(km.match_composer_completion_key(shift(KeyCode::Up)).is_none());
+    assert!(km
+        .match_composer_completion_key(shift(KeyCode::Up))
+        .is_none());
 }
 
 #[test]
@@ -277,7 +283,13 @@ fn test_shift_left_right_ascend_descend_memory_unfold_and_deletion_fallback() {
     assert_eq!(app.active_thread_id(), "c2");
     assert!(app.handle_key_event(shift(KeyCode::Left)));
     assert_eq!(app.active_thread_id(), "r1");
-    assert_eq!(app.thread_store.last_visited_child.get("r1").map(String::as_str), Some("c2"));
+    assert_eq!(
+        app.thread_store
+            .last_visited_child
+            .get("r1")
+            .map(String::as_str),
+        Some("c2")
+    );
 
     // Collapse r1 in tree, then descend via Shift+Right -> auto-unfolds r1 and picks remembered c2
     app.set_focus(FocusedPane::Tree);
@@ -289,7 +301,8 @@ fn test_shift_left_right_ascend_descend_memory_unfold_and_deletion_fallback() {
     assert_eq!(app.active_thread_id(), "c2");
     assert!(!app.thread_store.collapsed_threads.contains("r1"));
     assert!(
-        app.thread_store.tree
+        app.thread_store
+            .tree
             .nodes
             .iter()
             .any(|n| matches!(n, TreeNode::Thread(t) if t.id == "c2")),
@@ -365,7 +378,11 @@ fn test_terminal_alt_screen_passthrough_and_primary_screen_navigation() {
     );
 
     // Primary screen -> Shift+Up steps to sibling c2 and switches focus to Composer
-    app.thread_store.pty_screens.get_mut("t1").unwrap().alternate_screen = false;
+    app.thread_store
+        .pty_screens
+        .get_mut("t1")
+        .unwrap()
+        .alternate_screen = false;
     assert!(app.handle_key_event(shift(KeyCode::Up)));
     assert_eq!(app.active_thread_id(), "c2");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -683,38 +700,39 @@ fn test_super_hyper_meta_modifiers_never_alias_shift_or_plain_arrows() {
     assert!(app.pending_actions.is_empty());
 }
 
-
 #[test]
 fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_composer() {
     use grein_tui::app::AgentPickerModal;
 
     // 1. Config Picker
     let mut app = build_tree_app();
-    app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
-        thread_id: "r1".to_string(),
-        config_id: "model".to_string(),
-        title: "Model".to_string(),
-        current_value: "b".to_string(),
-        options: vec![
-            AgentConfigChoice {
-                value: "a".to_string(),
-                name: "A".to_string(),
-                description: None,
-            },
-            AgentConfigChoice {
-                value: "b".to_string(),
-                name: "B".to_string(),
-                description: None,
-            },
-            AgentConfigChoice {
-                value: "c".to_string(),
-                name: "C".to_string(),
-                description: None,
-            },
-        ],
-        selected_index: 1,
-        set_default: false,
-    }));
+    app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(
+        ConfigPickerModal {
+            thread_id: "r1".to_string(),
+            config_id: "model".to_string(),
+            title: "Model".to_string(),
+            current_value: "b".to_string(),
+            options: vec![
+                AgentConfigChoice {
+                    value: "a".to_string(),
+                    name: "A".to_string(),
+                    description: None,
+                },
+                AgentConfigChoice {
+                    value: "b".to_string(),
+                    name: "B".to_string(),
+                    description: None,
+                },
+                AgentConfigChoice {
+                    value: "c".to_string(),
+                    name: "C".to_string(),
+                    description: None,
+                },
+            ],
+            selected_index: 1,
+            set_default: false,
+        },
+    ));
     app.handle_key_event(shift(KeyCode::Up));
     app.handle_key_event(shift(KeyCode::Down));
     assert_eq!(app.config_picker().unwrap().selected_index, 1);
@@ -769,10 +787,12 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
             install_hint: None,
         },
     ];
-    app.modals.active = Some(grein_tui::app::OverlayModal::AgentPicker(AgentPickerModal {
-        selected_idx: 1,
-        target_thread_id: "r1".to_string(),
-    }));
+    app.modals.active = Some(grein_tui::app::OverlayModal::AgentPicker(
+        AgentPickerModal {
+            selected_idx: 1,
+            target_thread_id: "r1".to_string(),
+        },
+    ));
     app.handle_key_event(shift(KeyCode::Up));
     app.handle_key_event(shift(KeyCode::Down));
     assert_eq!(app.agent_picker().unwrap().selected_idx, 1);
@@ -840,8 +860,14 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
         KeyModifiers::ALT | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.composer.cursor_position, 8);
-    app.ui_prefs.keymap.bind(BindableAction::ResizePaneLeft, "none").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::ResizePaneRight, "none").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ResizePaneLeft, "none")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ResizePaneRight, "none")
+        .unwrap();
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
         KeyModifiers::ALT | KeyModifiers::SHIFT,
@@ -865,8 +891,14 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.composer.cursor_position, 8);
-    app.ui_prefs.keymap.bind(BindableAction::FocusPaneLeft, "none").unwrap();
-    app.ui_prefs.keymap.bind(BindableAction::FocusPaneRight, "none").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::FocusPaneLeft, "none")
+        .unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::FocusPaneRight, "none")
+        .unwrap();
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
@@ -892,7 +924,8 @@ fn test_manage_grein_shift_arrows_navigate_from_highlighted_cursor_and_fallback(
 
     // Move sidebar highlight cursor down to r2 without activating it (active_thread_id stays r1)
     let r2_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "r2"))
@@ -908,7 +941,8 @@ fn test_manage_grein_shift_arrows_navigate_from_highlighted_cursor_and_fallback(
 
     // Highlight c1 while active_thread_id is r2c1; Shift+Down steps from c1 -> c2
     let c1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "c1"))
@@ -920,7 +954,8 @@ fn test_manage_grein_shift_arrows_navigate_from_highlighted_cursor_and_fallback(
 
     // Highlight g1 while active_thread_id is c2; Shift+Left ascends from g1 -> c1
     let g1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "g1"))

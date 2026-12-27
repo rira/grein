@@ -19,9 +19,12 @@ pub(super) struct ClaudeTaskTracker {
 
 impl ClaudeTaskTracker {
     pub(super) fn has_active(&self) -> bool {
-        self.tasks
-            .iter()
-            .any(|t| matches!(t.entry.status, PlanEntryStatus::Pending | PlanEntryStatus::InProgress))
+        self.tasks.iter().any(|t| {
+            matches!(
+                t.entry.status,
+                PlanEntryStatus::Pending | PlanEntryStatus::InProgress
+            )
+        })
     }
 
     pub(super) fn clear_if_no_active(&mut self) {
@@ -249,10 +252,7 @@ fn resolve_claude_task_tool(
     }
 }
 
-fn resolve_effective_input<'a>(
-    raw_input: Option<&'a Value>,
-    args: &'a Value,
-) -> Option<&'a Value> {
+fn resolve_effective_input<'a>(raw_input: Option<&'a Value>, args: &'a Value) -> Option<&'a Value> {
     raw_input
         .filter(|v| !v.is_null())
         .or_else(|| (!args.is_null()).then_some(args))
@@ -318,7 +318,13 @@ mod tests {
             ]
         });
         let emitted = tracker
-            .handle_tool_call("tc-1", "TodoWrite", Some("TodoWrite"), Some(&initial), &Value::Null)
+            .handle_tool_call(
+                "tc-1",
+                "TodoWrite",
+                Some("TodoWrite"),
+                Some(&initial),
+                &Value::Null,
+            )
             .expect("initial TodoWrite emits");
         assert_eq!(
             emitted,
@@ -344,7 +350,13 @@ mod tests {
 
         // Identical ToolCallUpdate does not re-emit
         assert_eq!(
-            tracker.handle_tool_update("tc-1", "TodoWrite", Some("TodoWrite"), Some(&initial), false),
+            tracker.handle_tool_update(
+                "tc-1",
+                "TodoWrite",
+                Some("TodoWrite"),
+                Some(&initial),
+                false
+            ),
             None
         );
 
@@ -361,7 +373,13 @@ mod tests {
         let mut tracker = ClaudeTaskTracker::default();
         let create1 = json!({"subject": "First task", "priority": "high"});
         let e1 = tracker
-            .handle_tool_call("tc-c1", "", Some("TaskCreate"), Some(&create1), &Value::Null)
+            .handle_tool_call(
+                "tc-c1",
+                "",
+                Some("TaskCreate"),
+                Some(&create1),
+                &Value::Null,
+            )
             .expect("create 1");
         assert_eq!(e1.len(), 1);
         assert_eq!(e1[0].content, "First task");

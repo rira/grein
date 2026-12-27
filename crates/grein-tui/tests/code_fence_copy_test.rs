@@ -2,9 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    ActiveModal, App, FocusedPane, SideQuestionExchange, TuiServices,
-};
+use grein_tui::app::{ActiveModal, App, FocusedPane, SideQuestionExchange, TuiServices};
 use grein_tui::clipboard::ClipboardPort;
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, SideQuestionContextMode, ThreadMeta,
@@ -149,10 +147,8 @@ fn setup_two_agent_app(a2_prompt_on_enter: bool) -> (App, Arc<RecordingClipboard
 
 fn build_code_fence_fixture() -> (Vec<Line<'static>>, Vec<LineMeta>, &'static str) {
     let payload = "let x = 1;\n\nlet y = 2;";
-    let mut header = WrappableLine::plain(Line::from(vec![
-        Span::raw("╭─ rust ─"),
-        Span::raw(" ⧉"),
-    ]));
+    let mut header =
+        WrappableLine::plain(Line::from(vec![Span::raw("╭─ rust ─"), Span::raw(" ⧉")]));
     header.is_fence_chrome = true;
     header.code_copy = Some(CodeCopyTarget {
         start_col: 9,
@@ -198,13 +194,25 @@ fn line_meta_code_copy_at_enforces_half_open_column_bounds() {
 fn extract_lines_selection_skips_fence_chrome_preserves_inner_blanks_and_strips_gutters() {
     let (lines, meta, payload) = build_code_fence_fixture();
 
-    assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (4, 3)), payload);
-    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (4, 3)), payload);
-    assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (3, 20)), payload);
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (0, 0), (4, 3)),
+        payload
+    );
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (1, 0), (4, 3)),
+        payload
+    );
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (0, 0), (3, 20)),
+        payload
+    );
     assert_eq!(extract_lines_selection(&lines, &meta, (0, 0), (0, 10)), "");
     assert_eq!(extract_lines_selection(&lines, &meta, (4, 0), (4, 3)), "");
     assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (1, 1)), "");
-    assert_eq!(extract_lines_selection(&lines, &meta, (1, 0), (2, 1)), "let x = 1;");
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, (1, 0), (2, 1)),
+        "let x = 1;"
+    );
     assert_eq!(
         extract_lines_selection(&lines, &meta, (1, 0), (3, 1)),
         "let x = 1;\n"
@@ -347,7 +355,12 @@ fn single_pane_code_copy_click_drag_double_triple_and_modifier_guards() {
     // Triple-click on guttered body line strips `"│ "`; triple-click on chrome yields no selection.
     app.clear_pane_selection();
     for _ in 0..3 {
-        click(&mut app, right_inner.x + 3, chrome_y + 1, KeyModifiers::NONE);
+        click(
+            &mut app,
+            right_inner.x + 3,
+            chrome_y + 1,
+            KeyModifiers::NONE,
+        );
     }
     assert_eq!(
         app.interaction
@@ -420,8 +433,16 @@ fn split_pane_code_copy_click_targets_slot_and_respects_profile_confirm_guard() 
     g_hit.rendered_lines = Arc::new(g_lines);
     g_hit.rendered_meta = Arc::new(g_meta);
 
-    click(&mut guarded_app, g_inner.x + 9, g_inner.y, KeyModifiers::NONE);
-    assert_eq!(guarded_app.top_modal(), Some(ActiveModal::ProfileEnterConfirm));
+    click(
+        &mut guarded_app,
+        g_inner.x + 9,
+        g_inner.y,
+        KeyModifiers::NONE,
+    );
+    assert_eq!(
+        guarded_app.top_modal(),
+        Some(ActiveModal::ProfileEnterConfirm)
+    );
     assert!(guarded_clip.copies().is_empty());
 }
 
@@ -510,7 +531,10 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();
-    assert_eq!(plain_texts, vec!["╭─ text ─ ⧉", "alpha", "", "beta", "╰───"]);
+    assert_eq!(
+        plain_texts,
+        vec!["╭─ text ─ ⧉", "alpha", "", "beta", "╰───"]
+    );
     assert!(plain_meta[0].is_fence_chrome);
     assert!(plain_meta[4].is_fence_chrome);
     assert_eq!(plain_meta[0].code_copy_at(9), Some("alpha\n\nbeta"));
@@ -549,7 +573,10 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
         .iter()
         .position(|m| m.code_copy.is_some())
         .expect("indented fence header");
-    assert_eq!(indented_meta[header_idx].code_copy_at(9), Some("    let x = 1;"));
+    assert_eq!(
+        indented_meta[header_idx].code_copy_at(9),
+        Some("    let x = 1;")
+    );
     assert_eq!(
         extract_lines_selection(
             &indented_lines,
@@ -572,7 +599,12 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
     let (quote_lines, quote_meta) = wrap_tagged_lines_with_meta(quote_tagged, 80);
     assert_eq!(quote_meta[0].gutter_prefix_cols, 2);
     assert_eq!(
-        extract_lines_selection(&quote_lines, &quote_meta, (0, 0), (quote_lines.len() - 1, 80)),
+        extract_lines_selection(
+            &quote_lines,
+            &quote_meta,
+            (0, 0),
+            (quote_lines.len() - 1, 80)
+        ),
         "quoted one\n\nquoted two"
     );
 
@@ -628,7 +660,12 @@ fn end_to_end_markdown_parser_emits_copyable_chrome_and_rail_free_selection() {
     );
     let (mixed_lines, mixed_meta) = wrap_tagged_lines_with_meta(mixed_tagged, 80);
     assert_eq!(
-        extract_lines_selection(&mixed_lines, &mixed_meta, (0, 0), (mixed_lines.len() - 1, 80)),
+        extract_lines_selection(
+            &mixed_lines,
+            &mixed_meta,
+            (0, 0),
+            (mixed_lines.len() - 1, 80)
+        ),
         "Before\n\nlet v = 1;\n\nAfter"
     );
 }
@@ -692,7 +729,10 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
         .position(|m| m.code_copy.is_some())
         .expect("live rendered copy header");
     let scroll_y = target_row.saturating_sub(2);
-    assert!(scroll_y > 0, "expected non-zero scroll_y for scrolled click test");
+    assert!(
+        scroll_y > 0,
+        "expected non-zero scroll_y for scrolled click test"
+    );
     app.transcript_viewport_mut("a1").scroll_to_top();
     app.transcript_viewport_mut("a1").scroll_down(scroll_y);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -704,7 +744,12 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
         .expect("live code_copy")
         .start_col;
     let viewport_y = right_inner.y + (target_row - app.interaction.last_transcript_scroll_y) as u16;
-    click(&mut app, right_inner.x + icon_col as u16, viewport_y, KeyModifiers::NONE);
+    click(
+        &mut app,
+        right_inner.x + icon_col as u16,
+        viewport_y,
+        KeyModifiers::NONE,
+    );
     assert_eq!(clip.copies(), vec!["let live = 42;".to_string()]);
     assert!(app.dopamine.copy_flash.is_some());
 
@@ -730,7 +775,12 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
     let empty_y =
         right_inner.y + (empty_chrome_row - app.interaction.last_transcript_scroll_y) as u16;
     app.interaction.last_click_info = None;
-    click(&mut app, right_inner.x + icon_col as u16, empty_y, KeyModifiers::NONE);
+    click(
+        &mut app,
+        right_inner.x + icon_col as u16,
+        empty_y,
+        KeyModifiers::NONE,
+    );
     assert_eq!(clip.copies().len(), 1);
 
     // Blockquote under filler has 2-col "│ " gutter (or 4-col when directly prefixed by "✦ ").
@@ -769,7 +819,10 @@ fn live_draw_scrolled_fence_copy_tool_gutter_assistant_quote_and_empty_fence_noo
                 .contains("tool err 1")
         })
         .expect("tool err 1 row");
-    assert_eq!(app.interaction.last_rendered_meta[tool_row1].gutter_prefix_cols, 2);
+    assert_eq!(
+        app.interaction.last_rendered_meta[tool_row1].gutter_prefix_cols,
+        2
+    );
     assert_eq!(
         extract_lines_selection(
             &app.interaction.last_rendered_lines,

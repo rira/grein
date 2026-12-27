@@ -1,6 +1,6 @@
 use super::*;
-pub use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::engine_port::ThreadMeta;
+pub use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 fn multi_root_app() -> App {
     let mut app = App {
@@ -221,8 +221,10 @@ fn test_focus_next_prev_ctrl_g_and_esc_toggle_composer_tree() {
     app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    app.thread_store.thread_statuses
-        .insert(app.thread_store.active_thread_id.clone(), "streaming".to_string());
+    app.thread_store.thread_statuses.insert(
+        app.thread_store.active_thread_id.clone(),
+        "streaming".to_string(),
+    );
     app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.pending_actions.is_empty());
@@ -379,7 +381,10 @@ fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_only_ctrl_c_quits_in_manage() {
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
     assert_eq!(app1.composer_content(), "");
-    assert_eq!(app1.interaction.status_notice.as_deref(), Some("Cleared input"));
+    assert_eq!(
+        app1.interaction.status_notice.as_deref(),
+        Some("Cleared input")
+    );
 
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
@@ -499,7 +504,10 @@ fn test_composer_command_parsing_and_root_join_guard() {
     app.composer.input_buffer = "explain tree".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(app.thread_store.active_transcript_md.contains("# User: explain tree"));
+    assert!(app
+        .thread_store
+        .active_transcript_md
+        .contains("# User: explain tree"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SendPrompt {
@@ -615,9 +623,11 @@ fn test_tree_fork_and_enter_switches_thread_to_composer() {
         },
         ..App::default()
     };
-    app.thread_store.thread_transcripts
+    app.thread_store
+        .thread_transcripts
         .insert("t-1".to_string(), "# User: root\n\n".to_string());
-    app.thread_store.thread_transcripts
+    app.thread_store
+        .thread_transcripts
         .insert("t-2".to_string(), "# User: branch\n\n".to_string());
     app.sync_anchors();
 
@@ -636,7 +646,8 @@ fn test_tree_fork_and_enter_switches_thread_to_composer() {
     );
 
     let t2_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == "t-2"))
@@ -676,7 +687,8 @@ fn test_bindable_fork_and_worktree_guard_group_threads() {
     app.execute_bindable_action(crate::keymap::BindableAction::Worktree);
     assert!(app.pending_actions.is_empty(), "{:?}", app.pending_actions);
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
 
@@ -712,7 +724,9 @@ fn test_detach_friendly_quit_and_version_mismatch_notice() {
         .interaction
         .status_notice
         .as_deref()
-        .is_some_and(|s| s.contains("0.9.0") && s.contains("0.8.0") && s.contains("/:reload --server")));
+        .is_some_and(|s| s.contains("0.9.0")
+            && s.contains("0.8.0")
+            && s.contains("/:reload --server")));
     attached
         .thread_store
         .thread_statuses

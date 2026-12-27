@@ -60,7 +60,8 @@ impl App {
     }
 
     pub fn transcript_viewport(&self, thread_id: &str) -> TranscriptViewport {
-        self.thread_store.thread_viewports
+        self.thread_store
+            .thread_viewports
             .get(thread_id)
             .copied()
             .unwrap_or_else(|| self.default_viewport_for(thread_id))
@@ -68,7 +69,8 @@ impl App {
 
     pub fn transcript_viewport_mut(&mut self, thread_id: &str) -> &mut TranscriptViewport {
         let default = self.default_viewport_for(thread_id);
-        self.thread_store.thread_viewports
+        self.thread_store
+            .thread_viewports
             .entry(thread_id.to_string())
             .or_insert(default)
     }
@@ -79,7 +81,9 @@ impl App {
     }
 
     pub(super) fn transcript_scroll_target_id(&self) -> String {
-        if self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein {
+        if self.interaction.focused_pane == FocusedPane::Tree
+            && self.worktree_panel.sidebar_view == SidebarView::Grein
+        {
             self.selected_tree_thread_info().0
         } else {
             self.thread_store.active_thread_id.clone()
@@ -106,12 +110,15 @@ impl App {
         if self.worktree_panel.sidebar_view == SidebarView::Worktrees {
             if forward {
                 self.worktree_panel.worktree_diff_scroll = self
-                    .worktree_panel.worktree_diff_scroll
+                    .worktree_panel
+                    .worktree_diff_scroll
                     .saturating_add(lines)
                     .min(self.worktree_panel.worktree_diff_max_scroll);
             } else {
-                self.worktree_panel.worktree_diff_scroll =
-                    self.worktree_panel.worktree_diff_scroll.saturating_sub(lines);
+                self.worktree_panel.worktree_diff_scroll = self
+                    .worktree_panel
+                    .worktree_diff_scroll
+                    .saturating_sub(lines);
             }
             return;
         }
@@ -207,7 +214,8 @@ impl App {
     pub fn toggle_transcript_cards(&mut self) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
-            self.interaction.status_notice = Some("Group folders have no collapsible cards".to_string());
+            self.interaction.status_notice =
+                Some("Group folders have no collapsible cards".to_string());
             return;
         }
         let mut cards_action: Option<bool> = None;
@@ -233,11 +241,16 @@ impl App {
 
         let plan_id = self.thread_store.active_thread_id.clone();
         let plan_expanded = if self
-            .thread_store.thread_plans
+            .thread_store
+            .thread_plans
             .get(&plan_id)
             .is_some_and(|entries| !entries.is_empty())
         {
-            let collapsed = self.thread_store.thread_plan_collapsed.entry(plan_id).or_insert(false);
+            let collapsed = self
+                .thread_store
+                .thread_plan_collapsed
+                .entry(plan_id)
+                .or_insert(false);
             *collapsed = !*collapsed;
             Some(!*collapsed)
         } else {
@@ -304,12 +317,14 @@ impl App {
     pub(crate) fn copy_transcript_content(&mut self, mode: CopyMode) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
-            self.interaction.status_notice = Some("Nothing to copy (group folder selected)".to_string());
+            self.interaction.status_notice =
+                Some("Nothing to copy (group folder selected)".to_string());
             return;
         }
         if self.is_terminal_thread(&target_id) {
             let text_opt = self
-                .thread_store.pty_screens
+                .thread_store
+                .pty_screens
                 .get(&target_id)
                 .map(PtyScreenSnapshot::plain_text)
                 .filter(|s| !s.trim().is_empty());
@@ -324,7 +339,8 @@ impl App {
         let display_md = if target_id == self.thread_store.active_thread_id {
             self.thread_store.active_transcript_md.as_str()
         } else {
-            self.thread_store.thread_transcripts
+            self.thread_store
+                .thread_transcripts
                 .get(&target_id)
                 .map(String::as_str)
                 .unwrap_or("")
@@ -334,7 +350,8 @@ impl App {
         let extracted = match mode {
             CopyMode::LastReply => {
                 if use_blocks {
-                    self.thread_store.thread_blocks
+                    self.thread_store
+                        .thread_blocks
                         .get(&target_id)
                         .and_then(ThreadTranscript::latest_assistant_text)
                 } else {
@@ -343,7 +360,8 @@ impl App {
             }
             CopyMode::CodeBlock => {
                 if use_blocks {
-                    self.thread_store.thread_blocks
+                    self.thread_store
+                        .thread_blocks
                         .get(&target_id)
                         .and_then(ThreadTranscript::latest_code_block)
                 } else {
@@ -354,7 +372,8 @@ impl App {
             }
             CopyMode::All => {
                 if use_blocks {
-                    self.thread_store.thread_blocks
+                    self.thread_store
+                        .thread_blocks
                         .get(&target_id)
                         .map(ThreadTranscript::full_plain_text)
                         .filter(|s| !s.trim().is_empty())
@@ -534,7 +553,9 @@ impl App {
         };
         match copy_res {
             Ok(backend) => {
-                self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via {backend}"));
+                self.set_positive_toast(format!(
+                    "Copied {kind} ({char_count} chars) via {backend}"
+                ));
             }
             Err(err) => {
                 self.set_persistent_notice(format!(
@@ -577,10 +598,7 @@ impl App {
                 let slots = self
                     .split
                     .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
-                let target_slot = self
-                    .split
-                    .slot_for_thread(&target_id)
-                    .unwrap_or(stage_slot);
+                let target_slot = self.split.slot_for_thread(&target_id).unwrap_or(stage_slot);
                 if let Some(slot) = slots
                     .iter()
                     .find(|s| s.slot_id == target_slot)
@@ -665,13 +683,17 @@ impl App {
     pub(super) fn recompute_transcript_search_and_scroll(&mut self) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_terminal_thread(&target_id) || self.is_group_thread(&target_id) {
-            self.interaction.transcript_search.recompute_matches(&[], None);
+            self.interaction
+                .transcript_search
+                .recompute_matches(&[], None);
             return;
         }
         let width = self.current_transcript_inner_width();
         let lines = crate::render::build_transcript_wrapped_lines(self, &target_id, width);
         let anchor = self.search_anchor_for(&target_id, lines.len());
-        self.interaction.transcript_search.recompute_matches(&lines, anchor);
+        self.interaction
+            .transcript_search
+            .recompute_matches(&lines, anchor);
         if let Some(line_idx) = self.interaction.transcript_search.active_line_index() {
             self.scroll_transcript_to_line(&target_id, line_idx, lines.len());
         }
@@ -689,19 +711,24 @@ impl App {
             let old_idx = self.interaction.transcript_search.current_index;
             let prev_active = old_idx.and_then(|i| old_matches.get(i)).cloned();
             let anchor = self.search_anchor_for(&target_id, lines.len());
-            self.interaction.transcript_search.recompute_matches(&lines, anchor);
+            self.interaction
+                .transcript_search
+                .recompute_matches(&lines, anchor);
             if self.interaction.transcript_search.matches == old_matches {
                 self.interaction.transcript_search.current_index = old_idx;
             } else if let Some(prev_m) = prev_active {
                 if let Some(pos) = self
-                    .interaction.transcript_search
+                    .interaction
+                    .transcript_search
                     .matches
                     .iter()
                     .position(|m| *m == prev_m)
                 {
                     self.interaction.transcript_search.current_index = Some(pos);
-                } else if let (Some(oi), false) = (old_idx, self.interaction.transcript_search.matches.is_empty())
-                {
+                } else if let (Some(oi), false) = (
+                    old_idx,
+                    self.interaction.transcript_search.matches.is_empty(),
+                ) {
                     self.interaction.transcript_search.current_index =
                         Some(oi.min(self.interaction.transcript_search.matches.len() - 1));
                 }

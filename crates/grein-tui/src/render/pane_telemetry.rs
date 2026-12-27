@@ -147,7 +147,8 @@ pub fn format_agent_footer_line(
 
     if vis.show_provider {
         if let Some(provider) = state
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(thread_id)
             .and_then(|m| m.agent_provider.as_deref())
             .map(str::trim)
@@ -163,7 +164,8 @@ pub fn format_agent_footer_line(
     }
 
     let (model_opt, mode_opt, effort_opt) = state
-        .thread_store.thread_agent_meta
+        .thread_store
+        .thread_agent_meta
         .get(thread_id)
         .map(|(m, md, ef)| (m.as_deref(), md.as_deref(), ef.as_deref()))
         .unwrap_or((None, None, None));
@@ -274,7 +276,8 @@ pub fn format_agent_footer_line(
 
     if vis.show_context_usage {
         if let Some(usage) = state
-            .thread_store.thread_context_usage
+            .thread_store
+            .thread_context_usage
             .get(thread_id)
             .copied()
             .filter(|u| u.window_tokens > 0)
@@ -324,7 +327,8 @@ pub fn format_shell_footer_line(
         None => None,
     };
     let scroll_seg = state
-        .thread_store.pty_screens
+        .thread_store
+        .pty_screens
         .get(thread_id)
         .filter(|s| s.scrollback_offset > 0)
         .map(|s| {

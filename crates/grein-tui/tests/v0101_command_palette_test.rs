@@ -1,9 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::profiles::BadgeTone;
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    palette_command_specs, App, AppAction, FocusedPane,
-};
+use grein_tui::app::{palette_command_specs, App, AppAction, FocusedPane};
 use grein_tui::engine_port::{
     AgentConfigChoice, AgentConfigOption, AgentProviderInfo, HydratedSession, HydratedThread,
     ProfileSummary, ThreadMeta, TuiEngineEvent,
@@ -320,19 +318,28 @@ fn unified_command_registry_covers_all_commands_and_aliases() {
 #[test]
 fn centered_palette_opens_from_write_and_preserves_zoom_and_focus_on_esc() {
     let mut app = build_app_with_profiles_and_options();
-    app.ui_prefs.keymap.bind(BindableAction::CommandPalette, "ctrl+p").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::CommandPalette, "ctrl+p")
+        .unwrap();
     app.ui_prefs.sidebar_hidden = true;
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(ctrl('p')));
     assert!(app.is_palette_active());
-    assert!(app.ui_prefs.sidebar_hidden, "palette must not unhide zoomed sidebar");
+    assert!(
+        app.ui_prefs.sidebar_hidden,
+        "palette must not unhide zoomed sidebar"
+    );
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     let (screen, cursor) = render_screen(&mut app, 110, 28);
     assert!(screen.contains("Command Palette"), "{screen}");
     assert!(screen.contains(":profile"), "{screen}");
-    assert!(cursor.0 > 10 && cursor.1 > 3, "cursor should sit in centered modal: {cursor:?}");
+    assert!(
+        cursor.0 > 10 && cursor.1 > 3,
+        "cursor should sit in centered modal: {cursor:?}"
+    );
 
     type_str(&mut app, "agy");
     let (agy_screen, _) = render_screen(&mut app, 110, 28);
@@ -340,31 +347,49 @@ fn centered_palette_opens_from_write_and_preserves_zoom_and_focus_on_esc() {
 
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert!(!app.is_palette_active());
-    assert!(app.ui_prefs.sidebar_hidden, "Esc must preserve sidebar zoom");
+    assert!(
+        app.ui_prefs.sidebar_hidden,
+        "Esc must preserve sidebar zoom"
+    );
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }
 
 #[test]
 fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
     let mut app = build_app_with_profiles_and_options();
-    app.ui_prefs.keymap.bind(BindableAction::Help, "f5").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::Help, "f5")
+        .unwrap();
     app.set_focus(FocusedPane::Composer);
     app.open_command_palette("zo");
     let (zoom_screen, _) = render_screen(&mut app, 110, 28);
     assert!(zoom_screen.contains(":zoom"), "{zoom_screen}");
-    assert!(!zoom_screen.contains("Alt+Z"), "ToggleZoom Alt+Z default should be removed:\n{zoom_screen}");
+    assert!(
+        !zoom_screen.contains("Alt+Z"),
+        "ToggleZoom Alt+Z default should be removed:\n{zoom_screen}"
+    );
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
-    app.ui_prefs.keymap.bind(BindableAction::ToggleZoom, "f6").unwrap();
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ToggleZoom, "f6")
+        .unwrap();
     app.open_command_palette("zo");
     let (zoom_bound_screen, _) = render_screen(&mut app, 110, 28);
-    assert!(zoom_bound_screen.contains("F6"), "expected live ToggleZoom keybind in palette:\n{zoom_bound_screen}");
+    assert!(
+        zoom_bound_screen.contains("F6"),
+        "expected live ToggleZoom keybind in palette:\n{zoom_bound_screen}"
+    );
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     app.open_command_palette("he");
     let (help_screen, _) = render_screen(&mut app, 110, 28);
     assert!(help_screen.contains(":help"), "{help_screen}");
-    assert!(help_screen.contains("F5"), "expected live Help keybind in palette:\n{help_screen}");
+    assert!(
+        help_screen.contains("F5"),
+        "expected live Help keybind in palette:\n{help_screen}"
+    );
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     app.open_command_palette("");
@@ -388,7 +413,8 @@ fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
 fn palette_enter_passes_from_palette_based_on_focused_pane() {
     let mut app = build_app_with_profiles_and_options();
     let ro_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "a-ro-a"))
@@ -430,7 +456,8 @@ fn palette_tab_completes_commands_and_multi_level_arguments() {
         app.open_command_palette(initial);
         assert!(app.handle_key_event(key(KeyCode::Tab)));
         assert_eq!(
-            app.modals.palette().unwrap().input.buffer, expected,
+            app.modals.palette().unwrap().input.buffer,
+            expected,
             "Tab on '{initial}' should produce '{expected}', got '{}'",
             app.modals.palette().unwrap().input.buffer
         );
@@ -465,7 +492,8 @@ fn palette_tab_completes_commands_and_multi_level_arguments() {
 #[test]
 fn composer_colon_command_argument_autocomplete() {
     let mut app = build_app_with_profiles_and_options();
-    app.composer.autocomplete_workspace_files = vec!["default_config.rs".to_string(), "nordic.txt".to_string()];
+    app.composer.autocomplete_workspace_files =
+        vec!["default_config.rs".to_string(), "nordic.txt".to_string()];
     app.set_focus(FocusedPane::Composer);
 
     // /:profile d + Tab -> /:profile default, then " d" + Tab -> /:profile default default
@@ -473,7 +501,8 @@ fn composer_colon_command_argument_autocomplete() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -486,7 +515,8 @@ fn composer_colon_command_argument_autocomplete() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -502,7 +532,8 @@ fn composer_colon_command_argument_autocomplete() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     let theme_matches: Vec<&str> = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.as_str()).collect())
         .unwrap_or_default();
@@ -515,7 +546,8 @@ fn composer_colon_command_argument_autocomplete() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer.composer_completion
+        app.composer
+            .composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),

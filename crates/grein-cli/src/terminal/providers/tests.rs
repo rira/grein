@@ -153,7 +153,9 @@ impl ConfigFsPort for MemoryConfigFs {
         if program == "defaults" && args.first() == Some(&"import") {
             if let Some(import_path) = args.get(2) {
                 if let Some(bytes) = state.files.get(Path::new(import_path)).cloned() {
-                    let plist_path = self.home.join("Library/Preferences/com.apple.Terminal.plist");
+                    let plist_path = self
+                        .home
+                        .join("Library/Preferences/com.apple.Terminal.plist");
                     state.files.insert(plist_path, bytes);
                 }
             }
@@ -171,7 +173,10 @@ fn encode_binary_plist(value: &::plist::Value) -> Vec<u8> {
 fn make_terminal_plist(extra_font: Option<&str>) -> Vec<u8> {
     let mut basic = ::plist::Dictionary::new();
     if let Some(font) = extra_font {
-        basic.insert("FontName".to_string(), ::plist::Value::String(font.to_string()));
+        basic.insert(
+            "FontName".to_string(),
+            ::plist::Value::String(font.to_string()),
+        );
     }
     let mut window_settings = ::plist::Dictionary::new();
     window_settings.insert("Basic".to_string(), ::plist::Value::Dictionary(basic));
@@ -234,7 +239,9 @@ fn revert_preserves_post_apply_user_edits_and_keeps_backup_for_alacritty_toml() 
     );
     let env = TerminalEnv::default();
 
-    AlacrittySetupProvider.apply_setup(&env, &fs).expect("apply");
+    AlacrittySetupProvider
+        .apply_setup(&env, &fs)
+        .expect("apply");
     let mut edited = fs
         .read("/home/alice/.config/alacritty/alacritty.toml")
         .expect("alacritty.toml");
@@ -272,11 +279,7 @@ fn revert_preserves_post_apply_user_edits_and_keeps_backup_for_wezterm_lua() {
 
     WezTermSetupProvider.apply_setup(&env, &fs).expect("apply");
     let current = fs.read("/home/alice/.wezterm.lua").expect(".wezterm.lua");
-    let edited = current.replacen(
-        "return config",
-        "config.font_size = 16\nreturn config",
-        1,
-    );
+    let edited = current.replacen("return config", "config.font_size = 16\nreturn config", 1);
     fs.seed("/home/alice/.wezterm.lua", &edited);
 
     let revert = WezTermSetupProvider
@@ -337,7 +340,10 @@ fn revert_restores_backup_and_removes_bak_when_unmodified() {
         .expect("revert");
     assert!(revert.reverted);
     assert!(revert.warnings.is_empty());
-    assert_eq!(fs.read("/home/alice/.wezterm.lua").as_deref(), Some(original));
+    assert_eq!(
+        fs.read("/home/alice/.wezterm.lua").as_deref(),
+        Some(original)
+    );
     assert!(!fs.exists_str("/home/alice/.wezterm.lua.grein.bak"));
     assert!(!fs.exists_str("/home/alice/.config/wezterm/grein.lua"));
 }
@@ -359,7 +365,10 @@ fn host_detects_active_terminal_from_providers_without_registry() {
         kitty_window_id: Some("1".to_string()),
         ..TerminalEnv::default()
     };
-    assert_eq!(host.active_terminal(&zellij_over_kitty), TerminalKind::Zellij);
+    assert_eq!(
+        host.active_terminal(&zellij_over_kitty),
+        TerminalKind::Zellij
+    );
 
     let ghostty_term = TerminalEnv {
         term: Some("xterm-ghostty".to_string()),
@@ -374,7 +383,10 @@ fn host_detects_active_terminal_from_providers_without_registry() {
         term: Some("alacritty-direct".to_string()),
         ..TerminalEnv::default()
     };
-    assert_eq!(host.active_terminal(&alacritty_term), TerminalKind::Alacritty);
+    assert_eq!(
+        host.active_terminal(&alacritty_term),
+        TerminalKind::Alacritty
+    );
 
     let plain = TerminalEnv {
         term: Some("xterm-256color".to_string()),
@@ -423,7 +435,10 @@ fn host_active_terminal_matches_origin_main_precedence() {
         term_program: Some("zellij".to_string()),
         ..TerminalEnv::default()
     };
-    assert_eq!(host.active_terminal(&tmux_over_zellij_tp), TerminalKind::Tmux);
+    assert_eq!(
+        host.active_terminal(&tmux_over_zellij_tp),
+        TerminalKind::Tmux
+    );
 }
 
 #[test]
@@ -481,7 +496,10 @@ fn wezterm_and_zellij_refuse_malformed_markers_without_truncating() {
         .apply_setup(&env, &wez_fs)
         .expect_err("wezterm apply must fail on unterminated marker");
     assert!(matches!(err, TerminalSetupError::InvalidConfig { .. }));
-    assert_eq!(wez_fs.read("/home/alice/.wezterm.lua").as_deref(), Some(broken_lua));
+    assert_eq!(
+        wez_fs.read("/home/alice/.wezterm.lua").as_deref(),
+        Some(broken_lua)
+    );
     assert!(
         !wez_fs.exists_str("/home/alice/.config/wezterm/grein.lua"),
         "snippet must not be written when main config update fails"
@@ -491,7 +509,10 @@ fn wezterm_and_zellij_refuse_malformed_markers_without_truncating() {
         .revert_setup(&env, &wez_fs)
         .expect_err("wezterm revert must fail on unterminated marker");
     assert!(matches!(err, TerminalSetupError::InvalidConfig { .. }));
-    assert_eq!(wez_fs.read("/home/alice/.wezterm.lua").as_deref(), Some(broken_lua));
+    assert_eq!(
+        wez_fs.read("/home/alice/.wezterm.lua").as_deref(),
+        Some(broken_lua)
+    );
 
     let zellij_fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
     let broken_kdl = "theme \"nord\"\n// BEGIN GREIN TERMINAL CONFIG\nkeybinds {}\n";
@@ -501,7 +522,9 @@ fn wezterm_and_zellij_refuse_malformed_markers_without_truncating() {
         .expect_err("zellij apply must fail on unterminated marker");
     assert!(matches!(err, TerminalSetupError::InvalidConfig { .. }));
     assert_eq!(
-        zellij_fs.read("/home/alice/.config/zellij/config.kdl").as_deref(),
+        zellij_fs
+            .read("/home/alice/.config/zellij/config.kdl")
+            .as_deref(),
         Some(broken_kdl)
     );
     assert!(
@@ -525,7 +548,9 @@ fn apply_two_file_setup_rolls_back_snippet_on_main_write_failure() {
     assert!(!fs_new.exists_str("/home/alice/.config/kitty/grein.conf"));
     assert!(!fs_new.exists_str("/home/alice/.config/kitty/kitty.conf.grein.bak"));
     assert_eq!(
-        fs_new.read("/home/alice/.config/kitty/kitty.conf").as_deref(),
+        fs_new
+            .read("/home/alice/.config/kitty/kitty.conf")
+            .as_deref(),
         Some("font_size 12\n")
     );
 
@@ -539,7 +564,9 @@ fn apply_two_file_setup_rolls_back_snippet_on_main_write_failure() {
         .expect_err("expected simulated write failure");
     assert!(matches!(err, TerminalSetupError::Io { .. }));
     assert_eq!(
-        fs_existing.read("/home/alice/.config/kitty/grein.conf").as_deref(),
+        fs_existing
+            .read("/home/alice/.config/kitty/grein.conf")
+            .as_deref(),
         Some("old_snippet 1\n")
     );
     assert!(!fs_existing.exists_str("/home/alice/.config/kitty/grein.conf.grein.bak"));
@@ -589,7 +616,8 @@ fn apple_terminal_revert_refuses_diverged_plist_and_restores_unmodified() {
     let env = TerminalEnv::default();
     let fs = MemoryConfigFs::new("/home/alice", OsFamily::MacOs);
     let plist_path = PathBuf::from("/home/alice/Library/Preferences/com.apple.Terminal.plist");
-    let bak_path = PathBuf::from("/home/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak");
+    let bak_path =
+        PathBuf::from("/home/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak");
     let original = make_terminal_plist(Some("SFMono"));
     fs.state
         .lock()
@@ -627,7 +655,8 @@ fn apple_terminal_revert_refuses_diverged_plist_and_restores_unmodified() {
             .expect("lock")
             .commands
             .iter()
-            .any(|(prog, args)| prog == "defaults" && args.first().map(String::as_str) == Some("import")),
+            .any(|(prog, args)| prog == "defaults"
+                && args.first().map(String::as_str) == Some("import")),
         "defaults import must not run when live plist diverged"
     );
 
@@ -693,7 +722,9 @@ fn snippet_write_failure_removes_newly_created_backup() {
         .apply_setup(&env, &apple_fs)
         .expect_err("simulated apple snippet write failure");
     assert!(matches!(err, TerminalSetupError::Io { .. }));
-    assert!(!apple_fs.exists_str("/home/alice/.config/grein/apple-terminal/grein.terminal.grein.bak"));
+    assert!(
+        !apple_fs.exists_str("/home/alice/.config/grein/apple-terminal/grein.terminal.grein.bak")
+    );
     assert_eq!(
         apple_fs
             .read("/home/alice/.config/grein/apple-terminal/grein.terminal")
@@ -768,7 +799,10 @@ fn mixed_valid_and_malformed_markers_fail_closed() {
     let z_end = "// END GREIN TERMINAL CONFIG";
     let zellij_mixed = format!("theme \"nord\"\n{z_begin}\ninside\n{z_end}\n{z_end}\n");
     let zellij_fs = MemoryConfigFs::new("/home/alice", OsFamily::Linux);
-    zellij_fs.seed("/home/alice/.config/zellij/grein-snippet.kdl", "// snippet\n");
+    zellij_fs.seed(
+        "/home/alice/.config/zellij/grein-snippet.kdl",
+        "// snippet\n",
+    );
     zellij_fs.seed("/home/alice/.config/zellij/config.kdl", &zellij_mixed);
     assert!(matches!(
         ZellijSetupProvider.detect_status(&env, &zellij_fs),

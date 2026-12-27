@@ -179,8 +179,8 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg))
-        .expect("open engine");
+    let engine =
+        open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg)).expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("wt-branch"))
@@ -225,7 +225,10 @@ done
             }
         }
     }
-    assert!(saw_meta_update, "must emit ThreadMetadataUpdated with worktree cwd");
+    assert!(
+        saw_meta_update,
+        "must emit ThreadMetadataUpdated with worktree cwd"
+    );
 
     let meta = engine.thread_metadata().await.expect("thread_metadata");
     let branch_meta = meta
@@ -256,7 +259,11 @@ done
         .iter()
         .filter(|f| f.get("method").and_then(Value::as_str) == Some("session/new"))
         .collect();
-    assert_eq!(session_news.len(), 2, "must reopen ACP session with new worktree cwd");
+    assert_eq!(
+        session_news.len(),
+        2,
+        "must reopen ACP session with new worktree cwd"
+    );
     assert_eq!(
         session_news[0]["params"]["cwd"].as_str(),
         Some(canonical_repo.to_string_lossy().as_ref())
@@ -305,9 +312,14 @@ done
         .await
         .expect("pty_write");
     let expected_line = format!("TERM_PWD={wt_path}");
-    wait_for_pty_snapshot(&engine, &child_term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim() == expected_line)
-    })
+    wait_for_pty_snapshot(
+        &engine,
+        &child_term.thread_id,
+        24,
+        240,
+        Duration::from_secs(5),
+        |s| s.plain_text().lines().any(|l| l.trim() == expected_line),
+    )
     .await;
 
     // A child terminal already inside branch's worktree reuses that isolated worktree idempotently.
@@ -346,8 +358,8 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
     let db_path = temp.path().join("term_wt.db");
 
     let term_id = {
-        let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
-            .expect("open engine");
+        let engine =
+            open_engine_with_config(&db_path, canonical_repo.clone(), None).expect("open engine");
         let term = engine
             .create_terminal(None, Some("Root Term"), None, 26, 240)
             .await
@@ -361,13 +373,19 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .await
             .expect("pty_write init");
         let init_prefix = format!("INIT_PWD={} PID=", canonical_repo.to_string_lossy());
-        let init_snap =
-            wait_for_pty_snapshot(&engine, &term.thread_id, 26, 240, Duration::from_secs(5), |s| {
+        let init_snap = wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            26,
+            240,
+            Duration::from_secs(5),
+            |s| {
                 s.plain_text()
                     .lines()
                     .any(|l| l.trim().starts_with(&init_prefix))
-            })
-            .await;
+            },
+        )
+        .await;
         let old_pid: u32 = init_snap
             .plain_text()
             .lines()
@@ -432,7 +450,10 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
         }
         assert!(saw_idle, "expected ThreadStatusChanged idle");
         assert!(saw_screen, "expected PtyScreenUpdated for respawned PTY");
-        assert!(saw_meta, "expected ThreadMetadataUpdated with worktree cwd and branch");
+        assert!(
+            saw_meta,
+            "expected ThreadMetadataUpdated with worktree cwd and branch"
+        );
 
         let old_deadline = Instant::now() + Duration::from_secs(2);
         while is_process_alive(old_pid) {
@@ -451,13 +472,19 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .await
             .expect("pty_write in worktree");
         let wt_prefix = format!("WT_TERM_PWD={wt_path} PID=");
-        let wt_snap =
-            wait_for_pty_snapshot(&engine, &term.thread_id, 26, 240, Duration::from_secs(5), |s| {
+        let wt_snap = wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            26,
+            240,
+            Duration::from_secs(5),
+            |s| {
                 s.plain_text()
                     .lines()
                     .any(|l| l.trim().starts_with(&wt_prefix))
-            })
-            .await;
+            },
+        )
+        .await;
         let new_pid: u32 = wt_snap
             .plain_text()
             .lines()
@@ -469,7 +496,10 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .trim()
             .parse()
             .expect("parse new pid");
-        assert_ne!(new_pid, old_pid, "PTY must respawn with a new shell process");
+        assert_ne!(
+            new_pid, old_pid,
+            "PTY must respawn with a new shell process"
+        );
         assert!(is_process_alive(new_pid));
 
         let meta_now = engine.thread_metadata().await.expect("meta");
@@ -477,7 +507,10 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .iter()
             .find(|m| m.thread_id == term.thread_id)
             .expect("term meta");
-        assert_eq!(term_meta.git_branch.as_deref(), Some(expected_branch.as_str()));
+        assert_eq!(
+            term_meta.git_branch.as_deref(),
+            Some(expected_branch.as_str())
+        );
         assert_eq!(term_meta.cwd.as_deref(), Some(wt_path.as_str()));
 
         // Idempotent when invoked twice at worktree root: preserves live PTY.
@@ -486,7 +519,10 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .await
             .expect("second ensure_thread_worktree");
         assert_eq!(wt_path_again, wt_path);
-        assert!(is_process_alive(new_pid), "idempotent call must keep live PTY");
+        assert!(
+            is_process_alive(new_pid),
+            "idempotent call must keep live PTY"
+        );
 
         // Move cwd into a subdirectory inside the worktree via OSC 7 and invoke again.
         let sub_wt = expected_wt.join("sub_wt");
@@ -502,9 +538,14 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .pty_write(&term.thread_id, osc7_cmd.into_bytes())
             .await
             .expect("pty_write sub_wt osc7");
-        wait_for_pty_snapshot(&engine, &term.thread_id, 26, 240, Duration::from_secs(5), |s| {
-            s.plain_text().lines().any(|l| l.trim() == "SUB_WT_READY")
-        })
+        wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            26,
+            240,
+            Duration::from_secs(5),
+            |s| s.plain_text().lines().any(|l| l.trim() == "SUB_WT_READY"),
+        )
         .await;
 
         let sub_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -553,17 +594,21 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .await
             .expect("pty_write still alive");
         let alive_line = format!("STILL_ALIVE_PWD={canonical_sub_wt_str} PID={new_pid}");
-        wait_for_pty_snapshot(&engine, &term.thread_id, 26, 240, Duration::from_secs(5), |s| {
-            s.plain_text().lines().any(|l| l.trim() == alive_line)
-        })
+        wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            26,
+            240,
+            Duration::from_secs(5),
+            |s| s.plain_text().lines().any(|l| l.trim() == alive_line),
+        )
         .await;
 
         term.thread_id
     };
 
     // Cold reopen: verify lazy PTY spawns inside persisted worktree subdir.
-    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None)
-        .expect("reopen");
+    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None).expect("reopen");
     let _ = reopened
         .pty_snapshot(&term_id, 24, 240)
         .await
@@ -599,8 +644,8 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
     let db_path = temp.path().join("cold_term_wt.db");
 
     let term_id = {
-        let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
-            .expect("open 1");
+        let engine =
+            open_engine_with_config(&db_path, canonical_repo.clone(), None).expect("open 1");
         let term = engine
             .create_terminal(None, Some("Cold Term"), None, 24, 80)
             .await
@@ -608,8 +653,7 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
         term.thread_id
     };
 
-    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None)
-        .expect("reopen");
+    let reopened = open_engine_with_config(&db_path, canonical_repo.clone(), None).expect("reopen");
     let wt_path = reopened
         .ensure_thread_worktree(&term_id)
         .await
@@ -674,7 +718,13 @@ async fn test_create_terminal_coalesced_events_exit_and_guardrails_without_acp()
 
     let mut rx = engine.subscribe_tui_events();
     let term = engine
-        .create_terminal(Some(&main.thread_id), Some("Build Term"), Some("sub"), 24, 120)
+        .create_terminal(
+            Some(&main.thread_id),
+            Some("Build Term"),
+            Some("sub"),
+            24,
+            120,
+        )
         .await
         .expect("create_terminal");
     assert_eq!(term.custom_name.as_deref(), Some("Build Term"));
@@ -801,7 +851,11 @@ async fn test_create_terminal_coalesced_events_exit_and_guardrails_without_acp()
                     snapshot,
                 } if thread_id == term.thread_id => {
                     screen_updates += 1;
-                    if snapshot.plain_text().lines().any(|l| l.trim() == "BURST_40") {
+                    if snapshot
+                        .plain_text()
+                        .lines()
+                        .any(|l| l.trim() == "BURST_40")
+                    {
                         saw_burst_40 = true;
                     }
                 }
@@ -844,8 +898,8 @@ async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
     let db_path = temp.path().join("reopen.db");
 
     let term_id = {
-        let engine = open_engine_with_config(&db_path, canonical_work.clone(), None)
-            .expect("open 1");
+        let engine =
+            open_engine_with_config(&db_path, canonical_work.clone(), None).expect("open 1");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
             .create_terminal(None, Some("Persistent Term"), None, 24, 80)
@@ -855,8 +909,8 @@ async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
     };
 
     // Fresh runtime after cold reopen: PTY has not spawned yet until pty_snapshot is called.
-    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
-        .expect("reopen");
+    let reopened =
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("reopen");
     let meta = reopened.thread_metadata().await.expect("meta");
     let term_meta = meta
         .iter()
@@ -964,8 +1018,7 @@ done
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open"),
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), Some(cfg)).expect("open"),
     );
 
     let sock_clone = socket_path.clone();
@@ -999,7 +1052,10 @@ done
 
     // Give send_turn_for_thread time to acquire UnixSocketEngineClient's main io mutex and enter ACP sleep.
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert!(!turn_task.is_finished(), "send_turn must still be in flight");
+    assert!(
+        !turn_task.is_finished(),
+        "send_turn must still be in flight"
+    );
 
     let pty_start = Instant::now();
     timeout(
@@ -1012,7 +1068,10 @@ done
 
     timeout(
         Duration::from_millis(400),
-        client.pty_write(&term.thread_id, b"printf '\\nFAST_%s\\n' 'NONBLOCK'\n".to_vec()),
+        client.pty_write(
+            &term.thread_id,
+            b"printf '\\nFAST_%s\\n' 'NONBLOCK'\n".to_vec(),
+        ),
     )
     .await
     .expect("pty_write must not stall behind send_turn")
@@ -1033,11 +1092,19 @@ done
     );
     assert_eq!(snap.rows, 30);
     assert_eq!(snap.cols, 100);
-    assert!(!turn_task.is_finished(), "send_turn should still be running after PTY RPCs completed");
+    assert!(
+        !turn_task.is_finished(),
+        "send_turn should still be running after PTY RPCs completed"
+    );
 
-    wait_for_pty_snapshot(client.as_ref(), &term.thread_id, 30, 100, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim() == "FAST_NONBLOCK")
-    })
+    wait_for_pty_snapshot(
+        client.as_ref(),
+        &term.thread_id,
+        30,
+        100,
+        Duration::from_secs(5),
+        |s| s.plain_text().lines().any(|l| l.trim() == "FAST_NONBLOCK"),
+    )
     .await;
 
     turn_task
@@ -1058,8 +1125,8 @@ async fn test_cold_reopen_pending_pty_resize_before_pty_snapshot() {
     let db_path = temp.path().join("pending_resize.db");
 
     let term_id = {
-        let engine = open_engine_with_config(&db_path, canonical_work.clone(), None)
-            .expect("open 1");
+        let engine =
+            open_engine_with_config(&db_path, canonical_work.clone(), None).expect("open 1");
         let _main = engine.ensure_main_thread().await.expect("main");
         let term = engine
             .create_terminal(None, Some("Cold Resize Term"), None, 24, 80)
@@ -1068,8 +1135,8 @@ async fn test_cold_reopen_pending_pty_resize_before_pty_snapshot() {
         term.thread_id
     };
 
-    let reopened = open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
-        .expect("reopen");
+    let reopened =
+        open_engine_with_config(&db_path, temp.path().to_path_buf(), None).expect("reopen");
 
     reopened
         .pty_resize(&term_id, 42, 132)
@@ -1232,10 +1299,13 @@ done
     .expect("delete_thread ok");
     assert_eq!(next_active, main.thread_id);
 
-    timeout(Duration::from_millis(500), client.cancel_turn(&main.thread_id))
-        .await
-        .expect("cancel_turn must not block behind send_turn")
-        .expect("cancel_turn ok");
+    timeout(
+        Duration::from_millis(500),
+        client.cancel_turn(&main.thread_id),
+    )
+    .await
+    .expect("cancel_turn must not block behind send_turn")
+    .expect("cancel_turn ok");
 
     timeout(Duration::from_secs(2), cancel_turn_task)
         .await
@@ -1310,11 +1380,18 @@ async fn test_pty_scroll_scrollback_navigation_and_events() {
         .await
         .expect("pty_write flood");
 
-    let bottom_snap = wait_for_pty_snapshot(&engine, &term.thread_id, 24, 80, Duration::from_secs(5), |s| {
-        let text = s.plain_text();
-        text.lines().any(|l| l.trim() == "SCROLL_60")
-            && text.lines().any(|l| l.trim() == "SCROLL_READY")
-    })
+    let bottom_snap = wait_for_pty_snapshot(
+        &engine,
+        &term.thread_id,
+        24,
+        80,
+        Duration::from_secs(5),
+        |s| {
+            let text = s.plain_text();
+            text.lines().any(|l| l.trim() == "SCROLL_60")
+                && text.lines().any(|l| l.trim() == "SCROLL_READY")
+        },
+    )
     .await;
     assert_eq!(bottom_snap.scrollback_offset, 0);
     let bottom_text = bottom_snap.plain_text();
@@ -1332,7 +1409,10 @@ async fn test_pty_scroll_scrollback_navigation_and_events() {
         .expect("pty_scroll up 10");
     assert_eq!(up_snap.scrollback_offset, 10);
     let up_text = up_snap.plain_text();
-    assert_ne!(up_text, bottom_text, "scrolling up must expose earlier lines");
+    assert_ne!(
+        up_text, bottom_text,
+        "scrolling up must expose earlier lines"
+    );
     let exposed_earlier = up_text
         .lines()
         .map(str::trim)
@@ -1413,13 +1493,21 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
         .expect("create_terminal");
 
     engine
-        .pty_write(&term.thread_id, b"printf '\\nEXITING_NOW\\n'; exit 7\n".to_vec())
+        .pty_write(
+            &term.thread_id,
+            b"printf '\\nEXITING_NOW\\n'; exit 7\n".to_vec(),
+        )
         .await
         .expect("pty_write exit 7");
 
-    let exited_snap = wait_for_pty_snapshot(&engine, &term.thread_id, 24, 80, Duration::from_secs(5), |s| {
-        s.exited && s.exit_code == Some(7)
-    })
+    let exited_snap = wait_for_pty_snapshot(
+        &engine,
+        &term.thread_id,
+        24,
+        80,
+        Duration::from_secs(5),
+        |s| s.exited && s.exit_code == Some(7),
+    )
     .await;
     assert!(exited_snap.exited);
     assert_eq!(exited_snap.exit_code, Some(7));
@@ -1430,7 +1518,10 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
         .await
         .expect("pty_restart");
     assert!(!restarted.exited, "pty_restart must reset exited == false");
-    assert_eq!(restarted.exit_code, None, "pty_restart must reset exit_code == None");
+    assert_eq!(
+        restarted.exit_code, None,
+        "pty_restart must reset exit_code == None"
+    );
     assert_eq!((restarted.rows, restarted.cols), (30, 240));
 
     let mut saw_meta_updated = false;
@@ -1461,7 +1552,10 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
             _ => break,
         }
     }
-    assert!(saw_meta_updated, "pty_restart must emit ThreadMetadataUpdated");
+    assert!(
+        saw_meta_updated,
+        "pty_restart must emit ThreadMetadataUpdated"
+    );
     assert!(saw_screen_updated, "pty_restart must emit PtyScreenUpdated");
 
     engine
@@ -1472,11 +1566,18 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
         .await
         .expect("pty_write after restart");
     let expected_pwd = format!("RESTARTED_PWD={}", canonical_term_dir.to_string_lossy());
-    let live_snap = wait_for_pty_snapshot(&engine, &term.thread_id, 30, 240, Duration::from_secs(5), |s| {
-        !s.exited
-            && s.exit_code.is_none()
-            && s.plain_text().lines().any(|l| l.trim() == expected_pwd)
-    })
+    let live_snap = wait_for_pty_snapshot(
+        &engine,
+        &term.thread_id,
+        30,
+        240,
+        Duration::from_secs(5),
+        |s| {
+            !s.exited
+                && s.exit_code.is_none()
+                && s.plain_text().lines().any(|l| l.trim() == expected_pwd)
+        },
+    )
     .await;
     assert!(!live_snap.exited);
     assert_eq!(live_snap.exit_code, None);
@@ -1508,8 +1609,8 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
     let db_path = temp.path().join("osc7.db");
 
     let term_id = {
-        let engine = open_engine_with_config(&db_path, canonical_initial.clone(), None)
-            .expect("open");
+        let engine =
+            open_engine_with_config(&db_path, canonical_initial.clone(), None).expect("open");
         let main = engine.ensure_main_thread().await.expect("main");
         let term = engine
             .create_terminal(Some(&main.thread_id), Some("OSC7 Term"), None, 24, 240)
@@ -1558,14 +1659,24 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
         // Writing normal output in same cwd must NOT trigger redundant ThreadMetadataUpdated loops.
         while rx.try_recv().is_ok() {}
         engine
-            .pty_write(&term.thread_id, b"printf '\\nNO_REDUNDANT_META\\n'\n".to_vec())
+            .pty_write(
+                &term.thread_id,
+                b"printf '\\nNO_REDUNDANT_META\\n'\n".to_vec(),
+            )
             .await
             .expect("pty_write marker");
-        wait_for_pty_snapshot(&engine, &term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-            s.plain_text()
-                .lines()
-                .any(|l| l.trim() == "NO_REDUNDANT_META")
-        })
+        wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            24,
+            240,
+            Duration::from_secs(5),
+            |s| {
+                s.plain_text()
+                    .lines()
+                    .any(|l| l.trim() == "NO_REDUNDANT_META")
+            },
+        )
         .await;
         tokio::time::sleep(Duration::from_millis(60)).await;
         while let Ok(ev) = rx.try_recv() {
@@ -1585,9 +1696,14 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
             .pty_write(&term.thread_id, bad_cmd.into_bytes())
             .await
             .expect("pty_write bad osc7");
-        wait_for_pty_snapshot(&engine, &term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-            s.plain_text().lines().any(|l| l.trim() == "BAD_OSC7_DONE")
-        })
+        wait_for_pty_snapshot(
+            &engine,
+            &term.thread_id,
+            24,
+            240,
+            Duration::from_secs(5),
+            |s| s.plain_text().lines().any(|l| l.trim() == "BAD_OSC7_DONE"),
+        )
         .await;
         tokio::time::sleep(Duration::from_millis(60)).await;
 
@@ -1612,8 +1728,7 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
     };
 
     // Cold reopen: pty_snapshot lazily respawns PTY inside persisted $SUBDIR.
-    let reopened = open_engine_with_config(&db_path, canonical_initial, None)
-        .expect("cold reopen");
+    let reopened = open_engine_with_config(&db_path, canonical_initial, None).expect("cold reopen");
     let _ = reopened
         .pty_snapshot(&term_id, 24, 240)
         .await
@@ -1643,8 +1758,8 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
     let canonical_repo = std::fs::canonicalize(&repo_root).expect("canonical repo");
     let db_path = temp.path().join("wt_git.db");
 
-    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), None)
-        .expect("open engine");
+    let engine =
+        open_engine_with_config(&db_path, canonical_repo.clone(), None).expect("open engine");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("wt-status"))
@@ -1660,7 +1775,10 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
         .await
         .expect("create_terminal");
 
-    let clean_meta = engine.thread_metadata().await.expect("clean thread_metadata");
+    let clean_meta = engine
+        .thread_metadata()
+        .await
+        .expect("clean thread_metadata");
     let main_clean = clean_meta
         .iter()
         .find(|m| m.thread_id == main.thread_id)
@@ -1680,16 +1798,25 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
         "main thread on git repo must populate git_branch"
     );
     assert_eq!(main_clean.git_dirty, 0);
-    assert_eq!(branch_clean.git_branch.as_deref(), Some(expected_wt_branch.as_str()));
+    assert_eq!(
+        branch_clean.git_branch.as_deref(),
+        Some(expected_wt_branch.as_str())
+    );
     assert_eq!(branch_clean.git_dirty, 0);
-    assert_eq!(term_clean.git_branch.as_deref(), Some(expected_wt_branch.as_str()));
+    assert_eq!(
+        term_clean.git_branch.as_deref(),
+        Some(expected_wt_branch.as_str())
+    );
     assert_eq!(term_clean.git_dirty, 0);
 
     // Dirty the isolated worktree without dirtying the primary repo root.
     std::fs::write(Path::new(&wt_path).join("dirty_file.txt"), "uncommitted\n")
         .expect("write dirty file");
 
-    let dirty_meta = engine.thread_metadata().await.expect("dirty thread_metadata");
+    let dirty_meta = engine
+        .thread_metadata()
+        .await
+        .expect("dirty thread_metadata");
     let main_dirty = dirty_meta
         .iter()
         .find(|m| m.thread_id == main.thread_id)
@@ -1704,9 +1831,15 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
         .expect("wt term meta");
 
     assert_eq!(main_dirty.git_dirty, 0, "primary repo root must stay clean");
-    assert_eq!(branch_dirty.git_branch.as_deref(), Some(expected_wt_branch.as_str()));
+    assert_eq!(
+        branch_dirty.git_branch.as_deref(),
+        Some(expected_wt_branch.as_str())
+    );
     assert_eq!(branch_dirty.git_dirty, 1);
-    assert_eq!(term_dirty.git_branch.as_deref(), Some(expected_wt_branch.as_str()));
+    assert_eq!(
+        term_dirty.git_branch.as_deref(),
+        Some(expected_wt_branch.as_str())
+    );
     assert_eq!(term_dirty.git_dirty, 1);
 }
 
@@ -1740,12 +1873,9 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
     git_in_dir(&feat_repo, &["checkout", "-b", "feat/auth"]);
     let canonical_feat = std::fs::canonicalize(&feat_repo).expect("canonical feat_repo");
 
-    let feat_engine = open_engine_with_config(
-        &temp.path().join("feat.db"),
-        canonical_feat.clone(),
-        None,
-    )
-    .expect("open feat_engine");
+    let feat_engine =
+        open_engine_with_config(&temp.path().join("feat.db"), canonical_feat.clone(), None)
+            .expect("open feat_engine");
     let feat_main = feat_engine.ensure_main_thread().await.expect("main");
     let b1 = feat_engine
         .fork_thread_with_title(Some(&feat_main.thread_id), Some("one"))
@@ -1807,12 +1937,9 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
     init_test_git_repo(&default_repo);
     let canonical_default = std::fs::canonicalize(&default_repo).expect("canonical default_repo");
 
-    let def_engine = open_engine_with_config(
-        &temp.path().join("def.db"),
-        canonical_default.clone(),
-        None,
-    )
-    .expect("open def_engine");
+    let def_engine =
+        open_engine_with_config(&temp.path().join("def.db"), canonical_default.clone(), None)
+            .expect("open def_engine");
     let def_main = def_engine.ensure_main_thread().await.expect("def main");
     let on_default = def_engine
         .fork_thread_with_title(Some(&def_main.thread_id), Some("on-default"))
@@ -1841,8 +1968,8 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
         .ensure_thread_worktree(&detached.thread_id)
         .await
         .expect("wt_det");
-    let expected_det = std::fs::canonicalize(default_wt_base.join(&detached.thread_id))
-        .expect("canonical wt_det");
+    let expected_det =
+        std::fs::canonicalize(default_wt_base.join(&detached.thread_id)).expect("canonical wt_det");
     assert_eq!(wt_det, expected_det.to_string_lossy());
     assert!(!canonical_default.join(".grein").exists());
     assert_eq!(
@@ -1866,12 +1993,8 @@ async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
     let canon_a = std::fs::canonicalize(&repo_a).expect("canon_a");
     let canon_b = std::fs::canonicalize(&repo_b).expect("canon_b");
 
-    let engine = open_engine_with_config(
-        &temp.path().join("multi.db"),
-        canon_a.clone(),
-        None,
-    )
-    .expect("open engine");
+    let engine = open_engine_with_config(&temp.path().join("multi.db"), canon_a.clone(), None)
+        .expect("open engine");
     let main_a = engine.ensure_main_thread().await.expect("main_a");
     let branch_a = engine
         .fork_thread_with_title(Some(&main_a.thread_id), Some("branch_a"))
@@ -1910,7 +2033,9 @@ async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
     assert!(!entry_prim_a.is_grein_managed);
     assert!(entry_prim_a.attached_thread_ids.contains(&main_a.thread_id));
     assert!(
-        !entry_prim_a.attached_thread_ids.contains(&branch_a.thread_id),
+        !entry_prim_a
+            .attached_thread_ids
+            .contains(&branch_a.thread_id),
         "thread inside XDG worktrees dir must NOT attach to primary: {:?}",
         entry_prim_a.attached_thread_ids
     );
@@ -2049,9 +2174,18 @@ done
         .await
         .expect("pty_write switched");
     let expected_term_pwd = format!("SWITCHED_PWD={canonical_repo_str}");
-    wait_for_pty_snapshot(&engine, &term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim() == expected_term_pwd)
-    })
+    wait_for_pty_snapshot(
+        &engine,
+        &term.thread_id,
+        24,
+        240,
+        Duration::from_secs(5),
+        |s| {
+            s.plain_text()
+                .lines()
+                .any(|l| l.trim() == expected_term_pwd)
+        },
+    )
     .await;
 
     // Switch Agent thread back to primary repo root -> resets ACP session and updates cwd.
@@ -2135,8 +2269,8 @@ done
         cwd: canonical_repo.clone(),
     };
 
-    let engine = open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg))
-        .expect("open engine");
+    let engine =
+        open_engine_with_config(&db_path, canonical_repo.clone(), Some(cfg)).expect("open engine");
     let main = engine.ensure_main_thread().await.expect("ensure main");
 
     // Verify fresh Agent thread starts with cwd == None.
@@ -2424,14 +2558,20 @@ done
     engine
         .pty_write(
             &term.thread_id,
-            b"printf '\\nAFTER_RM_PWD=%s;WT=%s\\n' \"$(pwd)\" \"${GREIN_WORKTREE:-unset}\"\n".to_vec(),
+            b"printf '\\nAFTER_RM_PWD=%s;WT=%s\\n' \"$(pwd)\" \"${GREIN_WORKTREE:-unset}\"\n"
+                .to_vec(),
         )
         .await
         .expect("pty_write after remove");
     let expected_after = format!("AFTER_RM_PWD={canonical_repo_str};WT=unset");
-    wait_for_pty_snapshot(&engine, &term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim() == expected_after)
-    })
+    wait_for_pty_snapshot(
+        &engine,
+        &term.thread_id,
+        24,
+        240,
+        Duration::from_secs(5),
+        |s| s.plain_text().lines().any(|l| l.trim() == expected_after),
+    )
     .await;
 
     // Test prune_worktrees cleans stale missing directories.
@@ -2459,7 +2599,9 @@ async fn term_write_and_wait_pid(engine: &InProcessEngine, thread_id: &str) {
         .await
         .expect("write ready");
     wait_for_pty_snapshot(engine, thread_id, 24, 240, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim().starts_with("RM_READY="))
+        s.plain_text()
+            .lines()
+            .any(|l| l.trim().starts_with("RM_READY="))
     })
     .await;
 }
@@ -2499,9 +2641,14 @@ async fn test_pty_env_vars_and_poll_os_cwd_fallback_on_plain_cd() {
         .pty_write(&root_term.thread_id, cd_cmd.into_bytes())
         .await
         .expect("write plain cd");
-    wait_for_pty_snapshot(&engine, &root_term.thread_id, 24, 240, Duration::from_secs(5), |s| {
-        s.plain_text().lines().any(|l| l.trim() == "CD_PLAIN_DONE")
-    })
+    wait_for_pty_snapshot(
+        &engine,
+        &root_term.thread_id,
+        24,
+        240,
+        Duration::from_secs(5),
+        |s| s.plain_text().lines().any(|l| l.trim() == "CD_PLAIN_DONE"),
+    )
     .await;
 
     let deadline = Instant::now() + Duration::from_secs(5);

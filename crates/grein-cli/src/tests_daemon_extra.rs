@@ -82,14 +82,23 @@ fn test_resolve_workspace_anchor_and_xdg_paths_match_across_root_subdir_and_work
             Some(expected_key.dir_name().as_str())
         );
         assert_eq!(
-            state_dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+            state_dir
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
             Some("workspaces")
         );
 
         let db_path = resolve_db_path(probe);
-        assert_eq!(db_path.file_name().and_then(|n| n.to_str()), Some("session.db"));
         assert_eq!(
-            db_path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+            db_path.file_name().and_then(|n| n.to_str()),
+            Some("session.db")
+        );
+        assert_eq!(
+            db_path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
             Some(expected_key.dir_name().as_str())
         );
 
@@ -133,15 +142,15 @@ fn test_resolve_workspace_anchor_resolves_shadow_workspace_to_primary_root() {
     let canonical_primary = std::fs::canonicalize(&primary).expect("canonical primary");
 
     let shadow_base = temp.path().join("shadow_base");
-    let snap = grein_workspace::shadow::ShadowSnapshot::create_in_base(
-        &primary,
-        &shadow_base,
-        "thread-1",
-    )
-    .expect("create shadow");
+    let snap =
+        grein_workspace::shadow::ShadowSnapshot::create_in_base(&primary, &shadow_base, "thread-1")
+            .expect("create shadow");
     let shadow_subpath = snap.shadow_path().join("crates/nested");
 
-    assert_eq!(resolve_workspace_anchor(snap.shadow_path()), canonical_primary);
+    assert_eq!(
+        resolve_workspace_anchor(snap.shadow_path()),
+        canonical_primary
+    );
     assert_eq!(resolve_workspace_anchor(&shadow_subpath), canonical_primary);
     assert_eq!(
         resolve_db_path(&shadow_subpath),
@@ -206,46 +215,95 @@ wait
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&temp.path().join("dedicated_cross_thread.db"), temp.path().to_path_buf(), Some(cfg))
-            .expect("open"),
+        InProcessEngine::open_with_config(
+            &temp.path().join("dedicated_cross_thread.db"),
+            temp.path().to_path_buf(),
+            Some(cfg),
+        )
+        .expect("open"),
     );
     let (sock_clone, engine_clone) = (socket_path.clone(), Arc::clone(&engine));
-    let server = tokio::spawn(async move { let _ = run_daemon_with_engine(sock_clone, engine_clone).await; });
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, engine_clone).await;
+    });
     wait_for_socket_ready(&socket_path).await;
 
-    let client = Arc::new(UnixSocketEngineClient::connect(&socket_path).await.expect("connect"));
+    let client = Arc::new(
+        UnixSocketEngineClient::connect(&socket_path)
+            .await
+            .expect("connect"),
+    );
     let main = client.ensure_main_thread().await.expect("ensure main");
     let (turn_client, turn_tid) = (Arc::clone(&client), main.thread_id.clone());
-    let turn_handle = tokio::spawn(async move { turn_client.send_turn_for_thread(&turn_tid, "slow prompt").await });
+    let turn_handle = tokio::spawn(async move {
+        turn_client
+            .send_turn_for_thread(&turn_tid, "slow prompt")
+            .await
+    });
     for _ in 0..500 {
-        if marker.exists() { break; }
+        if marker.exists() {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(marker.exists(), "slow turn did not reach session/prompt");
 
     let rpc_timeout = Duration::from_millis(400);
     let threads = timeout(rpc_timeout, client.list_threads())
-        .await.expect("list_threads must not block").expect("list_threads");
+        .await
+        .expect("list_threads must not block")
+        .expect("list_threads");
     assert_eq!(threads.len(), 2);
 
     let opts = timeout(rpc_timeout, client.agent_options(&main.thread_id))
-        .await.expect("agent_options must not block").expect("agent_options");
+        .await
+        .expect("agent_options must not block")
+        .expect("agent_options");
     assert_eq!(opts.thread_id, main.thread_id);
 
     let transcript = timeout(rpc_timeout, client.get_thread_transcript(&main.thread_id))
-        .await.expect("get_thread_transcript must not block").expect("get_thread_transcript");
+        .await
+        .expect("get_thread_transcript must not block")
+        .expect("get_thread_transcript");
     assert!(transcript.len() <= 1);
 
-    let idle_parent = timeout(rpc_timeout, client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None))
-        .await.expect("fork must not block").expect("fork");
-    let forked_child = timeout(rpc_timeout, client.fork_thread_with_provider(Some(&idle_parent.thread_id), Some("concurrent-child"), None))
-        .await.expect("child fork must not block").expect("child fork");
-    let merged = timeout(rpc_timeout, client.merge_thread_with_summary(&forked_child.thread_id, Some(&idle_parent.thread_id), Some("summary")))
-        .await.expect("merge into idle target must not HOL-block").expect("merge");
+    let idle_parent = timeout(
+        rpc_timeout,
+        client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None),
+    )
+    .await
+    .expect("fork must not block")
+    .expect("fork");
+    let forked_child = timeout(
+        rpc_timeout,
+        client.fork_thread_with_provider(
+            Some(&idle_parent.thread_id),
+            Some("concurrent-child"),
+            None,
+        ),
+    )
+    .await
+    .expect("child fork must not block")
+    .expect("child fork");
+    let merged = timeout(
+        rpc_timeout,
+        client.merge_thread_with_summary(
+            &forked_child.thread_id,
+            Some(&idle_parent.thread_id),
+            Some("summary"),
+        ),
+    )
+    .await
+    .expect("merge into idle target must not HOL-block")
+    .expect("merge");
     assert!(merged.merged);
 
-    let cfg_err = timeout(rpc_timeout, client.set_agent_config(&main.thread_id, "", "val", false))
-        .await.expect("set_agent_config must not block");
+    let cfg_err = timeout(
+        rpc_timeout,
+        client.set_agent_config(&main.thread_id, "", "val", false),
+    )
+    .await
+    .expect("set_agent_config must not block");
     assert!(cfg_err.is_err());
 
     // Shared-IO RPCs (ping, agent_metadata) and concurrent turns on another thread must NOT HOL-block behind slow turn.
@@ -261,7 +319,11 @@ wait
 
     let fast_branch = timeout(
         rpc_timeout,
-        client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-turn-branch"), None),
+        client.fork_thread_with_provider(
+            Some(&main.thread_id),
+            Some("concurrent-turn-branch"),
+            None,
+        ),
     )
     .await
     .expect("fork 2")
@@ -274,9 +336,15 @@ wait
     .expect("concurrent turn on another thread must not HOL-block behind slow turn")
     .expect("fast turn succeeds");
 
-    assert!(!turn_handle.is_finished(), "slow turn must still be in flight");
+    assert!(
+        !turn_handle.is_finished(),
+        "slow turn must still be in flight"
+    );
     std::fs::write(&release, "go").expect("release slow turn");
-    turn_handle.await.expect("turn join").expect("slow turn completes");
+    turn_handle
+        .await
+        .expect("turn join")
+        .expect("slow turn completes");
     server.abort();
     let _ = server.await;
 }
@@ -300,12 +368,15 @@ async fn test_run_daemon_with_engine_until_invokes_shutdown_hook_on_exit() {
         run_daemon_with_engine_until(
             sock_clone,
             engine,
-            async move { let _ = shutdown_rx.await; },
+            async move {
+                let _ = shutdown_rx.await;
+            },
             move || async move {
                 pid_flag.store(pid_for_check.exists(), Ordering::SeqCst);
                 flag.store(true, Ordering::SeqCst);
             },
-        ).await
+        )
+        .await
     });
 
     wait_for_socket_ready(&socket_path).await;
@@ -330,7 +401,10 @@ async fn in_process_engine_shutdown_clears_tui_subscribers() {
     let closed = tokio::time::timeout(Duration::from_millis(200), rx.recv())
         .await
         .expect("recv must resolve immediately when subscribers are cleared");
-    assert!(closed.is_none(), "tui subscriber channel must close on shutdown");
+    assert!(
+        closed.is_none(),
+        "tui subscriber channel must close on shutdown"
+    );
 }
 
 #[tokio::test]
@@ -344,31 +418,88 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
     use grein_core::port::dto::EngineStreamEvent;
     use tokio::sync::mpsc;
 
-    struct SubMockEngine { fail: bool }
+    struct SubMockEngine {
+        fail: bool,
+    }
     #[async_trait::async_trait]
     impl ThreadUseCasePort for SubMockEngine {
-        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> { unreachable!() }
-        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { unreachable!() }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { unreachable!() }
-        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
-        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn fork_thread_with_title(
+            &self,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
+            unreachable!()
+        }
+        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
+            unreachable!()
+        }
+        async fn get_thread_transcript(
+            &self,
+            _: &str,
+        ) -> Result<Vec<TranscriptEntry>, EngineError> {
+            unreachable!()
+        }
+        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn merge_thread_with_summary(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
+            unreachable!()
+        }
+        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
+            unreachable!()
+        }
     }
     #[async_trait::async_trait]
     impl AgentTurnPort for SubMockEngine {
-        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
-        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
-        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { unreachable!() }
+        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn send_turn_for_thread(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<TurnDispatchResult, EngineError> {
+            unreachable!()
+        }
+        async fn resolve_permission(
+            &self,
+            _: PermissionDecisionPayload,
+        ) -> Result<EngineEvent, EngineError> {
+            unreachable!()
+        }
+        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> {
+            unreachable!()
+        }
     }
     #[async_trait::async_trait]
     impl ShellUseCasePort for SubMockEngine {
-        async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
+        async fn run_shell_command(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<ShellCommandResult, EngineError> {
+            unreachable!()
+        }
     }
     impl ProfileUseCasePort for SubMockEngine {}
     impl ServerInfoPort for SubMockEngine {}
@@ -380,9 +511,17 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
     impl AutocompleteContextPort for SubMockEngine {}
     #[async_trait::async_trait]
     impl EngineEventPort for SubMockEngine {
-        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
-        async fn subscribe_events(&self) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
-            if self.fail { Err(EngineError::Transport("stream boom".into())) } else { Ok(None) }
+        async fn ping(&self) -> Result<(), EngineError> {
+            Ok(())
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
+            if self.fail {
+                Err(EngineError::Transport("stream boom".into()))
+            } else {
+                Ok(None)
+            }
         }
     }
 
@@ -411,10 +550,19 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
             .expect("read");
         assert!(n > 0, "expected JSON-RPC error response, got EOF");
         let resp: Value = serde_json::from_str(line.trim()).expect("valid json");
-        assert!(resp.get("result").is_none(), "must not send subscribed ACK on failure: {resp}");
-        assert!(resp.get("error").is_some(), "expected JSON-RPC error: {resp}");
+        assert!(
+            resp.get("result").is_none(),
+            "must not send subscribed ACK on failure: {resp}"
+        );
+        assert!(
+            resp.get("error").is_some(),
+            "expected JSON-RPC error: {resp}"
+        );
         if fail {
-            assert!(resp["error"]["message"].as_str().unwrap().contains("stream boom"));
+            assert!(resp["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stream boom"));
         }
         server.abort();
         let _ = server.await;
@@ -455,7 +603,10 @@ async fn daemon_shutdown_does_not_unlink_replaced_socket_with_different_inode() 
         sock.exists(),
         "old daemon shutdown must NOT unlink replacement socket with different inode"
     );
-    assert_eq!(std::fs::symlink_metadata(&sock).unwrap().ino(), replacement_ino);
+    assert_eq!(
+        std::fs::symlink_metadata(&sock).unwrap().ino(),
+        replacement_ino
+    );
     drop(replacement);
 }
 
@@ -483,7 +634,9 @@ async fn daemon_rejects_oversized_ndjson_request_line() {
     let mut stream = UnixStream::connect(&sock).await.expect("connect");
     let oversized_len = crate::daemon::MAX_NDJSON_FRAME_BYTES + 1024;
     let mut payload = Vec::with_capacity(oversized_len + 2);
-    payload.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session.ping\",\"params\":{\"pad\":\"");
+    payload.extend_from_slice(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session.ping\",\"params\":{\"pad\":\"",
+    );
     payload.resize(oversized_len, b'a');
     payload.extend_from_slice(b"\"}}\n");
     let _ = stream.write_all(&payload).await;
@@ -497,7 +650,10 @@ async fn daemon_rejects_oversized_ndjson_request_line() {
         .unwrap_or(0);
     if n > 0 {
         let val: Value = serde_json::from_str(resp.trim()).expect("valid error json");
-        assert!(val.get("error").is_some(), "expected error response, got: {val}");
+        assert!(
+            val.get("error").is_some(),
+            "expected error response, got: {val}"
+        );
     }
 
     let _ = shutdown_tx.send(());

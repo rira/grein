@@ -54,9 +54,11 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
             anchors: Vec::new(),
         },
     ];
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-2".to_string(), "error".to_string());
     app.thread_store.active_transcript_md = (0..40)
         .map(|i| format!("Line {i}: long wrapped content for testing transcript scroll"))
@@ -103,10 +105,7 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
     type ModalCase = (&'static str, fn(&mut App));
     let cases: [ModalCase; 12] = [
         ("pending_permission", |app| {
-            app.push_permission(PendingPermission::simple(
-                "req-1",
-                "Allow tool execution?",
-            ));
+            app.push_permission(PendingPermission::simple("req-1", "Allow tool execution?"));
         }),
         ("show_help_modal", |app| {
             app.modals.active = Some(crate::app::OverlayModal::Help(Default::default()));
@@ -241,7 +240,8 @@ fn composer_cursor_is_not_placed_out_of_bounds_on_tiny_rects() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let inner = app
-        .interaction.pane_rects
+        .interaction
+        .pane_rects
         .composer_inner
         .expect("80x24 should have composer_inner");
     let pos = terminal.get_cursor_position().unwrap();
@@ -326,7 +326,8 @@ fn composer_footer_shows_latest_tail_of_thinking_preview() {
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("t-1".to_string(), "thinking".to_string());
     app.thread_store.thread_thoughts.insert(
         "t-1".to_string(),
@@ -337,7 +338,8 @@ fn composer_footer_shows_latest_tail_of_thinking_preview() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
 
     let composer_inner = app
-        .interaction.pane_rects
+        .interaction
+        .pane_rects
         .composer_inner
         .expect("composer_inner should exist");
     let footer_row = composer_inner.y + composer_inner.height;
@@ -356,7 +358,9 @@ fn composer_footer_shows_latest_tail_of_thinking_preview() {
     );
 
     let status_row = buf.area.height - 1;
-    let status_line: String = (0..buf.area.width).map(|x| buf[(x, status_row)].symbol()).collect();
+    let status_line: String = (0..buf.area.width)
+        .map(|x| buf[(x, status_row)].symbol())
+        .collect();
     assert!(status_line.contains("0 subagents"), "{status_line}");
     assert!(!status_line.contains("final tail update"), "{status_line}");
 }
@@ -437,7 +441,10 @@ fn depth0_sidebar_renders_workspace_identity_for_roots() {
         }
         screen.push('\n');
     }
-    assert!(screen.contains("1 ᛉ org/repo"), "expected workspace primary label in:\n{screen}");
+    assert!(
+        screen.contains("1 ᛉ org/repo"),
+        "expected workspace primary label in:\n{screen}"
+    );
     assert!(
         screen.contains("2 ᛉ [Auth]") && screen.contains("org/api"),
         "expected custom name + workspace suffix in:\n{screen}"
@@ -532,9 +539,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert_eq!(plan_strip_height(&app, false), 6);
 
     let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();
-    terminal
-        .draw(|f| render_plan_strip(f, area, &app))
-        .unwrap();
+    terminal.draw(|f| render_plan_strip(f, area, &app)).unwrap();
 
     let buf = terminal.backend().buffer();
     let row_text = |y: u16| -> String {
@@ -545,11 +550,31 @@ fn plan_strip_anchored_connector_and_step_contrast() {
             .to_string()
     };
 
-    assert!(row_text(1).starts_with("  └ ✓ Step done"), "got: {:?}", row_text(1));
-    assert!(row_text(2).starts_with("    ● Step active"), "got: {:?}", row_text(2));
-    assert!(row_text(3).starts_with("    ○ Step pending"), "got: {:?}", row_text(3));
-    assert!(row_text(4).starts_with("    ✗ Step failed"), "got: {:?}", row_text(4));
-    assert!(row_text(5).starts_with("    – Step skipped"), "got: {:?}", row_text(5));
+    assert!(
+        row_text(1).starts_with("  └ ✓ Step done"),
+        "got: {:?}",
+        row_text(1)
+    );
+    assert!(
+        row_text(2).starts_with("    ● Step active"),
+        "got: {:?}",
+        row_text(2)
+    );
+    assert!(
+        row_text(3).starts_with("    ○ Step pending"),
+        "got: {:?}",
+        row_text(3)
+    );
+    assert!(
+        row_text(4).starts_with("    ✗ Step failed"),
+        "got: {:?}",
+        row_text(4)
+    );
+    assert!(
+        row_text(5).starts_with("    – Step skipped"),
+        "got: {:?}",
+        row_text(5)
+    );
 
     let theme = &app.ui_prefs.theme_palette;
     // x=0 is 1-col left margin; prefix starts at x=1: " └ " (x=1..4), glyph at x=4, text at x=6
@@ -609,7 +634,8 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
         "t-1".to_string(),
         "Earlier finished paragraph\n\nSubagent parallelization in Wave 2".to_string(),
     );
-    app.thread_store.thread_turn_started_ms
+    app.thread_store
+        .thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(6_000));
 
     // Thought-only strip has height 1
@@ -630,12 +656,18 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
         !line.contains("Earlier finished paragraph"),
         "did not expect earlier paragraph, got: {line:?}"
     );
-    assert!(line.contains("6s") || line.contains("7s"), "expected elapsed, got: {line:?}");
+    assert!(
+        line.contains("6s") || line.contains("7s"),
+        "expected elapsed, got: {line:?}"
+    );
 
     let theme = &app.ui_prefs.theme_palette;
     let has_accent_bold = (0..80)
         .any(|x| buf[(x, 0)].fg == theme.accent && buf[(x, 0)].modifier.contains(Modifier::BOLD));
-    assert!(has_accent_bold, "expected shimmer accent+bold cells in thought header");
+    assert!(
+        has_accent_bold,
+        "expected shimmer accent+bold cells in thought header"
+    );
 
     // Non-empty plan overrides summary with active thought, hides (ctrl+o) when expanded
     app.thread_store.thread_plans.insert(
@@ -669,7 +701,9 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     );
 
     // Collapsed summary shows (ctrl+o)
-    app.thread_store.thread_plan_collapsed.insert("t-1".to_string(), true);
+    app.thread_store
+        .thread_plan_collapsed
+        .insert("t-1".to_string(), true);
     let mut terminal3 = Terminal::new(TestBackend::new(100, 1)).unwrap();
     terminal3
         .draw(|f| render_plan_strip(f, Rect::new(0, 0, 100, 1), &app))
@@ -697,7 +731,10 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
         .unwrap();
     let buf4 = terminal4.backend().buffer();
     let done_line: String = (0..80).map(|x| buf4[(x, 0)].symbol()).collect();
-    assert!(done_line.contains("✓ 1/1 steps · done"), "got: {done_line:?}");
+    assert!(
+        done_line.contains("✓ 1/1 steps · done"),
+        "got: {done_line:?}"
+    );
     let any_accent = (0..80).any(|x| buf4[(x, 0)].fg == theme.accent);
     assert!(!any_accent, "finished summary must not shimmer with accent");
 }

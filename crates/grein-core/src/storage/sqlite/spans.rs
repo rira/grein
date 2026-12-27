@@ -431,9 +431,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::model::{AuthorRole, ConversationNode, ThreadId};
-    use crate::port::dto::{
-        ExecutionSpan, SpanKind, SpanPhase, EXECUTION_SPAN_SCHEMA_VERSION,
-    };
+    use crate::port::dto::{ExecutionSpan, SpanKind, SpanPhase, EXECUTION_SPAN_SCHEMA_VERSION};
     use crate::port::outbound::SpanRepository;
 
     use super::*;
@@ -454,7 +452,15 @@ mod tests {
         started_at_ms: u64,
         phase: SpanPhase,
     ) -> ExecutionSpan {
-        make_span_with(thread_id, trace_id, span_id, None, SpanKind::Tool, started_at_ms, phase)
+        make_span_with(
+            thread_id,
+            trace_id,
+            span_id,
+            None,
+            SpanKind::Tool,
+            started_at_ms,
+            phase,
+        )
     }
 
     fn make_span_with(
@@ -499,7 +505,9 @@ mod tests {
     #[test]
     fn upsert_updates_in_place_and_roundtrips_all_fields() {
         let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
-        assert!(storage.table_exists("execution_spans").expect("table check"));
+        assert!(storage
+            .table_exists("execution_spans")
+            .expect("table check"));
         let thread_id = setup_thread(&storage);
 
         let repo: &dyn SpanRepository = &storage;
@@ -563,14 +571,41 @@ mod tests {
         let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
         let thread_id = setup_thread(&storage);
 
-        let turn = make_span_with(&thread_id, "t1", "z-turn", None, SpanKind::Turn, 500, SpanPhase::Running);
-        let sub = make_span_with(&thread_id, "t1", "m-sub", Some("z-turn"), SpanKind::Subagent, 500, SpanPhase::Running);
-        let tool = make_span_with(&thread_id, "t1", "a-tool", Some("m-sub"), SpanKind::Tool, 500, SpanPhase::Completed);
+        let turn = make_span_with(
+            &thread_id,
+            "t1",
+            "z-turn",
+            None,
+            SpanKind::Turn,
+            500,
+            SpanPhase::Running,
+        );
+        let sub = make_span_with(
+            &thread_id,
+            "t1",
+            "m-sub",
+            Some("z-turn"),
+            SpanKind::Subagent,
+            500,
+            SpanPhase::Running,
+        );
+        let tool = make_span_with(
+            &thread_id,
+            "t1",
+            "a-tool",
+            Some("m-sub"),
+            SpanKind::Tool,
+            500,
+            SpanPhase::Completed,
+        );
         for span in [&tool, &sub, &turn] {
             storage.upsert_execution_span(span).expect("upsert");
         }
 
-        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["z-turn", "m-sub", "a-tool"]);
+        assert_eq!(
+            span_ids(&storage, &thread_id, 10),
+            vec!["z-turn", "m-sub", "a-tool"]
+        );
     }
 
     #[test]
@@ -580,11 +615,51 @@ mod tests {
         let thread_b = setup_thread(&storage);
 
         let spans = [
-            make_span_with(&thread_a, "t1", "p-a", None, SpanKind::Subagent, 100, SpanPhase::Running),
-            make_span_with(&thread_a, "t1", "c-1", Some("p-a"), SpanKind::Tool, 110, SpanPhase::Completed),
-            make_span_with(&thread_a, "t1", "c-2", Some("p-a"), SpanKind::Tool, 120, SpanPhase::Completed),
-            make_span_with(&thread_a, "t1", "s-other", Some("p-b"), SpanKind::Tool, 130, SpanPhase::Completed),
-            make_span_with(&thread_b, "t1", "c-other-thread", Some("p-a"), SpanKind::Tool, 110, SpanPhase::Completed),
+            make_span_with(
+                &thread_a,
+                "t1",
+                "p-a",
+                None,
+                SpanKind::Subagent,
+                100,
+                SpanPhase::Running,
+            ),
+            make_span_with(
+                &thread_a,
+                "t1",
+                "c-1",
+                Some("p-a"),
+                SpanKind::Tool,
+                110,
+                SpanPhase::Completed,
+            ),
+            make_span_with(
+                &thread_a,
+                "t1",
+                "c-2",
+                Some("p-a"),
+                SpanKind::Tool,
+                120,
+                SpanPhase::Completed,
+            ),
+            make_span_with(
+                &thread_a,
+                "t1",
+                "s-other",
+                Some("p-b"),
+                SpanKind::Tool,
+                130,
+                SpanPhase::Completed,
+            ),
+            make_span_with(
+                &thread_b,
+                "t1",
+                "c-other-thread",
+                Some("p-a"),
+                SpanKind::Tool,
+                110,
+                SpanPhase::Completed,
+            ),
         ];
         for span in &spans {
             storage.upsert_execution_span(span).expect("upsert");
@@ -662,34 +737,107 @@ mod tests {
             ("t2", "p2", "c2", 200),
             ("t3", "p3", "c3", 300),
         ] {
-            let parent = make_span_with(&thread_id, trace, parent_id, None, SpanKind::Turn, ts, SpanPhase::Completed);
-            let child = make_span_with(&thread_id, trace, child_id, Some(parent_id), SpanKind::Tool, ts + 10, SpanPhase::Completed);
-            storage.upsert_execution_span(&parent).expect("upsert parent");
+            let parent = make_span_with(
+                &thread_id,
+                trace,
+                parent_id,
+                None,
+                SpanKind::Turn,
+                ts,
+                SpanPhase::Completed,
+            );
+            let child = make_span_with(
+                &thread_id,
+                trace,
+                child_id,
+                Some(parent_id),
+                SpanKind::Tool,
+                ts + 10,
+                SpanPhase::Completed,
+            );
+            storage
+                .upsert_execution_span(&parent)
+                .expect("upsert parent");
             storage.upsert_execution_span(&child).expect("upsert child");
         }
 
-        assert_eq!(storage.prune_execution_spans(&thread_id, 2, 3).expect("prune turns/spans"), 4);
+        assert_eq!(
+            storage
+                .prune_execution_spans(&thread_id, 2, 3)
+                .expect("prune turns/spans"),
+            4
+        );
         assert_eq!(span_ids(&storage, &thread_id, 10), vec!["p3", "c3"]);
 
         // (c) 0-bound clear via max_spans = 0.
-        assert_eq!(storage.prune_execution_spans(&thread_id, 10, 0).expect("prune max_spans=0"), 2);
+        assert_eq!(
+            storage
+                .prune_execution_spans(&thread_id, 10, 0)
+                .expect("prune max_spans=0"),
+            2
+        );
         assert!(span_ids(&storage, &thread_id, 10).is_empty());
 
         // (b) Single-trace leaf-first overflow pruning keeps ancestor Turn and Subagent intact.
         let t4 = [
-            make_span_with(&thread_id, "t4", "t4-turn", None, SpanKind::Turn, 400, SpanPhase::Running),
-            make_span_with(&thread_id, "t4", "t4-sub", Some("t4-turn"), SpanKind::Subagent, 410, SpanPhase::Running),
-            make_span_with(&thread_id, "t4", "t4-tool1", Some("t4-sub"), SpanKind::Tool, 420, SpanPhase::Completed),
-            make_span_with(&thread_id, "t4", "t4-tool2", Some("t4-sub"), SpanKind::Tool, 430, SpanPhase::Completed),
+            make_span_with(
+                &thread_id,
+                "t4",
+                "t4-turn",
+                None,
+                SpanKind::Turn,
+                400,
+                SpanPhase::Running,
+            ),
+            make_span_with(
+                &thread_id,
+                "t4",
+                "t4-sub",
+                Some("t4-turn"),
+                SpanKind::Subagent,
+                410,
+                SpanPhase::Running,
+            ),
+            make_span_with(
+                &thread_id,
+                "t4",
+                "t4-tool1",
+                Some("t4-sub"),
+                SpanKind::Tool,
+                420,
+                SpanPhase::Completed,
+            ),
+            make_span_with(
+                &thread_id,
+                "t4",
+                "t4-tool2",
+                Some("t4-sub"),
+                SpanKind::Tool,
+                430,
+                SpanPhase::Completed,
+            ),
         ];
         for span in &t4 {
             storage.upsert_execution_span(span).expect("upsert t4");
         }
-        assert_eq!(storage.prune_execution_spans(&thread_id, 10, 2).expect("prune overflow"), 2);
-        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["t4-turn", "t4-sub"]);
+        assert_eq!(
+            storage
+                .prune_execution_spans(&thread_id, 10, 2)
+                .expect("prune overflow"),
+            2
+        );
+        assert_eq!(
+            span_ids(&storage, &thread_id, 10),
+            vec!["t4-turn", "t4-sub"]
+        );
 
         // (c) 0-bound clear via max_turns = 0.
-        assert_eq!(storage.prune_execution_spans(&thread_id, 0, 10).expect("prune max_turns=0"), 2);
+        assert_eq!(
+            storage
+                .prune_execution_spans(&thread_id, 0, 10)
+                .expect("prune max_turns=0"),
+            2
+        );
         assert!(span_ids(&storage, &thread_id, 10).is_empty());
     }
 
@@ -774,6 +922,9 @@ mod tests {
             .prune_execution_spans(&thread_id, 10, 2)
             .expect("prune cycle");
         assert_eq!(removed, 1);
-        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["turn-cyc", "cyc-b"]);
+        assert_eq!(
+            span_ids(&storage, &thread_id, 10),
+            vec!["turn-cyc", "cyc-b"]
+        );
     }
 }

@@ -394,13 +394,7 @@ pub async fn run_daemon_with_engine(
     socket_path: PathBuf,
     engine: Arc<dyn GreinEngine>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_daemon_with_engine_until(
-        socket_path,
-        engine,
-        daemon_shutdown_signal(),
-        || async {},
-    )
-    .await
+    run_daemon_with_engine_until(socket_path, engine, daemon_shutdown_signal(), || async {}).await
 }
 
 fn is_spawned_under_parent_lock() -> bool {
@@ -409,11 +403,15 @@ fn is_spawned_under_parent_lock() -> bool {
     }
     #[cfg(unix)]
     {
-        let expected = CAPTURED_SPAWN_LOCK_PPID.get().copied().flatten().or_else(|| {
-            std::env::var(SPAWN_LOCK_PPID_ENV)
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok())
-        });
+        let expected = CAPTURED_SPAWN_LOCK_PPID
+            .get()
+            .copied()
+            .flatten()
+            .or_else(|| {
+                std::env::var(SPAWN_LOCK_PPID_ENV)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+            });
         if let Some(expected_ppid) = expected {
             return expected_ppid == std::os::unix::process::parent_id();
         }
@@ -833,8 +831,8 @@ mod tests {
             .tempdir_in("/tmp")
             .expect("tempdir");
         let sock_path = temp.path().join("daemon.sock");
-        let _listener = bind_socket_with_private_permissions(&sock_path)
-            .expect("bind socket via staging dir");
+        let _listener =
+            bind_socket_with_private_permissions(&sock_path).expect("bind socket via staging dir");
         let mode = std::fs::symlink_metadata(&sock_path)
             .expect("sock meta")
             .permissions()

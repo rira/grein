@@ -3,9 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
 use crate::prefs::policy::{DEFAULT_PROFILE_KEY, UI_NAMESPACE};
-use crate::profiles::{
-    validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME,
-};
+use crate::profiles::{validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME};
 
 use super::helpers::upsert_preference;
 use super::policy_sql::validate_default_profile;
@@ -13,7 +11,9 @@ use super::UserPrefsStore;
 
 fn list_profiles_with_conn(conn: &Connection) -> Result<Vec<ProfileConfig>> {
     let mut stmt = conn.prepare("SELECT name, config_json FROM profiles ORDER BY name ASC")?;
-    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
 
     let mut custom_profiles = Vec::new();
     let mut default_override = None;
@@ -92,7 +92,9 @@ impl UserPrefsStore {
             .optional()?;
         match raw_json {
             Some(json) => Ok(Some(serde_json::from_str(&json)?)),
-            None if normalized == DEFAULT_PROFILE_NAME => Ok(Some(ProfileConfig::builtin_default())),
+            None if normalized == DEFAULT_PROFILE_NAME => {
+                Ok(Some(ProfileConfig::builtin_default()))
+            }
             None => Ok(None),
         }
     }

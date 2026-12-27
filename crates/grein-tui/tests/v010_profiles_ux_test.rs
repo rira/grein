@@ -299,7 +299,8 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
     // 1. Moving highlight in MANAGE with j/k/Up/Down onto guarded root-2 NEVER prompts
     app.set_focus(FocusedPane::Tree);
     let r2_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "root-2"))
@@ -315,7 +316,8 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
     // 2. Pressing Enter on highlighted guarded root-2 opens PendingProfileEnterConfirm; n/Esc cancels
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     let pending = app
-        .modals.profile_enter()
+        .modals
+        .profile_enter()
         .expect("cross-profile enter into prod-rw must prompt");
     assert_eq!(pending.target_thread_id, "a2");
     assert_eq!(pending.badge, "PROD-RW");
@@ -343,7 +345,8 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
 
     // 3. Cross-profile Shift+Down from root-1 (default) -> root-2 (prod-rw) prompts; y activates a2
     let r1_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "root-1"))
@@ -422,7 +425,10 @@ fn test_zero_badge_noise_when_only_default_profile_exists() {
     let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("1 ▾ [eldi-be]") || screen.contains("eldi-be"), "{screen}");
+    assert!(
+        screen.contains("1 ▾ [eldi-be]") || screen.contains("eldi-be"),
+        "{screen}"
+    );
     assert!(!screen.contains("[default]"), "{screen}");
     assert!(!screen.contains("[DEFAULT]"), "{screen}");
     assert!(!screen.contains(" DEFAULT "), "{screen}");
@@ -431,7 +437,10 @@ fn test_zero_badge_noise_when_only_default_profile_exists() {
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let settings_screen = render_screen(&terminal);
-    assert!(!settings_screen.contains("Default profile"), "{settings_screen}");
+    assert!(
+        !settings_screen.contains("Default profile"),
+        "{settings_screen}"
+    );
 }
 
 #[test]
@@ -472,7 +481,10 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     let search_row = search_screen.lines().last().unwrap();
     let slash_idx = search_row.find("/abc").expect("search query on status row");
     let expected_x = search_row[..slash_idx].chars().count() as u16 + 4;
-    assert_eq!(cursor_pos.x, expected_x, "cursor misaligned on:\n{search_row}");
+    assert_eq!(
+        cursor_pos.x, expected_x,
+        "cursor misaligned on:\n{search_row}"
+    );
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     // Retired 'P' in MANAGE is a no-op; Ctrl+G : -> profile opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
@@ -566,7 +578,10 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     app.handle_key_event(key(KeyCode::End));
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let settings_screen = render_screen(&terminal);
-    assert!(settings_screen.contains("Default profile"), "{settings_screen}");
+    assert!(
+        settings_screen.contains("Default profile"),
+        "{settings_screen}"
+    );
     assert!(app.handle_key_event(key(KeyCode::Char(' '))));
     assert_eq!(app.ui_prefs.default_profile, "default");
     assert_eq!(

@@ -5,8 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
 
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
-use crate::ui::compute_ordered_thread_indices;
 use crate::split::SlotId;
+use crate::ui::compute_ordered_thread_indices;
 
 use super::dopamine::UnreadBadge;
 use super::editing::is_paste_key;
@@ -275,7 +275,8 @@ impl App {
             return QuickSwitcherStatus::Permission;
         }
         match self
-            .thread_store.thread_statuses
+            .thread_store
+            .thread_statuses
             .get(thread_id)
             .map(String::as_str)
             .unwrap_or("idle")
@@ -294,12 +295,14 @@ impl App {
         thread_id: &str,
         home_dir: Option<&str>,
     ) -> (Option<String>, Option<String>) {
-        let direct_ws = root_workspace_label_with_home(self.thread_store.thread_meta.get(thread_id), home_dir);
+        let direct_ws =
+            root_workspace_label_with_home(self.thread_store.thread_meta.get(thread_id), home_dir);
         let mut group_label: Option<String> = None;
         let mut fallback_ws: Option<String> = None;
         let mut visited = HashSet::new();
         let mut cur = self
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .map(str::to_string);
@@ -315,10 +318,14 @@ impl App {
                 }
             }
             if fallback_ws.is_none() {
-                fallback_ws = root_workspace_label_with_home(self.thread_store.thread_meta.get(&pid), home_dir);
+                fallback_ws = root_workspace_label_with_home(
+                    self.thread_store.thread_meta.get(&pid),
+                    home_dir,
+                );
             }
             cur = self
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(&pid)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::to_string);
@@ -330,7 +337,10 @@ impl App {
     pub(crate) fn collect_quick_switcher_items(&self) -> Vec<QuickSwitcherItem> {
         let home_os = std::env::var_os("HOME");
         let home_dir = home_os.as_deref().and_then(|s| s.to_str());
-        let ordered = compute_ordered_thread_indices(&self.thread_store.threads, &self.thread_store.thread_meta);
+        let ordered = compute_ordered_thread_indices(
+            &self.thread_store.threads,
+            &self.thread_store.thread_meta,
+        );
         let mut items = Vec::with_capacity(ordered.len());
 
         for (tree_order, (thread_idx, depth)) in ordered.into_iter().enumerate() {
@@ -356,8 +366,9 @@ impl App {
                 })
                 .flatten();
             let status = self.resolve_thread_status_for_switcher(&thread.id);
-            let terminal_exit_code =
-                (kind == QuickSwitcherKind::Terminal).then(|| self.terminal_exit_code(&thread.id)).flatten();
+            let terminal_exit_code = (kind == QuickSwitcherKind::Terminal)
+                .then(|| self.terminal_exit_code(&thread.id))
+                .flatten();
             let unread_badge = self.effective_unread_badge(&thread.id);
             let pinned_slot = self.split.pinned_slot_for_thread(&thread.id);
             let is_active = self.thread_store.active_thread_id == thread.id;

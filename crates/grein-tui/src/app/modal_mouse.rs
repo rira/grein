@@ -195,12 +195,7 @@ impl App {
                     }
                     return true;
                 }
-                self.finalize_drag_selection_text(
-                    sel,
-                    "",
-                    &hit.rendered_lines,
-                    &hit.rendered_meta,
-                );
+                self.finalize_drag_selection_text(sel, "", &hit.rendered_lines, &hit.rendered_meta);
                 true
             }
             MouseEventKind::Down(MouseButton::Right) => {
@@ -341,8 +336,7 @@ impl App {
                             self.interaction.status_notice = Some("Pin cancelled".to_string());
                             return Some(true);
                         }
-                        if let Some(card_idx) =
-                            geom.card_rects.iter().position(|r| r.contains(pos))
+                        if let Some(card_idx) = geom.card_rects.iter().position(|r| r.contains(pos))
                         {
                             let already_selected = self
                                 .modals
@@ -370,7 +364,9 @@ impl App {
                 }
             }
             ActiveModal::Palette => {
-                let geom = area.and_then(|a| palette_modal_geometry(a, self)).map(|(g, _)| g);
+                let geom = area
+                    .and_then(|a| palette_modal_geometry(a, self))
+                    .map(|(g, _)| g);
                 let entries_len = self
                     .palette_arg_candidates()
                     .map_or_else(|| self.palette_entries().len(), |(_, _, _, c)| c.len());

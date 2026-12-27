@@ -30,8 +30,7 @@ pub(super) fn try_dispatch_pref_action(
                 }
                 match engine.list_agent_providers().await {
                     Ok(providers) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::AgentProvidersListed(providers));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentProvidersListed(providers));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -113,8 +112,9 @@ pub(super) fn try_dispatch_pref_action(
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
                 if let Some(repo) = preference_repo {
-                    let res = tokio::task::spawn_blocking(move || repo.set_chrome_visibility(&prefs))
-                        .await;
+                    let res =
+                        tokio::task::spawn_blocking(move || repo.set_chrome_visibility(&prefs))
+                            .await;
                     match res {
                         Ok(Ok(())) => {}
                         Ok(Err(err)) => {
@@ -197,7 +197,10 @@ pub(super) fn try_dispatch_pref_action(
                     }
                 } else {
                     let val = if interactive { "true" } else { "false" };
-                    if let Err(err) = preferences.save_ui_pref("bang_interactive_shell", val).await {
+                    if let Err(err) = preferences
+                        .save_ui_pref("bang_interactive_shell", val)
+                        .await
+                    {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                             "Save shell preference failed: {err}"
                         )));

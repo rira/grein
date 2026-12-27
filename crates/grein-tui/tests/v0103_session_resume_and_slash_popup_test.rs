@@ -110,11 +110,7 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
     let mut app = setup_session_app();
     app.set_focus(FocusedPane::Composer);
 
-    for cmd in [
-        "/:resume",
-        "/:conversation",
-        "/:conversations",
-    ] {
+    for cmd in ["/:resume", "/:conversation", "/:conversations"] {
         app.pending_actions.clear();
         app.modals.active = None;
         app.submit_composer_prompt(cmd);
@@ -229,7 +225,10 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     );
     let modal = app.session_picker().unwrap();
     assert!(!modal.loading);
-    assert!(!modal.only_this_dir, "zero cwd matches must auto-fallback to all dirs");
+    assert!(
+        !modal.only_this_dir,
+        "zero cwd matches must auto-fallback to all dirs"
+    );
     assert_eq!(modal.filtered_sessions().len(), 2);
 
     // 2. Populated with a matching cwd -> defaults to [this dir] and filters client-side
@@ -275,18 +274,12 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     // Tab toggles to [all dirs] and back to [this dir]; Ctrl+A moves cursor to start without toggling scope
     app.handle_key_event(key(KeyCode::Tab));
     assert!(!app.session_picker().unwrap().only_this_dir);
-    assert_eq!(
-        app.session_picker().unwrap().filtered_sessions().len(),
-        3
-    );
+    assert_eq!(app.session_picker().unwrap().filtered_sessions().len(), 3);
     app.handle_key_event(ctrl('a'));
     assert!(!app.session_picker().unwrap().only_this_dir);
     app.handle_key_event(key(KeyCode::Tab));
     assert!(app.session_picker().unwrap().only_this_dir);
-    assert_eq!(
-        app.session_picker().unwrap().filtered_sessions().len(),
-        2
-    );
+    assert_eq!(app.session_picker().unwrap().filtered_sessions().len(), 2);
 
     // Substring filter across title, session_id, cwd, updated_at
     app.handle_key_event(key(KeyCode::Tab)); // all dirs
@@ -312,10 +305,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
         vec!["sess-grein-2"]
     );
     app.handle_key_event(ctrl('u'));
-    assert_eq!(
-        app.session_picker().unwrap().filtered_sessions().len(),
-        3
-    );
+    assert_eq!(app.session_picker().unwrap().filtered_sessions().len(), 3);
 
     // Down / Up / PageDown / PageUp / Mouse scroll navigation
     app.handle_key_event(key(KeyCode::Down));
@@ -685,9 +675,7 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
     tokio::time::sleep(Duration::from_millis(30)).await;
 
     // 1. Typing '/' immediately displays hydrated /cmd-t-1
-    key_tx
-        .send(Event::Key(key(KeyCode::Char('/'))))
-        .unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char('/')))).unwrap();
     tokio::time::sleep(Duration::from_millis(30)).await;
     key_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Backspace))).unwrap();

@@ -177,14 +177,19 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     // /:a ranks /:agent high, /:ag uniquely completes /:agent
     type_str(&mut app, "/:a");
     let first_match = app
-        .composer.composer_completion
+        .composer
+        .composer_completion
         .as_ref()
         .and_then(|ac| ac.active())
         .map(|s| s.full_text.as_str());
     assert_eq!(first_match, Some("/:agent"));
 
     type_str(&mut app, "g");
-    let ac = app.composer.composer_completion.as_ref().expect("/:ag completion");
+    let ac = app
+        .composer
+        .composer_completion
+        .as_ref()
+        .expect("/:ag completion");
     assert_eq!(ac.matches.len(), 1);
     assert_eq!(ac.active().unwrap().full_text, "/:agent");
     app.handle_key_event(key(KeyCode::Tab));
@@ -241,14 +246,18 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
 
     // Select t-child in tree: retired 'A' is a no-op; :agent opens AgentPickerModal targeting t-child
     let child_idx = app
-        .thread_store.tree
+        .thread_store
+        .tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t-child"))
         .unwrap();
     app.thread_store.tree.select_index(child_idx);
     app.handle_key_event(shift('A'));
-    assert!(app.agent_picker().is_none(), "retired A must not open AgentPickerModal");
+    assert!(
+        app.agent_picker().is_none(),
+        "retired A must not open AgentPickerModal"
+    );
     app.open_command_palette("agent");
     app.handle_key_event(key(KeyCode::Enter));
     let picker = app.agent_picker().expect(":agent opens AgentPickerModal");
@@ -295,7 +304,11 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     assert_eq!(app.modals.palette().unwrap().input.buffer, "beta");
 
     // :<provider> [title] at depth >= 1 spawns sibling under t-root with child cwd
-    app.modals.palette_mut().unwrap().input.set_text("beta Fix parser");
+    app.modals
+        .palette_mut()
+        .unwrap()
+        .input
+        .set_text("beta Fix parser");
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
@@ -326,7 +339,8 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     app.execute_sidebar_command("gamma broken");
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("nix shell --impure nixpkgs#gamma-acp")));
 }
@@ -356,7 +370,10 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
         unavail_screen.contains("Active: Alpha Agent · Default: Alpha Agent"),
         "{unavail_screen}"
     );
-    assert!(unavail_screen.contains("(active, default)"), "{unavail_screen}");
+    assert!(
+        unavail_screen.contains("(active, default)"),
+        "{unavail_screen}"
+    );
     assert!(unavail_screen.contains("ready"), "{unavail_screen}");
     assert!(unavail_screen.contains("not found"), "{unavail_screen}");
     assert!(
@@ -367,10 +384,7 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
         unavail_screen.contains("↑/↓/j/k Select · Enter New sibling · s Switch · Esc/q Close"),
         "{unavail_screen}"
     );
-    assert!(
-        !unavail_screen.contains("d Default"),
-        "{unavail_screen}"
-    );
+    assert!(!unavail_screen.contains("d Default"), "{unavail_screen}");
 
     // Enter / s on unavailable row keep modal open and show install_hint; 'd' in AgentPickerModal is retired
     for k in [key(KeyCode::Enter), key(KeyCode::Char('s'))] {
@@ -378,7 +392,8 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
         assert!(app.agent_picker().is_some());
         assert!(app.pending_actions.is_empty());
         assert!(app
-            .interaction.status_notice
+            .interaction
+            .status_notice
             .as_deref()
             .is_some_and(|n| n.contains("nix shell --impure nixpkgs#gamma-acp")));
     }
@@ -411,7 +426,10 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
             break;
         }
     }
-    assert!(found_full_bg, "selected row must fill selection_bg across row");
+    assert!(
+        found_full_bg,
+        "selected row must fill selection_bg across row"
+    );
 
     // Press 's' -> closes modal and emits SwitchThreadProvider
     app.handle_key_event(key(KeyCode::Char('s')));
@@ -432,7 +450,8 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("shell")));
 
@@ -467,7 +486,9 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
             effort: None,
         },
     );
-    app.thread_store.collapsed_threads.insert("t-root".to_string());
+    app.thread_store
+        .collapsed_threads
+        .insert("t-root".to_string());
     grein_tui::runner::rebuild_tree_nodes(&mut app);
 
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -504,14 +525,24 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     let grand_screen = render_screen(&terminal);
     assert!(grand_screen.contains("├─ Grandchild"), "{grand_screen}");
     assert!(!grand_screen.contains("Grandchild ["), "{grand_screen}");
-    assert!(grand_screen.contains("code · claude-sonnet"), "{grand_screen}");
-    assert!(!grand_screen.contains("alpha · code · claude-sonnet"), "{grand_screen}");
+    assert!(
+        grand_screen.contains("code · claude-sonnet"),
+        "{grand_screen}"
+    );
+    assert!(
+        !grand_screen.contains("alpha · code · claude-sonnet"),
+        "{grand_screen}"
+    );
 
     // Help modal at 110x30 fits without scroll and preserves tested labels
     app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut help_term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut help_term, &mut app).unwrap();
-    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "help modal must fit 110x30 without scroll");
+    assert_eq!(
+        app.modals.help().map_or(0, |h| h.max_scroll),
+        0,
+        "help modal must fit 110x30 without scroll"
+    );
     let help_screen = render_screen(&help_term);
     for expected in [
         "Shift+↑/↓/←/→",
@@ -543,7 +574,11 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
         async fn save_theme_preference(&self, _theme: &str) -> io::Result<()> {
             Ok(())
         }
-        async fn save_keybinding_preference(&self, _action: &str, _binding: &str) -> io::Result<()> {
+        async fn save_keybinding_preference(
+            &self,
+            _action: &str,
+            _binding: &str,
+        ) -> io::Result<()> {
             Ok(())
         }
         async fn remove_keybinding_preference(&self, _action: &str) -> io::Result<()> {
@@ -558,7 +593,12 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
         }
     }
 
-    type CreateThreadCall = (Option<String>, Option<String>, Option<String>, Option<String>);
+    type CreateThreadCall = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
 
     struct ProviderEngine {
         created: Mutex<Vec<CreateThreadCall>>,
@@ -654,7 +694,11 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
                 ..HydratedThread::default()
             })
         }
-        async fn switch_thread_provider(&self, thread_id: &str, provider: &str) -> io::Result<String> {
+        async fn switch_thread_provider(
+            &self,
+            thread_id: &str,
+            provider: &str,
+        ) -> io::Result<String> {
             self.switched
                 .lock()
                 .unwrap()
@@ -701,8 +745,14 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     let (key_tx, key_rx) = mpsc::unbounded_channel();
 
     let runner = tokio::spawn(async move {
-        run_with_engine_events_and_services(&mut terminal, App::new(), engine_dyn, services, key_rx)
-            .await?;
+        run_with_engine_events_and_services(
+            &mut terminal,
+            App::new(),
+            engine_dyn,
+            services,
+            key_rx,
+        )
+        .await?;
         Ok::<_, io::Error>(terminal)
     });
 
@@ -724,9 +774,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     key_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
 
     for _ in 0..80 {
-        if !prefs.saved_ui.lock().unwrap().is_empty()
-            && *engine.list_calls.lock().unwrap() >= 2
-        {
+        if !prefs.saved_ui.lock().unwrap().is_empty() && *engine.list_calls.lock().unwrap() >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -780,10 +828,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     assert!(!screen.contains("agent · default"), "{screen}");
     assert_eq!(
         prefs.saved_ui.lock().unwrap().as_slice(),
-        &[(
-            "default_agent_provider".to_string(),
-            "beta".to_string()
-        )]
+        &[("default_agent_provider".to_string(), "beta".to_string())]
     );
     assert!(
         engine.engine_ui_saves.lock().unwrap().is_empty(),

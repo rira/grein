@@ -50,12 +50,12 @@ fn leaf_providers_expose_expected_metadata_and_defaults() {
     let linux_map: BTreeMap<_, _> = linux.default_bindings().into_iter().collect();
     assert_eq!(
         linux_map.get(&BindableAction::EnterManageMode),
-        Some(&vec![KeyChord::new(KeyCode::Char('g'), KeyModifiers::CONTROL)])
+        Some(&vec![KeyChord::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL
+        )])
     );
-    assert_eq!(
-        linux_map.get(&BindableAction::ToggleZoom),
-        None
-    );
+    assert_eq!(linux_map.get(&BindableAction::ToggleZoom), None);
     assert_eq!(
         linux_map.get(&BindableAction::CommandPalette),
         Some(&vec![
@@ -74,7 +74,10 @@ fn leaf_providers_expose_expected_metadata_and_defaults() {
     let macos_map: BTreeMap<_, _> = macos.default_bindings().into_iter().collect();
     assert_eq!(
         macos_map.get(&BindableAction::EnterManageMode),
-        Some(&vec![KeyChord::new(KeyCode::Char('g'), KeyModifiers::CONTROL)])
+        Some(&vec![KeyChord::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL
+        )])
     );
 }
 
@@ -122,7 +125,13 @@ fn resolve_provider_handles_explicit_auto_none_and_unknown_fallbacks() {
         KeymapPreset::Standard
     };
 
-    for auto_spec in [None, Some("auto"), Some("AUTO"), Some(" "), Some("unknown-os")] {
+    for auto_spec in [
+        None,
+        Some("auto"),
+        Some("AUTO"),
+        Some(" "),
+        Some("unknown-os"),
+    ] {
         let p = resolve_provider(auto_spec);
         assert_eq!(p.id(), expected_os_id, "failed for {auto_spec:?}");
         assert_eq!(p.preset_kind(), expected_os_preset);
@@ -148,7 +157,10 @@ fn keymap_from_provider_accepts_mock_provider_and_overrides_defaults() {
                     KeyChord::parse("f1").unwrap(), // duplicate should be deduped
                 ],
             ),
-            (BindableAction::Quit, vec![KeyChord::parse("ctrl+q").unwrap()]),
+            (
+                BindableAction::Quit,
+                vec![KeyChord::parse("ctrl+q").unwrap()],
+            ),
             (BindableAction::ToggleZoom, vec![]), // explicitly empty => unbound
         ],
     };

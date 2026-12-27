@@ -1,6 +1,6 @@
+mod actions;
 mod presets;
 pub mod provider;
-mod actions;
 pub mod spi;
 
 use std::collections::BTreeMap;
@@ -9,9 +9,9 @@ use std::str::FromStr;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub use actions::BindableAction;
 pub use presets::{KeymapPrefs, KeymapPreset, PRESET_PREF_KEY};
 pub use provider::{available_providers, resolve_provider};
-pub use actions::BindableAction;
 pub use spi::KeymapProfileProvider;
 
 pub(crate) const UNSUPPORTED_KEY_MODIFIERS: KeyModifiers = KeyModifiers::SUPER
@@ -392,10 +392,7 @@ impl Keymap {
     }
 
     fn default_chords_for(&self, action: BindableAction) -> &[KeyChord] {
-        self.defaults
-            .get(&action)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.defaults.get(&action).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn is_default_chords(&self, action: BindableAction) -> bool {
@@ -487,10 +484,7 @@ impl Keymap {
     }
 
     pub fn chords_for(&self, action: BindableAction) -> &[KeyChord] {
-        self.bindings
-            .get(&action)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.bindings.get(&action).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn display_for(&self, action: BindableAction) -> String {

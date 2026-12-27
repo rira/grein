@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use crate::engine_port::{
-    PtyScreenSnapshot, SubagentTranscriptEntry, SubagentTranscriptSnapshot,
-};
+use crate::engine_port::{PtyScreenSnapshot, SubagentTranscriptEntry, SubagentTranscriptSnapshot};
 use crate::markdown::LineMeta;
 use crate::render::{QueuedStripHitMap, SettingsModalHitMap, SideQuestionModalHitMap};
 use crate::selection::{PaneRects, PaneSelection};
@@ -96,8 +94,6 @@ pub struct RenamePromptState {
     pub buffer: String,
     pub cursor: usize,
 }
-
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteModalTag {

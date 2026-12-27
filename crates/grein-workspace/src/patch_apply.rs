@@ -8,8 +8,7 @@ use crate::allocator::{validate_thread_id, WorkspaceError};
 use crate::git::run_git_readonly;
 use crate::git_status::inspect_git_status;
 use crate::port::{
-    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
-    WorktreeDeltaStats,
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus, WorktreeDeltaStats,
 };
 use crate::process_runner::{self, ProcessError, ProcessOutput, ProcessRunOptions};
 use crate::worktrees::{resolve_head_commit, resolve_primary_repo_root};
@@ -54,9 +53,9 @@ pub(crate) fn run_git_capture(
         ..ProcessRunOptions::default()
     };
     process_runner::run_command(cmd, &options).map_err(|err| match err {
-        ProcessError::Spawn(io_err) | ProcessError::Wait(io_err) | ProcessError::PipeRead(io_err) => {
-            WorkspaceError::Io(io_err)
-        }
+        ProcessError::Spawn(io_err)
+        | ProcessError::Wait(io_err)
+        | ProcessError::PipeRead(io_err) => WorkspaceError::Io(io_err),
         ProcessError::Timeout(limit) => WorkspaceError::GitError(format!(
             "git command timed out after {}ms",
             limit.as_millis()
@@ -110,7 +109,10 @@ fn validate_branch_name(repo_root: &Path, branch_name: &str) -> Result<(), Works
     Ok(())
 }
 
-pub(crate) fn resolve_git_ref_oid(repo_dir: &Path, git_ref: &str) -> Result<String, WorkspaceError> {
+pub(crate) fn resolve_git_ref_oid(
+    repo_dir: &Path,
+    git_ref: &str,
+) -> Result<String, WorkspaceError> {
     let valid_ref = validate_git_ref(git_ref)?;
     let out = run_git_capture(
         repo_dir,
@@ -143,7 +145,8 @@ pub(crate) fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, Works
     let tmp_dir = tempfile::tempdir()?;
     let tmp_index = tmp_dir.path().join("index");
 
-    if let Some(raw_index_path) = run_git_readonly(worktree_dir, &["rev-parse", "--git-path", "index"])
+    if let Some(raw_index_path) =
+        run_git_readonly(worktree_dir, &["rev-parse", "--git-path", "index"])
     {
         let trimmed = raw_index_path.trim();
         if !trimmed.is_empty() {
@@ -206,19 +209,16 @@ pub(crate) fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, Works
         }
     }
 
-    let write_out = run_git_capture(
-        worktree_dir,
-        &[OsStr::new("write-tree")],
-        &index_env,
-        false,
-    )?;
+    let write_out = run_git_capture(worktree_dir, &[OsStr::new("write-tree")], &index_env, false)?;
     if !write_out.status.success() {
         return Err(WorkspaceError::GitError(git_stderr_or_status(
             &write_out,
             "git write-tree",
         )));
     }
-    let tree_oid = String::from_utf8_lossy(&write_out.stdout).trim().to_string();
+    let tree_oid = String::from_utf8_lossy(&write_out.stdout)
+        .trim()
+        .to_string();
     if tree_oid.is_empty() {
         return Err(WorkspaceError::GitError(
             "git write-tree returned an empty tree id".to_string(),
@@ -429,9 +429,9 @@ fn preview_via_apply_check(
         Ok(ApplyPreflightStatus::Clean)
     } else {
         let stderr = String::from_utf8_lossy(&check_out.stderr);
-        Ok(ApplyPreflightStatus::Conflicts(parse_apply_check_conflicts(
-            &stderr,
-        )))
+        Ok(ApplyPreflightStatus::Conflicts(
+            parse_apply_check_conflicts(&stderr),
+        ))
     }
 }
 
@@ -474,7 +474,12 @@ pub(crate) fn create_worktree_at_ref(
     }
 
     let ref_name = format!("refs/heads/{branch_name}");
-    if run_git_readonly(&actual_primary, &["show-ref", "--verify", "--quiet", &ref_name]).is_some() {
+    if run_git_readonly(
+        &actual_primary,
+        &["show-ref", "--verify", "--quiet", &ref_name],
+    )
+    .is_some()
+    {
         return Err(WorkspaceError::GitError(format!(
             "Branch already exists: {branch_name}"
         )));
@@ -652,7 +657,8 @@ pub(crate) fn preview_apply_3way(
     }
 
     if target_head.is_none() {
-        let fallback_status = preview_via_apply_check(target_dir, racer_dir, &base_oid, &racer_tree)?;
+        let fallback_status =
+            preview_via_apply_check(target_dir, racer_dir, &base_oid, &racer_tree)?;
         return Ok(ApplyPreflightReport {
             status: fallback_status,
             target_head_moved,
@@ -684,7 +690,9 @@ pub(crate) fn preview_apply_3way(
         Some(129) => preview_via_apply_check(target_dir, racer_dir, &base_oid, &racer_tree)?,
         _ => {
             let stderr_lower = String::from_utf8_lossy(&merge_out.stderr).to_ascii_lowercase();
-            if stderr_lower.contains("unknown option") || stderr_lower.contains("usage: git merge-tree") {
+            if stderr_lower.contains("unknown option")
+                || stderr_lower.contains("usage: git merge-tree")
+            {
                 preview_via_apply_check(target_dir, racer_dir, &base_oid, &racer_tree)?
             } else {
                 return Err(WorkspaceError::GitError(git_stderr_or_status(
@@ -735,7 +743,9 @@ pub(crate) fn apply_winner_3way(
     let base_oid = match base_ref {
         Some(raw) => resolve_git_ref_oid(target_dir, raw)?,
         None => {
-            if let Some(head) = resolve_head_commit(target_dir).or_else(|| resolve_head_commit(racer_dir)) {
+            if let Some(head) =
+                resolve_head_commit(target_dir).or_else(|| resolve_head_commit(racer_dir))
+            {
                 head
             } else {
                 let empty_out = run_git_capture(
@@ -755,7 +765,9 @@ pub(crate) fn apply_winner_3way(
                         "git hash-object",
                     )));
                 }
-                String::from_utf8_lossy(&empty_out.stdout).trim().to_string()
+                String::from_utf8_lossy(&empty_out.stdout)
+                    .trim()
+                    .to_string()
             }
         }
     };

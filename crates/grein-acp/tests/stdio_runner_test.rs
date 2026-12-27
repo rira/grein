@@ -255,7 +255,10 @@ done
     let runner = StdioProcessRunner::spawn(config).await.expect("spawn");
     let driver = AcpStdioDriver::new(runner);
 
-    let init: AcpInitializeResult = driver.initialize().await.expect("initialize should succeed");
+    let init: AcpInitializeResult = driver
+        .initialize()
+        .await
+        .expect("initialize should succeed");
     assert_eq!(init.protocol_version, 1);
     assert_eq!(init.agent_name.as_deref(), Some("antigravity"));
     assert_eq!(init.agent_version.as_deref(), Some("1.5.14"));
@@ -273,7 +276,10 @@ done
     assert_eq!(captured.len(), 2);
     assert_eq!(captured[0]["method"], "initialize");
     assert_eq!(captured[0]["params"]["protocolVersion"], 1);
-    assert_eq!(captured[0]["params"]["clientCapabilities"], serde_json::json!({}));
+    assert_eq!(
+        captured[0]["params"]["clientCapabilities"],
+        serde_json::json!({})
+    );
     assert_eq!(captured[0]["params"]["clientInfo"]["name"], "grein");
     assert_eq!(captured[1]["method"], "authenticate");
     assert_eq!(captured[1]["params"]["methodId"], "oauth-personal");
@@ -828,12 +834,10 @@ exit 1
         .await
         .expect("stream should close after error");
     assert!(end.is_none());
-    assert!(
-        driver_turn
-            .recent_stderr()
-            .iter()
-            .any(|line| line.contains("mid-turn crash stderr"))
-    );
+    assert!(driver_turn
+        .recent_stderr()
+        .iter()
+        .any(|line| line.contains("mid-turn crash stderr")));
 }
 
 #[tokio::test]
@@ -1050,10 +1054,7 @@ done
         })
     );
 
-    driver
-        .close_session("sess-p")
-        .await
-        .expect("close_session");
+    driver.close_session("sess-p").await.expect("close_session");
     assert_eq!(
         timeout(Duration::from_secs(2), rx_p.recv()).await.unwrap(),
         None
@@ -1171,7 +1172,9 @@ done
     let mut old_rx = driver.subscribe_session("sess-err");
     let mut new_rx = driver.subscribe_session("sess-err");
     assert_eq!(
-        timeout(Duration::from_secs(2), old_rx.recv()).await.unwrap(),
+        timeout(Duration::from_secs(2), old_rx.recv())
+            .await
+            .unwrap(),
         None
     );
 
@@ -1179,9 +1182,14 @@ done
         .submit_prompt("sess-err", "fail")
         .await
         .expect_err("JSON-RPC error must return Err");
-    assert!(err.to_string().contains("rate limited"), "unexpected error: {err}");
+    assert!(
+        err.to_string().contains("rate limited"),
+        "unexpected error: {err}"
+    );
     assert_eq!(
-        timeout(Duration::from_secs(2), new_rx.recv()).await.unwrap(),
+        timeout(Duration::from_secs(2), new_rx.recv())
+            .await
+            .unwrap(),
         Some(DriverEvent::Error {
             session_id: Some("sess-err".into()),
             message: "JSON-RPC error -32000: rate limited".into(),
@@ -1194,7 +1202,9 @@ done
         .expect("persistent subscription must survive JSON-RPC error");
 
     assert_eq!(
-        timeout(Duration::from_secs(2), new_rx.recv()).await.unwrap(),
+        timeout(Duration::from_secs(2), new_rx.recv())
+            .await
+            .unwrap(),
         Some(DriverEvent::StreamChunk {
             session_id: "sess-err".into(),
             text: "recovered".into(),
@@ -1202,7 +1212,9 @@ done
         })
     );
     assert_eq!(
-        timeout(Duration::from_secs(2), new_rx.recv()).await.unwrap(),
+        timeout(Duration::from_secs(2), new_rx.recv())
+            .await
+            .unwrap(),
         Some(DriverEvent::PromptCompleted {
             session_id: "sess-err".into(),
             stop_reason: "end_turn".into(),
@@ -1217,7 +1229,9 @@ done
     assert!(!crash_err.to_string().is_empty());
 
     assert_eq!(
-        timeout(Duration::from_secs(2), new_rx.recv()).await.unwrap(),
+        timeout(Duration::from_secs(2), new_rx.recv())
+            .await
+            .unwrap(),
         None
     );
 }

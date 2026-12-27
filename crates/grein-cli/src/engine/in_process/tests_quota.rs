@@ -145,8 +145,8 @@ fn make_provider(
 }
 
 #[tokio::test]
-async fn provider_quota_runs_nonblocking_during_active_turn_lock_and_forwards_through_arc_and_client()
-{
+async fn provider_quota_runs_nonblocking_during_active_turn_lock_and_forwards_through_arc_and_client(
+) {
     let temp = tempfile::tempdir().expect("tempdir");
     let thread_dir = temp.path().join("thread-ws");
     std::fs::create_dir_all(&thread_dir).expect("mkdir");
@@ -164,7 +164,12 @@ async fn provider_quota_runs_nonblocking_during_active_turn_lock_and_forwards_th
         None,
     );
     deps.providers = vec![
-        make_provider("agy", "Antigravity (agy)", Some("/usr/bin/agy"), Some(quota_port)),
+        make_provider(
+            "agy",
+            "Antigravity (agy)",
+            Some("/usr/bin/agy"),
+            Some(quota_port),
+        ),
         make_provider("claude", "Claude Code", Some("/usr/bin/claude"), None),
     ];
 
@@ -270,7 +275,12 @@ async fn provider_quota_handles_missing_provider_missing_executable_and_unknown_
         temp.path().to_path_buf(),
         None,
     );
-    deps.providers = vec![make_provider("agy", "Antigravity (agy)", None, Some(quota_port))];
+    deps.providers = vec![make_provider(
+        "agy",
+        "Antigravity (agy)",
+        None,
+        Some(quota_port),
+    )];
     let engine = InProcessEngine::with_dependencies(deps).expect("engine");
 
     let err = engine

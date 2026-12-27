@@ -3,9 +3,7 @@ use std::sync::{Arc, Mutex};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::prefs::UserPrefsStore;
 use grein_core::ThreadKind;
-use grein_tui::app::{
-    ActiveModal, App, AppAction, FocusedPane, PendingPermission, SidebarView,
-};
+use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane, PendingPermission, SidebarView};
 use grein_tui::clipboard::MacOsOsascriptBackend;
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, WorktreeEntry,
@@ -255,10 +253,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     // Bare \r multiline paste (Terminal.app) takes only first non-empty line
     assert!(app.handle_paste_event("\r  #ff00aa \r#112233\r"));
     assert_eq!(
-        app.theme_picker()
-            .unwrap()
-            .color_input
-            .as_deref(),
+        app.theme_picker().unwrap().color_input.as_deref(),
         Some("#ff00aa")
     );
 
@@ -275,10 +270,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     assert!(!app.handle_paste_event("#000000"));
     assert!(!app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
     assert_eq!(
-        app.theme_picker()
-            .unwrap()
-            .color_input
-            .as_deref(),
+        app.theme_picker().unwrap().color_input.as_deref(),
         Some("#ff00aa")
     );
 
@@ -328,7 +320,8 @@ fn finder_non_image_file_url_script_returns_without_tiff_fallback_and_heic_path_
     let _ = std::fs::remove_dir_all(&tmp_dir);
     assert!(!pasted);
     assert!(
-        app.interaction.status_notice
+        app.interaction
+            .status_notice
             .as_deref()
             .is_some_and(|n| n.contains("exceeds 10 MiB limit")),
         "expected .heic path to enter image attachment validation, got notice={:?} buf={:?}",
@@ -392,7 +385,8 @@ fn ctrl_g_m_toggles_mouse_capture_renders_badge_zooms_worktree_diff_and_help_fit
         app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let help_screen = render_screen(&mut app, 110, 30);
         assert_eq!(
-            app.modals.help().map_or(0, |h| h.max_scroll), 0,
+            app.modals.help().map_or(0, |h| h.max_scroll),
+            0,
             "Help modal must fit 110x30 for {preset:?}:\n{help_screen}"
         );
         assert!(help_screen.contains("mouse"), "{help_screen}");
@@ -488,7 +482,11 @@ async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty()
         async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> std::io::Result<()> {
             Ok(())
         }
-        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
+        async fn resolve_permission(
+            &self,
+            _request_id: &str,
+            _approved: bool,
+        ) -> std::io::Result<()> {
             Ok(())
         }
         async fn subscribe_events(

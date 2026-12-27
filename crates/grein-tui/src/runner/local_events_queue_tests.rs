@@ -66,7 +66,11 @@ fn image_only_prompt_dedupes_against_placeholder_and_avoids_double_suffix() {
     );
 
     let blocks = &app.thread_store.thread_blocks.get("t1").unwrap().blocks;
-    assert_eq!(blocks.len(), 1, "image-only local turn must dedupe: {blocks:?}");
+    assert_eq!(
+        blocks.len(),
+        1,
+        "image-only local turn must dedupe: {blocks:?}"
+    );
     assert!(matches!(
         &blocks[0],
         TranscriptBlock::UserTurn {
@@ -108,7 +112,11 @@ fn image_only_prompt_dedupes_against_placeholder_and_avoids_double_suffix() {
         &mut state,
     );
     let blocks = &app.thread_store.thread_blocks.get("t1").unwrap().blocks;
-    assert_eq!(blocks.len(), 2, "unconfirmed image-only turn must dedupe: {blocks:?}");
+    assert_eq!(
+        blocks.len(),
+        2,
+        "unconfirmed image-only turn must dedupe: {blocks:?}"
+    );
     assert!(matches!(
         &blocks[1],
         TranscriptBlock::UserTurn {
@@ -164,7 +172,9 @@ fn turn_enqueue_confirmed_not_started_cleans_markdown_and_empty_blocks_sync() {
 
     assert!(app.thread_store.thread_blocks.get("t1").unwrap().is_empty());
     assert!(
-        !app.thread_store.active_transcript_md.contains("queued behind remote"),
+        !app.thread_store
+            .active_transcript_md
+            .contains("queued behind remote"),
         "active_transcript_md retained phantom prompt: {}",
         app.thread_store.active_transcript_md
     );
@@ -212,7 +222,10 @@ fn turn_enqueue_confirmed_not_started_cleans_markdown_and_empty_blocks_sync() {
     );
     assert!(app.thread_store.active_transcript_md.contains("first"));
     assert!(app.thread_store.active_transcript_md.contains("reply"));
-    assert!(!app.thread_store.active_transcript_md.contains("second queued"));
+    assert!(!app
+        .thread_store
+        .active_transcript_md
+        .contains("second queued"));
     assert!(app.has_synchronized_blocks("t1", &app.thread_store.active_transcript_md));
 }
 
@@ -268,7 +281,9 @@ fn turn_dispatch_failed_clears_active_user_turns_and_unconfirmed_turn() {
         "active user turn status must not linger after TurnDispatchFailed: {blocks:?}"
     );
     assert!(
-        !app.thread_store.active_transcript_md.contains("# User: will fail"),
+        !app.thread_store
+            .active_transcript_md
+            .contains("# User: will fail"),
         "unconfirmed user markdown must be cleaned up: {}",
         app.thread_store.active_transcript_md
     );
@@ -323,14 +338,23 @@ fn apply_runner_error_clears_cancelling_state_notice_and_unfinished_tools() {
         .thread_blocks
         .entry("t1".to_string())
         .or_default()
-        .start_tool_call(Some("tc-1".to_string()), "bash", Some("sleep 30".to_string()), Some(100));
+        .start_tool_call(
+            Some("tc-1".to_string()),
+            "bash",
+            Some("sleep 30".to_string()),
+            Some(100),
+        );
     app.set_typed_notice(
         crate::app::render_cache::StatusNoticeKind::Warning,
         "Cancelling [Main]: \"slow prompt\"".to_string(),
         Some(std::time::Duration::from_secs(10)),
     );
 
-    apply_runner_error(&mut app, Some("t1".to_string()), "runner crashed".to_string());
+    apply_runner_error(
+        &mut app,
+        Some("t1".to_string()),
+        "runner crashed".to_string(),
+    );
 
     assert!(
         !app.thread_store.cancelling_threads.contains_key("t1"),

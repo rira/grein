@@ -143,7 +143,10 @@ fn count_untracked_lines(repo_root: &Path, untracked_entries: &[&str]) -> usize 
     };
 
     let expanded_raw;
-    let rel_paths: Vec<&str> = if untracked_entries.iter().any(|e| needs_ls_files_expansion(e)) {
+    let rel_paths: Vec<&str> = if untracked_entries
+        .iter()
+        .any(|e| needs_ls_files_expansion(e))
+    {
         match run_git_readonly_with_timeout(
             repo_root,
             &["ls-files", "--others", "--exclude-standard", "-z"],
@@ -425,8 +428,7 @@ mod tests {
         let repo = init_repo_with_commit(&[("base.txt", "base\n")]);
         std::fs::write(repo.path().join("blob.bin"), b"PNG\x00\x01\x02\nline2\n")
             .expect("write binary file");
-        std::fs::write(repo.path().join("text.txt"), b"hello\nworld\n")
-            .expect("write text file");
+        std::fs::write(repo.path().join("text.txt"), b"hello\nworld\n").expect("write text file");
 
         let status = inspect_git_status(repo.path()).expect("inspect binary + text");
         assert_eq!(status.dirty_count, 2);

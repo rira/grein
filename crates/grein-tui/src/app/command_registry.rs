@@ -456,7 +456,11 @@ pub fn static_grein_command_names() -> &'static [&'static str] {
 }
 
 fn push_unique_ci(out: &mut Vec<String>, val: String) {
-    if !val.is_empty() && !out.iter().any(|existing| existing.eq_ignore_ascii_case(&val)) {
+    if !val.is_empty()
+        && !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&val))
+    {
         out.push(val);
     }
 }
@@ -501,7 +505,10 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
             }
         }
         "new" | "root" => {
-            if prior.last().is_some_and(|t| *t == "--profile" || *t == "-p") {
+            if prior
+                .last()
+                .is_some_and(|t| *t == "--profile" || *t == "-p")
+            {
                 for name in loaded_profile_names(app) {
                     push_unique_ci(&mut out, name);
                 }
@@ -546,7 +553,8 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
                 && (prior[0] == "--default" || prior[0].eq_ignore_ascii_case("default"));
             if prior.is_empty() || is_default_prefix {
                 if let Some(opt) = app
-                    .thread_store.thread_config_options
+                    .thread_store
+                    .thread_config_options
                     .get(&app.thread_store.active_thread_id)
                     .and_then(|opts| find_config_option(opts, config_id))
                 {
@@ -590,7 +598,9 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         }
         "resize" | "resizesplit" => {
             if prior.is_empty() {
-                for sub in ["reset", "align", "col", "left", "right", "50", "60", "65", "70"] {
+                for sub in [
+                    "reset", "align", "col", "left", "right", "50", "60", "65", "70",
+                ] {
                     out.push(sub.to_string());
                 }
             } else if prior.len() == 1

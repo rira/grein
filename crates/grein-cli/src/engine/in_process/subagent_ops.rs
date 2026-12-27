@@ -195,10 +195,7 @@ impl EngineRuntime {
     }
 
     pub(super) fn set_subagent_terminal_ttls_all(&self, done_ttl: Duration, stale_ttl: Duration) {
-        *self
-            .subagent_ttls
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = (done_ttl, stale_ttl);
+        *self.subagent_ttls.lock().unwrap_or_else(|p| p.into_inner()) = (done_ttl, stale_ttl);
         for observer in self.all_observers() {
             observer.set_terminal_ttls(done_ttl, stale_ttl);
         }
@@ -334,10 +331,7 @@ impl EngineRuntime {
     }
 
     pub(super) fn evict_expired_terminal_subagents(&self) -> usize {
-        let (done_ttl, stale_ttl) = *self
-            .subagent_ttls
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let (done_ttl, stale_ttl) = *self.subagent_ttls.lock().unwrap_or_else(|p| p.into_inner());
         let observers = self.all_observers();
         self.sync_all_observer_terminals(&observers);
         let mut seen = HashSet::new();

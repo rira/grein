@@ -131,10 +131,7 @@ fn build_header_line(
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                label,
-                theme_text_style(theme).add_modifier(Modifier::BOLD),
-            ),
+            Span::styled(label, theme_text_style(theme).add_modifier(Modifier::BOLD)),
         ]);
         (line, None)
     }

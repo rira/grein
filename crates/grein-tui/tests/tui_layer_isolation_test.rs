@@ -282,7 +282,13 @@ fn tokenize_rust_code(source: &str) -> Vec<Token> {
 }
 
 fn is_cfg_test_predicate(mut pred: &[Token]) -> bool {
-    while matches!(pred.last(), Some(Token { kind: TokenKind::Punct(','), .. })) {
+    while matches!(
+        pred.last(),
+        Some(Token {
+            kind: TokenKind::Punct(','),
+            ..
+        })
+    ) {
         pred = &pred[..pred.len() - 1];
     }
     if pred.len() == 1 {
@@ -295,7 +301,15 @@ fn is_cfg_test_predicate(mut pred: &[Token]) -> bool {
     else {
         return false;
     };
-    if head != "all" || !matches!(pred.get(1), Some(Token { kind: TokenKind::Punct('('), .. })) {
+    if head != "all"
+        || !matches!(
+            pred.get(1),
+            Some(Token {
+                kind: TokenKind::Punct('('),
+                ..
+            })
+        )
+    {
         return false;
     }
     if skip_balanced_bracket_group(pred, 1, '(', ')') != pred.len() {
@@ -323,12 +337,8 @@ fn is_cfg_test_predicate(mut pred: &[Token]) -> bool {
 }
 
 fn match_cfg_test_attr(tokens: &[Token], idx: usize) -> Option<(usize, bool)> {
-    let is_punct = |pos: usize, ch: char| {
-        matches!(tokens.get(pos), Some(Token { kind: TokenKind::Punct(c), .. }) if *c == ch)
-    };
-    let is_ident = |pos: usize, s: &str| {
-        matches!(tokens.get(pos), Some(Token { kind: TokenKind::Ident(id), .. }) if id == s)
-    };
+    let is_punct = |pos: usize, ch: char| matches!(tokens.get(pos), Some(Token { kind: TokenKind::Punct(c), .. }) if *c == ch);
+    let is_ident = |pos: usize, s: &str| matches!(tokens.get(pos), Some(Token { kind: TokenKind::Ident(id), .. }) if id == s);
     if !is_punct(idx, '#') {
         return None;
     }
@@ -391,9 +401,19 @@ fn skip_balanced_bracket_group(tokens: &[Token], mut idx: usize, open: char, clo
 }
 
 fn skip_attribute(tokens: &[Token], idx: usize) -> Option<usize> {
-    if matches!(tokens.get(idx), Some(Token { kind: TokenKind::Punct('#'), .. }))
-        && matches!(tokens.get(idx + 1), Some(Token { kind: TokenKind::Punct('['), .. }))
-    {
+    if matches!(
+        tokens.get(idx),
+        Some(Token {
+            kind: TokenKind::Punct('#'),
+            ..
+        })
+    ) && matches!(
+        tokens.get(idx + 1),
+        Some(Token {
+            kind: TokenKind::Punct('['),
+            ..
+        })
+    ) {
         Some(skip_balanced_bracket_group(tokens, idx + 1, '[', ']'))
     } else {
         None
@@ -431,7 +451,13 @@ fn skip_cfg_test_item(tokens: &[Token], mut idx: usize) -> usize {
             {
                 probe += 1;
                 if id == "pub"
-                    && matches!(tokens.get(probe), Some(Token { kind: TokenKind::Punct('('), .. }))
+                    && matches!(
+                        tokens.get(probe),
+                        Some(Token {
+                            kind: TokenKind::Punct('('),
+                            ..
+                        })
+                    )
                 {
                     probe = skip_balanced_bracket_group(tokens, probe, '(', ')');
                 }
@@ -549,7 +575,13 @@ fn scan_mod_decls(tokens: &[Token]) -> (bool, Vec<ModDecl>) {
             continue;
         }
         if matches!(tokens[i].kind, TokenKind::Punct('#'))
-            && matches!(tokens.get(i + 1), Some(Token { kind: TokenKind::Punct('['), .. }))
+            && matches!(
+                tokens.get(i + 1),
+                Some(Token {
+                    kind: TokenKind::Punct('['),
+                    ..
+                })
+            )
         {
             let attr_end = skip_balanced_bracket_group(tokens, i + 1, '[', ']');
             if let Some(path_val) = extract_path_attr(&tokens[i + 2..attr_end.saturating_sub(1)]) {
@@ -642,7 +674,11 @@ fn scan_mod_decls(tokens: &[Token]) -> (bool, Vec<ModDecl>) {
     (file_inner_cfg_test, decls)
 }
 
-fn resolve_mod_file(declaring_file: &Path, decl: &ModDecl, file_set: &HashSet<PathBuf>) -> Option<PathBuf> {
+fn resolve_mod_file(
+    declaring_file: &Path,
+    decl: &ModDecl,
+    file_set: &HashSet<PathBuf>,
+) -> Option<PathBuf> {
     let dir = declaring_file.parent()?;
     if let Some(rel) = &decl.path_attr {
         let candidate = normalize_path(&dir.join(rel));
@@ -902,7 +938,8 @@ fn app_production_code_has_no_upward_runner_or_concrete_provider_refs() {
     let mut cfg_test_gated: HashSet<PathBuf> = HashSet::new();
 
     for path in &files {
-        let src = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let tokens = tokenize_rust_code(&src);
         let (has_inner_cfg_test, decls) = scan_mod_decls(&tokens);
         if has_inner_cfg_test {
@@ -1001,7 +1038,8 @@ fn grein_tui_src_files_stay_under_950_lines() {
 
     let mut violations = Vec::new();
     for path in files {
-        let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let count = src.lines().count();
         if count >= MAX_SRC_FILE_LINES {
             violations.push(format!(

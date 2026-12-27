@@ -15,7 +15,9 @@ use grein_tui::render::{
     render_app_mut, render_app_mut_with_color_support, render_with_color_support, theme_text_fg,
 };
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
-use grein_tui::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
+use grein_tui::search::{
+    highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState,
+};
 use grein_tui::split::{SlotAssignment, SplitLayout};
 use grein_tui::syntax::{
     default_highlighter, highlight_code_line_with_palette, highlight_code_lines_with_palette, Lang,
@@ -86,7 +88,11 @@ fn syntax_palette_adapts_across_all_16_presets_and_256color_and_styles_code_and_
                 syn.diff_hunk,
                 syn.diff_meta,
             ] {
-                assert_ne!(color, Color::Reset, "{preset:?} produced Reset syntax token");
+                assert_ne!(
+                    color,
+                    Color::Reset,
+                    "{preset:?} produced Reset syntax token"
+                );
                 assert_ne!(color, theme.panel_bg, "{preset:?} collided with panel_bg");
             }
         }
@@ -121,20 +127,28 @@ fn syntax_palette_adapts_across_all_16_presets_and_256color_and_styles_code_and_
         "#[derive(Debug)]\npub fn add(x: usize) -> usize { x + 1 } // ok\nlet s = \"hi\";",
         &latte_syn,
     );
-    assert_eq!(find_span(&rust[0], "#[derive(Debug)]").style.fg, Some(latte_syn.attribute));
+    assert_eq!(
+        find_span(&rust[0], "#[derive(Debug)]").style.fg,
+        Some(latte_syn.attribute)
+    );
     assert_eq!(find_span(&rust[1], "pub").style.fg, Some(latte_syn.keyword));
-    assert_eq!(find_span(&rust[1], "usize").style.fg, Some(latte_syn.type_name));
+    assert_eq!(
+        find_span(&rust[1], "usize").style.fg,
+        Some(latte_syn.type_name)
+    );
     assert_eq!(find_span(&rust[1], "1").style.fg, Some(latte_syn.number));
-    assert_eq!(find_span(&rust[1], "// ok").style.fg, Some(latte_syn.comment));
-    assert_eq!(find_span(&rust[2], "\"hi\"").style.fg, Some(latte_syn.string));
+    assert_eq!(
+        find_span(&rust[1], "// ok").style.fg,
+        Some(latte_syn.comment)
+    );
+    assert_eq!(
+        find_span(&rust[2], "\"hi\"").style.fg,
+        Some(latte_syn.string)
+    );
 
     let mut in_block = false;
-    let line_hl = highlight_code_line_with_palette(
-        Lang::Rust,
-        "let n = 42;",
-        &mut in_block,
-        &latte_syn,
-    );
+    let line_hl =
+        highlight_code_line_with_palette(Lang::Rust, "let n = 42;", &mut in_block, &latte_syn);
     assert_eq!(find_span(&line_hl, "let").style.fg, Some(latte_syn.keyword));
     assert_eq!(find_span(&line_hl, "42").style.fg, Some(latte_syn.number));
 
@@ -194,11 +208,8 @@ fn themed_search_and_ansi_stderr_avoid_hardcoded_colors() {
         let stderr_lines = render_ansi_text_with_theme("[stderr]\nfailed", &theme);
         assert_eq!(stderr_lines[0].spans[0].style.fg, Some(theme.error));
 
-        let fence_ansi = render_markdown_lines_with_width_and_theme(
-            "```ansi\n[stderr]\nwarn\n```",
-            80,
-            &theme,
-        );
+        let fence_ansi =
+            render_markdown_lines_with_width_and_theme("```ansi\n[stderr]\nwarn\n```", 80, &theme);
         assert_eq!(fence_ansi[0].spans[0].style.fg, Some(theme.error));
 
         let mut transcript = ThreadTranscript::new();
@@ -410,11 +421,23 @@ fn pty_interior_adapts_rgb_to_256color_and_themes_default_cells() {
         .unwrap();
     let buf_256 = term_256.backend().buffer();
     for cell in buf_256.content() {
-        assert!(!matches!(cell.fg, Color::Rgb(..)), "256-color buffer leaked RGB fg");
-        assert!(!matches!(cell.bg, Color::Rgb(..)), "256-color buffer leaked RGB bg");
+        assert!(
+            !matches!(cell.fg, Color::Rgb(..)),
+            "256-color buffer leaked RGB fg"
+        );
+        assert!(
+            !matches!(cell.bg, Color::Rgb(..)),
+            "256-color buffer leaked RGB bg"
+        );
     }
-    assert_eq!(buf_256[(0, 1)].fg, Color::Indexed(rgb_to_xterm256(200, 100, 50)));
-    assert_eq!(buf_256[(0, 1)].bg, Color::Indexed(rgb_to_xterm256(10, 20, 30)));
+    assert_eq!(
+        buf_256[(0, 1)].fg,
+        Color::Indexed(rgb_to_xterm256(200, 100, 50))
+    );
+    assert_eq!(
+        buf_256[(0, 1)].bg,
+        Color::Indexed(rgb_to_xterm256(10, 20, 30))
+    );
     let adapted_theme = app.ui_prefs.theme_palette.adapt_for_color_support(false);
     assert_eq!(buf_256[(1, 1)].fg, adapted_theme.text);
     assert_eq!(buf_256[(1, 1)].bg, adapted_theme.panel_bg);
@@ -479,8 +502,16 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
 
     let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    let left_hit = app.split.hit_for_slot(grein_tui::split::SlotId::Slot1).unwrap().clone();
-    let right_hit = app.split.hit_for_slot(grein_tui::split::SlotId::Slot2).unwrap().clone();
+    let left_hit = app
+        .split
+        .hit_for_slot(grein_tui::split::SlotId::Slot1)
+        .unwrap()
+        .clone();
+    let right_hit = app
+        .split
+        .hit_for_slot(grein_tui::split::SlotId::Slot2)
+        .unwrap()
+        .clone();
     let buf = terminal.backend().buffer();
 
     // Focused border is BOLD, unfocused border is DIM
@@ -496,7 +527,9 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
         let row: String = (x_start..x_start + width)
             .map(|x| buf[(x, y)].symbol())
             .collect();
-        let byte_idx = row.find(needle).unwrap_or_else(|| panic!("missing {needle} in {row}"));
+        let byte_idx = row
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle} in {row}"));
         x_start + row[..byte_idx].chars().count() as u16
     };
     let focused_title_x = find_col_in_row(
@@ -511,11 +544,17 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
         left_hit.outer_rect.width,
         "Beta",
     );
-    assert_eq!(buf[(focused_title_x, right_hit.outer_rect.y)].fg, tokyo.text);
+    assert_eq!(
+        buf[(focused_title_x, right_hit.outer_rect.y)].fg,
+        tokyo.text
+    );
     assert!(buf[(focused_title_x, right_hit.outer_rect.y)]
         .modifier
         .contains(Modifier::BOLD));
-    assert_eq!(buf[(unfocused_title_x, left_hit.outer_rect.y)].fg, tokyo.muted);
+    assert_eq!(
+        buf[(unfocused_title_x, left_hit.outer_rect.y)].fg,
+        tokyo.muted
+    );
     assert!(!buf[(unfocused_title_x, left_hit.outer_rect.y)]
         .modifier
         .contains(Modifier::BOLD));
@@ -682,7 +721,11 @@ fn tree_navigator_selected_unfocused_contrast_and_syntax_attribute_wcag_aa() {
         let (r, g, b) = rgb_of(c);
         let ch = |v: u8| {
             let x = f64::from(v) / 255.0;
-            if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+            if x <= 0.03928 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
         };
         0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
     }
@@ -841,7 +884,8 @@ fn panel_bg_reset_with_white_text_emits_zero_white_fg_across_group_checklist_and
                 let cell = &buf[(x, y)];
                 if cell.bg == Color::Reset {
                     assert_ne!(
-                        cell.fg, Color::White,
+                        cell.fg,
+                        Color::White,
                         "{label}: cell at ({x}, {y}) symbol={:?} leaked Color::White fg",
                         cell.symbol()
                     );
@@ -966,8 +1010,14 @@ fn syntax_palette_hash_functions_operators_multi_lang_and_cache() {
         "#[inline]\nfn compute(x: i32) -> bool { x + 1 == 2 && x != 0 }",
         &tokyo_syn,
     );
-    assert_eq!(find_span(&rust[0], "#[inline]").style.fg, Some(tokyo_syn.attribute));
-    assert_eq!(find_span(&rust[1], "compute").style.fg, Some(tokyo_syn.function));
+    assert_eq!(
+        find_span(&rust[0], "#[inline]").style.fg,
+        Some(tokyo_syn.attribute)
+    );
+    assert_eq!(
+        find_span(&rust[1], "compute").style.fg,
+        Some(tokyo_syn.function)
+    );
     assert_eq!(find_span(&rust[1], "+").style.fg, Some(tokyo_syn.operator));
     assert_eq!(find_span(&rust[1], "==").style.fg, Some(tokyo_syn.operator));
     assert_eq!(find_span(&rust[1], "&&").style.fg, Some(tokyo_syn.operator));
@@ -979,19 +1029,28 @@ fn syntax_palette_hash_functions_operators_multi_lang_and_cache() {
     );
     assert_eq!(rust, cached_again);
 
-    let html = highlight_code_lines_with_palette(
-        "html",
-        "<div class=\"card\">hi</div>",
-        &tokyo_syn,
+    let html =
+        highlight_code_lines_with_palette("html", "<div class=\"card\">hi</div>", &tokyo_syn);
+    assert_eq!(
+        find_span(&html[0], "div").style.fg,
+        Some(tokyo_syn.attribute)
     );
-    assert_eq!(find_span(&html[0], "div").style.fg, Some(tokyo_syn.attribute));
-    assert_eq!(find_span(&html[0], "class").style.fg, Some(tokyo_syn.attribute));
-    assert_eq!(find_span(&html[0], "\"card\"").style.fg, Some(tokyo_syn.string));
+    assert_eq!(
+        find_span(&html[0], "class").style.fg,
+        Some(tokyo_syn.attribute)
+    );
+    assert_eq!(
+        find_span(&html[0], "\"card\"").style.fg,
+        Some(tokyo_syn.string)
+    );
 
     let css = highlight_code_lines_with_palette(
         "css",
         ".btn { color: #fff; font-size: 14px; }",
         &tokyo_syn,
     );
-    assert_eq!(find_span(&css[0], "color").style.fg, Some(tokyo_syn.attribute));
+    assert_eq!(
+        find_span(&css[0], "color").style.fg,
+        Some(tokyo_syn.attribute)
+    );
 }

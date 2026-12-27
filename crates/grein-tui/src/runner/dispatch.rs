@@ -95,12 +95,16 @@ pub(super) fn dispatch_action(
         Ok(()) => return,
         Err(rest) => rest,
     };
-    let action =
-        match try_dispatch_pref_action(&engine, &preferences, &preference_repo, action, &local_ev_tx)
-        {
-            Ok(()) => return,
-            Err(rest) => rest,
-        };
+    let action = match try_dispatch_pref_action(
+        &engine,
+        &preferences,
+        &preference_repo,
+        action,
+        &local_ev_tx,
+    ) {
+        Ok(()) => return,
+        Err(rest) => rest,
+    };
     let action = match try_dispatch_race_action(&engine, action, &local_ev_tx) {
         Ok(()) => return,
         Err(rest) => rest,
@@ -326,8 +330,7 @@ pub(super) fn dispatch_action(
             tokio::spawn(async move {
                 match engine.list_agent_providers().await {
                     Ok(providers) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::AgentProvidersListed(providers));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentProvidersListed(providers));
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -423,9 +426,8 @@ pub(super) fn dispatch_action(
             request_id,
             approved,
         } => {
-            let payload = crate::engine_port::PermissionDecisionPayload::simple(
-                request_id, approved,
-            );
+            let payload =
+                crate::engine_port::PermissionDecisionPayload::simple(request_id, approved);
             tokio::spawn(async move {
                 if let Err(err) = engine.resolve_permission_decision(payload).await {
                     let _ = err_tx.send((None, err.to_string()));
@@ -555,10 +557,8 @@ pub(super) fn dispatch_action(
             tokio::spawn(async move {
                 match engine.list_agent_sessions(&thread_id, cwd.as_deref()).await {
                     Ok(result) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionsListed {
-                            thread_id,
-                            result,
-                        });
+                        let _ = local_ev_tx
+                            .send(RunnerLocalEvent::AgentSessionsListed { thread_id, result });
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionsListFailed {
@@ -581,10 +581,8 @@ pub(super) fn dispatch_action(
                     .await
                 {
                     Ok(thread) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionResumed {
-                            thread,
-                            cwd,
-                        });
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::AgentSessionResumed { thread, cwd });
                         poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
                     }
                     Err(err) => {
@@ -661,10 +659,8 @@ pub(super) fn dispatch_action(
             tokio::spawn(async move {
                 match engine.remove_queued_turn(&thread_id, &queue_id).await {
                     Ok(removed) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopped {
-                            thread_id,
-                            removed,
-                        });
+                        let _ = local_ev_tx
+                            .send(RunnerLocalEvent::QueuedPromptPopped { thread_id, removed });
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopFailed {
@@ -681,7 +677,13 @@ pub(super) fn dispatch_action(
             queue_id,
             prompt,
         } => {
-            super::dispatch_loop::spawn_edit_queued_prompt(engine, thread_id, queue_id, prompt, local_ev_tx);
+            super::dispatch_loop::spawn_edit_queued_prompt(
+                engine,
+                thread_id,
+                queue_id,
+                prompt,
+                local_ev_tx,
+            );
         }
         AppAction::ResumeTurnQueue { thread_id } => {
             tokio::spawn(async move {
@@ -794,10 +796,8 @@ pub(super) fn dispatch_action(
             tokio::spawn(async move {
                 match engine.list_execution_spans(&thread_id).await {
                     Ok(spans) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::ExecutionTraceLoaded {
-                            thread_id,
-                            spans,
-                        });
+                        let _ = local_ev_tx
+                            .send(RunnerLocalEvent::ExecutionTraceLoaded { thread_id, spans });
                     }
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::ExecutionTraceLoaded {
@@ -853,4 +853,3 @@ pub(super) fn dispatch_action(
         | AppAction::None => {}
     }
 }
-

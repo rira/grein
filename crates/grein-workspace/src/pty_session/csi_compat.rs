@@ -33,11 +33,15 @@ pub(crate) fn translate_csi(
         (None, b'f') => Some(CsiCompatEffect::FeedBytes(format_hvp_as_cup(params))),
         (None, b'`') => {
             let n = params.first().copied().unwrap_or(0).max(1);
-            Some(CsiCompatEffect::FeedBytes(format!("\x1b[{n}G").into_bytes()))
+            Some(CsiCompatEffect::FeedBytes(
+                format!("\x1b[{n}G").into_bytes(),
+            ))
         }
         (None, b'a') => {
             let n = params.first().copied().unwrap_or(0).max(1);
-            Some(CsiCompatEffect::FeedBytes(format!("\x1b[{n}C").into_bytes()))
+            Some(CsiCompatEffect::FeedBytes(
+                format!("\x1b[{n}C").into_bytes(),
+            ))
         }
         (None, b'e') => {
             let n = params.first().copied().unwrap_or(0).max(1);

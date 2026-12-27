@@ -89,10 +89,7 @@ fn test_pty_scrubs_outer_terminal_env_vars_and_preserves_essential_env() {
     let test_path = format!("{sentinel_path}:{current_path}");
     let mut env_pairs: Vec<(String, String)> = vec![
         ("PATH".to_string(), test_path),
-        (
-            "GREIN_SENTINEL_PATH".to_string(),
-            sentinel_path.to_string(),
-        ),
+        ("GREIN_SENTINEL_PATH".to_string(), sentinel_path.to_string()),
         ("HOME".to_string(), "/tmp/grein-pty-test-home".to_string()),
         ("LANG".to_string(), "C".to_string()),
         ("LC_ALL".to_string(), "C".to_string()),

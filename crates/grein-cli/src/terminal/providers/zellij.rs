@@ -8,8 +8,8 @@ use crate::terminal::port::{
 };
 use crate::terminal::providers::{
     apply_two_file_setup, detect_two_file_status, has_marked_block, plan_two_file_setup,
-    revert_two_file_setup, strip_marked_block, upsert_marked_block, xdg_config_dir,
-    MainConfigHook, MainPlanChange, MainUpdateResult, TwoFileIncludeSpec,
+    revert_two_file_setup, strip_marked_block, upsert_marked_block, xdg_config_dir, MainConfigHook,
+    MainPlanChange, MainUpdateResult, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -167,9 +167,7 @@ fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetup
         plan_manual_steps: vec![
             "Restart Zellij sessions for config.kdl changes to take effect.".to_string(),
         ],
-        apply_manual_steps: vec![
-            "Restart Zellij sessions to apply updated config.kdl.".to_string(),
-        ],
+        apply_manual_steps: vec!["Restart Zellij sessions to apply updated config.kdl.".to_string()],
         main_hook: Box::new(hook),
     })
 }

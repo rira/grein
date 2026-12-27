@@ -52,10 +52,30 @@ async fn test_engine_client_port_autocomplete_and_create_root_in_cwd_in_process(
         let storage = SqliteStorage::open(&db_path).expect("open sqlite");
         let root = ConversationNode::new_root(AuthorRole::System, "");
         storage.insert_node(&root).expect("insert root");
-        let u1 = ConversationNode::new(NodeId::new(), Some(root.id), AuthorRole::User, "first prompt".into());
-        let a1 = ConversationNode::new(NodeId::new(), Some(u1.id), AuthorRole::Assistant, "reply 1".into());
-        let u2 = ConversationNode::new(NodeId::new(), Some(a1.id), AuthorRole::User, "second prompt".into());
-        let u3 = ConversationNode::new(NodeId::new(), Some(u2.id), AuthorRole::User, "first prompt".into());
+        let u1 = ConversationNode::new(
+            NodeId::new(),
+            Some(root.id),
+            AuthorRole::User,
+            "first prompt".into(),
+        );
+        let a1 = ConversationNode::new(
+            NodeId::new(),
+            Some(u1.id),
+            AuthorRole::Assistant,
+            "reply 1".into(),
+        );
+        let u2 = ConversationNode::new(
+            NodeId::new(),
+            Some(a1.id),
+            AuthorRole::User,
+            "second prompt".into(),
+        );
+        let u3 = ConversationNode::new(
+            NodeId::new(),
+            Some(u2.id),
+            AuthorRole::User,
+            "first prompt".into(),
+        );
         for node in [&u1, &a1, &u2, &u3] {
             storage.insert_node(node).expect("insert node");
         }
@@ -164,7 +184,10 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
         ) -> Result<ThreadSummary, EngineError> {
             unreachable!()
         }
-        async fn create_root_thread(&self, title: Option<&str>) -> Result<ThreadSummary, EngineError> {
+        async fn create_root_thread(
+            &self,
+            title: Option<&str>,
+        ) -> Result<ThreadSummary, EngineError> {
             Ok(ThreadSummary {
                 thread_id: "t-fallback".into(),
                 title: "Root 2".into(),
@@ -182,7 +205,9 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
             _: Option<&str>,
             _: Option<&str>,
         ) -> Result<ThreadSummary, EngineError> {
-            Err(EngineError::Protocol("method not found: session.create_root".into()))
+            Err(EngineError::Protocol(
+                "method not found: session.create_root".into(),
+            ))
         }
         async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> {
             unreachable!()
@@ -193,7 +218,10 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
         async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
             Ok(Vec::new())
         }
-        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> {
+        async fn get_thread_transcript(
+            &self,
+            _: &str,
+        ) -> Result<Vec<TranscriptEntry>, EngineError> {
             Ok(Vec::new())
         }
         async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> {
@@ -237,7 +265,11 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
 
     #[async_trait::async_trait]
     impl ShellUseCasePort for StaleMockEngine {
-        async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> {
+        async fn run_shell_command(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<ShellCommandResult, EngineError> {
             unreachable!()
         }
     }

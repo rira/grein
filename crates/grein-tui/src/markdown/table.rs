@@ -6,9 +6,7 @@ use ratatui::text::{Line, Span};
 use crate::theme::ThemePalette;
 
 use super::inline::parse_inline_spans_with_ranges;
-use super::table_meta::{
-    InlineCodeRange, InlineRanges, LinkRange, TableCellMeta, TableRowMeta,
-};
+use super::table_meta::{InlineCodeRange, InlineRanges, LinkRange, TableCellMeta, TableRowMeta};
 use super::wrap::{
     next_grapheme_len, spans_display_width, str_display_width, wrap_spans_to_width_with_ranges,
     WrappableLine,
@@ -336,12 +334,24 @@ pub(super) fn render_table(
         .unwrap_or(1);
     let body_heights: Vec<usize> = wrapped_rows
         .iter()
-        .map(|row| row.iter().map(|(lines, _, _)| lines.len()).max().unwrap_or(1))
+        .map(|row| {
+            row.iter()
+                .map(|(lines, _, _)| lines.len())
+                .max()
+                .unwrap_or(1)
+        })
         .collect();
     let has_wrapped_rows = header_height > 1 || body_heights.iter().any(|&h| h > 1);
 
     let mut lines = Vec::new();
-    lines.push(build_border_line(&col_widths, '┌', '─', '┬', '┐', border_style));
+    lines.push(build_border_line(
+        &col_widths,
+        '┌',
+        '─',
+        '┬',
+        '┐',
+        border_style,
+    ));
 
     for sub in 0..header_height {
         lines.push(build_table_content_line(
@@ -354,7 +364,14 @@ pub(super) fn render_table(
         ));
     }
 
-    lines.push(build_border_line(&col_widths, '╞', '═', '╪', '╡', border_style));
+    lines.push(build_border_line(
+        &col_widths,
+        '╞',
+        '═',
+        '╪',
+        '╡',
+        border_style,
+    ));
 
     for (r_idx, row) in wrapped_rows.iter().enumerate() {
         let height = body_heights[r_idx];
@@ -369,11 +386,25 @@ pub(super) fn render_table(
             ));
         }
         if has_wrapped_rows && r_idx + 1 < wrapped_rows.len() {
-            lines.push(build_border_line(&col_widths, '├', '─', '┼', '┤', border_style));
+            lines.push(build_border_line(
+                &col_widths,
+                '├',
+                '─',
+                '┼',
+                '┤',
+                border_style,
+            ));
         }
     }
 
-    lines.push(build_border_line(&col_widths, '└', '─', '┴', '┘', border_style));
+    lines.push(build_border_line(
+        &col_widths,
+        '└',
+        '─',
+        '┴',
+        '┘',
+        border_style,
+    ));
     lines
 }
 

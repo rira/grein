@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use grein_core::prefs::DISABLED_STAGE_VIEWS_KEY;
 use grein_core::{ThreadKind, WorktreeDiffStat};
 use ratatui::layout::{Position, Rect};
@@ -10,9 +8,7 @@ use ratatui::layout::{Position, Rect};
 use super::control_tower::format_tower_permission_preview;
 use super::dopamine::UnreadBadge;
 use super::permissions::{PendingPermission, PermissionUiMeta};
-use super::tower_rows::{
-    TowerFilter, TowerHitRow, TowerScope, DEFAULT_TOWER_RECENT_WINDOW_MS,
-};
+use super::tower_rows::{TowerFilter, TowerHitRow, TowerScope, DEFAULT_TOWER_RECENT_WINDOW_MS};
 use super::*;
 use crate::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, PermissionDecisionScope, PermissionOption,
@@ -137,7 +133,11 @@ fn background_deferred_permission_y_a_n_and_300ms_grace() {
 
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
     assert!(app.modals.has_permission_for_thread("t2"));
-    assert!(app.interaction.status_notice.as_deref().is_some_and(|n| n.contains("Hold a moment")));
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("Hold a moment")));
 
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)));
     assert!(app.modals.has_permission_for_thread("t2"));
@@ -199,7 +199,9 @@ fn protected_profile_two_step_arming_and_esc_disarm() {
     let mut prod_meta = make_meta("t2", ThreadKind::Agent, None);
     prod_meta.profile_badge = Some("prod".to_string());
     prod_meta.profile_prompt_on_enter = true;
-    app.thread_store.thread_meta.insert("t2".to_string(), prod_meta);
+    app.thread_store
+        .thread_meta
+        .insert("t2".to_string(), prod_meta);
     app.thread_store.active_thread_id = "t1".to_string();
 
     app.push_permission_with_meta(
@@ -290,19 +292,28 @@ fn stage_view_registry_disabled_tower_blocks_opening_and_exits_when_disabled() {
     ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "tower".to_string());
     app.sync_stage_views_from_ui_prefs(&ui);
 
-    assert!(!app.interaction.stage_views.is_enabled(StageViewId::ControlTower));
+    assert!(!app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::ControlTower));
     app.open_control_tower(TowerScope::Workspace);
     assert!(!app.is_control_tower_visible());
     assert!(app.interaction.status_notice.is_some());
 
     ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), String::new());
     app.sync_stage_views_from_ui_prefs(&ui);
-    assert!(app.interaction.stage_views.is_enabled(StageViewId::ControlTower));
+    assert!(app
+        .interaction
+        .stage_views
+        .is_enabled(StageViewId::ControlTower));
 
     app.open_control_tower(TowerScope::Workspace);
     assert!(app.is_control_tower_visible());
 
-    ui.insert(DISABLED_STAGE_VIEWS_KEY.to_string(), "control_tower".to_string());
+    ui.insert(
+        DISABLED_STAGE_VIEWS_KEY.to_string(),
+        "control_tower".to_string(),
+    );
     app.sync_stage_views_from_ui_prefs(&ui);
     assert!(!app.is_control_tower_visible());
 }
@@ -548,7 +559,10 @@ fn optimistic_child_inherits_protected_root_profile_and_triggers_two_step_arming
 #[test]
 fn diff_shortcut_aligns_tree_cursor_and_preserves_target_thread() {
     let mut app = App::new();
-    app.thread_store.threads = vec![make_thread("t1", "Wrong Cursor"), make_thread("t2", "Target")];
+    app.thread_store.threads = vec![
+        make_thread("t1", "Wrong Cursor"),
+        make_thread("t2", "Target"),
+    ];
     let mut m1 = make_meta("t1", ThreadKind::Agent, None);
     m1.cwd = Some("/tmp/wt-1".to_string());
     m1.git_branch = Some("feat/one".to_string());
@@ -745,13 +759,7 @@ fn recent_filter_is_default_cycles_and_tracks_monotonic_activity() {
         make_thread("t-queued", "Queued Worker"),
     ];
     for id in [
-        "t-never",
-        "t-old",
-        "t-recent",
-        "t-active",
-        "t-err",
-        "t-attn",
-        "t-queued",
+        "t-never", "t-old", "t-recent", "t-active", "t-err", "t-attn", "t-queued",
     ] {
         app.thread_store
             .thread_meta

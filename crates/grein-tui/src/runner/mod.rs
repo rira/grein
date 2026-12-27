@@ -1,6 +1,6 @@
 mod dispatch;
-mod dispatch_loop;
 mod dispatch_clipboard;
+mod dispatch_loop;
 mod dispatch_prefs;
 mod dispatch_race;
 mod dispatch_snapshots;
@@ -25,10 +25,10 @@ pub use engine_events::{
     apply_engine_event, apply_hydrated_session, apply_subagent_transcript_updated,
     hydration_thread_is_active, hydration_thread_status_str,
 };
+pub use key_inspector::{run_key_inspector, KeyInspectorOptions};
 pub use reconnect::{
     apply_reconnected_session, handle_daemon_disconnected, handle_daemon_reconnected,
 };
-pub use key_inspector::{run_key_inspector, KeyInspectorOptions};
 pub use transcript_sync::{collect_turns, now_epoch_ms, render_node, sync_thread_blocks_md};
 pub use tree_order::{
     compute_ordered_thread_entries, compute_ordered_thread_entries_with_folds,
@@ -45,15 +45,9 @@ use ratatui::backend::Backend;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
-use crate::app::{
-    App, AppAction, FocusedPane, TreeAction, TuiError, TuiExitReason, TuiServices,
-};
-use crate::engine_port::{
-    PreferencesPort, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
-};
-use crate::terminal::{
-    TerminalAdapter, TerminalEnv, TerminalSessionHost, TerminalSessionOptions,
-};
+use crate::app::{App, AppAction, FocusedPane, TreeAction, TuiError, TuiExitReason, TuiServices};
+use crate::engine_port::{PreferencesPort, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot};
+use crate::terminal::{TerminalAdapter, TerminalEnv, TerminalSessionHost, TerminalSessionOptions};
 use crate::terminal_decoder::ReadNextOutcome;
 
 use dispatch::RunnerLocalEvent;
@@ -74,11 +68,7 @@ impl PreferencesPort for EnginePreferencesBridge {
         self.0.save_theme_preference(theme).await
     }
 
-    async fn save_theme_color_override(
-        &self,
-        token: &str,
-        value: Option<&str>,
-    ) -> io::Result<()> {
+    async fn save_theme_color_override(&self, token: &str, value: Option<&str>) -> io::Result<()> {
         self.0.save_theme_color_override(token, value).await
     }
 
@@ -131,7 +121,9 @@ pub fn draw_frame_mut_with_color_capability<B: Backend>(
     app: &mut App,
     capability: crate::terminal::ColorCapability,
 ) -> io::Result<()> {
-    terminal.draw(|frame| crate::render::render_app_mut_with_color_capability(frame, app, capability))?;
+    terminal.draw(|frame| {
+        crate::render::render_app_mut_with_color_capability(frame, app, capability)
+    })?;
     Ok(())
 }
 
@@ -187,7 +179,9 @@ pub fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<Option<TreeActio
     app.handle_key_event(key);
     if key.code == KeyCode::Enter && app.focused_pane() == FocusedPane::Tree {
         if let Some(idx) = app.thread_store.tree.selected_index() {
-            if let Some(crate::ui::tree::TreeNode::Anchor(anchor)) = app.thread_store.tree.nodes.get(idx) {
+            if let Some(crate::ui::tree::TreeNode::Anchor(anchor)) =
+                app.thread_store.tree.nodes.get(idx)
+            {
                 return Ok(Some(TreeAction::ActivateAnchor(anchor.id.clone())));
             }
         }
@@ -274,16 +268,7 @@ pub async fn run_with_engine_with_initial_bytes_and_mouse_exit<B: Backend>(
     let stop = Arc::new(AtomicBool::new(false));
     let (key_tx, key_rx) = mpsc::unbounded_channel::<Event>();
     let reader = spawn_key_reader(Arc::clone(&stop), key_tx, initial_bytes);
-    run_with_reader_handle(
-        terminal,
-        app,
-        engine,
-        key_rx,
-        mouse_capture,
-        stop,
-        reader,
-    )
-    .await
+    run_with_reader_handle(terminal, app, engine, key_rx, mouse_capture, stop, reader).await
 }
 
 async fn run_with_reader_handle<B: Backend>(
@@ -443,10 +428,9 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         if let Ok(interactive) = repo.bang_interactive_shell() {
             app.ui_prefs.bang_interactive_shell = interactive;
         }
-        if loaded_prefs
-            .as_ref()
-            .is_none_or(|p| !p.ui.contains_key("mouse_capture") || !p.ui.contains_key("stream_style"))
-        {
+        if loaded_prefs.as_ref().is_none_or(|p| {
+            !p.ui.contains_key("mouse_capture") || !p.ui.contains_key("stream_style")
+        }) {
             if let Ok(ui) = repo.ui_prefs() {
                 if loaded_prefs
                     .as_ref()
@@ -608,7 +592,11 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
 
-    let color_cap = app.services.terminal.capabilities(&TerminalEnv::from_env()).color;
+    let color_cap = app
+        .services
+        .terminal
+        .capabilities(&TerminalEnv::from_env())
+        .color;
     let mut needs_redraw = true;
     let mut last_draw_at: Option<tokio::time::Instant> = None;
     let mut last_reveal_at: Option<tokio::time::Instant> = None;
@@ -855,4 +843,3 @@ mod tests_reconnect;
 mod tests_runner;
 #[cfg(test)]
 mod tests_ws7_hardening;
-

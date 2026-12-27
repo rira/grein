@@ -137,7 +137,10 @@ fn rolling_tail_emits_only_at_newline_or_eof_and_preserves_tail_id() {
     let mut eof_buf = BytesMut::new();
     eof_buf.extend_from_slice(br#"{"jsonrpc":"2.0","result":{"blob":""#);
     eof_buf.resize(MAX_FRAME_BYTES + 32, b'z');
-    assert_eq!(codec.decode(&mut eof_buf).expect("decode eof chunk 1"), None);
+    assert_eq!(
+        codec.decode(&mut eof_buf).expect("decode eof chunk 1"),
+        None
+    );
     assert!(codec.take_oversized_event().is_none());
 
     eof_buf.extend_from_slice(br#""},"id":99}"#);
@@ -333,15 +336,33 @@ async fn cancellation_guards_clean_up_load_session_rpc_and_send_prompt() {
         driver.load_session("cancel-load", Path::new("/tmp"), &[]),
     )
     .await;
-    assert!(load_res.is_err(), "load_session should time out awaiting reply");
-    assert_eq!(driver.temp_load_count(), 0, "temp load sink must be cleaned on drop");
-    assert_eq!(driver.pending_rpc_count(), 0, "pending rpc must be removed on drop");
+    assert!(
+        load_res.is_err(),
+        "load_session should time out awaiting reply"
+    );
+    assert_eq!(
+        driver.temp_load_count(),
+        0,
+        "temp load sink must be cleaned on drop"
+    );
+    assert_eq!(
+        driver.pending_rpc_count(),
+        0,
+        "pending rpc must be removed on drop"
+    );
     assert!(!driver.has_persistent_sink("cancel-load"));
 
     while server_rx.try_recv().is_ok() {}
     let init_res = timeout(Duration::from_millis(30), driver.initialize()).await;
-    assert!(init_res.is_err(), "initialize should time out awaiting reply");
-    assert_eq!(driver.pending_rpc_count(), 0, "pending rpc must be removed on cancel");
+    assert!(
+        init_res.is_err(),
+        "initialize should time out awaiting reply"
+    );
+    assert_eq!(
+        driver.pending_rpc_count(),
+        0,
+        "pending rpc must be removed on cancel"
+    );
 
     while server_rx.try_recv().is_ok() {}
     // Fill stdin so send_prompt blocks inside sender.send(...).await and gets cancelled.
@@ -358,8 +379,15 @@ async fn cancellation_guards_clean_up_load_session_rpc_and_send_prompt() {
     )
     .await;
     assert!(sp_res.is_err(), "send_prompt should time out on full stdin");
-    assert_eq!(driver.pending_rpc_count(), 0, "send_prompt guard must clean pending rpc");
-    assert!(!driver.has_prompt_sink("cancel-prompt"), "send_prompt guard must remove prompt sink");
+    assert_eq!(
+        driver.pending_rpc_count(),
+        0,
+        "send_prompt guard must clean pending rpc"
+    );
+    assert!(
+        !driver.has_prompt_sink("cancel-prompt"),
+        "send_prompt guard must remove prompt sink"
+    );
 
     driver.shutdown().await.expect("shutdown");
 }
@@ -382,7 +410,9 @@ async fn send_prompt_tracks_waiter_and_delivers_single_error_on_shutdown() {
         .await
         .expect("first timeout")
         .expect("expected single terminal error");
-    assert!(matches!(first, DriverEvent::Error { session_id: Some(ref sid), .. } if sid == "tracked-sess"));
+    assert!(
+        matches!(first, DriverEvent::Error { session_id: Some(ref sid), .. } if sid == "tracked-sess")
+    );
 
     let second = timeout(Duration::from_secs(2), rx.recv())
         .await
@@ -460,7 +490,9 @@ done
         .await
         .expect("undecodable response must not hang initialize")
         .expect_err("must fail fast");
-    assert!(init_err.to_string().contains("undecodable JSON-RPC response frame"));
+    assert!(init_err
+        .to_string()
+        .contains("undecodable JSON-RPC response frame"));
 
     let new_err = timeout(
         Duration::from_secs(2),
@@ -469,13 +501,17 @@ done
     .await
     .expect("missing version response must not hang new_session")
     .expect_err("must fail fast");
-    assert!(new_err.to_string().contains("undecodable JSON-RPC response frame"));
+    assert!(new_err
+        .to_string()
+        .contains("undecodable JSON-RPC response frame"));
 
     let list_err = timeout(Duration::from_secs(2), driver.list_sessions(None))
         .await
         .expect("bad version response must not hang list_sessions")
         .expect_err("must fail fast");
-    assert!(list_err.to_string().contains("unsupported JSON-RPC version"));
+    assert!(list_err
+        .to_string()
+        .contains("unsupported JSON-RPC version"));
 
     driver.shutdown().await.expect("shutdown");
 }
@@ -483,7 +519,9 @@ done
 #[cfg(unix)]
 #[tokio::test]
 async fn subprocess_runner_caps_oversized_stdout_and_returns_not_running_before_stdin_write() {
-    use crate::runner::{JsonRpcRequest as RunnerReq, RunnerError, SubprocessConfig, SubprocessRunner};
+    use crate::runner::{
+        JsonRpcRequest as RunnerReq, RunnerError, SubprocessConfig, SubprocessRunner,
+    };
 
     let script = r#"
 head -c 17000000 /dev/zero | tr '\0' 'a'
@@ -495,8 +533,8 @@ printf '%s\n' "$line"
         "/bin/sh",
         vec!["-c".to_string(), script.to_string()],
     ))
-        .await
-        .expect("spawn bounded subprocess");
+    .await
+    .expect("spawn bounded subprocess");
 
     let rx = runner
         .send_request(RunnerReq::new("ok-after-big", "ping", json!({})))
@@ -535,7 +573,10 @@ printf '%s\n' "$line"
     while !closed_runner.is_stdout_closed() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert!(closed_runner.is_stdout_closed(), "stdout_task did not observe EOF in time");
+    assert!(
+        closed_runner.is_stdout_closed(),
+        "stdout_task did not observe EOF in time"
+    );
 
     let err = closed_runner
         .send_request(RunnerReq::new("must-not-write", "ping", json!({})))
@@ -578,7 +619,9 @@ fn router_preserves_early_prompt_completed_and_avoids_temp_load_permission_swall
     ));
 
     // PromptCompleted during an active temp_load survives discard_temp_load_sink.
-    let token = router.register_temp_load_sink("s-load").expect("temp token");
+    let token = router
+        .register_temp_load_sink("s-load")
+        .expect("temp token");
     router.dispatch(
         "s-load",
         DriverEvent::StreamChunk {
@@ -608,7 +651,10 @@ fn router_preserves_early_prompt_completed_and_avoids_temp_load_permission_swall
         options: vec![],
     };
     let perm_res = router.dispatch_permission("s-load", None, perm);
-    assert!(perm_res.is_ok(), "permission should route to live s-rejoin rather than temp load");
+    assert!(
+        perm_res.is_ok(),
+        "permission should route to live s-rejoin rather than temp load"
+    );
     assert!(matches!(
         sub2.try_recv().ok(),
         Some(DriverEvent::PermissionRequested { request_id, .. }) if request_id == json!(5)
@@ -620,7 +666,10 @@ fn router_preserves_early_prompt_completed_and_avoids_temp_load_permission_swall
         load_rx.try_recv().ok(),
         Some(DriverEvent::PromptCompleted { ref session_id, .. }) if session_id == "s-load"
     ));
-    assert!(load_rx.try_recv().is_err(), "stale chunk from discarded load must not appear");
+    assert!(
+        load_rx.try_recv().is_err(),
+        "stale chunk from discarded load must not appear"
+    );
 
     // Active unsubscribed session must NOT misroute its own permission to an unrelated idle session.
     let router2 = SessionRouter::new();
@@ -637,7 +686,9 @@ fn router_preserves_early_prompt_completed_and_avoids_temp_load_permission_swall
         claude_tool_name: None,
         options: vec![],
     };
-    assert!(router2.dispatch_permission("s-active-no-sink", None, own_perm).is_err());
+    assert!(router2
+        .dispatch_permission("s-active-no-sink", None, own_perm)
+        .is_err());
     assert!(idle_rx.try_recv().is_err());
 }
 
@@ -647,7 +698,9 @@ fn router_finish_temp_load_preserves_order_and_protects_prompt_completed_from_ev
     let (sender_tx, _sender_rx) = mpsc::channel(1);
     let sender_lock = Mutex::new(Some(sender_tx));
 
-    let token = router.register_temp_load_sink("s-order").expect("temp token");
+    let token = router
+        .register_temp_load_sink("s-order")
+        .expect("temp token");
     for i in 0..70 {
         router.dispatch(
             "s-order",
@@ -673,7 +726,11 @@ fn router_finish_temp_load_preserves_order_and_protects_prompt_completed_from_ev
     while let Ok(ev) = rx.try_recv() {
         events.push(ev);
     }
-    assert_eq!(events.len(), 64, "early_events buffer should be capped at 64");
+    assert_eq!(
+        events.len(),
+        64,
+        "early_events buffer should be capped at 64"
+    );
     assert!(
         matches!(
             events.get(62),

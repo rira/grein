@@ -9,9 +9,9 @@ use tokio::time::timeout;
 
 use super::super::rpc::rpc_error;
 use super::super::{
-    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError,
-    EngineEventPort, InProcessEngine, PermissionDecisionPayload, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError, EngineEventPort,
+    InProcessEngine, PermissionDecisionPayload, ShellUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use super::write_executable_script;
 
@@ -53,53 +53,180 @@ async fn test_rpc_negative_and_edge_matrix() {
         "non-string method",
     );
     assert_rpc_err(
-        &dispatch_json_rpc(&engine, r#"{"jsonrpc":"2.0","id":3,"method":"unknown.route"}"#).await,
+        &dispatch_json_rpc(
+            &engine,
+            r#"{"jsonrpc":"2.0","id":3,"method":"unknown.route"}"#,
+        )
+        .await,
         -32601,
         "unknown method without params",
     );
 
     let invalid_param_cases = vec![
-        ("session.send_turn missing prompt", json!({"method": "session.send_turn", "params": {}})),
-        ("session.send_turn non-string prompt", json!({"method": "session.send_turn", "params": {"prompt": 123}})),
-        ("session.send_thread_turn missing tid", json!({"method": "session.send_thread_turn", "params": {"prompt": "hi"}})),
-        ("session.send_thread_turn missing prompt", json!({"method": "session.send_thread_turn", "params": {"thread_id": "t1"}})),
-        ("session.rename_thread missing tid", json!({"method": "session.rename_thread", "params": {"title": "x"}})),
-        ("session.rename_thread missing title", json!({"method": "session.rename_thread", "params": {"thread_id": "t1"}})),
-        ("session.merge_thread missing tid", json!({"method": "session.merge_thread", "params": {}})),
-        ("session.delete_thread missing tid", json!({"method": "session.delete_thread", "params": {}})),
-        ("session.agent_options missing tid", json!({"method": "session.agent_options", "params": {}})),
-        ("session.set_agent_config missing tid", json!({"method": "session.set_agent_config", "params": {"config_id": "m", "value": "v"}})),
-        ("session.set_agent_config missing cfg", json!({"method": "session.set_agent_config", "params": {"thread_id": "t1", "value": "v"}})),
-        ("session.set_agent_config missing val", json!({"method": "session.set_agent_config", "params": {"thread_id": "t1", "config_id": "m"}})),
-        ("permissions.resolve invalid payload", json!({"method": "permissions.resolve", "params": {"request_id": 123}})),
-        ("permissions.resolve wrong allow type", json!({"method": "permissions.resolve", "params": {"request_id": "r1", "allow": "yes"}})),
-        ("session.cancel missing tid", json!({"method": "session.cancel", "params": {}})),
-        ("session.shell missing tid", json!({"method": "session.shell", "params": {"command": "echo"}})),
-        ("session.shell missing cmd", json!({"method": "session.shell", "params": {"thread_id": "t1"}})),
-        ("create_terminal rows overflow", json!({"method": "create_terminal", "params": {"rows": 65536}})),
-        ("create_terminal cols string", json!({"method": "create_terminal", "params": {"cols": "80"}})),
-        ("pty_write missing tid", json!({"method": "pty_write", "params": {"bytes": [65]}})),
-        ("pty_write missing bytes", json!({"method": "pty_write", "params": {"thread_id": "t1"}})),
-        ("pty_write non-array bytes", json!({"method": "pty_write", "params": {"thread_id": "t1", "bytes": "abc"}})),
-        ("pty_write u8 overflow bytes", json!({"method": "pty_write", "params": {"thread_id": "t1", "bytes": [256]}})),
-        ("pty_resize missing tid", json!({"method": "pty_resize", "params": {"rows": 24, "cols": 80}})),
-        ("pty_resize missing rows", json!({"method": "pty_resize", "params": {"thread_id": "t1", "cols": 80}})),
-        ("pty_resize rows overflow", json!({"method": "pty_resize", "params": {"thread_id": "t1", "rows": 70000, "cols": 80}})),
-        ("pty_resize negative cols", json!({"method": "pty_resize", "params": {"thread_id": "t1", "rows": 24, "cols": -1}})),
-        ("pty_snapshot missing tid", json!({"method": "pty_snapshot", "params": {}})),
-        ("pty_snapshot cols overflow", json!({"method": "pty_snapshot", "params": {"thread_id": "t1", "cols": 65536}})),
-        ("ensure_thread_worktree missing tid", json!({"method": "ensure_thread_worktree", "params": {}})),
-        ("switch_thread_worktree missing tid", json!({"method": "switch_thread_worktree", "params": {"path": "/tmp"}})),
-        ("switch_thread_worktree missing target", json!({"method": "switch_thread_worktree", "params": {"thread_id": "t1"}})),
-        ("remove_worktree missing path", json!({"method": "remove_worktree", "params": {}})),
-        ("worktree_diff_preview missing path", json!({"method": "worktree_diff_preview", "params": {}})),
-        ("pty_scroll missing tid", json!({"method": "pty_scroll", "params": {"delta": 1}})),
-        ("pty_scroll missing delta", json!({"method": "pty_scroll", "params": {"thread_id": "t1"}})),
-        ("pty_scroll invalid delta", json!({"method": "pty_scroll", "params": {"thread_id": "t1", "delta": "up"}})),
-        ("pty_restart missing tid", json!({"method": "pty_restart", "params": {}})),
-        ("pty_restart rows overflow", json!({"method": "pty_restart", "params": {"thread_id": "t1", "rows": 99999}})),
-        ("list_recent_prompts invalid limit", json!({"method": "list_recent_prompts", "params": {"limit": "ten"}})),
-        ("list_recent_prompts negative limit", json!({"method": "list_recent_prompts", "params": {"limit": -5}})),
+        (
+            "session.send_turn missing prompt",
+            json!({"method": "session.send_turn", "params": {}}),
+        ),
+        (
+            "session.send_turn non-string prompt",
+            json!({"method": "session.send_turn", "params": {"prompt": 123}}),
+        ),
+        (
+            "session.send_thread_turn missing tid",
+            json!({"method": "session.send_thread_turn", "params": {"prompt": "hi"}}),
+        ),
+        (
+            "session.send_thread_turn missing prompt",
+            json!({"method": "session.send_thread_turn", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "session.rename_thread missing tid",
+            json!({"method": "session.rename_thread", "params": {"title": "x"}}),
+        ),
+        (
+            "session.rename_thread missing title",
+            json!({"method": "session.rename_thread", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "session.merge_thread missing tid",
+            json!({"method": "session.merge_thread", "params": {}}),
+        ),
+        (
+            "session.delete_thread missing tid",
+            json!({"method": "session.delete_thread", "params": {}}),
+        ),
+        (
+            "session.agent_options missing tid",
+            json!({"method": "session.agent_options", "params": {}}),
+        ),
+        (
+            "session.set_agent_config missing tid",
+            json!({"method": "session.set_agent_config", "params": {"config_id": "m", "value": "v"}}),
+        ),
+        (
+            "session.set_agent_config missing cfg",
+            json!({"method": "session.set_agent_config", "params": {"thread_id": "t1", "value": "v"}}),
+        ),
+        (
+            "session.set_agent_config missing val",
+            json!({"method": "session.set_agent_config", "params": {"thread_id": "t1", "config_id": "m"}}),
+        ),
+        (
+            "permissions.resolve invalid payload",
+            json!({"method": "permissions.resolve", "params": {"request_id": 123}}),
+        ),
+        (
+            "permissions.resolve wrong allow type",
+            json!({"method": "permissions.resolve", "params": {"request_id": "r1", "allow": "yes"}}),
+        ),
+        (
+            "session.cancel missing tid",
+            json!({"method": "session.cancel", "params": {}}),
+        ),
+        (
+            "session.shell missing tid",
+            json!({"method": "session.shell", "params": {"command": "echo"}}),
+        ),
+        (
+            "session.shell missing cmd",
+            json!({"method": "session.shell", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "create_terminal rows overflow",
+            json!({"method": "create_terminal", "params": {"rows": 65536}}),
+        ),
+        (
+            "create_terminal cols string",
+            json!({"method": "create_terminal", "params": {"cols": "80"}}),
+        ),
+        (
+            "pty_write missing tid",
+            json!({"method": "pty_write", "params": {"bytes": [65]}}),
+        ),
+        (
+            "pty_write missing bytes",
+            json!({"method": "pty_write", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "pty_write non-array bytes",
+            json!({"method": "pty_write", "params": {"thread_id": "t1", "bytes": "abc"}}),
+        ),
+        (
+            "pty_write u8 overflow bytes",
+            json!({"method": "pty_write", "params": {"thread_id": "t1", "bytes": [256]}}),
+        ),
+        (
+            "pty_resize missing tid",
+            json!({"method": "pty_resize", "params": {"rows": 24, "cols": 80}}),
+        ),
+        (
+            "pty_resize missing rows",
+            json!({"method": "pty_resize", "params": {"thread_id": "t1", "cols": 80}}),
+        ),
+        (
+            "pty_resize rows overflow",
+            json!({"method": "pty_resize", "params": {"thread_id": "t1", "rows": 70000, "cols": 80}}),
+        ),
+        (
+            "pty_resize negative cols",
+            json!({"method": "pty_resize", "params": {"thread_id": "t1", "rows": 24, "cols": -1}}),
+        ),
+        (
+            "pty_snapshot missing tid",
+            json!({"method": "pty_snapshot", "params": {}}),
+        ),
+        (
+            "pty_snapshot cols overflow",
+            json!({"method": "pty_snapshot", "params": {"thread_id": "t1", "cols": 65536}}),
+        ),
+        (
+            "ensure_thread_worktree missing tid",
+            json!({"method": "ensure_thread_worktree", "params": {}}),
+        ),
+        (
+            "switch_thread_worktree missing tid",
+            json!({"method": "switch_thread_worktree", "params": {"path": "/tmp"}}),
+        ),
+        (
+            "switch_thread_worktree missing target",
+            json!({"method": "switch_thread_worktree", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "remove_worktree missing path",
+            json!({"method": "remove_worktree", "params": {}}),
+        ),
+        (
+            "worktree_diff_preview missing path",
+            json!({"method": "worktree_diff_preview", "params": {}}),
+        ),
+        (
+            "pty_scroll missing tid",
+            json!({"method": "pty_scroll", "params": {"delta": 1}}),
+        ),
+        (
+            "pty_scroll missing delta",
+            json!({"method": "pty_scroll", "params": {"thread_id": "t1"}}),
+        ),
+        (
+            "pty_scroll invalid delta",
+            json!({"method": "pty_scroll", "params": {"thread_id": "t1", "delta": "up"}}),
+        ),
+        (
+            "pty_restart missing tid",
+            json!({"method": "pty_restart", "params": {}}),
+        ),
+        (
+            "pty_restart rows overflow",
+            json!({"method": "pty_restart", "params": {"thread_id": "t1", "rows": 99999}}),
+        ),
+        (
+            "list_recent_prompts invalid limit",
+            json!({"method": "list_recent_prompts", "params": {"limit": "ten"}}),
+        ),
+        (
+            "list_recent_prompts negative limit",
+            json!({"method": "list_recent_prompts", "params": {"limit": -5}}),
+        ),
     ];
 
     for (label, mut req) in invalid_param_cases {
@@ -146,8 +273,8 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
     }
     let canonical_repo = std::fs::canonicalize(&repo).expect("canonical");
     let db_path = temp.path().join("rpc_aliases.db");
-    let engine = InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None)
-        .expect("open");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), None).expect("open");
 
     let main_resp: Value = serde_json::from_str(
         &dispatch_json_rpc(
@@ -157,7 +284,10 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
         .await,
     )
     .unwrap();
-    let main_id = main_resp["result"]["thread_id"].as_str().unwrap().to_string();
+    let main_id = main_resp["result"]["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // session.send_turn without thread_id and with thread_id (offline) + session.get_transcript
     let offline_turn: Value = serde_json::from_str(
@@ -274,11 +404,27 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
     let term_id = term["result"]["thread_id"].as_str().unwrap().to_string();
 
     for (id, method, params) in [
-        (13, "pty_resize", json!({"thread_id": term_id, "rows": 25, "cols": 90})),
-        (14, "pty_write", json!({"thread_id": term_id, "bytes": [101, 99, 104, 111, 10]})),
-        (15, "pty_snapshot", json!({"thread_id": term_id, "rows": null, "cols": null})),
+        (
+            13,
+            "pty_resize",
+            json!({"thread_id": term_id, "rows": 25, "cols": 90}),
+        ),
+        (
+            14,
+            "pty_write",
+            json!({"thread_id": term_id, "bytes": [101, 99, 104, 111, 10]}),
+        ),
+        (
+            15,
+            "pty_snapshot",
+            json!({"thread_id": term_id, "rows": null, "cols": null}),
+        ),
         (16, "pty_scroll", json!({"thread_id": term_id, "delta": 2})),
-        (17, "pty_restart", json!({"thread_id": term_id, "rows": null, "cols": null})),
+        (
+            17,
+            "pty_restart",
+            json!({"thread_id": term_id, "rows": null, "cols": null}),
+        ),
         (18, "list_recent_prompts", json!({"limit": null})),
         (19, "list_workspace_files", json!({})),
     ] {
@@ -337,7 +483,10 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
         .await,
     )
     .unwrap();
-    assert_eq!(wt_switch["result"]["cwd"], canonical_repo.to_string_lossy().as_ref());
+    assert_eq!(
+        wt_switch["result"]["cwd"],
+        canonical_repo.to_string_lossy().as_ref()
+    );
 
     let wt_rm: Value = serde_json::from_str(
         &dispatch_json_rpc(
@@ -362,8 +511,14 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
 
 async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) {
     client.ping().await.expect("ping");
-    let main = client.ensure_main_thread().await.expect("ensure_main_thread");
-    let t1 = client.send_turn("first via client").await.expect("send_turn");
+    let main = client
+        .ensure_main_thread()
+        .await
+        .expect("ensure_main_thread");
+    let t1 = client
+        .send_turn("first via client")
+        .await
+        .expect("send_turn");
     assert!(!t1.node_id.is_empty());
     let t2 = client
         .send_turn_for_thread(&main.thread_id, "second via client")
@@ -371,12 +526,18 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .expect("send_turn_for_thread");
     assert!(!t2.node_id.is_empty());
 
-    let forked1 = client.fork_thread(Some(&main.thread_id)).await.expect("fork_thread");
+    let forked1 = client
+        .fork_thread(Some(&main.thread_id))
+        .await
+        .expect("fork_thread");
     let forked2 = client
         .fork_thread_with_title(Some(&main.thread_id), Some("Client Branch"))
         .await
         .expect("fork_thread_with_title");
-    let root2 = client.create_root_thread(Some("Client Root")).await.expect("create_root_thread");
+    let root2 = client
+        .create_root_thread(Some("Client Root"))
+        .await
+        .expect("create_root_thread");
     let root3 = client
         .create_root_thread_in_cwd(Some("Scoped Client Root"), Some(repo_path))
         .await
@@ -388,17 +549,28 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
     assert_eq!(renamed.custom_name.as_deref(), Some("Renamed Client Root"));
 
     assert!(client.list_threads().await.expect("list_threads").len() >= 4);
-    assert!(!client.get_transcript().await.expect("get_transcript").is_empty());
+    assert!(!client
+        .get_transcript()
+        .await
+        .expect("get_transcript")
+        .is_empty());
     assert!(!client
         .get_thread_transcript(&main.thread_id)
         .await
         .expect("get_thread_transcript")
         .is_empty());
 
-    let merged1 = client.merge_thread(&forked1.thread_id).await.expect("merge_thread");
+    let merged1 = client
+        .merge_thread(&forked1.thread_id)
+        .await
+        .expect("merge_thread");
     assert!(merged1.merged);
     let merged2 = client
-        .merge_thread_with_summary(&forked2.thread_id, Some(&main.thread_id), Some("Client summary"))
+        .merge_thread_with_summary(
+            &forked2.thread_id,
+            Some(&main.thread_id),
+            Some("Client summary"),
+        )
         .await
         .expect("merge_thread_with_summary");
     assert!(merged2.merged);
@@ -408,7 +580,10 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .await
         .expect_err("unknown permission request_id must return NotFound");
     assert!(matches!(perm_err, EngineError::NotFound(_)));
-    client.cancel_turn(&main.thread_id).await.expect("cancel_turn");
+    client
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn");
 
     let shell = client
         .run_shell_command(&main.thread_id, "printf 'client-sh'")
@@ -419,10 +594,21 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
     let snap = client.snapshot().await.expect("snapshot");
     assert!(snap.thread_count >= 4);
     let _rx = client.subscribe_events().await.expect("subscribe_events");
-    assert!(!client.thread_metadata().await.expect("thread_metadata").is_empty());
-    assert!(!client.agent_metadata().await.expect("agent_metadata").is_empty());
+    assert!(!client
+        .thread_metadata()
+        .await
+        .expect("thread_metadata")
+        .is_empty());
+    assert!(!client
+        .agent_metadata()
+        .await
+        .expect("agent_metadata")
+        .is_empty());
 
-    let opts = client.agent_options(&main.thread_id).await.expect("agent_options");
+    let opts = client
+        .agent_options(&main.thread_id)
+        .await
+        .expect("agent_options");
     assert_eq!(opts.thread_id, main.thread_id);
     let updated_cfg = client
         .set_agent_config(&main.thread_id, "model", "m2", false)
@@ -431,16 +617,37 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
     assert_eq!(updated_cfg.thread_id, main.thread_id);
 
     let term = client
-        .create_terminal(Some(&main.thread_id), Some("Client Term"), Some(repo_path), 24, 80)
+        .create_terminal(
+            Some(&main.thread_id),
+            Some("Client Term"),
+            Some(repo_path),
+            24,
+            80,
+        )
         .await
         .expect("create_terminal");
-    client.pty_write(&term.thread_id, b"echo ok\n".to_vec()).await.expect("pty_write");
-    client.pty_resize(&term.thread_id, 25, 90).await.expect("pty_resize");
-    let pty_snap = client.pty_snapshot(&term.thread_id, 25, 90).await.expect("pty_snapshot");
+    client
+        .pty_write(&term.thread_id, b"echo ok\n".to_vec())
+        .await
+        .expect("pty_write");
+    client
+        .pty_resize(&term.thread_id, 25, 90)
+        .await
+        .expect("pty_resize");
+    let pty_snap = client
+        .pty_snapshot(&term.thread_id, 25, 90)
+        .await
+        .expect("pty_snapshot");
     assert_eq!((pty_snap.rows, pty_snap.cols), (25, 90));
-    let scrolled = client.pty_scroll(&term.thread_id, 1).await.expect("pty_scroll");
+    let scrolled = client
+        .pty_scroll(&term.thread_id, 1)
+        .await
+        .expect("pty_scroll");
     assert_eq!(scrolled.rows, 25);
-    let restarted = client.pty_restart(&term.thread_id, 24, 80).await.expect("pty_restart");
+    let restarted = client
+        .pty_restart(&term.thread_id, 24, 80)
+        .await
+        .expect("pty_restart");
     assert_eq!((restarted.rows, restarted.cols), (24, 80));
 
     let wt_cwd = client
@@ -463,7 +670,10 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .await
         .expect("switch_thread_worktree");
     assert_eq!(switched, repo_path);
-    client.remove_worktree(&wt_cwd, true).await.expect("remove_worktree");
+    client
+        .remove_worktree(&wt_cwd, true)
+        .await
+        .expect("remove_worktree");
     let _pruned = client.prune_worktrees().await.expect("prune_worktrees");
 
     assert!(!client
@@ -477,7 +687,10 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .expect("list_workspace_files")
         .contains(&"seed.txt".to_string()));
 
-    let next_tid = client.delete_thread(&term.thread_id).await.expect("delete_thread");
+    let next_tid = client
+        .delete_thread(&term.thread_id)
+        .await
+        .expect("delete_thread");
     assert!(!next_tid.is_empty());
 }
 
@@ -617,9 +830,14 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
                             break;
                         }
                         "session.list_threads" => "{bad-json\n".to_string(),
-                        "session.get_transcript" => format!("{}\n", json!({"jsonrpc":"2.0","id":id})),
+                        "session.get_transcript" => {
+                            format!("{}\n", json!({"jsonrpc":"2.0","id":id}))
+                        }
                         "session.agent_metadata" => {
-                            format!("{}\n", json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000}}))
+                            format!(
+                                "{}\n",
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000}})
+                            )
                         }
                         "session.delete_thread"
                         | "session.ensure_thread_worktree"
@@ -643,7 +861,8 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
                         }
                         _ => format!("{}\n", rpc_error(id, -32601, "nope".into())),
                     };
-                    if write.write_all(out.as_bytes()).await.is_err() || write.flush().await.is_err()
+                    if write.write_all(out.as_bytes()).await.is_err()
+                        || write.flush().await.is_err()
                     {
                         break;
                     }
@@ -708,7 +927,10 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
         .await
         .expect("disconnect timeout")
         .expect("disconnect event");
-    assert!(matches!(disconnected, TuiEngineEvent::DaemonDisconnected { .. }));
+    assert!(matches!(
+        disconnected,
+        TuiEngineEvent::DaemonDisconnected { .. }
+    ));
     drop(sub_rx);
 
     // Shared socket EOF

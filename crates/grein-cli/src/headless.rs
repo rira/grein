@@ -86,8 +86,8 @@ fn thread_output_from_model(t: Thread) -> ThreadOutput {
 }
 
 pub(crate) fn read_threads_read_only(db_path: &Path) -> Result<Vec<ThreadOutput>, EngineError> {
-    let storage = SqliteStorage::open_read_only(db_path)
-        .map_err(|e| EngineError::Storage(e.to_string()))?;
+    let storage =
+        SqliteStorage::open_read_only(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
     let threads = storage
         .list_threads()
         .map_err(|e| EngineError::Storage(e.to_string()))?;
@@ -411,8 +411,8 @@ pub async fn handle_agents_with(
     args: &AgentsArgs,
     deps: &HeadlessDeps,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let resolved =
-        (deps.resolve_agents)(args.config.as_deref()).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let resolved = (deps.resolve_agents)(args.config.as_deref())
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
 
     let agents: Vec<AgentOutput> = resolved
         .into_iter()
@@ -458,9 +458,8 @@ mod tests {
         let db_path = temp.path().join("session.db");
         let socket_path = temp.path().join("daemon.sock");
 
-        let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("open");
+        let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open");
         let main = engine.ensure_main_thread().await.expect("main");
         engine
             .fork_thread_with_title(Some(&main.thread_id), Some("topic-a"))
@@ -516,9 +515,8 @@ mod tests {
         let db_path = temp.path().join("live.db");
         let socket_path = temp.path().join("missing.sock");
 
-        let engine =
-            InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
-                .expect("open");
+        let engine = InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open");
         let main = engine.ensure_main_thread().await.expect("main");
         drop(engine);
 
@@ -558,7 +556,10 @@ mod tests {
         .await
         .expect("threads");
         assert_eq!(
-            threads.iter().find(|t| t.thread_id == main.thread_id).map(|t| t.status.as_str()),
+            threads
+                .iter()
+                .find(|t| t.thread_id == main.thread_id)
+                .map(|t| t.status.as_str()),
             Some("streaming")
         );
 
@@ -572,11 +573,19 @@ mod tests {
 
         let verify = SqliteStorage::open_read_only(&db_path).expect("open ro");
         assert_eq!(
-            verify.get_thread(tid.0).expect("get thread").expect("exists").status,
+            verify
+                .get_thread(tid.0)
+                .expect("get thread")
+                .expect("exists")
+                .status,
             ThreadStatus::Streaming
         );
         assert_eq!(
-            verify.get_race(&race_id).expect("get race").expect("exists").status,
+            verify
+                .get_race(&race_id)
+                .expect("get race")
+                .expect("exists")
+                .status,
             RaceStatus::Running
         );
     }
@@ -616,9 +625,15 @@ mod tests {
         deps.default_db_path = missing_db;
         deps.default_socket_path = sock.clone();
 
-        let threads = collect_threads_output_with(&ThreadsArgs { json: true, db: None }, &deps)
-            .await
-            .expect("threads via daemon socket");
+        let threads = collect_threads_output_with(
+            &ThreadsArgs {
+                json: true,
+                db: None,
+            },
+            &deps,
+        )
+        .await
+        .expect("threads via daemon socket");
         assert_eq!(threads.len(), 2);
         assert!(threads.iter().any(|t| t.thread_id == main.thread_id));
 
@@ -672,7 +687,10 @@ mod tests {
 
         let deps = HeadlessDeps::from_env();
         assert_eq!(deps.state_dir, grein_core::paths::global_state_dir());
-        assert_eq!(deps.default_db_path, grein_core::paths::global_session_db_path());
+        assert_eq!(
+            deps.default_db_path,
+            grein_core::paths::global_session_db_path()
+        );
         assert_eq!(
             deps.default_socket_path,
             grein_core::paths::global_daemon_socket_path()
@@ -713,9 +731,15 @@ mod tests {
         deps.default_db_path = missing_db;
         deps.default_socket_path = sock;
 
-        let err = collect_threads_output_with(&ThreadsArgs { json: true, db: None }, &deps)
-            .await
-            .expect_err("RPC error must be surfaced when no db exists");
+        let err = collect_threads_output_with(
+            &ThreadsArgs {
+                json: true,
+                db: None,
+            },
+            &deps,
+        )
+        .await
+        .expect_err("RPC error must be surfaced when no db exists");
         assert!(
             err.to_string().contains("simulated rpc failure"),
             "unexpected error: {err}"

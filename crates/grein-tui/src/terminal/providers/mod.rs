@@ -41,9 +41,10 @@ pub(super) fn matches_term_program(env: &TerminalEnv, expected: &str) -> bool {
 }
 
 pub(super) fn term_contains(env: &TerminalEnv, needle: &str) -> bool {
-    env.term
-        .as_deref()
-        .is_some_and(|t| t.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()))
+    env.term.as_deref().is_some_and(|t| {
+        t.to_ascii_lowercase()
+            .contains(&needle.to_ascii_lowercase())
+    })
 }
 
 pub fn sanitize_osc52_payload(payload_b64: &str) -> String {

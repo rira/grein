@@ -46,12 +46,12 @@ pub use engine_port::{
     AgentProviderInfo, PreferencesPort, ProfileSummary, TuiEnginePort, UserPreferencesSnapshot,
 };
 pub use keymap::{BindableAction, KeyChord, Keymap};
-pub use link_opener::LinkOpenerPort;
 pub use launch_menu::{
     render_launch_menu, run_launch_menu, run_launch_menu_with_tty_check, LaunchMenuAction,
     LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuSection, LaunchMenuSelection,
     LaunchMenuState,
 };
+pub use link_opener::LinkOpenerPort;
 pub use runner::{
     draw_frame, draw_frame_mut, handle_event, handle_key_event, run_key_inspector,
     KeyInspectorOptions, TerminalGuard,

@@ -381,16 +381,27 @@ fn split_and_group_pane_titles_have_high_contrast_when_unfocused_and_distinct_wh
     draw_frame_mut(&mut term, &mut app).unwrap();
 
     let theme = app.ui_prefs.theme_palette.clone();
-    let left_hit = app.split.hit_for_slot(grein_tui::split::SlotId::Slot1).unwrap().clone();
-    let right_hit = app.split.hit_for_slot(grein_tui::split::SlotId::Slot2).unwrap().clone();
+    let left_hit = app
+        .split
+        .hit_for_slot(grein_tui::split::SlotId::Slot1)
+        .unwrap()
+        .clone();
+    let right_hit = app
+        .split
+        .hit_for_slot(grein_tui::split::SlotId::Slot2)
+        .unwrap()
+        .clone();
     assert!(!left_hit.is_focused);
     assert!(right_hit.is_focused);
 
     let left_top_y = left_hit.outer_rect.y;
-    let left_row: String = (left_hit.outer_rect.x..left_hit.outer_rect.x + left_hit.outer_rect.width)
+    let left_row: String = (left_hit.outer_rect.x
+        ..left_hit.outer_rect.x + left_hit.outer_rect.width)
         .map(|x| term.backend().buffer()[(x, left_top_y)].symbol())
         .collect();
-    let two_col = left_row.find("[Two]").expect("unfocused pinned agent title") as u16;
+    let two_col = left_row
+        .find("[Two]")
+        .expect("unfocused pinned agent title") as u16;
     let two_cell = &term.backend().buffer()[(left_hit.outer_rect.x + two_col, left_top_y)];
     assert_ne!(
         two_cell.fg, theme.border_unfocused,
@@ -402,10 +413,10 @@ fn split_and_group_pane_titles_have_high_contrast_when_unfocused_and_distinct_wh
     );
 
     let right_top_y = right_hit.outer_rect.y;
-    let right_row: String =
-        (right_hit.outer_rect.x..right_hit.outer_rect.x + right_hit.outer_rect.width)
-            .map(|x| term.backend().buffer()[(x, right_top_y)].symbol())
-            .collect();
+    let right_row: String = (right_hit.outer_rect.x
+        ..right_hit.outer_rect.x + right_hit.outer_rect.width)
+        .map(|x| term.backend().buffer()[(x, right_top_y)].symbol())
+        .collect();
     let one_col = right_row.find("[One]").expect("focused agent title") as u16;
     let one_cell = &term.backend().buffer()[(right_hit.outer_rect.x + one_col, right_top_y)];
     assert_eq!(one_cell.fg, theme.text);
@@ -416,7 +427,9 @@ fn split_and_group_pane_titles_have_high_contrast_when_unfocused_and_distinct_wh
     app.request_activate_thread("g1", true);
     draw_frame_mut(&mut term, &mut app).unwrap();
     let buf_group_focused = term.backend().buffer();
-    let top_row_focused: String = (0..120).map(|x| buf_group_focused[(x, 0)].symbol()).collect();
+    let top_row_focused: String = (0..120)
+        .map(|x| buf_group_focused[(x, 0)].symbol())
+        .collect();
     let grp_col_f = top_row_focused
         .find("Group Overview")
         .expect("focused group overview title") as u16;
@@ -434,10 +447,11 @@ fn split_and_group_pane_titles_have_high_contrast_when_unfocused_and_distinct_wh
     let grp_col_u = top_row_unfocused
         .find("Group Overview")
         .expect("unfocused group overview title") as u16;
-    assert_ne!(buf_group_unfocused[(grp_col_u, 0)].fg, theme.border_unfocused);
-    assert!(
-        contrast_ratio(buf_group_unfocused[(grp_col_u, 0)].fg, theme.panel_bg) >= 4.5
+    assert_ne!(
+        buf_group_unfocused[(grp_col_u, 0)].fg,
+        theme.border_unfocused
     );
+    assert!(contrast_ratio(buf_group_unfocused[(grp_col_u, 0)].fg, theme.panel_bg) >= 4.5);
 }
 
 #[test]
@@ -461,7 +475,10 @@ fn role_and_tone_aware_swatches_differ_by_category_and_tone() {
     for (key, _) in ordered_color_fields() {
         for tone in [ThemeTone::Dark, ThemeTone::Light, ThemeTone::Terminal] {
             let sw = color_swatches_for(key, tone);
-            assert!(sw.len() >= 4, "Expected curated swatches for {key} ({tone:?})");
+            assert!(
+                sw.len() >= 4,
+                "Expected curated swatches for {key} ({tone:?})"
+            );
             assert_eq!(sw[0], "default");
             for &entry in &sw[1..] {
                 assert!(
@@ -530,7 +547,10 @@ fn colors_tab_is_transactional_live_preview_with_enter_commit_and_esc_revert() {
     app.handle_key_event(key(KeyCode::Right));
     let expected_first = color_swatches_for("user_text", ThemeTone::Dark)[1];
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some(expected_first)
     );
     assert_eq!(
@@ -550,7 +570,13 @@ fn colors_tab_is_transactional_live_preview_with_enter_commit_and_esc_revert() {
     // 2. 'e' opens hex input, Enter commits hex to draft only
     app.handle_key_event(key(KeyCode::Char('e')));
     assert!(app.theme_picker().unwrap().color_input.is_some());
-    let cur_len = app.theme_picker().unwrap().color_input.as_ref().unwrap().len();
+    let cur_len = app
+        .theme_picker()
+        .unwrap()
+        .color_input
+        .as_ref()
+        .unwrap()
+        .len();
     for _ in 0..cur_len {
         app.handle_key_event(key(KeyCode::Backspace));
     }
@@ -560,7 +586,10 @@ fn colors_tab_is_transactional_live_preview_with_enter_commit_and_esc_revert() {
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.theme_picker().unwrap().color_input.is_none());
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some("#44aa88")
     );
     assert_eq!(
@@ -610,31 +639,49 @@ fn colors_tab_draft_preserved_when_switching_tabs_through_themes_and_hit_map_inv
     app.handle_key_event(key(KeyCode::Right));
     let expected_first = color_swatches_for("user_text", ThemeTone::Dark)[1];
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some(expected_first)
     );
     let draft_palette_color = app.ui_prefs.theme_palette.user_text;
 
     // Switch Colors -> Settings -> Themes (preview another preset) -> Colors
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
 
     // Draft override and palette color must be preserved while Themes preview was reverted
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::TokyoNight);
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs
+            .theme_overrides
+            .get("user_text")
+            .map(String::as_str),
         Some(expected_first)
     );
     assert_eq!(app.ui_prefs.theme_palette.user_text, draft_palette_color);
 
     // Render to populate hit_map, then verify mouse wheel & Settings row click invalidate hit_map
     let _ = render_screen(&mut app, 90, 26);
-    let hit_map = app.interaction.settings_modal_hit_map.expect("populated hit map");
+    let hit_map = app
+        .interaction
+        .settings_modal_hit_map
+        .expect("populated hit map");
     assert!(app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: hit_map.popup_area.x + 2,
@@ -644,9 +691,15 @@ fn colors_tab_draft_preserved_when_switching_tabs_through_themes_and_hit_map_inv
     assert!(app.interaction.settings_modal_hit_map.is_none());
 
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
     let _ = render_screen(&mut app, 90, 26);
-    let hit_map2 = app.interaction.settings_modal_hit_map.expect("repopulated hit map");
+    let hit_map2 = app
+        .interaction
+        .settings_modal_hit_map
+        .expect("repopulated hit map");
     assert!(app.handle_mouse_event(mouse_left(hit_map2.list_area.x + 2, hit_map2.list_area.y)));
     assert!(app.interaction.settings_modal_hit_map.is_none());
 }

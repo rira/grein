@@ -185,19 +185,30 @@ impl SnapshotService {
         }
 
         let cwd = if compare_to.is_none() {
-            match self.runtime.storage.get_thread(&snapshot.thread_id).map_err(storage_err)? {
+            match self
+                .runtime
+                .storage
+                .get_thread(&snapshot.thread_id)
+                .map_err(storage_err)?
+            {
                 Some(thread) => {
                     let dir = self.runtime.effective_thread_dir(&thread).await;
                     let is_dir = tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir());
                     let matches_root = if is_dir {
                         let (rt, d) = (Arc::clone(&self.runtime), dir.clone());
-                        tokio::task::spawn_blocking(move || rt.resolve_canonical_workspace_root_str(&d))
-                            .await
-                            .is_ok_and(|r| r == snapshot.workspace_root)
+                        tokio::task::spawn_blocking(move || {
+                            rt.resolve_canonical_workspace_root_str(&d)
+                        })
+                        .await
+                        .is_ok_and(|r| r == snapshot.workspace_root)
                     } else {
                         false
                     };
-                    if matches_root { dir } else { self.runtime.resolve_snapshot_anchor_dir(&snapshot).await }
+                    if matches_root {
+                        dir
+                    } else {
+                        self.runtime.resolve_snapshot_anchor_dir(&snapshot).await
+                    }
                 }
                 None => self.runtime.resolve_snapshot_anchor_dir(&snapshot).await,
             }
@@ -346,7 +357,9 @@ impl SnapshotService {
             let matched = if let Some(cached) = canon_cache.get(&raw) {
                 cached == canon_cwd
             } else {
-                let resolved = tokio::fs::canonicalize(&raw).await.unwrap_or_else(|_| raw.clone());
+                let resolved = tokio::fs::canonicalize(&raw)
+                    .await
+                    .unwrap_or_else(|_| raw.clone());
                 let is_eq = resolved == canon_cwd;
                 canon_cache.insert(raw, resolved);
                 is_eq
@@ -523,7 +536,9 @@ impl SnapshotService {
             self.rewind_thread_conversation(&thread, &canonical_id, target_node)?;
         }
 
-        self.runtime.diff_stat_refresh.trigger_refresh(&canonical_id);
+        self.runtime
+            .diff_stat_refresh
+            .trigger_refresh(&canonical_id);
         let meta = self.runtime.compute_thread_metadata_async().await?;
         if !meta.is_empty() {
             self.runtime

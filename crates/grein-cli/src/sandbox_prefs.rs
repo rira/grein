@@ -230,7 +230,8 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        self.overlay.import_str(raw, format, only_sections, replace_all)
+        self.overlay
+            .import_str(raw, format, only_sections, replace_all)
     }
 
     fn import_theme_str(
@@ -286,13 +287,22 @@ mod tests {
         drop(disk);
 
         let sandbox = SandboxPreferenceRepository::from_path(Some(&db_path)).expect("from_path");
-        assert_eq!(sandbox.theme().expect("read seeded"), Some("nord".to_string()));
+        assert_eq!(
+            sandbox.theme().expect("read seeded"),
+            Some("nord".to_string())
+        );
         sandbox
             .set_theme("dracula")
             .expect("sandbox writes stay writable in memory");
-        assert_eq!(sandbox.theme().expect("updated"), Some("dracula".to_string()));
+        assert_eq!(
+            sandbox.theme().expect("updated"),
+            Some("dracula".to_string())
+        );
 
         let reopened = UserPrefsStore::open(&db_path).expect("reopen disk store");
-        assert_eq!(reopened.theme().expect("disk unchanged"), Some("nord".to_string()));
+        assert_eq!(
+            reopened.theme().expect("disk unchanged"),
+            Some("nord".to_string())
+        );
     }
 }

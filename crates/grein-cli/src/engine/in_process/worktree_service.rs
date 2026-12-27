@@ -32,7 +32,12 @@ impl EngineRuntime {
             {
                 push_unique(PathBuf::from(ws));
             }
-            if let Some(cwd) = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(cwd) = thread
+                .cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 push_unique(PathBuf::from(cwd));
             }
         }
@@ -160,12 +165,9 @@ impl WorktreeService {
                 worktree_path.display()
             ))
         })?;
-        let path_str = canonical
-            .to_str()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| {
-                EngineError::InvalidParams("worktree path is not valid UTF-8".to_string())
-            })?;
+        let path_str = canonical.to_str().map(ToOwned::to_owned).ok_or_else(|| {
+            EngineError::InvalidParams("worktree path is not valid UTF-8".to_string())
+        })?;
 
         let already_inside_worktree = match thread.cwd.as_deref() {
             Some(cur) => {
@@ -319,41 +321,45 @@ impl WorktreeService {
         let workspace = Arc::clone(&self.runtime.workspace);
         let git_inspector = Arc::clone(&self.runtime.git_inspector);
 
-        let (canonical_target, changed) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, bool), EngineError> {
-            let canonical_target = std::fs::canonicalize(&raw_target).map_err(|_| {
-                EngineError::InvalidParams(format!(
-                    "target worktree path does not exist: {}",
-                    raw_target.display()
-                ))
-            })?;
-            if !canonical_target.is_dir() {
-                return Err(EngineError::InvalidParams(format!(
-                    "target worktree path is not a directory: {}",
-                    canonical_target.display()
-                )));
-            }
-            let discovered = workspace.list_worktrees(&search_paths, Some(&preferred_hint));
-            if !discovered.iter().any(|wt| wt.path == canonical_target) {
-                return Err(EngineError::InvalidParams(format!(
-                    "path is not a registered worktree: {}",
-                    canonical_target.display()
-                )));
-            }
+        let (canonical_target, changed) =
+            tokio::task::spawn_blocking(move || -> Result<(PathBuf, bool), EngineError> {
+                let canonical_target = std::fs::canonicalize(&raw_target).map_err(|_| {
+                    EngineError::InvalidParams(format!(
+                        "target worktree path does not exist: {}",
+                        raw_target.display()
+                    ))
+                })?;
+                if !canonical_target.is_dir() {
+                    return Err(EngineError::InvalidParams(format!(
+                        "target worktree path is not a directory: {}",
+                        canonical_target.display()
+                    )));
+                }
+                let discovered = workspace.list_worktrees(&search_paths, Some(&preferred_hint));
+                if !discovered.iter().any(|wt| wt.path == canonical_target) {
+                    return Err(EngineError::InvalidParams(format!(
+                        "path is not a registered worktree: {}",
+                        canonical_target.display()
+                    )));
+                }
 
-            let cur_canon = std::fs::canonicalize(&cur_cwd).unwrap_or(cur_cwd);
-            let cur_toplevel = if read_shadow_primary_root_from_ancestors(&cur_canon).is_some() {
-                None
-            } else {
-                git_inspector.resolve_worktree_toplevel(&cur_canon)
-            };
-            let changed = match cur_toplevel {
-                Some(top) => top != canonical_target,
-                None => cur_canon != canonical_target,
-            };
-            Ok((canonical_target, changed))
-        })
-        .await
-        .map_err(|e| EngineError::Transport(format!("switch_thread_worktree task panicked: {e}")))??;
+                let cur_canon = std::fs::canonicalize(&cur_cwd).unwrap_or(cur_cwd);
+                let cur_toplevel = if read_shadow_primary_root_from_ancestors(&cur_canon).is_some()
+                {
+                    None
+                } else {
+                    git_inspector.resolve_worktree_toplevel(&cur_canon)
+                };
+                let changed = match cur_toplevel {
+                    Some(top) => top != canonical_target,
+                    None => cur_canon != canonical_target,
+                };
+                Ok((canonical_target, changed))
+            })
+            .await
+            .map_err(|e| {
+                EngineError::Transport(format!("switch_thread_worktree task panicked: {e}"))
+            })??;
 
         let target_str = canonical_target
             .to_str()
@@ -398,11 +404,7 @@ impl WorktreeService {
         Ok(target_str)
     }
 
-    pub(super) async fn remove_worktree(
-        &self,
-        path: &str,
-        force: bool,
-    ) -> Result<(), EngineError> {
+    pub(super) async fn remove_worktree(&self, path: &str, force: bool) -> Result<(), EngineError> {
         let trimmed = path.trim();
         if trimmed.is_empty() {
             return Err(EngineError::InvalidParams(
@@ -427,8 +429,7 @@ impl WorktreeService {
                 })?;
                 let discovered =
                     workspace_for_inspect.list_worktrees(&search_paths, Some(&preferred_hint));
-                let Some(target_idx) =
-                    discovered.iter().position(|wt| wt.path == canonical_target)
+                let Some(target_idx) = discovered.iter().position(|wt| wt.path == canonical_target)
                 else {
                     return Err(EngineError::InvalidParams(format!(
                         "path is not a registered worktree: {}",

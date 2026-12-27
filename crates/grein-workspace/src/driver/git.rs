@@ -123,8 +123,10 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
             return Ok(fs::canonicalize(&legacy_dir).unwrap_or(legacy_dir));
         }
 
-        let allocator =
-            WorktreeAllocator::with_worktrees_base(GitRepository::new(primary_root), worktrees_base);
+        let allocator = WorktreeAllocator::with_worktrees_base(
+            GitRepository::new(primary_root),
+            worktrees_base,
+        );
         let mut session = allocator.open_session_auto_named(ThreadId::from(tid))?;
         session.transition_to_isolated_worktree()?;
         let dir = session.working_directory().to_path_buf();
@@ -196,9 +198,7 @@ impl WorktreePatchPort for GitWorktreeDriver {
             )
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("create worktree task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("create worktree task failed: {err}")))?
     }
 
     async fn compute_delta_from_base(
@@ -212,9 +212,7 @@ impl WorktreePatchPort for GitWorktreeDriver {
             crate::patch_apply::compute_delta_from_base(&worktree_dir, base_ref.as_deref())
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("compute delta task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("compute delta task failed: {err}")))?
     }
 
     async fn preview_apply_3way(
@@ -230,9 +228,7 @@ impl WorktreePatchPort for GitWorktreeDriver {
             crate::patch_apply::preview_apply_3way(&target_dir, base_ref.as_deref(), &racer_dir)
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("preview apply task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("preview apply task failed: {err}")))?
     }
 
     async fn apply_winner_3way(
@@ -254,9 +250,7 @@ impl WorktreePatchPort for GitWorktreeDriver {
             )
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("apply winner task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("apply winner task failed: {err}")))?
     }
 }
 
@@ -287,9 +281,7 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
             crate::snapshot_git::restore_git_snapshot_in_place(&dir, &handle)
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("snapshot restore task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("snapshot restore task failed: {err}")))?
     }
 
     async fn fork_worktree_from_snapshot(
@@ -314,9 +306,7 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
             )
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("snapshot fork task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("snapshot fork task failed: {err}")))?
     }
 
     async fn diff_snapshots(
@@ -333,9 +323,7 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
             crate::snapshot_git::diff_git_snapshots(&dir, &from, to.as_ref(), max_lines)
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("snapshot diff task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("snapshot diff task failed: {err}")))?
     }
 
     async fn delete_snapshot(
@@ -349,9 +337,7 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
             crate::snapshot_git::delete_git_snapshot(&root, &handle)
         })
         .await
-        .map_err(|err| {
-            WorkspaceError::GitError(format!("snapshot delete task failed: {err}"))
-        })?
+        .map_err(|err| WorkspaceError::GitError(format!("snapshot delete task failed: {err}")))?
     }
 
     async fn delete_snapshots_batch(

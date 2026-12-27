@@ -17,9 +17,9 @@ use grein_cli::bootstrap::registry::{
 };
 use grein_cli::discovery::AcpAgentKind;
 use grein_cli::engine::{
-    AcpBackendConfig, AgentTurnPort, AutocompleteContextPort, EngineDependencies,
-    InProcessEngine, PermissionDecisionPayload, ShellUseCasePort, TerminalPtyUseCasePort,
-    ThreadUseCasePort, WorktreeUseCasePort,
+    AcpBackendConfig, AgentTurnPort, AutocompleteContextPort, EngineDependencies, InProcessEngine,
+    PermissionDecisionPayload, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    WorktreeUseCasePort,
 };
 use grein_cli::subagent_watch::{EventEmitter, SubagentObserverPort};
 use grein_core::blackboard::BlackboardEntry;
@@ -41,8 +41,7 @@ use grein_tui::clipboard::{
 use grein_workspace::allocator::WorkspaceError;
 use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::port::{
-    GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
-    WorkspaceIsolationPort,
+    GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle, WorkspaceIsolationPort,
 };
 use grein_workspace::worktrees::DiscoveredWorktree;
 use serde_json::json;
@@ -489,7 +488,11 @@ impl DagStorage for StubSessionRepository {
         Ok(out)
     }
 
-    fn create_thread(&self, parent_node_id: &CoreUuid, anchor_id: &CoreUuid) -> CoreResult<CoreUuid> {
+    fn create_thread(
+        &self,
+        parent_node_id: &CoreUuid,
+        anchor_id: &CoreUuid,
+    ) -> CoreResult<CoreUuid> {
         self.create_thread_with_parent(NodeId(*parent_node_id), AnchorId(*anchor_id), None, None)
             .map(|id| id.0)
     }
@@ -800,13 +803,7 @@ impl SessionRepository for StubSessionRepository {
     }
 
     fn delete_blackboard_entry(&self, key: &str) -> CoreResult<bool> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap()
-            .blackboard
-            .remove(key)
-            .is_some())
+        Ok(self.state.lock().unwrap().blackboard.remove(key).is_some())
     }
 
     fn update_thread_profile_id(
@@ -1047,19 +1044,15 @@ impl AgentDriver for StubAgentDriver {
             .unwrap()
             .permission_responses
             .push((request_id, option_id.map(ToOwned::to_owned)));
-        let active_sessions: Vec<String> = self
-            .subscribers
-            .lock()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
+        let active_sessions: Vec<String> =
+            self.subscribers.lock().unwrap().keys().cloned().collect();
         for sid in active_sessions {
             self.emit(
                 &sid,
                 DriverEvent::StreamChunk {
                     session_id: sid.clone(),
-                    text: format!("approved:{}", option_id.unwrap_or("none")), parent_tool_use_id: None,
+                    text: format!("approved:{}", option_id.unwrap_or("none")),
+                    parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -1102,7 +1095,11 @@ impl AgentDriver for StubAgentDriver {
     }
 
     async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {
-        self.records.lock().unwrap().prompts.push(prompt.to_string());
+        self.records
+            .lock()
+            .unwrap()
+            .prompts
+            .push(prompt.to_string());
         if prompt == "needs-permission" {
             self.emit(
                 session_id,
@@ -1155,7 +1152,8 @@ impl AgentDriver for StubAgentDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("echo:{prompt}"), parent_tool_use_id: None,
+                text: format!("echo:{prompt}"),
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -1643,18 +1641,19 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         vec!["sa-1".to_string()]
     );
     assert_eq!(
-        *agent_factory
-            .records
-            .lock()
-            .unwrap()
-            .prompts,
+        *agent_factory.records.lock().unwrap().prompts,
         vec!["hello di".to_string()]
     );
 
-    let updated_opts =
-        AgentTurnPort::set_agent_config(engine.as_ref(), &main.thread_id, "model", "stub-pro", true)
-            .await
-            .expect("set_agent_config");
+    let updated_opts = AgentTurnPort::set_agent_config(
+        engine.as_ref(),
+        &main.thread_id,
+        "model",
+        "stub-pro",
+        true,
+    )
+    .await
+    .expect("set_agent_config");
     assert!(updated_opts
         .config_options
         .iter()
@@ -1706,14 +1705,20 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         .await
         .expect("cancel_turn");
     assert_eq!(
-        agent_factory.records.lock().unwrap().cancelled_sessions.len(),
+        agent_factory
+            .records
+            .lock()
+            .unwrap()
+            .cancelled_sessions
+            .len(),
         1
     );
 
     // Shell + AutocompleteContextPort
-    let shell_res = ShellUseCasePort::run_shell_command(engine.as_ref(), &main.thread_id, "echo hi")
-        .await
-        .expect("run_shell_command");
+    let shell_res =
+        ShellUseCasePort::run_shell_command(engine.as_ref(), &main.thread_id, "echo hi")
+            .await
+            .expect("run_shell_command");
     assert_eq!(shell_res.stdout, "stub-out:echo hi");
     assert_eq!(*shell.commands.lock().unwrap(), vec!["echo hi".to_string()]);
 
@@ -1756,7 +1761,10 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         .expect("pty_restart");
     assert_eq!(pty_spawner.spawn_count.load(Ordering::Relaxed), 2);
     assert_eq!(
-        *pty_spawner.handles.lock().unwrap()[0].writes.lock().unwrap(),
+        *pty_spawner.handles.lock().unwrap()[0]
+            .writes
+            .lock()
+            .unwrap(),
         vec![b"ls\n".to_vec()]
     );
 

@@ -18,7 +18,11 @@ impl App {
                     .map(|&s| format!("/:{s}")),
             );
         } else if trimmed_input.starts_with('/') {
-            if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
+            if let Some(cmds) = self
+                .thread_store
+                .thread_commands
+                .get(&self.thread_store.active_thread_id)
+            {
                 for cmd in cmds {
                     let name = cmd.name.trim();
                     if !name.is_empty() {
@@ -27,7 +31,10 @@ impl App {
                         } else {
                             format!("/{name}")
                         };
-                        if !slash_commands.iter().any(|existing| existing == &normalized) {
+                        if !slash_commands
+                            .iter()
+                            .any(|existing| existing == &normalized)
+                        {
                             slash_commands.push(normalized);
                         }
                     }
@@ -39,13 +46,15 @@ impl App {
 
     fn build_git_branches_for_completion(&self) -> Vec<String> {
         let mut git_branches: Vec<String> = self
-            .worktree_panel.worktrees
+            .worktree_panel
+            .worktrees
             .iter()
             .filter_map(|w| w.branch.clone())
             .filter(|b| !b.trim().is_empty())
             .collect();
         if let Some(branch) = self
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(&self.thread_store.active_thread_id)
             .and_then(|m| m.git_branch.as_deref())
             .map(str::trim)
@@ -62,7 +71,8 @@ impl App {
         self.worktree_panel.worktree_autocomplete_open
             || self.has_visible_slash_popup()
             || self
-                .composer.composer_completion
+                .composer
+                .composer_completion
                 .as_ref()
                 .and_then(|c| c.active())
                 .is_some()
@@ -80,7 +90,8 @@ impl App {
             return;
         }
 
-        let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        let cursor =
+            clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
         let trimmed_input = self.composer.input_buffer.trim_start();
         if let Some(next_ch) = self.composer.input_buffer[cursor..].chars().next() {
             if is_token_char(next_ch)
@@ -101,24 +112,23 @@ impl App {
         };
 
         let before_cursor = &self.composer.input_buffer[..cursor];
-        let slash_commands = if matches!(mode, CompletionMode::GreinCommand)
-            || trimmed_input.starts_with('/')
-        {
-            self.build_slash_commands_for_input(trimmed_input)
-        } else {
-            Vec::new()
-        };
+        let slash_commands =
+            if matches!(mode, CompletionMode::GreinCommand) || trimmed_input.starts_with('/') {
+                self.build_slash_commands_for_input(trimmed_input)
+            } else {
+                Vec::new()
+            };
         let command_arg_candidates = if mode == CompletionMode::GreinCommand {
             resolve_composer_arg_candidates(self, before_cursor)
         } else {
             Vec::new()
         };
-        let git_branches = if mode == CompletionMode::LlmPlusShell && !trimmed_input.starts_with('/')
-        {
-            self.build_git_branches_for_completion()
-        } else {
-            Vec::new()
-        };
+        let git_branches =
+            if mode == CompletionMode::LlmPlusShell && !trimmed_input.starts_with('/') {
+                self.build_git_branches_for_completion()
+            } else {
+                Vec::new()
+            };
 
         let cwd = self
             .effective_thread_cwd(&self.thread_store.active_thread_id)
@@ -141,7 +151,8 @@ impl App {
             let transcript_text = if !self.thread_store.active_transcript_md.is_empty() {
                 self.thread_store.active_transcript_md.as_str()
             } else {
-                self.thread_store.thread_transcripts
+                self.thread_store
+                    .thread_transcripts
                     .get(active_thread_id)
                     .map(String::as_str)
                     .unwrap_or("")
@@ -195,10 +206,8 @@ impl App {
     }
 
     pub fn accept_composer_completion(&mut self) -> bool {
-        let Some((token_start, prefix, full_text, suffix, is_full_line)) = self
-            .composer.composer_completion
-            .as_ref()
-            .and_then(|ac| {
+        let Some((token_start, prefix, full_text, suffix, is_full_line)) =
+            self.composer.composer_completion.as_ref().and_then(|ac| {
                 ac.active().map(|s| {
                     (
                         ac.token_start,
@@ -218,7 +227,9 @@ impl App {
                 || (!full_text.starts_with(&prefix) && prefix.starts_with(['~', '.', '/'])))
         {
             let start = clamp_char_boundary(&self.composer.input_buffer, token_start);
-            self.composer.input_buffer.replace_range(start..pos, &full_text);
+            self.composer
+                .input_buffer
+                .replace_range(start..pos, &full_text);
             self.composer.cursor_position = start + full_text.len();
         } else {
             self.composer.input_buffer.insert_str(pos, &suffix);
@@ -249,7 +260,8 @@ impl App {
             "on" | "true" | "1" | "yes" => Some(true),
             "off" | "false" | "0" | "no" => Some(false),
             _ => {
-                self.interaction.status_notice = Some("Usage: /:autocomplete [on|off|status]".to_string());
+                self.interaction.status_notice =
+                    Some("Usage: /:autocomplete [on|off|status]".to_string());
                 None
             }
         };

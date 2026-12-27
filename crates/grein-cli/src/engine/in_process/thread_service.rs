@@ -87,7 +87,11 @@ impl ThreadService {
                     if let Some(first) = existing_threads
                         .iter()
                         .find(|t| t.kind == ThreadKind::Agent)
-                        .or_else(|| existing_threads.iter().find(|t| t.kind != ThreadKind::Group))
+                        .or_else(|| {
+                            existing_threads
+                                .iter()
+                                .find(|t| t.kind != ThreadKind::Group)
+                        })
                     {
                         if first.kind != ThreadKind::Agent {
                             return Err(EngineError::InvalidParams(format!(
@@ -358,14 +362,9 @@ impl ThreadService {
                         path.display()
                     ))
                 })?;
-                Some(
-                    canonical
-                        .to_str()
-                        .map(ToOwned::to_owned)
-                        .ok_or_else(|| {
-                            EngineError::InvalidParams("group cwd is not valid UTF-8".to_string())
-                        })?,
-                )
+                Some(canonical.to_str().map(ToOwned::to_owned).ok_or_else(|| {
+                    EngineError::InvalidParams("group cwd is not valid UTF-8".to_string())
+                })?)
             }
             None => None,
         };

@@ -210,7 +210,10 @@ fn normalize_mount_target(target: &str) -> Result<String, ContainerError> {
     Ok(format!("/{}", parts.join("/")))
 }
 
-fn normalize_mount_source(source: &std::path::Path, source_str: &str) -> Result<String, ContainerError> {
+fn normalize_mount_source(
+    source: &std::path::Path,
+    source_str: &str,
+) -> Result<String, ContainerError> {
     let mut parts = Vec::new();
     for component in source.components() {
         match component {

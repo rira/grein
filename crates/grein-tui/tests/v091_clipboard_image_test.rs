@@ -154,10 +154,8 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Self {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "grein-v091-{prefix}-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("grein-v091-{prefix}-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).expect("create temp dir");
         Self { path: dir }
     }
@@ -201,18 +199,39 @@ fn alt(c: char) -> KeyEvent {
 
 #[test]
 fn detect_mime_and_normalization_cover_png_jpeg_gif_webp_bmp_tiff_and_aliases() {
-    assert_eq!(detect_image_mime_type(b"\x89PNG\r\n\x1a\nIHDR"), Some("image/png"));
-    assert_eq!(detect_image_mime_type(b"\xff\xd8\xff\xe0JFIF"), Some("image/jpeg"));
+    assert_eq!(
+        detect_image_mime_type(b"\x89PNG\r\n\x1a\nIHDR"),
+        Some("image/png")
+    );
+    assert_eq!(
+        detect_image_mime_type(b"\xff\xd8\xff\xe0JFIF"),
+        Some("image/jpeg")
+    );
     assert_eq!(detect_image_mime_type(b"GIF87a\x01\x00"), Some("image/gif"));
     assert_eq!(detect_image_mime_type(b"GIF89a\x01\x00"), Some("image/gif"));
-    assert_eq!(detect_image_mime_type(b"RIFF\x10\x00\x00\x00WEBPVP8 "), Some("image/webp"));
-    assert_eq!(detect_image_mime_type(b"BM\x36\x00\x00\x00"), Some("image/bmp"));
-    assert_eq!(detect_image_mime_type(b"II*\x00\x08\x00\x00\x00"), Some("image/tiff"));
-    assert_eq!(detect_image_mime_type(b"MM\x00*\x00\x00\x00\x08"), Some("image/tiff"));
+    assert_eq!(
+        detect_image_mime_type(b"RIFF\x10\x00\x00\x00WEBPVP8 "),
+        Some("image/webp")
+    );
+    assert_eq!(
+        detect_image_mime_type(b"BM\x36\x00\x00\x00"),
+        Some("image/bmp")
+    );
+    assert_eq!(
+        detect_image_mime_type(b"II*\x00\x08\x00\x00\x00"),
+        Some("image/tiff")
+    );
+    assert_eq!(
+        detect_image_mime_type(b"MM\x00*\x00\x00\x00\x08"),
+        Some("image/tiff")
+    );
     assert_eq!(detect_image_mime_type(b"not an image"), None);
 
     assert_eq!(normalize_image_mime_type("image/x-bmp"), "image/bmp");
-    assert_eq!(normalize_image_mime_type("IMAGE/X-MS-BMP; charset=binary"), "image/bmp");
+    assert_eq!(
+        normalize_image_mime_type("IMAGE/X-MS-BMP; charset=binary"),
+        "image/bmp"
+    );
     assert_eq!(normalize_image_mime_type("image/jpg"), "image/jpeg");
 
     let bmp_bytes = b"BM\x24\x00\x00\x00\x00\x00".to_vec();
@@ -276,7 +295,10 @@ fn macos_osascript_jxa_script_fixes_broken_nsdictionary_and_supports_nsimage_and
     assert!(script.contains("NSPasteboardTypeFileURL"));
     assert!(script.contains("img.TIFFRepresentation"));
     assert!(!script.contains("TIFFRepresentation()"));
-    assert!(!script.contains("$()"), "broken $() must not appear in JXA script");
+    assert!(
+        !script.contains("$()"),
+        "broken $() must not appear in JXA script"
+    );
 }
 
 #[test]
@@ -301,10 +323,14 @@ fn wayland_backend_passes_no_newline_handles_no_suitable_type_and_surfaces_stder
         ScriptedCall {
             expected_program: "wl-paste",
             expected_args: vec!["--list-types"],
-            response: err_output(1, b"  Failed to connect to a Wayland server: Connection refused\n"),
+            response: err_output(
+                1,
+                b"  Failed to connect to a Wayland server: Connection refused\n",
+            ),
         },
     ]);
-    let backend = WaylandImageReaderBackend::with_runner(Arc::clone(&runner) as Arc<dyn CommandRunner>);
+    let backend =
+        WaylandImageReaderBackend::with_runner(Arc::clone(&runner) as Arc<dyn CommandRunner>);
 
     let att = backend.read_image().expect("ok").expect("png");
     assert_eq!(att.mime_type, "image/png");
@@ -314,21 +340,32 @@ fn wayland_backend_passes_no_newline_handles_no_suitable_type_and_surfaces_stder
     assert_eq!(backend.read_image(), Ok(None));
 
     let err = backend.read_image().unwrap_err();
-    assert!(err.contains("Connection refused"), "expected stderr in error: {err}");
+    assert!(
+        err.contains("Connection refused"),
+        "expected stderr in error: {err}"
+    );
 }
 
 #[test]
 fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_for_wslg() {
     let x11_called = Arc::new(AtomicBool::new(false));
-    let wayland_ok_none = RecordingImageReader::boxed("wl-paste", Arc::new(AtomicBool::new(false)), Ok(None));
-    let x11_guard = RecordingImageReader::boxed("xclip", Arc::clone(&x11_called), Err("should not run".to_string()));
+    let wayland_ok_none =
+        RecordingImageReader::boxed("wl-paste", Arc::new(AtomicBool::new(false)), Ok(None));
+    let x11_guard = RecordingImageReader::boxed(
+        "xclip",
+        Arc::clone(&x11_called),
+        Err("should not run".to_string()),
+    );
 
     // Non-WSL Wayland chain stops immediately when wl-paste reports no image.
     assert_eq!(
         read_image_with_backends(&[wayland_ok_none.clone(), x11_guard]),
         Ok(None)
     );
-    assert!(!x11_called.load(Ordering::SeqCst), "xclip must not run after non-WSL Wayland Ok(None)");
+    assert!(
+        !x11_called.load(Ordering::SeqCst),
+        "xclip must not run after non-WSL Wayland Ok(None)"
+    );
 
     let sample_png = encode_image_attachment(b"\x89PNG\r\n\x1a\nwsl-fallback")
         .unwrap()
@@ -338,7 +375,8 @@ fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_for_wslg() 
         Arc::new(AtomicBool::new(false)),
         Ok(Some(sample_png.clone())),
     );
-    let x11_empty = RecordingImageReader::boxed("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
+    let x11_empty =
+        RecordingImageReader::boxed("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
     // WSLg Wayland chain must continue past empty wl-paste/xclip to powershell.exe.
     assert_eq!(
         read_image_with_backends(&[wayland_ok_none, x11_empty.clone(), wsl_ok.clone()]),
@@ -370,8 +408,12 @@ fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_for_wslg() 
     );
 
     // On WSLg, dead Wayland/X11 sockets must not mask a clean Ok(None) from powershell.exe.
-    let wsl_empty = RecordingImageReader::boxed("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
-    assert_eq!(read_image_with_backends(&[wl_err, x11_err, wsl_empty]), Ok(None));
+    let wsl_empty =
+        RecordingImageReader::boxed("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
+    assert_eq!(
+        read_image_with_backends(&[wl_err, x11_err, wsl_empty]),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -457,7 +499,11 @@ fn wsl_powershell_backend_and_platform_driver_registration() {
         None,
         Some("5.15.167.4-microsoft-standard-WSL2")
     ));
-    assert!(!is_wsl_from_env_and_kernel(None, None, Some("6.12.0-generic")));
+    assert!(!is_wsl_from_env_and_kernel(
+        None,
+        None,
+        Some("6.12.0-generic")
+    ));
     assert!(WslPowershellImageReaderBackend::SCRIPT.contains("GetFileDropList"));
 
     let wsl_driver = ChainedClipboardDriver::for_platform_with_wsl(false, true, true);
@@ -493,22 +539,36 @@ fn paste_from_clipboard_prefers_image_over_text_and_surfaces_empty_or_error_noti
         Ok("https://example.com/screenshot.png".to_string()),
         Ok(Some(png_att.clone())),
     ));
-    let mut app = App::with_services(TuiServices::default().with_clipboard(Arc::clone(&both_clip) as Arc<dyn ClipboardPort>));
+    let mut app = App::with_services(
+        TuiServices::default().with_clipboard(Arc::clone(&both_clip) as Arc<dyn ClipboardPort>),
+    );
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(ctrl('v')));
     assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
-    assert!(app.composer_input().is_empty(), "text must not be pasted when image attached");
+    assert!(
+        app.composer_input().is_empty(),
+        "text must not be pasted when image attached"
+    );
     assert!(!both_clip.read_clipboard_called.load(Ordering::SeqCst));
 
     assert!(app.handle_key_event(alt('v')));
-    assert_eq!(app.composer.pending_attachments, vec![png_att.clone(), png_att]);
-    assert!(app.composer_input().is_empty(), "Alt+V must not insert literal 'v'");
+    assert_eq!(
+        app.composer.pending_attachments,
+        vec![png_att.clone(), png_att]
+    );
+    assert!(
+        app.composer_input().is_empty(),
+        "Alt+V must not insert literal 'v'"
+    );
 
     let empty_clip = Arc::new(BothTextAndImageClipboard::new(Ok(String::new()), Ok(None)));
     app.services = TuiServices::default().with_clipboard(empty_clip);
     assert!(app.handle_key_event(ctrl('v')));
-    assert_eq!(app.interaction.status_notice.as_deref(), Some("Clipboard is empty"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Clipboard is empty")
+    );
 
     let err_clip = Arc::new(BothTextAndImageClipboard::new(
         Err("xclip failed".to_string()),
@@ -517,7 +577,8 @@ fn paste_from_clipboard_prefers_image_over_text_and_surfaces_empty_or_error_noti
     app.services = TuiServices::default().with_clipboard(err_clip);
     assert!(app.handle_key_event(ctrl('v')));
     assert!(app
-        .interaction.status_notice
+        .interaction
+        .status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Paste failed:") && n.contains("Connection refused")));
 }
@@ -745,8 +806,9 @@ impl ClipboardPort for BlockingCopyClipboard {
 fn async_clipboard_flag_queues_actions_without_blocking_while_default_stays_sync() {
     let (_tx, rx) = std::sync::mpsc::channel();
     let blocked = Arc::new(BlockingCopyClipboard::new(rx));
-    let mut async_app =
-        App::with_services(TuiServices::default().with_clipboard(Arc::clone(&blocked) as Arc<dyn ClipboardPort>));
+    let mut async_app = App::with_services(
+        TuiServices::default().with_clipboard(Arc::clone(&blocked) as Arc<dyn ClipboardPort>),
+    );
     async_app.ui_prefs.async_clipboard = true;
     async_app.thread_store.active_transcript_md = "## Assistant\nhello async".to_string();
 
@@ -754,35 +816,33 @@ fn async_clipboard_flag_queues_actions_without_blocking_while_default_stays_sync
     async_app.submit_composer_prompt("/:copy");
     assert!(start.elapsed() < Duration::from_millis(100));
     assert!(!blocked.copy_called.load(Ordering::SeqCst));
-    assert_eq!(async_app.interaction.last_copied_text.as_deref(), Some("hello async"));
-    assert!(async_app
-        .pending_actions
-        .iter()
-        .any(|a| matches!(
-            a,
-            AppAction::CopyToClipboard { kind, text, osc52_copied: false }
-                if kind == "last reply" && text == "hello async"
-        )));
+    assert_eq!(
+        async_app.interaction.last_copied_text.as_deref(),
+        Some("hello async")
+    );
+    assert!(async_app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::CopyToClipboard { kind, text, osc52_copied: false }
+            if kind == "last reply" && text == "hello async"
+    )));
 
     async_app.pending_actions.clear();
     assert!(async_app.handle_key_event(ctrl('v')));
     assert!(async_app.composer_input().is_empty());
-    assert!(async_app
-        .pending_actions
-        .iter()
-        .any(|a| matches!(
-            a,
-            AppAction::PasteClipboard {
-                prefer_image: true,
-                primary: false
-            }
-        )));
+    assert!(async_app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PasteClipboard {
+            prefer_image: true,
+            primary: false
+        }
+    )));
 
     let (sync_tx, sync_rx) = std::sync::mpsc::channel();
     sync_tx.send(()).unwrap();
     let sync_clip = Arc::new(BlockingCopyClipboard::new(sync_rx));
-    let mut sync_app =
-        App::with_services(TuiServices::default().with_clipboard(Arc::clone(&sync_clip) as Arc<dyn ClipboardPort>));
+    let mut sync_app = App::with_services(
+        TuiServices::default().with_clipboard(Arc::clone(&sync_clip) as Arc<dyn ClipboardPort>),
+    );
     assert!(!sync_app.ui_prefs.async_clipboard);
     sync_app.thread_store.active_transcript_md = "## Assistant\nhello sync".to_string();
     sync_app.submit_composer_prompt("/:copy");
@@ -840,11 +900,17 @@ async fn runner_executes_clipboard_copy_off_main_ui_loop_without_blocking_input(
             Ok(())
         }
 
-        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
+        async fn resolve_permission(
+            &self,
+            _request_id: &str,
+            _approved: bool,
+        ) -> std::io::Result<()> {
             Ok(())
         }
 
-        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
             let (_tx, rx) = mpsc::unbounded_channel();
             Ok(rx)
         }
@@ -852,25 +918,28 @@ async fn runner_executes_clipboard_copy_off_main_ui_loop_without_blocking_input(
 
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let clip = Arc::new(BlockingCopyClipboard::new(release_rx));
-    let services = TuiServices::default().with_clipboard(Arc::clone(&clip) as Arc<dyn ClipboardPort>);
+    let services =
+        TuiServices::default().with_clipboard(Arc::clone(&clip) as Arc<dyn ClipboardPort>);
     let engine: Arc<dyn TuiEnginePort> = Arc::new(MinimalEngine);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let (key_tx, key_rx) = mpsc::unbounded_channel();
 
     for ch in "/:copy".chars() {
         key_tx
-            .send(Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .send(Event::Key(KeyEvent::new(
+                KeyCode::Char(ch),
+                KeyModifiers::NONE,
+            )))
             .unwrap();
     }
     key_tx
-        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
         .unwrap();
-    key_tx
-        .send(Event::Key(ctrl('g')))
-        .unwrap();
-    key_tx
-        .send(Event::Key(ctrl('c')))
-        .unwrap();
+    key_tx.send(Event::Key(ctrl('g'))).unwrap();
+    key_tx.send(Event::Key(ctrl('c'))).unwrap();
     drop(key_tx);
 
     let start = Instant::now();

@@ -17,7 +17,11 @@ fn provider_display_for_id(providers: &[AgentProviderInfo], id: &str) -> String 
         .unwrap_or_else(|| id.to_string())
 }
 
-pub(super) fn palette_window_bounds(total: usize, selected: usize, max_visible: usize) -> (usize, usize) {
+pub(super) fn palette_window_bounds(
+    total: usize,
+    selected: usize,
+    max_visible: usize,
+) -> (usize, usize) {
     let clamped_sel = selected.min(total.saturating_sub(1));
     let start = if max_visible == 0 || total <= max_visible {
         0
@@ -63,7 +67,8 @@ pub(super) fn render_agent_picker_modal(
         picker.target_thread_id.as_str()
     };
     let active_provider_id = state
-        .thread_store.thread_meta
+        .thread_store
+        .thread_meta
         .get(target_id)
         .and_then(|m| m.agent_provider.as_deref())
         .map(str::trim)
@@ -77,7 +82,8 @@ pub(super) fn render_agent_picker_modal(
         .map(|p| p.display_name.clone())
         .or_else(|| {
             state
-                .ui_prefs.default_agent_provider
+                .ui_prefs
+                .default_agent_provider
                 .as_deref()
                 .map(|id| provider_display_for_id(providers, id))
         })
@@ -127,7 +133,9 @@ pub(super) fn render_agent_picker_modal(
                 let name = provider.display_name.as_str();
                 let used_w = 4 + name.chars().count() + suffix.chars().count();
                 let right_w = status_label.chars().count() + 1;
-                let gap = (inner.width as usize).saturating_sub(used_w + right_w).max(1);
+                let gap = (inner.width as usize)
+                    .saturating_sub(used_w + right_w)
+                    .max(1);
 
                 if is_selected {
                     let bg = theme.selection_bg;

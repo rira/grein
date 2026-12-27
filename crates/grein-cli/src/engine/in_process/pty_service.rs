@@ -93,10 +93,9 @@ impl EngineRuntime {
                 candidate.display()
             ))
         })?;
-        canonical
-            .to_str()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| EngineError::InvalidParams("terminal cwd is not valid UTF-8".to_string()))
+        canonical.to_str().map(ToOwned::to_owned).ok_or_else(|| {
+            EngineError::InvalidParams("terminal cwd is not valid UTF-8".to_string())
+        })
     }
 
     pub(super) async fn teardown_active_pty(
@@ -355,10 +354,14 @@ impl PtyTerminalService {
             None => {
                 let default_profile = self.runtime.default_profile_name();
                 let resolved_path = PathBuf::from(&resolved_cwd);
-                let target_root = workspace_root
-                    .as_deref()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| self.runtime.resolve_canonical_workspace_root(&resolved_path));
+                let target_root =
+                    workspace_root
+                        .as_deref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            self.runtime
+                                .resolve_canonical_workspace_root(&resolved_path)
+                        });
                 let (root_group, group_created) = self.runtime.ensure_profile_root_group(
                     &resolved_path,
                     &target_root,
@@ -372,10 +375,7 @@ impl PtyTerminalService {
                     .storage
                     .insert_node(&root_node)
                     .map_err(storage_err)?;
-                let prof = root_group
-                    .profile_id
-                    .clone()
-                    .unwrap_or(default_profile);
+                let prof = root_group.profile_id.clone().unwrap_or(default_profile);
                 (root_node.id, Some(root_group.id), prof)
             }
         };
@@ -456,7 +456,9 @@ impl PtyTerminalService {
                     let remaining = bytes[written..].to_vec();
                     return tokio::task::spawn_blocking(move || session.write_bytes(&remaining))
                         .await
-                        .map_err(|e| EngineError::Transport(format!("PTY write task panicked: {e}")))?
+                        .map_err(|e| {
+                            EngineError::Transport(format!("PTY write task panicked: {e}"))
+                        })?
                         .map_err(|e| EngineError::Transport(format!("PTY write failed: {e}")));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}

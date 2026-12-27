@@ -291,7 +291,11 @@ async fn hydrated_thread_preserves_status_in_group_and_thread_created_events() {
     );
     thread.title = "StreamingThread".to_string();
     thread.kind = ThreadKind::Agent;
-    engine.runtime.storage.insert_thread(&thread).expect("thread");
+    engine
+        .runtime
+        .storage
+        .insert_thread(&thread)
+        .expect("thread");
 
     engine
         .runtime
@@ -316,8 +320,14 @@ async fn hydrated_thread_preserves_status_in_group_and_thread_created_events() {
             seen.insert(thread.id, thread.status);
         }
     }
-    assert_eq!(seen.get(&thread.id.0.to_string()), Some(&ThreadStatus::Streaming));
-    assert_eq!(seen.get(&group.id.0.to_string()), Some(&ThreadStatus::Error));
+    assert_eq!(
+        seen.get(&thread.id.0.to_string()),
+        Some(&ThreadStatus::Streaming)
+    );
+    assert_eq!(
+        seen.get(&group.id.0.to_string()),
+        Some(&ThreadStatus::Error)
+    );
 }
 
 #[tokio::test]
@@ -333,7 +343,13 @@ async fn unsolicited_permission_early_returns_rearm_quiet_timer() {
         engine.set_test_quiet_timeout(Duration::from_millis(40));
         let main = engine.ensure_main_thread().await.expect("main");
         let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
-        let leaf = engine.runtime.storage.get_thread(&tid).unwrap().unwrap().active_leaf_id;
+        let leaf = engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .active_leaf_id;
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let mut tui_rx = engine.subscribe_tui_events();
@@ -388,7 +404,13 @@ async fn idle_permission_prompt_user_and_deny_restores_waiting_and_completes() {
     engine.set_test_quiet_timeout(Duration::from_millis(40));
     let main = engine.ensure_main_thread().await.expect("main");
     let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
-    let leaf = engine.runtime.storage.get_thread(&tid).unwrap().unwrap().active_leaf_id;
+    let leaf = engine
+        .runtime
+        .storage
+        .get_thread(&tid)
+        .unwrap()
+        .unwrap()
+        .active_leaf_id;
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let mut tui_rx = engine.subscribe_tui_events();
@@ -448,7 +470,13 @@ async fn idle_permission_prompt_user_and_deny_restores_waiting_and_completes() {
     .expect("PermissionRequested");
 
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::PermissionRequired
     );
 
@@ -462,9 +490,10 @@ async fn idle_permission_prompt_user_and_deny_restores_waiting_and_completes() {
     timeout(Duration::from_secs(2), async {
         while let Some(ev) = tui_rx.recv().await {
             match ev {
-                TuiEngineEvent::ThreadStatusChanged { ref thread_id, ref status }
-                    if thread_id == &main.thread_id && status == "waiting" =>
-                {
+                TuiEngineEvent::ThreadStatusChanged {
+                    ref thread_id,
+                    ref status,
+                } if thread_id == &main.thread_id && status == "waiting" => {
                     saw_waiting = true;
                 }
                 TuiEngineEvent::TurnCompleted { ref thread_id, .. }
@@ -482,7 +511,13 @@ async fn idle_permission_prompt_user_and_deny_restores_waiting_and_completes() {
     assert!(saw_waiting, "deny must emit waiting status before idle");
     assert!(saw_completed, "deny must rearm unsolicited quiet timer");
     assert_eq!(
-        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .unwrap()
+            .status,
         ThreadStatus::Idle
     );
 }
@@ -494,7 +529,13 @@ async fn cancel_solicited_returns_true_after_prompt_completed_race() {
     let engine = build_engine(temp.path(), Arc::clone(&driver), None);
     let main = engine.ensure_main_thread().await.expect("main");
     let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
-    let leaf = engine.runtime.storage.get_thread(&tid).unwrap().unwrap().active_leaf_id;
+    let leaf = engine
+        .runtime
+        .storage
+        .get_thread(&tid)
+        .unwrap()
+        .unwrap()
+        .active_leaf_id;
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
 
@@ -585,7 +626,12 @@ async fn forced_hang_abort_invalidates_wedged_session_against_delayed_prompt_com
         .expect("turn cancelled cleanly");
 
     assert!(
-        !engine.runtime.lock().unwrap().active_acp_sessions.contains_key(&main.thread_id),
+        !engine
+            .runtime
+            .lock()
+            .unwrap()
+            .active_acp_sessions
+            .contains_key(&main.thread_id),
         "wedged session must be removed from active_acp_sessions"
     );
     assert_eq!(
@@ -597,7 +643,8 @@ async fn forced_hang_abort_invalidates_wedged_session_against_delayed_prompt_com
     // Delayed PromptCompleted on the aborted session must not terminate a new turn.
     let eng_turn2 = Arc::clone(&engine);
     let main_id2 = main.thread_id.clone();
-    let second = tokio::spawn(async move { eng_turn2.send_turn_for_thread(&main_id2, "next").await });
+    let second =
+        tokio::spawn(async move { eng_turn2.send_turn_for_thread(&main_id2, "next").await });
     timeout(Duration::from_secs(2), driver.prompt_entered.notified())
         .await
         .expect("second prompt entered");
@@ -610,7 +657,10 @@ async fn forced_hang_abort_invalidates_wedged_session_against_delayed_prompt_com
         },
     );
     tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!second.is_finished(), "delayed PromptCompleted on aborted session must be ignored");
+    assert!(
+        !second.is_finished(),
+        "delayed PromptCompleted on aborted session must be ignored"
+    );
 
     driver.emit(
         "rem-sess-2",
@@ -634,7 +684,10 @@ async fn forced_hang_abort_invalidates_wedged_session_against_delayed_prompt_com
         .expect("join")
         .expect("second turn ok");
     let transcript = engine.get_thread_transcript(&main.thread_id).await.unwrap();
-    assert_eq!(transcript.last().map(|t| t.content.as_str()), Some("fresh reply"));
+    assert_eq!(
+        transcript.last().map(|t| t.content.as_str()),
+        Some("fresh reply")
+    );
 
     engine.shutdown().await;
 }
@@ -651,14 +704,20 @@ async fn shutdown_driver_for_scope_waits_for_scope_gate_and_grace_period() {
 
     let temp = tempfile::tempdir().expect("tempdir");
     let engine = build_engine(temp.path(), Arc::clone(&driver), None);
-    let provider = engine.runtime.driver_registry.get("rem-stub").expect("provider");
+    let provider = engine
+        .runtime
+        .driver_registry
+        .get("rem-stub")
+        .expect("provider");
     let cfg = AcpSpawnConfig::new("/bin/rem-stub", Vec::<String>::new());
 
     let prov_spawn = Arc::clone(provider);
     let rt_spawn = Arc::clone(&engine.runtime);
     let spawn_task = tokio::spawn(async move {
         let seq = rt_spawn.driver_registry.next_generation_seq();
-        prov_spawn.ensure_driver_with_caps("scope-wt-1", &cfg, seq).await
+        prov_spawn
+            .ensure_driver_with_caps("scope-wt-1", &cfg, seq)
+            .await
     });
     timeout(Duration::from_secs(2), init_entered.notified())
         .await
@@ -669,7 +728,10 @@ async fn shutdown_driver_for_scope_waits_for_scope_gate_and_grace_period() {
         prov_sd.shutdown_driver_for_scope("scope-wt-1").await;
     });
     tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!sd_task.is_finished(), "shutdown_driver_for_scope must wait on scope_gate");
+    assert!(
+        !sd_task.is_finished(),
+        "shutdown_driver_for_scope must wait on scope_gate"
+    );
 
     init_block.notify_waiters();
     timeout(Duration::from_secs(2), spawn_task)
@@ -721,7 +783,13 @@ async fn unsolicited_permission_acp_mode_auto_allow_rearms_quiet_timer() {
     engine.set_test_quiet_timeout(Duration::from_millis(40));
     let main = engine.ensure_main_thread().await.expect("main");
     let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
-    let leaf = engine.runtime.storage.get_thread(&tid).unwrap().unwrap().active_leaf_id;
+    let leaf = engine
+        .runtime
+        .storage
+        .get_thread(&tid)
+        .unwrap()
+        .unwrap()
+        .active_leaf_id;
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let mut tui_rx = engine.subscribe_tui_events();
@@ -773,7 +841,11 @@ async fn unsolicited_permission_acp_mode_auto_allow_rearms_quiet_timer() {
         })
         .unwrap();
     ev_tx
-        .send(make_perm_event("sess-mode-auto", "perm-edit-1", Some("edit")))
+        .send(make_perm_event(
+            "sess-mode-auto",
+            "perm-edit-1",
+            Some("edit"),
+        ))
         .unwrap();
 
     timeout(Duration::from_secs(2), async {

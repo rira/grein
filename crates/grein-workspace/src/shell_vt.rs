@@ -112,7 +112,11 @@ impl ShellVtEmulator {
         let mut lines: Vec<String> = if alt {
             Vec::new()
         } else {
-            self.scrollback.completed_scrollback.iter().cloned().collect()
+            self.scrollback
+                .completed_scrollback
+                .iter()
+                .cloned()
+                .collect()
         };
         let has_non_empty_scrollback = !alt && lines.iter().any(|l| !l.is_empty());
 
@@ -237,7 +241,9 @@ fn avoid_splitting_ansi_escape(text: &str, end: usize) -> usize {
         return esc_idx;
     }
     if bytes[esc_idx + 1] == b'[' {
-        let terminated = bytes[esc_idx + 2..].iter().any(|&b| (0x40..=0x7e).contains(&b));
+        let terminated = bytes[esc_idx + 2..]
+            .iter()
+            .any(|&b| (0x40..=0x7e).contains(&b));
         if !terminated {
             return esc_idx;
         }
@@ -375,14 +381,20 @@ mod tests {
         let mut emu = ShellVtEmulator::new(3, 20);
         emu.process(b"\x1b[32mtop\x1b[0m\r\nmid\r\nlow\r\n\x1b[1;34mend\x1b[0m\r\n");
         let rendered = emu.render();
-        assert_eq!(rendered, "\x1b[32mtop\x1b[0m\nmid\nlow\n\x1b[34;1mend\x1b[0m\n");
+        assert_eq!(
+            rendered,
+            "\x1b[32mtop\x1b[0m\nmid\nlow\n\x1b[34;1mend\x1b[0m\n"
+        );
     }
 
     #[test]
     fn test_shell_vt_capture_avoids_splitting_sgr_on_truncation() {
         let mut cap = ShellVtCapture::new(6);
         cap.push(b"\x1b[32mhello\x1b[0m");
-        assert_eq!(cap.format_output("\n...[truncated]"), "\x1b[32mh\n...[truncated]");
+        assert_eq!(
+            cap.format_output("\n...[truncated]"),
+            "\x1b[32mh\n...[truncated]"
+        );
     }
 
     #[test]
@@ -395,7 +407,10 @@ mod tests {
         let mut large_cap = ShellVtCapture::new(8192);
         let large_flood = "x\r\n".repeat(4000);
         large_cap.push(large_flood.as_bytes());
-        assert_eq!(large_cap.emulator.scrollback.completed_scrollback.len(), 2048);
+        assert_eq!(
+            large_cap.emulator.scrollback.completed_scrollback.len(),
+            2048
+        );
     }
 
     #[test]

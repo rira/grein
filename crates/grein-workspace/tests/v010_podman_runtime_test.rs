@@ -35,7 +35,11 @@ impl ScriptedCommandRunner {
 }
 
 impl ContainerCommandRunner for ScriptedCommandRunner {
-    fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError> {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
         self.run_with_env(program, args, &[])
     }
 
@@ -76,7 +80,9 @@ fn err_out(code: i32, stderr: &str) -> Result<ContainerCommandOutput, ContainerE
 
 #[test]
 fn check_availability_handles_present_failed_and_missing_binary() {
-    let runner_ok = Arc::new(ScriptedCommandRunner::new(vec![ok_out("podman version 5.3.1\n")]));
+    let runner_ok = Arc::new(ScriptedCommandRunner::new(vec![ok_out(
+        "podman version 5.3.1\n",
+    )]));
     let runtime: Arc<dyn ContainerRuntimePort> =
         Arc::new(PodmanCliRuntime::with_runner("podman", runner_ok.clone()));
     assert_eq!(runtime.runtime_name(), "podman");
@@ -103,7 +109,10 @@ fn check_availability_handles_present_failed_and_missing_binary() {
     assert_eq!(missing_status.version, None);
     assert!(missing_status.detail.contains("podman not found"));
 
-    let runner_fail = Arc::new(ScriptedCommandRunner::new(vec![err_out(127, "broken install")]));
+    let runner_fail = Arc::new(ScriptedCommandRunner::new(vec![err_out(
+        127,
+        "broken install",
+    )]));
     let runtime_fail = PodmanCliRuntime::with_runner("podman", runner_fail);
     let fail_status = runtime_fail.check_availability();
     assert!(!fail_status.available);
@@ -315,7 +324,9 @@ fn build_stdio_command_supports_pod_and_standalone_and_validates_inputs() {
     let (_, standalone_args) = runtime
         .build_stdio_command(&standalone_spec)
         .expect("standalone stdio");
-    assert!(standalone_args.windows(2).any(|w| w == ["--network", "none"]));
+    assert!(standalone_args
+        .windows(2)
+        .any(|w| w == ["--network", "none"]));
 
     let bad_empty_image = ContainerRunSpec::default();
     assert!(matches!(
@@ -443,14 +454,8 @@ fn remove_pod_is_idempotent_on_missing_pod_and_propagates_real_errors() {
     ));
 
     let calls = runner.calls();
-    assert_eq!(
-        calls[0].args,
-        vec!["pod", "inspect", "grein-pod-0"]
-    );
-    assert_eq!(
-        calls[1].args,
-        vec!["pod", "rm", "-f", "grein-pod-0"]
-    );
+    assert_eq!(calls[0].args, vec!["pod", "inspect", "grein-pod-0"]);
+    assert_eq!(calls[1].args, vec!["pod", "rm", "-f", "grein-pod-0"]);
     assert_eq!(calls[2].args, vec!["pod", "inspect", "grein-pod-1"]);
 }
 
@@ -487,7 +492,10 @@ fn list_managed_pods_parses_json_variants_and_empty_outputs() {
     );
 
     assert!(runtime.list_managed_pods().expect("empty array").is_empty());
-    assert!(runtime.list_managed_pods().expect("empty stdout").is_empty());
+    assert!(runtime
+        .list_managed_pods()
+        .expect("empty stdout")
+        .is_empty());
     assert!(runtime.list_managed_pods().expect("null json").is_empty());
     assert!(matches!(
         runtime.list_managed_pods(),
@@ -532,7 +540,10 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
     let out = runner
         .run(
             "sh",
-            &["-c".to_string(), "printf hello; printf oops >&2".to_string()],
+            &[
+                "-c".to_string(),
+                "printf hello; printf oops >&2".to_string(),
+            ],
         )
         .expect("sh should succeed");
     assert_eq!(out.status_code, 0);
@@ -540,17 +551,17 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
     assert_eq!(out.stderr, "oops");
 
     let missing = runner.run("grein-nonexistent-podman-binary-xyz", &[]);
-    assert!(matches!(missing, Err(ContainerError::RuntimeUnavailable(_))));
+    assert!(matches!(
+        missing,
+        Err(ContainerError::RuntimeUnavailable(_))
+    ));
 
     let short_runner = SystemContainerCommandRunner::with_timeout(Duration::from_millis(80));
     let timed_out = short_runner.run("sh", &["-c".to_string(), "sleep 2".to_string()]);
     assert!(matches!(timed_out, Err(ContainerError::Io(_))));
 
     let started = std::time::Instant::now();
-    let orphan_timeout = short_runner.run(
-        "sh",
-        &["-c".to_string(), "sleep 10 & wait".to_string()],
-    );
+    let orphan_timeout = short_runner.run("sh", &["-c".to_string(), "sleep 10 & wait".to_string()]);
     assert!(matches!(orphan_timeout, Err(ContainerError::Io(_))));
     assert!(
         started.elapsed() < Duration::from_secs(2),
@@ -568,13 +579,19 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
                 "-e".to_string(),
                 "GREIN_TEST_SECRET".to_string(),
             ],
-            &[("GREIN_TEST_SECRET".to_string(), "top-secret-xyz".to_string())],
+            &[(
+                "GREIN_TEST_SECRET".to_string(),
+                "top-secret-xyz".to_string(),
+            )],
         )
         .expect("run_with_env succeeds");
     assert_eq!(env_out.stdout, "-e GREIN_TEST_SECRET|top-secret-xyz");
 
     let lc_default = runner
-        .run("sh", &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()])
+        .run(
+            "sh",
+            &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()],
+        )
         .expect("run LC_ALL check");
     assert_eq!(lc_default.stdout, "C");
 
@@ -754,21 +771,38 @@ fn command_failed_redacts_env_secrets() {
     let spec = ContainerRunSpec {
         image: "alpine:3.20".to_string(),
         env: vec![
-            ("API_SECRET".to_string(), "super-secret-token-123".to_string()),
+            (
+                "API_SECRET".to_string(),
+                "super-secret-token-123".to_string(),
+            ),
             ("PUBLIC_FLAG".to_string(), "value=with=equals".to_string()),
         ],
         extra_args: vec!["--pids-limit=64".to_string()],
         ..Default::default()
     };
 
-    let err = runtime.start_sidecar(&spec).expect_err("sidecar should fail");
+    let err = runtime
+        .start_sidecar(&spec)
+        .expect_err("sidecar should fail");
     let ContainerError::CommandFailed { command, .. } = err else {
         panic!("expected CommandFailed, got {err:?}");
     };
-    assert!(!command.contains("super-secret-token-123"), "leaked secret: {command}");
-    assert!(!command.contains("value=with=equals"), "leaked secret: {command}");
-    assert!(command.contains("-e API_SECRET"), "missing env key flag: {command}");
-    assert!(!command.contains("API_SECRET="), "secret assignment must not be in argv: {command}");
+    assert!(
+        !command.contains("super-secret-token-123"),
+        "leaked secret: {command}"
+    );
+    assert!(
+        !command.contains("value=with=equals"),
+        "leaked secret: {command}"
+    );
+    assert!(
+        command.contains("-e API_SECRET"),
+        "missing env key flag: {command}"
+    );
+    assert!(
+        !command.contains("API_SECRET="),
+        "secret assignment must not be in argv: {command}"
+    );
 
     let rejected_inline_env = ContainerRunSpec {
         image: "alpine:3.20".to_string(),

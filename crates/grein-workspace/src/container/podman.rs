@@ -82,10 +82,7 @@ impl PodmanCliRuntime {
         })
     }
 
-    fn run_checked(
-        &self,
-        args: &[String],
-    ) -> Result<ContainerCommandOutput, ContainerError> {
+    fn run_checked(&self, args: &[String]) -> Result<ContainerCommandOutput, ContainerError> {
         self.run_checked_with_env(args, &[])
     }
 
@@ -275,7 +272,10 @@ impl ContainerRuntimePort for PodmanCliRuntime {
                     .find(|s| !s.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| {
-                        format!("{} --version exited with code {}", self.program, out.status_code)
+                        format!(
+                            "{} --version exited with code {}",
+                            self.program, out.status_code
+                        )
                     });
                 ContainerRuntimeStatus {
                     available: false,

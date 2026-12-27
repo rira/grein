@@ -6,7 +6,9 @@ use grein_acp::{
     ToolInvocationRequest,
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
-use grein_core::port::dto::{ContextUsage, EngineStreamEvent, PermissionOption, PlanEntry, PlanEntryStatus};
+use grein_core::port::dto::{
+    ContextUsage, EngineStreamEvent, PermissionOption, PlanEntry, PlanEntryStatus,
+};
 use tokio::sync::mpsc;
 
 use crate::subagent_watch::SubagentObserverPort;
@@ -55,7 +57,9 @@ impl ListenerContext {
     async fn handle_event(&mut self, ev: DriverEvent) {
         match ev {
             DriverEvent::UserMessageChunk { text, .. } => {
-                if let Some(extracted) = drain_local_command_outputs(&mut self.user_chunk_buf, &text) {
+                if let Some(extracted) =
+                    drain_local_command_outputs(&mut self.user_chunk_buf, &text)
+                {
                     self.push_stream_text(extracted);
                 }
             }
@@ -83,7 +87,8 @@ impl ListenerContext {
                         solicited_turn_seq: self.solicited_turn_seq,
                         wakeup_seq: self.wakeup_seq,
                     };
-                    self.tool_tracker.handle_child_stream_chunk(&ctx, pid, &text);
+                    self.tool_tracker
+                        .handle_child_stream_chunk(&ctx, pid, &text);
                 } else {
                     self.push_stream_text(text);
                 }
@@ -112,7 +117,8 @@ impl ListenerContext {
                         solicited_turn_seq: self.solicited_turn_seq,
                         wakeup_seq: self.wakeup_seq,
                     };
-                    self.tool_tracker.handle_child_thought_chunk(&ctx, pid, &text);
+                    self.tool_tracker
+                        .handle_child_thought_chunk(&ctx, pid, &text);
                 } else {
                     self.runtime.emit_tui(EngineStreamEvent::ThoughtChunk {
                         thread_id: self.thread_id.clone(),
@@ -153,7 +159,14 @@ impl ListenerContext {
                     wakeup_seq: self.wakeup_seq,
                 };
                 self.runtime
-                    .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &name, kind.as_deref(), claude_tool_name.as_deref(), raw_input.as_ref().unwrap_or(&args))
+                    .capture_pre_tool_snapshot(
+                        &self.thread_id,
+                        &tool_call_id,
+                        &name,
+                        kind.as_deref(),
+                        claude_tool_name.as_deref(),
+                        raw_input.as_ref().unwrap_or(&args),
+                    )
                     .await;
                 self.tool_tracker.handle_tool_call(
                     &ctx,
@@ -222,10 +235,11 @@ impl ListenerContext {
                         .update_thread_title(&self.tid, trimmed)
                         .is_ok()
                 {
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadTitleUpdated {
-                        thread_id: self.thread_id.clone(),
-                        title: trimmed.to_string(),
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadTitleUpdated {
+                            thread_id: self.thread_id.clone(),
+                            title: trimmed.to_string(),
+                        });
                 }
             }
             DriverEvent::UsageUpdate {
@@ -308,7 +322,11 @@ impl ListenerContext {
                         return None;
                     }
                     let thread = rt_for_wt.storage.get_thread(&tid).ok().flatten()?;
-                    let raw = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+                    let raw = thread
+                        .cwd
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
                     let path = std::path::PathBuf::from(raw);
                     Some(std::fs::canonicalize(&path).unwrap_or(path))
                 })
@@ -327,17 +345,30 @@ impl ListenerContext {
                     tool_request = tool_request.with_claude_tool_name(cn);
                 }
                 let (rt_for_pol, tid_for_pol) = (Arc::clone(&self.runtime), self.tid);
-                let (sid, tid, req) = (AcpSessionId::new(&self.session_id), AcpThreadId::new(&self.thread_id), tool_request.clone());
+                let (sid, tid, req) = (
+                    AcpSessionId::new(&self.session_id),
+                    AcpThreadId::new(&self.thread_id),
+                    tool_request.clone(),
+                );
                 let (policy_gate, decision) = tokio::task::spawn_blocking(move || {
                     let gate = rt_for_pol.resolve_policy_port_for_thread(tid_for_pol);
-                    let dec = gate.as_ref().map_or(PolicyDecision::PromptUser, |p| p.evaluate_scoped(&sid, &tid, &req));
+                    let dec = gate.as_ref().map_or(PolicyDecision::PromptUser, |p| {
+                        p.evaluate_scoped(&sid, &tid, &req)
+                    });
                     (gate, dec)
                 })
                 .await
                 .unwrap_or((None, PolicyDecision::Deny));
                 if !matches!(decision, PolicyDecision::Deny) {
                     self.runtime
-                        .capture_pre_tool_snapshot(&self.thread_id, &tool_call_id, &tool_name, kind.as_deref(), claude_tool_name.as_deref(), &args)
+                        .capture_pre_tool_snapshot(
+                            &self.thread_id,
+                            &tool_call_id,
+                            &tool_name,
+                            kind.as_deref(),
+                            claude_tool_name.as_deref(),
+                            &args,
+                        )
                         .await;
                 }
                 match decision {
@@ -439,23 +470,27 @@ impl ListenerContext {
                     .runtime
                     .storage
                     .update_thread_status(&self.tid, ThreadStatus::PermissionRequired);
-                self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                    thread_id: self.thread_id.clone(),
-                    status: "permission_required".to_string(),
-                });
-                self.runtime.span_collector.note_permission_tool_call(&self.thread_id, &request_key, &tool_call_id);
-                self.runtime.emit_tui(EngineStreamEvent::PermissionRequested {
-                    request_id: request_key,
-                    description,
-                    thread_id: Some(self.thread_id.clone()),
-                    tool_name: display_tool_name,
-                    options: mapped_options,
-                });
+                self.runtime
+                    .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "permission_required".to_string(),
+                    });
+                self.runtime.span_collector.note_permission_tool_call(
+                    &self.thread_id,
+                    &request_key,
+                    &tool_call_id,
+                );
+                self.runtime
+                    .emit_tui(EngineStreamEvent::PermissionRequested {
+                        request_id: request_key,
+                        description,
+                        thread_id: Some(self.thread_id.clone()),
+                        tool_name: display_tool_name,
+                        options: mapped_options,
+                    });
             }
             DriverEvent::PromptCompleted {
-                stop_reason,
-                usage,
-                ..
+                stop_reason, usage, ..
             } => {
                 self.user_chunk_buf.clear();
                 self.awaiting_permission = false;
@@ -518,7 +553,9 @@ impl ListenerContext {
                 }
                 let is_cancelled = is_cancel_stop_reason(&stop_reason);
                 if !was_idle {
-                    self.runtime.span_collector.record_turn_usage(&self.thread_id, usage.as_ref());
+                    self.runtime
+                        .span_collector
+                        .record_turn_usage(&self.thread_id, usage.as_ref());
                     let billed_tokens = extract_billed_tokens(usage);
                     let _ = self
                         .runtime
@@ -536,10 +573,11 @@ impl ListenerContext {
                             billed_tokens,
                         });
                     }
-                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id: self.thread_id.clone(),
-                        status: "idle".to_string(),
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                            thread_id: self.thread_id.clone(),
+                            status: "idle".to_string(),
+                        });
                     self.runtime.spawn_background_metadata_refresh();
                 }
                 if is_cancelled {
@@ -573,16 +611,18 @@ impl ListenerContext {
                     (Vec::new(), Vec::new())
                 };
                 if !cached_opts.is_empty() {
-                    self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                        thread_id: self.thread_id.clone(),
-                        config_options: cached_opts,
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                            thread_id: self.thread_id.clone(),
+                            config_options: cached_opts,
+                        });
                 }
                 if !cached_cmds.is_empty() {
-                    self.runtime.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
-                        thread_id: self.thread_id.clone(),
-                        commands: cached_cmds,
-                    });
+                    self.runtime
+                        .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                            thread_id: self.thread_id.clone(),
+                            commands: cached_cmds,
+                        });
                 }
                 if let Some(tx) = done_tx.take() {
                     let _ = tx.send(Ok(self.current_leaf_id));

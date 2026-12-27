@@ -153,8 +153,14 @@ impl TomlAgentManifestDecoder {
             _ => Vec::new(),
         };
         Ok(RawAgent {
-            name: table.get("name").and_then(|v| v.as_str()).map(str::to_string),
-            kind: table.get("kind").and_then(|v| v.as_str()).map(str::to_string),
+            name: table
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            kind: table
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             command,
             executable: table
                 .get("executable")
@@ -394,8 +400,7 @@ mod tests {
         )
         .expect("write cfg");
 
-        let resolved =
-            resolve_agents_configuration(Some(&cfg_path), None).expect("resolve agents");
+        let resolved = resolve_agents_configuration(Some(&cfg_path), None).expect("resolve agents");
         assert_eq!(
             resolved,
             vec![AcpAgent {

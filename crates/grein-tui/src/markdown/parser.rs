@@ -16,8 +16,8 @@ use super::table_meta::{shift_inline_code_ranges, shift_link_ranges, InlineRange
 use super::wrap::{str_display_width, CodeCopyTarget, WrappableLine};
 use super::{
     fence_header_prefix, is_closing_fence_for, normalize_fence_tag, open_fence_header,
-    parse_opening_fence, parse_shell_header_line, render_plain_fence_line,
-    strip_blockquote_prefix, strip_heading_prefix, MarkdownDocumentParser,
+    parse_opening_fence, parse_shell_header_line, render_plain_fence_line, strip_blockquote_prefix,
+    strip_heading_prefix, MarkdownDocumentParser,
 };
 
 pub(super) struct PulldownMarkdownParser;
@@ -66,7 +66,10 @@ impl<'a> RenderCtx<'a> {
 
     fn flush_accent(&mut self) {
         if std::mem::take(&mut self.pending_assistant_accent) {
-            push_plain(&mut self.out, Line::from(Span::styled("✦", self.accent_style)));
+            push_plain(
+                &mut self.out,
+                Line::from(Span::styled("✦", self.accent_style)),
+            );
         }
     }
 
@@ -114,11 +117,7 @@ impl<'a> RenderCtx<'a> {
         self.suppress_next_gap = false;
     }
 
-    fn render_inline_tagged(
-        &self,
-        text: &str,
-        style: Style,
-    ) -> (Vec<Span<'static>>, InlineRanges) {
+    fn render_inline_tagged(&self, text: &str, style: Style) -> (Vec<Span<'static>>, InlineRanges) {
         parse_inline_spans_with_ranges(
             text,
             style,
@@ -246,8 +245,12 @@ fn process_block_event(
             ctx.flush_accent();
             let raw_lines: Vec<&str> = ctx.src[range.clone()].lines().collect();
             if let Some((table, _)) = try_parse_table(&raw_lines, 0) {
-                ctx.out
-                    .extend(render_table(&table, ctx.max_width, ctx.theme, ctx.base_style));
+                ctx.out.extend(render_table(
+                    &table,
+                    ctx.max_width,
+                    ctx.theme,
+                    ctx.base_style,
+                ));
             } else {
                 render_raw_paragraph_slice(&ctx.src[range.clone()], ctx);
             }
@@ -274,7 +277,10 @@ fn process_block_event(
                         Some((Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))), _))
                     );
                     if user_prompt.is_empty() && next_is_fence {
-                        push_plain(&mut ctx.out, Line::from(Span::styled("❯", user_accent_style)));
+                        push_plain(
+                            &mut ctx.out,
+                            Line::from(Span::styled("❯", user_accent_style)),
+                        );
                     } else {
                         let mut spans = vec![Span::styled("❯ ", user_accent_style)];
                         let mut ranges = InlineRanges::default();
@@ -307,9 +313,8 @@ fn process_block_event(
 
             ctx.emit_gap_if_blank(range.start);
             ctx.in_user_block = false;
-            let heading_text = strip_heading_prefix(raw).unwrap_or_else(|| {
-                raw.lines().next().unwrap_or("").trim()
-            });
+            let heading_text = strip_heading_prefix(raw)
+                .unwrap_or_else(|| raw.lines().next().unwrap_or("").trim());
             let heading_style = Style::default()
                 .fg(ctx.theme.heading)
                 .add_modifier(Modifier::BOLD);
@@ -541,8 +546,11 @@ fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>)
             ctx.highlighter
                 .highlight_block_with_palette(&lang, &body_joined, &syntax_palette)
         } else {
-            ctx.highlighter
-                .highlight_streaming_block_with_palette(&lang, &body_joined, &syntax_palette)
+            ctx.highlighter.highlight_streaming_block_with_palette(
+                &lang,
+                &body_joined,
+                &syntax_palette,
+            )
         };
         for mut code_line in highlighted {
             if let Some(base_fg) = ctx.base_style.fg {
@@ -755,8 +763,12 @@ fn render_raw_paragraph_slice(slice: &str, ctx: &mut RenderCtx<'_>) {
         if idx + 1 < raw_lines.len() {
             if let Some((table, next_idx)) = try_parse_table(&raw_lines, idx) {
                 ctx.flush_accent();
-                ctx.out
-                    .extend(render_table(&table, ctx.max_width, ctx.theme, ctx.base_style));
+                ctx.out.extend(render_table(
+                    &table,
+                    ctx.max_width,
+                    ctx.theme,
+                    ctx.base_style,
+                ));
                 idx = next_idx;
                 continue;
             }
@@ -875,7 +887,11 @@ fn split_list_prefix(line: &str) -> Option<(String, Cow<'_, str>, &str)> {
     let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
     if (1..=9).contains(&digits_len) {
         let after_digits = &rest[digits_len..];
-        if let Some(sep) = after_digits.chars().next().filter(|&c| c == '.' || c == ')') {
+        if let Some(sep) = after_digits
+            .chars()
+            .next()
+            .filter(|&c| c == '.' || c == ')')
+        {
             let after_sep = &after_digits[1..];
             if after_sep.is_empty() {
                 return Some((

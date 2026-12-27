@@ -18,7 +18,8 @@ const SHIMMER_WINDOW_CHARS: usize = 5;
 
 fn active_thought_line<'a>(state: &'a AppState, active_id: &str) -> Option<&'a str> {
     state
-        .thread_store.thread_thoughts
+        .thread_store
+        .thread_thoughts
         .get(active_id)
         .and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()))
 }
@@ -37,10 +38,7 @@ fn shimmer_text_spans(
     let start_char = (tick_count as usize) % cycle;
     let end_char = (start_char + SHIMMER_WINDOW_CHARS).min(char_len);
     if start_char >= char_len {
-        return vec![Span::styled(
-            text.to_string(),
-            base_style,
-        )];
+        return vec![Span::styled(text.to_string(), base_style)];
     }
 
     let mut byte_start = text.len();
@@ -57,10 +55,7 @@ fn shimmer_text_spans(
 
     let mut spans = Vec::with_capacity(3);
     if byte_start > 0 {
-        spans.push(Span::styled(
-            text[..byte_start].to_string(),
-            base_style,
-        ));
+        spans.push(Span::styled(text[..byte_start].to_string(), base_style));
     }
     if byte_start < byte_end {
         spans.push(Span::styled(
@@ -71,10 +66,7 @@ fn shimmer_text_spans(
         ));
     }
     if byte_end < text.len() {
-        spans.push(Span::styled(
-            text[byte_end..].to_string(),
-            base_style,
-        ));
+        spans.push(Span::styled(text[byte_end..].to_string(), base_style));
     }
     spans
 }
@@ -85,12 +77,14 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     }
     let active_id = state.active_thread_id();
     let plan = state
-        .thread_store.thread_plans
+        .thread_store
+        .thread_plans
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
-        .thread_store.thread_active_tools
+        .thread_store
+        .thread_active_tools
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
@@ -105,7 +99,8 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     let tool_rows = u16::from(!tools.is_empty());
     let summary_rows = 1u16;
     let collapsed = state
-        .thread_store.thread_plan_collapsed
+        .thread_store
+        .thread_plan_collapsed
         .get(active_id)
         .copied()
         .unwrap_or(false);
@@ -504,12 +499,14 @@ pub(super) fn render_plan_strip_with_theme(
     }
     let active_id = state.active_thread_id();
     let plan = state
-        .thread_store.thread_plans
+        .thread_store
+        .thread_plans
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
-        .thread_store.thread_active_tools
+        .thread_store
+        .thread_active_tools
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
@@ -533,7 +530,11 @@ pub(super) fn render_plan_strip_with_theme(
     let max_width = inner.width as usize;
     let now_ms = now_epoch_ms();
     let spin = SPINNER_FRAMES[(state.tick_count as usize / 2) % SPINNER_FRAMES.len()];
-    let turn_started_ms = state.thread_store.thread_turn_started_ms.get(active_id).copied();
+    let turn_started_ms = state
+        .thread_store
+        .thread_turn_started_ms
+        .get(active_id)
+        .copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
     let high_priority_phase = matches!(
@@ -572,7 +573,8 @@ pub(super) fn render_plan_strip_with_theme(
         }
     } else {
         let collapsed = state
-            .thread_store.thread_plan_collapsed
+            .thread_store
+            .thread_plan_collapsed
             .get(active_id)
             .copied()
             .unwrap_or(false);
@@ -594,12 +596,7 @@ pub(super) fn render_plan_strip_with_theme(
                 if lines.len() >= area.height as usize {
                     break;
                 }
-                lines.push(build_plan_step_line(
-                    entry,
-                    row_idx == 0,
-                    max_width,
-                    theme,
-                ));
+                lines.push(build_plan_step_line(entry, row_idx == 0, max_width, theme));
             }
             if plan.len() > MAX_VISIBLE_PLAN_STEPS && lines.len() < area.height as usize {
                 let overflow = plan.len() - MAX_VISIBLE_PLAN_STEPS;

@@ -45,7 +45,10 @@ fn resolve_paths(fs: &dyn ConfigFsPort) -> Result<(PathBuf, PathBuf), TerminalSe
 }
 
 fn loader_block(snippet_path: &Path, config_ident: &str) -> String {
-    let escaped = snippet_path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = snippet_path
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     format!(
         "{BEGIN_MARKER}\n\
 local _grein_ok, _grein = pcall(dofile, \"{escaped}\")\n\
@@ -368,11 +371,12 @@ return config\n"
     )?);
     if let Some(ret_offset) = find_top_level_return_offset(&cleaned) {
         let after_ret = &cleaned[ret_offset + "return".len()..];
-        let (expr, trailing) =
-            analyze_return_tail(after_ret).map_err(|message| TerminalSetupError::InvalidConfig {
+        let (expr, trailing) = analyze_return_tail(after_ret).map_err(|message| {
+            TerminalSetupError::InvalidConfig {
                 path: main_path.to_path_buf(),
                 message,
-            })?;
+            }
+        })?;
         if is_lua_identifier(expr) {
             let block = loader_block(snippet_path, expr);
             let line_start = cleaned[..ret_offset].rfind('\n').map_or(0, |p| p + 1);
@@ -473,13 +477,13 @@ fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetup
         main_config_path,
         snippet_path,
         snippet_content: GREIN_LUA_SNIPPET.to_string(),
-        snippet_plan_summary:
-            "Write WezTerm Lua snippet with enable_kitty_keyboard = true".to_string(),
+        snippet_plan_summary: "Write WezTerm Lua snippet with enable_kitty_keyboard = true"
+            .to_string(),
         plan_manual_steps: vec![
-            "Reload WezTerm config (Ctrl+Shift+R or automatic reload).".to_string(),
+            "Reload WezTerm config (Ctrl+Shift+R or automatic reload).".to_string()
         ],
         apply_manual_steps: vec![
-            "Reload WezTerm configuration if hot-reload is disabled.".to_string(),
+            "Reload WezTerm configuration if hot-reload is disabled.".to_string()
         ],
         main_hook: Box::new(hook),
     })

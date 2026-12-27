@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use grein_acp::{PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
-use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore};
+use grein_core::prefs::{
+    default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore,
+};
 use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::driver::{
@@ -168,7 +170,8 @@ pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, 
     builder.register_agent_plugin(Arc::new(ClaudeAgentPlugin::new(claude_path, auth_override)))?;
 
     for (idx, agent) in extras {
-        builder.register_agent_plugin(Arc::new(CustomAcpAgentPlugin::from_discovered(idx, agent)))?;
+        builder
+            .register_agent_plugin(Arc::new(CustomAcpAgentPlugin::from_discovered(idx, agent)))?;
     }
 
     Ok(builder.freeze())
@@ -222,11 +225,7 @@ fn build_routing_patch_and_snapshot(
     Arc<dyn WorkspaceSnapshotPort>,
     PathBuf,
 ) {
-    build_routing_patch_and_snapshot_with_snapshots_base(
-        worktrees_base_dir,
-        shadow_base_dir,
-        None,
-    )
+    build_routing_patch_and_snapshot_with_snapshots_base(worktrees_base_dir, shadow_base_dir, None)
 }
 
 pub fn workspace_routing_factory() -> WorkspaceRoutingFactory {
@@ -266,8 +265,7 @@ pub fn open_engine_with_config(
             std::fs::create_dir_all(parent).map_err(|e| EngineError::Storage(e.to_string()))?;
         }
     }
-    let storage =
-        SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
+    let storage = SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
     let engine = engine_from_storage_with_config(storage, cwd, acp_config)?;
     if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         engine.set_state_dir(parent.to_path_buf());
@@ -276,8 +274,7 @@ pub fn open_engine_with_config(
 }
 
 pub fn in_memory_engine() -> Result<InProcessEngine, EngineError> {
-    let storage =
-        SqliteStorage::in_memory().map_err(|e| EngineError::Storage(e.to_string()))?;
+    let storage = SqliteStorage::in_memory().map_err(|e| EngineError::Storage(e.to_string()))?;
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     engine_from_storage_with_config(storage, cwd, None)
 }
@@ -292,11 +289,7 @@ pub fn engine_from_storage_with_config(
     cwd: PathBuf,
     acp_config: Option<AcpBackendConfig>,
 ) -> Result<InProcessEngine, EngineError> {
-    InProcessEngine::with_dependencies(engine_deps_for_storage(
-        Arc::new(storage),
-        cwd,
-        acp_config,
-    ))
+    InProcessEngine::with_dependencies(engine_deps_for_storage(Arc::new(storage), cwd, acp_config))
 }
 
 pub fn build_engine_dependencies(
@@ -468,8 +461,7 @@ pub(super) fn build_engine_for_db_with_options(
             std::fs::create_dir_all(parent).map_err(|e| EngineError::Storage(e.to_string()))?;
         }
     }
-    let storage =
-        SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
+    let storage = SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
     if !config.sandbox && !explicit_db && db_path == grein_core::paths::global_session_db_path() {
         crate::daemon_spawn::migrate_legacy_workspaces_into_global_db(&storage, &config.cwd);
     }
@@ -490,8 +482,7 @@ pub fn build_in_memory_engine(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
 ) -> Result<Arc<dyn GreinEngine>, EngineError> {
-    let storage =
-        SqliteStorage::in_memory().map_err(|e| EngineError::Storage(e.to_string()))?;
+    let storage = SqliteStorage::in_memory().map_err(|e| EngineError::Storage(e.to_string()))?;
     let deps = build_engine_dependencies(Arc::new(storage), config, registry)?;
     let engine = InProcessEngine::with_dependencies(deps)?;
     engine.set_state_dir(config.state_dir.clone());
@@ -545,7 +536,9 @@ pub fn build_headless_deps(
         default_db_path: config.default_db_path.clone(),
         default_socket_path: config.default_socket_path.clone(),
         list_threads_read_only: Arc::new(crate::headless::read_threads_read_only),
-        resolve_agents: Arc::new(move |cfg| resolve_agents_configuration(cfg, search_path.as_deref())),
+        resolve_agents: Arc::new(move |cfg| {
+            resolve_agents_configuration(cfg, search_path.as_deref())
+        }),
     }
 }
 
@@ -562,7 +555,11 @@ pub(super) fn build_settings_deps_with_prefs(
     sandbox_prefs: Option<Arc<dyn PreferenceRepository>>,
 ) -> Result<SettingsDeps, Box<dyn std::error::Error + Send + Sync>> {
     if let Some(repo) = sandbox_prefs {
-        let write_repo = if read_only { None } else { Some(Arc::clone(&repo)) };
+        let write_repo = if read_only {
+            None
+        } else {
+            Some(Arc::clone(&repo))
+        };
         return Ok(SettingsDeps {
             read_repo: repo,
             write_repo,
@@ -571,10 +568,14 @@ pub(super) fn build_settings_deps_with_prefs(
         });
     }
     if config.sandbox {
-        let repo: Arc<dyn PreferenceRepository> = Arc::new(
-            SandboxPreferenceRepository::from_path(config.prefs_db_path.as_deref())?,
-        );
-        let write_repo = if read_only { None } else { Some(Arc::clone(&repo)) };
+        let repo: Arc<dyn PreferenceRepository> = Arc::new(SandboxPreferenceRepository::from_path(
+            config.prefs_db_path.as_deref(),
+        )?);
+        let write_repo = if read_only {
+            None
+        } else {
+            Some(Arc::clone(&repo))
+        };
         return Ok(SettingsDeps {
             read_repo: repo,
             write_repo,
@@ -745,4 +746,3 @@ mod tests;
 mod tests_plugins;
 #[cfg(test)]
 mod tests_profile_runtime;
-

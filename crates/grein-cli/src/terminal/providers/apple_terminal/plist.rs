@@ -156,9 +156,7 @@ fn remove_stale_keys(keymap: &mut Dictionary) -> bool {
         }
     }
     for (key, seq) in LEGACY_ALT_SHIFT_BINDINGS {
-        if keymap.get(key).and_then(Value::as_string) == Some(seq)
-            && keymap.remove(key).is_some()
-        {
+        if keymap.get(key).and_then(Value::as_string) == Some(seq) && keymap.remove(key).is_some() {
             changed = true;
         }
     }

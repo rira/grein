@@ -75,7 +75,12 @@ fn render_buffer_text(
 
 #[test]
 fn renders_summary_columns_and_bottom_preview_strip_for_permission() {
-    let mut r1 = sample_row("t1", "Deploy Check", TowerPhaseTone::Attention, "⚠ approve: bash");
+    let mut r1 = sample_row(
+        "t1",
+        "Deploy Check",
+        TowerPhaseTone::Attention,
+        "⚠ approve: bash",
+    );
     r1.profile_badge = Some("PROD-RW".to_string());
     r1.profile_badge_tone = Some("error".to_string());
     r1.profile_prompt_on_enter = true;
@@ -199,7 +204,10 @@ fn clamps_scroll_to_keep_selected_row_visible_and_renders_narrow_widths_safely()
         "{:?}",
         res.hit_map
     );
-    assert!(out.contains("日") && out.contains("本") && out.contains("語"), "{out}");
+    assert!(
+        out.contains("日") && out.contains("本") && out.contains("語"),
+        "{out}"
+    );
     assert!(!out.contains('\u{2716}'));
 }
 
@@ -209,7 +217,12 @@ fn render_group_fleet_lines_formats_empty_and_populated_snapshots() {
     let empty = render_group_fleet_lines(&TowerSnapshot::default(), 80, &theme);
     assert_eq!(empty.len(), 1);
 
-    let mut row = sample_row("a1", "Sub-agent Worker", TowerPhaseTone::Active, "tool: read");
+    let mut row = sample_row(
+        "a1",
+        "Sub-agent Worker",
+        TowerPhaseTone::Active,
+        "tool: read",
+    );
     row.diff_added = 5;
     row.diff_deleted = 1;
     row.billed_tokens = 2_400;
@@ -252,7 +265,12 @@ fn compute_tower_modal_rect_centers_wide_modal_and_handles_tiny_terminals() {
 #[test]
 fn recent_filter_renders_single_border_pill_quiet_hint_and_empty_state() {
     let snap = TowerSnapshot {
-        rows: vec![sample_row("t1", "Fresh Worker", TowerPhaseTone::Active, "thinking")],
+        rows: vec![sample_row(
+            "t1",
+            "Fresh Worker",
+            TowerPhaseTone::Active,
+            "thinking",
+        )],
         attention_count: 0,
         active_count: 1,
         idle_count: 3,
@@ -297,5 +315,9 @@ fn recent_filter_renders_single_border_pill_quiet_hint_and_empty_state() {
         "{empty_out}"
     );
     assert!(empty_out.contains("+2 quiet (f: All)"), "{empty_out}");
-    assert_eq!(empty_out.matches("[Filter: Recent]").count(), 1, "{empty_out}");
+    assert_eq!(
+        empty_out.matches("[Filter: Recent]").count(),
+        1,
+        "{empty_out}"
+    );
 }

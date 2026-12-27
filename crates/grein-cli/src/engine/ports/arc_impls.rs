@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 
 use super::{
     AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
-    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, WorktreeUseCasePort,
 };
 use crate::engine::types::{
     AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
@@ -266,9 +266,7 @@ impl<T: AgentTurnPort + ?Sized> AgentTurnPort for Arc<T> {
         queue_id: &str,
         prompt: &str,
     ) -> Result<(), EngineError> {
-        (**self)
-            .edit_queued_turn(thread_id, queue_id, prompt)
-            .await
+        (**self).edit_queued_turn(thread_id, queue_id, prompt).await
     }
     async fn remove_queued_turn(
         &self,

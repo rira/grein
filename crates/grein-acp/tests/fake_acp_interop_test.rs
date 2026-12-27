@@ -61,9 +61,7 @@ impl Drop for TempLogFile {
     }
 }
 
-async fn collect_turn_events(
-    rx: &mut mpsc::UnboundedReceiver<DriverEvent>,
-) -> Vec<DriverEvent> {
+async fn collect_turn_events(rx: &mut mpsc::UnboundedReceiver<DriverEvent>) -> Vec<DriverEvent> {
     let mut events = Vec::new();
     while let Some(ev) = timeout(Duration::from_secs(3), rx.recv())
         .await
@@ -81,10 +79,7 @@ async fn collect_turn_events(
     events
 }
 
-async fn spawn_fake_driver(
-    extra_args: Vec<String>,
-    env: Vec<(String, String)>,
-) -> AcpStdioDriver {
+async fn spawn_fake_driver(extra_args: Vec<String>, env: Vec<(String, String)>) -> AcpStdioDriver {
     let script = fake_acp_script_path();
     let mut args = vec![script.to_string_lossy().into_owned()];
     args.extend(extra_args);
@@ -686,7 +681,9 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
         .expect("timed out waiting for unsolicited wakeup chunk")
         .expect("persistent receiver should stay open for unsolicited wakeup");
     match &wakeup_chunk {
-        DriverEvent::StreamChunk { session_id, text, .. } => {
+        DriverEvent::StreamChunk {
+            session_id, text, ..
+        } => {
             assert_eq!(session_id, &sess.session_id);
             assert!(
                 text.contains("WAKEUP_OK"),

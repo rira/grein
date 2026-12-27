@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use grein_core::ImageAttachment;
 use grein_tui::clipboard::{
-    encode_base64, encode_image_attachment, detect_image_mime_type, ChainedClipboardDriver,
+    detect_image_mime_type, encode_base64, encode_image_attachment, ChainedClipboardDriver,
     ClipboardImageReaderBackend, ClipboardPort, CommandOutput, CommandRunner,
-    MacOsOsascriptBackend, MacOsPngpasteBackend, WaylandImageReaderBackend,
-    X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
+    MacOsOsascriptBackend, MacOsPngpasteBackend, WaylandImageReaderBackend, X11ImageReaderBackend,
+    MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
 struct ScriptedCall {
@@ -76,7 +76,10 @@ struct StaticImageReader {
 }
 
 impl StaticImageReader {
-    fn ok_some(name: &'static str, attachment: ImageAttachment) -> Arc<dyn ClipboardImageReaderBackend> {
+    fn ok_some(
+        name: &'static str,
+        attachment: ImageAttachment,
+    ) -> Arc<dyn ClipboardImageReaderBackend> {
         Arc::new(Self {
             name,
             result: Ok(Some(attachment)),
@@ -203,7 +206,10 @@ fn test_encode_base64_rfc4648_matches_known_image_prefixes() {
     assert_eq!(encode_base64(b"\x89PNG\r\n\x1a\n"), "iVBORw0KGgo=");
     assert_eq!(encode_base64(b"\xff\xd8\xff"), "/9j/");
     assert_eq!(encode_base64(b"GIF89a"), "R0lGODlh");
-    assert_eq!(encode_base64(b"RIFF\x00\x00\x00\x00WEBP"), "UklGRgAAAABXRUJQ");
+    assert_eq!(
+        encode_base64(b"RIFF\x00\x00\x00\x00WEBP"),
+        "UklGRgAAAABXRUJQ"
+    );
 }
 
 #[test]
@@ -233,7 +239,8 @@ fn test_wayland_backend_selects_preferred_image_type_and_handles_text_or_empty()
             response: ok_output(png_bytes.clone()),
         },
     ]);
-    let backend = WaylandImageReaderBackend::with_runner(Arc::clone(&runner) as Arc<dyn CommandRunner>);
+    let backend =
+        WaylandImageReaderBackend::with_runner(Arc::clone(&runner) as Arc<dyn CommandRunner>);
     let attachment = backend.read_image().expect("read ok").expect("some image");
     assert_eq!(attachment.mime_type, "image/png");
     assert_eq!(attachment.data_base64, encode_base64(&png_bytes));
@@ -262,7 +269,9 @@ fn test_wayland_backend_selects_preferred_image_type_and_handles_text_or_empty()
         expected_args: vec!["--list-types"],
         response: ok_output(b"text/plain;charset=utf-8\nUTF8_STRING\n".to_vec()),
     }]);
-    let text_backend = WaylandImageReaderBackend::with_runner(Arc::clone(&text_only_runner) as Arc<dyn CommandRunner>);
+    let text_backend = WaylandImageReaderBackend::with_runner(
+        Arc::clone(&text_only_runner) as Arc<dyn CommandRunner>
+    );
     assert_eq!(text_backend.read_image(), Ok(None));
     assert_eq!(text_only_runner.recorded().len(), 1);
 
@@ -365,12 +374,11 @@ fn test_chained_driver_image_fallback_preserves_none_and_size_errors() {
         label: None,
     };
 
-    let fallback_to_second = ChainedClipboardDriver::new(vec![], vec![], vec![]).with_image_readers(
-        vec![
+    let fallback_to_second = ChainedClipboardDriver::new(vec![], vec![], vec![])
+        .with_image_readers(vec![
             StaticImageReader::err("pngpaste", "pngpaste: No such file or directory"),
             StaticImageReader::ok_some("osascript", gif_att.clone()),
-        ],
-    );
+        ]);
     assert_eq!(fallback_to_second.read_image(), Ok(Some(gif_att)));
 
     let text_then_missing_secondary = ChainedClipboardDriver::new(vec![], vec![], vec![])
@@ -391,8 +399,8 @@ fn test_chained_driver_image_fallback_preserves_none_and_size_errors() {
     let err = size_limit_propagates.read_image().unwrap_err();
     assert!(err.contains("10 MiB"), "unexpected error: {err}");
 
-    let all_unavailable = ChainedClipboardDriver::new(vec![], vec![], vec![])
-        .with_image_readers(vec![
+    let all_unavailable =
+        ChainedClipboardDriver::new(vec![], vec![], vec![]).with_image_readers(vec![
             StaticImageReader::err("wl-paste", "wl-paste: missing"),
             StaticImageReader::err("xclip", "xclip: missing"),
         ]);

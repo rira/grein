@@ -111,10 +111,7 @@ fn descriptor_has_expected_metadata_commands_and_zero_collisions() {
     assert_eq!(RACE_DESCRIPTOR.slug, "race");
     assert_eq!(RACE_DESCRIPTOR.name, "Fork and Race");
     assert_eq!(RACE_DESCRIPTOR.kind, FeatureKind::StageView);
-    assert!(RACE_DESCRIPTOR
-        .commands
-        .iter()
-        .any(|c| c.name == "race"));
+    assert!(RACE_DESCRIPTOR.commands.iter().any(|c| c.name == "race"));
     for kb in RACE_DESCRIPTOR.keybinds {
         assert_eq!(kb.scope, KeyScope::FeatureView(FeatureId::ForkAndRace));
     }
@@ -243,13 +240,15 @@ fn arm_disarm_preflight_and_confirm_workflows() {
     assert!(!armed.allow_dirty_target);
 
     let override_out = feature.on_key(key(KeyCode::Char('y')), &view);
-    assert!(feature
-        .state()
-        .unwrap()
-        .armed_action
-        .as_ref()
-        .unwrap()
-        .allow_dirty_target);
+    assert!(
+        feature
+            .state()
+            .unwrap()
+            .armed_action
+            .as_ref()
+            .unwrap()
+            .allow_dirty_target
+    );
     assert!(!override_out
         .effects
         .iter()
@@ -279,15 +278,15 @@ fn arm_disarm_preflight_and_confirm_workflows() {
 
     feature.on_key(key(KeyCode::Char('o')), &view);
     let adopt_out = feature.on_key(key(KeyCode::Char('y')), &view);
-    assert!(adopt_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::ResolveRaceWinner {
+    assert!(adopt_out
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::ResolveRaceWinner {
             race_id,
             winner_thread_id: t_clean.to_string(),
             mode: RaceResolutionMode::Adopt,
             allow_dirty_target: false,
             prune_losers: true,
-        }
-    )));
+        })));
 
     feature.on_key(key(KeyCode::Char('s')), &view);
     let disarm_out = feature.on_key(key(KeyCode::Char('n')), &view);
@@ -302,9 +301,7 @@ fn arm_disarm_preflight_and_confirm_workflows() {
     let cancel_out = feature.on_key(key(KeyCode::Char('y')), &view);
     assert!(cancel_out
         .effects
-        .contains(&HostEffect::QueueAction(AppAction::CancelRace {
-            race_id,
-        })));
+        .contains(&HostEffect::QueueAction(AppAction::CancelRace { race_id })));
 
     // Slot 2 unsupported apply refuses to arm
     feature.on_key(key(KeyCode::Down), &view);
@@ -359,11 +356,11 @@ fn jump_diff_trace_esc_cascade_and_mouse_render_lifecycle() {
     assert!(diff_out
         .effects
         .contains(&HostEffect::SwitchThread(t1.to_string())));
-    assert!(diff_out.effects.contains(&HostEffect::QueueAction(
-        AppAction::FetchWorktreeDiff {
+    assert!(diff_out
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::FetchWorktreeDiff {
             path: "/tmp/wt-claude".to_string(),
-        }
-    )));
+        })));
     assert!(diff_out.effects.contains(&HostEffect::CloseSelf));
     assert!(!feature.is_active());
 

@@ -61,7 +61,8 @@ impl App {
     pub fn has_named_profiles(&self) -> bool {
         self.ui_prefs.profiles.len() > 1
             || self
-                .ui_prefs.profiles
+                .ui_prefs
+                .profiles
                 .iter()
                 .any(|p| !p.name.trim().eq_ignore_ascii_case("default"))
             || self.thread_store.thread_meta.values().any(|m| {
@@ -74,7 +75,8 @@ impl App {
 
     pub fn is_depth_zero_thread(&self, thread_id: &str) -> bool {
         match self
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .map(str::trim)
@@ -89,7 +91,8 @@ impl App {
         self.is_group_thread(thread_id)
             && self.is_depth_zero_thread(thread_id)
             && self
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(thread_id)
                 .and_then(|m| m.profile_id.as_deref())
                 .map(str::trim)
@@ -101,7 +104,8 @@ impl App {
         let mut visited = HashSet::new();
         while visited.insert(cur.clone()) {
             if let Some(pid) = self
-                .thread_store.thread_meta
+                .thread_store
+                .thread_meta
                 .get(&cur)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::trim)
@@ -123,13 +127,15 @@ impl App {
         }
         let root_id = self.root_thread_id_for(thread_id);
         let from_root = self
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(&root_id)
             .and_then(|m| m.profile_id.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let from_self = self
-            .thread_store.thread_meta
+            .thread_store
+            .thread_meta
             .get(thread_id)
             .and_then(|m| m.profile_id.as_deref())
             .map(str::trim)
@@ -146,7 +152,8 @@ impl App {
         let root_meta = self.thread_store.thread_meta.get(&root_id);
         let self_meta = self.thread_store.thread_meta.get(thread_id);
         let summary = self
-            .ui_prefs.profiles
+            .ui_prefs
+            .profiles
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(profile_id));
 
@@ -195,11 +202,13 @@ impl App {
         {
             return selected_or_root_id.to_string();
         }
-        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
-        let Some(root_pos) = ordered
-            .iter()
-            .position(|e| self.thread_store.threads[e.index].id == selected_or_root_id && e.depth == 0)
-        else {
+        let ordered = compute_ordered_thread_entries(
+            &self.thread_store.threads,
+            &self.thread_store.thread_meta,
+        );
+        let Some(root_pos) = ordered.iter().position(|e| {
+            self.thread_store.threads[e.index].id == selected_or_root_id && e.depth == 0
+        }) else {
             return selected_or_root_id.to_string();
         };
         let end_pos = (root_pos + 1..ordered.len())
@@ -213,7 +222,11 @@ impl App {
         if non_group_descendants.is_empty() {
             return selected_or_root_id.to_string();
         }
-        if let Some(last) = self.thread_store.last_visited_child.get(selected_or_root_id) {
+        if let Some(last) = self
+            .thread_store
+            .last_visited_child
+            .get(selected_or_root_id)
+        {
             if non_group_descendants.contains(&last.as_str()) {
                 return last.clone();
             }
@@ -222,7 +235,8 @@ impl App {
             .iter()
             .copied()
             .find(|id| {
-                self.thread_store.thread_meta
+                self.thread_store
+                    .thread_meta
                     .get(*id)
                     .and_then(|m| m.parent_thread_id.as_deref())
                     == Some(selected_or_root_id)
@@ -235,14 +249,16 @@ impl App {
         if !prev_id.is_empty() && !self.is_group_thread(prev_id) {
             let prev_root = self.root_thread_id_for(prev_id);
             if prev_root != prev_id && self.is_group_thread(&prev_root) {
-                self.thread_store.last_visited_child
+                self.thread_store
+                    .last_visited_child
                     .insert(prev_root, prev_id.to_string());
             }
         }
         if !next_id.is_empty() && !self.is_group_thread(next_id) {
             let next_root = self.root_thread_id_for(next_id);
             if next_root != next_id && self.is_group_thread(&next_root) {
-                self.thread_store.last_visited_child
+                self.thread_store
+                    .last_visited_child
                     .insert(next_root, next_id.to_string());
             }
         }
@@ -289,7 +305,8 @@ impl App {
             return false;
         }
         if target_id != self.thread_store.active_thread_id {
-            let current_profile = self.effective_thread_profile(&self.thread_store.active_thread_id);
+            let current_profile =
+                self.effective_thread_profile(&self.thread_store.active_thread_id);
             let target_profile = self.effective_thread_profile(target_id);
             if target_profile != current_profile {
                 let (badge, badge_tone, prompt_on_enter) =
@@ -327,9 +344,9 @@ impl App {
             .iter()
             .position(|p| p.name.eq_ignore_ascii_case(&active_prof))
             .or_else(|| {
-                profiles
-                    .iter()
-                    .position(|p| p.name.eq_ignore_ascii_case(&self.ui_prefs.default_profile) || p.is_default)
+                profiles.iter().position(|p| {
+                    p.name.eq_ignore_ascii_case(&self.ui_prefs.default_profile) || p.is_default
+                })
             })
             .unwrap_or(0);
         self.modals.active = Some(OverlayModal::ProfilePicker(ProfilePickerModal {
@@ -345,16 +362,25 @@ impl App {
         let active_ws = (!self.thread_store.active_thread_id.is_empty())
             .then(|| {
                 let active_root = self.root_thread_id_for(&self.thread_store.active_thread_id);
-                effective_thread_workspace_path(self.thread_store.thread_meta.get(&active_root)).or_else(|| {
-                    effective_thread_workspace_path(self.thread_store.thread_meta.get(&self.thread_store.active_thread_id))
-                })
+                effective_thread_workspace_path(self.thread_store.thread_meta.get(&active_root))
+                    .or_else(|| {
+                        effective_thread_workspace_path(
+                            self.thread_store
+                                .thread_meta
+                                .get(&self.thread_store.active_thread_id),
+                        )
+                    })
             })
             .flatten()
             .map(str::to_string);
 
-        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
+        let ordered = compute_ordered_thread_entries(
+            &self.thread_store.threads,
+            &self.thread_store.thread_meta,
+        );
         let depth_zero_ids: Vec<&str> = if ordered.is_empty() {
-            self.thread_store.threads
+            self.thread_store
+                .threads
                 .iter()
                 .filter(|t| self.is_depth_zero_thread(&t.id))
                 .map(|t| t.id.as_str())
@@ -446,7 +472,8 @@ impl App {
             }
             match self.validate_profile_arg(tail) {
                 Ok(name) => {
-                    self.interaction.status_notice = Some(format!("Creating workspace root ({name})..."));
+                    self.interaction.status_notice =
+                        Some(format!("Creating workspace root ({name})..."));
                     self.pending_actions
                         .push_back(AppAction::CreateRootWithProfile {
                             title: None,
@@ -509,7 +536,8 @@ impl App {
                         self.interaction.status_notice =
                             Some(format!("Switched to profile '{}'", pending.target_profile));
                     } else {
-                        self.interaction.status_notice = Some("Target thread no longer exists".to_string());
+                        self.interaction.status_notice =
+                            Some("Target thread no longer exists".to_string());
                     }
                 }
             }
@@ -542,10 +570,7 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let no_ctrl_alt = !ctrl && !alt;
-        let count = self
-            .modals
-            .profile_picker()
-            .map_or(0, |p| p.profiles.len());
+        let count = self.modals.profile_picker().map_or(0, |p| p.profiles.len());
 
         match (key.code, shift) {
             (KeyCode::Up, false) | (KeyCode::Char('k' | 'K'), _) if no_ctrl_alt => {

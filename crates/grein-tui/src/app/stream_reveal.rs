@@ -130,7 +130,11 @@ mod tests {
         assert_eq!(StreamStyle::Smooth.next(), StreamStyle::Retro);
         assert_eq!(StreamStyle::Retro.next(), StreamStyle::Instant);
 
-        for style in [StreamStyle::Instant, StreamStyle::Smooth, StreamStyle::Retro] {
+        for style in [
+            StreamStyle::Instant,
+            StreamStyle::Smooth,
+            StreamStyle::Retro,
+        ] {
             assert_eq!(StreamStyle::from_str_lossy(style.as_str()), Some(style));
             assert_eq!(
                 StreamStyle::from_str_lossy(&format!("  {} ", style.label())),

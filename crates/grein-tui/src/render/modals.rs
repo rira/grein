@@ -367,7 +367,9 @@ pub(super) fn render_thread_delete_modal(
     f.render_widget(Clear, popup_area);
     let block = rounded_popup_block(theme, " Delete Context ", theme.warning);
     f.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         popup_area,
     );
 }
@@ -402,7 +404,9 @@ pub(super) fn render_action_confirm_modal(
     f.render_widget(Clear, popup_area);
     let block = rounded_popup_block(theme, pending.title.clone(), theme.warning);
     f.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         popup_area,
     );
 }
@@ -447,7 +451,9 @@ pub(super) fn render_quit_confirm_modal(
     f.render_widget(Clear, popup_area);
     let block = rounded_popup_block(theme, " Confirm Quit ", theme.warning);
     f.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         popup_area,
     );
 }
@@ -482,7 +488,10 @@ pub(super) fn render_worktree_autocomplete_popup(
         return Some(popup_area);
     }
 
-    let selected = state.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
+    let selected = state
+        .worktree_panel
+        .worktree_autocomplete_idx
+        .min(candidates.len() - 1);
     let scroll = compute_tree_scroll_offset(0, Some(selected), candidates.len(), inner.height);
     let lines: Vec<Line<'static>> = candidates
         .iter()
@@ -498,10 +507,7 @@ pub(super) fn render_worktree_autocomplete_popup(
                 WorktreeAutocompleteItem::CreateNew => {
                     if is_selected {
                         Line::from(vec![
-                            Span::styled(
-                                "▌ ",
-                                Style::default().fg(theme.selection_bar).bg(bg),
-                            ),
+                            Span::styled("▌ ", Style::default().fg(theme.selection_bar).bg(bg)),
                             Span::styled("+ New isolated worktree", sel_style),
                             Span::styled(
                                 " — create branch worktree",
@@ -528,10 +534,7 @@ pub(super) fn render_worktree_autocomplete_popup(
                     let primary_tag = if entry.is_primary { " (primary)" } else { "" };
                     if is_selected {
                         let mut spans = vec![
-                            Span::styled(
-                                "▌ ",
-                                Style::default().fg(theme.selection_bar).bg(bg),
-                            ),
+                            Span::styled("▌ ", Style::default().fg(theme.selection_bar).bg(bg)),
                             Span::styled(
                                 format!("{} │ {branch}{primary_tag}", entry.repo_name),
                                 sel_style,
@@ -562,10 +565,7 @@ pub(super) fn render_worktree_autocomplete_popup(
                                 Style::default().fg(theme.accent),
                             ),
                             Span::styled(" │ ", Style::default().fg(theme.muted)),
-                            Span::styled(
-                                format!("{branch}{primary_tag}"),
-                                theme_text_style(theme),
-                            ),
+                            Span::styled(format!("{branch}{primary_tag}"), theme_text_style(theme)),
                         ];
                         if entry.dirty_count > 0 {
                             spans.push(Span::styled(" │ ", Style::default().fg(theme.muted)));
@@ -632,7 +632,11 @@ mod tests {
             .replace_threads(vec![item("g1"), item("c1"), item("gc1")]);
         app.thread_store.thread_meta.insert(
             "g1".to_string(),
-            ThreadMeta { thread_id: "g1".to_string(), kind: ThreadKind::Group, ..ThreadMeta::default() },
+            ThreadMeta {
+                thread_id: "g1".to_string(),
+                kind: ThreadKind::Group,
+                ..ThreadMeta::default()
+            },
         );
         app.thread_store.thread_meta.insert(
             "c1".to_string(),
@@ -674,9 +678,15 @@ mod tests {
         assert_eq!(collect_thread_subtree(&app, "g1").len(), 3);
         let group_text = render_delete_text(
             &app,
-            &PendingThreadDelete { thread_id: "g1".to_string(), title: "G1".to_string() },
+            &PendingThreadDelete {
+                thread_id: "g1".to_string(),
+                title: "G1".to_string(),
+            },
         );
-        assert!(group_text.contains("2 descendant context(s) under this group will also be deleted."), "{group_text}");
+        assert!(
+            group_text.contains("2 descendant context(s) under this group will also be deleted."),
+            "{group_text}"
+        );
 
         app.thread_store.thread_meta.insert(
             "ggc1".to_string(),
@@ -690,8 +700,14 @@ mod tests {
         app.thread_store.push_thread(item("ggc1"));
         let agent_text = render_delete_text(
             &app,
-            &PendingThreadDelete { thread_id: "c1".to_string(), title: "C1".to_string() },
+            &PendingThreadDelete {
+                thread_id: "c1".to_string(),
+                title: "C1".to_string(),
+            },
         );
-        assert!(agent_text.contains("1 child context(s) under it will be reparented."), "{agent_text}");
+        assert!(
+            agent_text.contains("1 child context(s) under it will be reparented."),
+            "{agent_text}"
+        );
     }
 }

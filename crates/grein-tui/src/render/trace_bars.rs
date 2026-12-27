@@ -105,7 +105,10 @@ mod tests {
 
     #[test]
     fn render_waterfall_bar_handles_zero_and_single_width() {
-        assert_eq!(render_waterfall_bar(100, 1000, 100, 500, 0, false), (0, 0, String::new()));
+        assert_eq!(
+            render_waterfall_bar(100, 1000, 100, 500, 0, false),
+            (0, 0, String::new())
+        );
         assert_eq!(
             render_waterfall_bar(100, 1000, 200, 500, 1, false),
             (0, 1, "█".to_string())
@@ -144,7 +147,10 @@ mod tests {
         );
         assert_eq!(
             truncate_detail_lines("line 1\n\nline 3\nline 4\n", 3),
-            (vec!["line 1".to_string(), String::new(), "line 3".to_string()], 1)
+            (
+                vec!["line 1".to_string(), String::new(), "line 3".to_string()],
+                1
+            )
         );
         assert_eq!(
             truncate_detail_lines("a\nb\n\n", 5),

@@ -202,10 +202,19 @@ pub(super) fn split_top_level_pipes(cmd: &str) -> Option<Vec<&str>> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaseStage {
-    ExpectWord { base_depth: usize },
-    ExpectIn { base_depth: usize },
-    Pattern { base_depth: usize, has_open_paren: bool },
-    Body { base_depth: usize },
+    ExpectWord {
+        base_depth: usize,
+    },
+    ExpectIn {
+        base_depth: usize,
+    },
+    Pattern {
+        base_depth: usize,
+        has_open_paren: bool,
+    },
+    Body {
+        base_depth: usize,
+    },
 }
 
 fn flush_case_word(
@@ -252,11 +261,7 @@ fn flush_case_word(
             }
         }
     }
-    *cmd_pos = unquoted
-        && matches!(
-            word.as_str(),
-            "then" | "do" | "else" | "elif" | "!" | "{"
-        );
+    *cmd_pos = unquoted && matches!(word.as_str(), "then" | "do" | "else" | "elif" | "!" | "{");
     word.clear();
     *word_has_quotes = false;
 }
@@ -416,8 +421,7 @@ fn extract_dollar_paren(
                     &mut case_stack,
                 );
                 if leading_pattern_paren {
-                    if let Some(CaseStage::Pattern { has_open_paren, .. }) = case_stack.last_mut()
-                    {
+                    if let Some(CaseStage::Pattern { has_open_paren, .. }) = case_stack.last_mut() {
                         *has_open_paren = true;
                     }
                 } else {

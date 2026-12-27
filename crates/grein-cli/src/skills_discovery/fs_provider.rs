@@ -170,7 +170,9 @@ impl DiscoveryCollector {
         let file = fs::File::open(path).ok()?;
         let cap = usize::try_from(meta.len().min(MAX_FILE_BYTES as u64)).unwrap_or(MAX_FILE_BYTES);
         let mut buf = Vec::with_capacity(cap);
-        file.take(MAX_FILE_BYTES as u64).read_to_end(&mut buf).ok()?;
+        file.take(MAX_FILE_BYTES as u64)
+            .read_to_end(&mut buf)
+            .ok()?;
         Some(String::from_utf8_lossy(&buf).into_owned())
     }
 

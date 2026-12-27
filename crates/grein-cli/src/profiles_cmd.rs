@@ -25,7 +25,8 @@ pub fn run_default_editor(path: &Path) -> io::Result<()> {
         })
         .unwrap_or_else(|| "vi".to_string());
 
-    let status = if !editor_cmd.chars().any(char::is_whitespace) || Path::new(&editor_cmd).exists() {
+    let status = if !editor_cmd.chars().any(char::is_whitespace) || Path::new(&editor_cmd).exists()
+    {
         Command::new(&editor_cmd).arg(path).status()?
     } else {
         Command::new("/bin/sh")
@@ -408,8 +409,9 @@ fn handle_export(
         Some(path) => {
             if let Some(parent) = path.parent() {
                 if !parent.as_os_str().is_empty() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
+                    fs::create_dir_all(parent).map_err(|e| {
+                        format!("failed to create directory {}: {e}", parent.display())
+                    })?;
                 }
             }
             fs::write(path, rendered.as_bytes())

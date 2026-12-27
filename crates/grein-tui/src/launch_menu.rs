@@ -159,7 +159,9 @@ impl LaunchMenuState {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> LaunchMenuAction {
         if key.kind == KeyEventKind::Release
-            || key.modifiers.intersects(crate::keymap::UNSUPPORTED_KEY_MODIFIERS)
+            || key
+                .modifiers
+                .intersects(crate::keymap::UNSUPPORTED_KEY_MODIFIERS)
         {
             return LaunchMenuAction::Continue;
         }
@@ -314,7 +316,8 @@ impl LaunchMenuState {
                     return LaunchMenuAction::Continue;
                 }
                 if geom.list_rect.contains(pos) {
-                    let profile_idx = geom.scroll_y as usize + usize::from(pos.y - geom.list_rect.y);
+                    let profile_idx =
+                        geom.scroll_y as usize + usize::from(pos.y - geom.list_rect.y);
                     if profile_idx < self.profiles.len() {
                         if self.focus_row == 2 + profile_idx
                             && self.selected_profile_idx == profile_idx
@@ -366,7 +369,8 @@ fn launch_menu_geometry(area: Rect, state: &LaunchMenuState) -> Option<LaunchMen
     } else {
         area.width.saturating_sub(4).clamp(42, 82).min(area.width)
     };
-    let desired_inner = 2 + 1 + state.profiles.len().max(1) + usize::from(active_desc.is_some()) + 2;
+    let desired_inner =
+        2 + 1 + state.profiles.len().max(1) + usize::from(active_desc.is_some()) + 2;
     let popup_height = (desired_inner as u16 + 2)
         .min(area.height.saturating_sub(2).max(8))
         .min(area.height.max(1));
@@ -449,7 +453,11 @@ fn render_toggle_row(
 ) -> Line<'static> {
     let left_marker = if !right_selected { "(●)" } else { "( )" };
     let right_marker = if right_selected { "(●)" } else { "( )" };
-    let bg = if focused { theme.selection_bg } else { Color::Reset };
+    let bg = if focused {
+        theme.selection_bg
+    } else {
+        Color::Reset
+    };
 
     let mut row_style = theme_text_style(theme);
     if focused {
@@ -458,7 +466,11 @@ fn render_toggle_row(
 
     let left_style = if !right_selected {
         Style::default()
-            .fg(if focused { theme.selection_fg } else { theme.accent })
+            .fg(if focused {
+                theme.selection_fg
+            } else {
+                theme.accent
+            })
             .bg(bg)
             .add_modifier(Modifier::BOLD)
     } else {
@@ -466,7 +478,11 @@ fn render_toggle_row(
     };
     let right_style = if right_selected {
         Style::default()
-            .fg(if focused { theme.selection_fg } else { theme.accent })
+            .fg(if focused {
+                theme.selection_fg
+            } else {
+                theme.accent
+            })
             .bg(bg)
             .add_modifier(Modifier::BOLD)
     } else {
@@ -550,7 +566,11 @@ fn render_profile_row(
     } else {
         prof.backend.as_str()
     };
-    let guard = if prof.prompt_on_enter { " · guard" } else { "" };
+    let guard = if prof.prompt_on_enter {
+        " · guard"
+    } else {
+        ""
+    };
     let right_meta = format!("{backend} · {} mcp{guard}", prof.mcp_count);
 
     let badge_w = badge_span_info
@@ -612,7 +632,10 @@ fn render_profile_row(
         }),
     ));
     if !suffix.is_empty() {
-        spans.push(Span::styled(suffix, Style::default().fg(theme.muted).bg(bg)));
+        spans.push(Span::styled(
+            suffix,
+            Style::default().fg(theme.muted).bg(bg),
+        ));
     }
     spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bg)));
     spans.push(Span::styled(

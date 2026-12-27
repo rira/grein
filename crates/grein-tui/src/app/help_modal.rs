@@ -122,7 +122,9 @@ impl App {
             ActiveModal::ConfigPicker => self.handle_key_config_picker(key),
             ActiveModal::SessionPicker => self.handle_key_session_picker(key),
             ActiveModal::QuickSwitcher => self.handle_key_quick_switcher(key),
-            ActiveModal::PinSlotPicker => self.handle_key_pin_slot_picker_with_nav(key, ctrl, alt, shift),
+            ActiveModal::PinSlotPicker => {
+                self.handle_key_pin_slot_picker_with_nav(key, ctrl, alt, shift)
+            }
             ActiveModal::Help => self.handle_key_help_modal(key, ctrl, alt, shift),
             ActiveModal::SideQuestion => self.handle_key_side_question_modal(key, ctrl, alt, shift),
             ActiveModal::RaceLaunch => self.handle_key_race_launch_modal(key),

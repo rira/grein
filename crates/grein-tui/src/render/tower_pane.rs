@@ -6,8 +6,8 @@ use ratatui::Frame;
 
 use crate::app::control_tower::{ArmedProtectedApproval, ControlTowerState};
 use crate::app::tower_rows::{
-    format_compact_tokens, TowerFilter, TowerHitRow, TowerPermissionMode, TowerPhaseTone,
-    TowerRow, TowerScope, TowerSnapshot,
+    format_compact_tokens, TowerFilter, TowerHitRow, TowerPermissionMode, TowerPhaseTone, TowerRow,
+    TowerScope, TowerSnapshot,
 };
 use crate::app::AppState;
 use crate::stage_views::StageViewId;
@@ -15,7 +15,9 @@ use crate::theme::ThemePalette;
 
 use super::chrome::{display_width, truncate_line_spans_to_width, truncate_single_line};
 use super::group_pane::push_diff_stat_spans;
-use super::layout::{contrast_fg_for_bg, rounded_block_styled, theme_text_style, themed_border_style};
+use super::layout::{
+    contrast_fg_for_bg, rounded_block_styled, theme_text_style, themed_border_style,
+};
 use super::profile_modal::badge_tone_color;
 
 const TOWER_KEY_LEGEND: &str =
@@ -209,7 +211,10 @@ fn format_summary_line(
 
     let mut spans = vec![
         Span::raw(" "),
-        Span::styled(format!("⚠ {} attention", snapshot.attention_count), attn_style),
+        Span::styled(
+            format!("⚠ {} attention", snapshot.attention_count),
+            attn_style,
+        ),
         Span::styled(" · ", muted),
         Span::styled(format!("● {} active", snapshot.active_count), active_style),
         Span::styled(" · ", muted),
@@ -222,9 +227,15 @@ fn format_summary_line(
             muted
         };
         spans.push(Span::styled(" · ", muted));
-        spans.push(Span::styled(format!("◈ {} sub", snapshot.subagent_count), sub_style));
+        spans.push(Span::styled(
+            format!("◈ {} sub", snapshot.subagent_count),
+            sub_style,
+        ));
         spans.push(Span::styled(" · ", muted));
-        spans.push(Span::styled(format!("{} queued", snapshot.queued_count), muted));
+        spans.push(Span::styled(
+            format!("{} queued", snapshot.queued_count),
+            muted,
+        ));
     }
     if snapshot.hidden_quiet_count > 0 {
         spans.push(Span::styled(" · ", muted));
@@ -253,8 +264,14 @@ fn format_summary_line(
     truncate_line_spans_to_width(Line::from(spans), width)
 }
 
-fn format_column_header_line(cols: &ColumnLayout, width: usize, theme: &ThemePalette) -> Line<'static> {
-    let hdr = Style::default().fg(theme.muted).add_modifier(Modifier::BOLD);
+fn format_column_header_line(
+    cols: &ColumnLayout,
+    width: usize,
+    theme: &ThemePalette,
+) -> Line<'static> {
+    let hdr = Style::default()
+        .fg(theme.muted)
+        .add_modifier(Modifier::BOLD);
     let mut spans = vec![
         Span::styled("  ", hdr),
         Span::styled(pad_text("Thread / Branch", cols.thread_w), hdr),
@@ -327,7 +344,11 @@ fn format_tower_row_line(
     } else {
         theme_text_style(theme)
     };
-    let base_pad = if selected { sel_style } else { Style::default() };
+    let base_pad = if selected {
+        sel_style
+    } else {
+        Style::default()
+    };
 
     let gutter = if selected { "▸ " } else { "  " };
     let gutter_style = if selected {
@@ -392,12 +413,18 @@ fn format_tower_row_line(
     let p_color = phase_tone_color(row.phase_tone, theme);
     let phase_style = if selected {
         sel_style.add_modifier(Modifier::BOLD)
-    } else if matches!(row.phase_tone, TowerPhaseTone::Attention | TowerPhaseTone::Error) {
+    } else if matches!(
+        row.phase_tone,
+        TowerPhaseTone::Attention | TowerPhaseTone::Error
+    ) {
         Style::default().fg(p_color).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(p_color)
     };
-    spans.push(Span::styled(pad_text(&row.phase_label, cols.phase_w), phase_style));
+    spans.push(Span::styled(
+        pad_text(&row.phase_label, cols.phase_w),
+        phase_style,
+    ));
 
     if let Some(sub_w) = cols.sub_w {
         spans.push(Span::styled("  ", base_pad));
@@ -482,7 +509,9 @@ fn format_header_title(
     max_width: usize,
     theme: &ThemePalette,
 ) -> (Line<'static>, Option<Line<'static>>) {
-    let accent_bold = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+    let accent_bold = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
     let bold_text = theme_text_style(theme).add_modifier(Modifier::BOLD);
     let muted = Style::default().fg(theme.muted);
     let desc = StageViewId::ControlTower.descriptor();
@@ -514,9 +543,16 @@ fn format_header_title(
     if left_line.width() + right_line.width() + 2 <= max_width {
         (left_line, Some(right_line))
     } else {
-        let compact = truncate_single_line(&format!("◈ Control Tower · {scope_label}"), max_width.saturating_sub(2));
+        let compact = truncate_single_line(
+            &format!("◈ Control Tower · {scope_label}"),
+            max_width.saturating_sub(2),
+        );
         (
-            Line::from(vec![Span::raw(" "), Span::styled(compact, bold_text), Span::raw(" ")]),
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(compact, bold_text),
+                Span::raw(" "),
+            ]),
             None,
         )
     }
@@ -560,7 +596,10 @@ fn render_bottom_strip(
                     .fg(theme.warning)
                     .add_modifier(Modifier::BOLD),
             ));
-            let used_w: usize = preview_spans.iter().map(|s| display_width(&s.content)).sum();
+            let used_w: usize = preview_spans
+                .iter()
+                .map(|s| display_width(&s.content))
+                .sum();
             let cmd_budget = width.saturating_sub(used_w + 3);
             if cmd_budget > 0 && !perm.command_preview.trim().is_empty() {
                 preview_spans.push(Span::styled(" · ", muted));
@@ -571,17 +610,15 @@ fn render_bottom_strip(
             }
             let line1 = truncate_line_spans_to_width(Line::from(preview_spans), width);
 
-            let matching_armed = armed.filter(|a| a.request_id == perm.request_id && a.thread_id == row.thread_id);
+            let matching_armed =
+                armed.filter(|a| a.request_id == perm.request_id && a.thread_id == row.thread_id);
             let line2 = if let Some(armed_state) = matching_armed {
                 let badge = armed_state
                     .profile_badge
                     .as_deref()
                     .or(row.profile_badge.as_deref())
                     .unwrap_or("PROTECTED");
-                let armed_tool = armed_state
-                    .tool_name
-                    .as_deref()
-                    .unwrap_or(tool);
+                let armed_tool = armed_state.tool_name.as_deref().unwrap_or(tool);
                 let warn_msg = format!(
                     " Confirm [{badge}] {} on {armed_tool}? Press same key again to execute · Esc cancel",
                     permission_mode_label(armed_state.mode)
@@ -591,10 +628,16 @@ fn render_bottom_strip(
                     .fg(contrast_fg_for_bg(badge_color, theme))
                     .bg(badge_color)
                     .add_modifier(Modifier::BOLD);
-                Line::from(Span::styled(truncate_single_line(&warn_msg, width), warn_style))
+                Line::from(Span::styled(
+                    truncate_single_line(&warn_msg, width),
+                    warn_style,
+                ))
             } else {
                 Line::from(Span::styled(
-                    truncate_single_line(" y allow once · a allow session · n deny · Enter jump", width),
+                    truncate_single_line(
+                        " y allow once · a allow session · n deny · Enter jump",
+                        width,
+                    ),
                     Style::default()
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
@@ -612,7 +655,10 @@ fn render_bottom_strip(
     }
 
     let legend = truncate_single_line(&format!(" {TOWER_KEY_LEGEND}"), width);
-    f.render_widget(Paragraph::new(Line::from(Span::styled(legend, muted))), area);
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(legend, muted))),
+        area,
+    );
 }
 
 pub fn render_group_fleet_lines(
@@ -628,10 +674,22 @@ pub fn render_group_fleet_lines(
     }
     let cols = ColumnLayout::for_width(width.max(20));
     let mut lines = Vec::with_capacity(snapshot.rows.len() + 3);
-    lines.push(format_summary_line(snapshot, None, None, width.max(20), theme));
+    lines.push(format_summary_line(
+        snapshot,
+        None,
+        None,
+        width.max(20),
+        theme,
+    ));
     lines.push(format_column_header_line(&cols, width.max(20), theme));
     for row in &snapshot.rows {
-        lines.push(format_tower_row_line(row, &cols, false, width.max(20), theme));
+        lines.push(format_tower_row_line(
+            row,
+            &cols,
+            false,
+            width.max(20),
+            theme,
+        ));
     }
     lines
 }
@@ -668,7 +726,10 @@ pub fn render_control_tower_pane(
                 .find(|t| t.id == *gid)
                 .map(|t| t.title.as_str())
                 .unwrap_or("Group");
-            format!("Group: {}", state.display_title_for_with_home(gid.as_str(), raw, home_dir))
+            format!(
+                "Group: {}",
+                state.display_title_for_with_home(gid.as_str(), raw, home_dir)
+            )
         }
     };
     render_control_tower_with_snapshot(
@@ -708,7 +769,10 @@ pub(crate) fn render_control_tower_with_snapshot(
 
     f.render_widget(Clear, area);
     if theme.panel_bg != Color::Reset {
-        f.render_widget(Block::default().style(Style::default().bg(theme.panel_bg)), area);
+        f.render_widget(
+            Block::default().style(Style::default().bg(theme.panel_bg)),
+            area,
+        );
     }
 
     let (title, right_badge) = format_header_title(
@@ -739,8 +803,8 @@ pub(crate) fn render_control_tower_with_snapshot(
         };
     }
 
-    let selected_idx = (!snapshot.rows.is_empty())
-        .then(|| input.selected_row.min(snapshot.rows.len() - 1));
+    let selected_idx =
+        (!snapshot.rows.is_empty()).then(|| input.selected_row.min(snapshot.rows.len() - 1));
     let selected_row = selected_idx.and_then(|idx| snapshot.rows.get(idx));
     let has_pending_perm = selected_row.is_some_and(|r| r.pending_permission.is_some());
 
@@ -791,8 +855,7 @@ pub(crate) fn render_control_tower_with_snapshot(
             " Esc back ".to_string()
         };
         block = block.title_bottom(
-            Line::from(Span::styled(footer_text, Style::default().fg(theme.muted)))
-                .right_aligned(),
+            Line::from(Span::styled(footer_text, Style::default().fg(theme.muted))).right_aligned(),
         );
     }
     f.render_widget(block, area);

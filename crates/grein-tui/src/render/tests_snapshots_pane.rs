@@ -99,11 +99,46 @@ fn renders_all_triggers_pins_utf8_stats_and_responsive_breakpoints() {
     let tid = ThreadId::new_v7();
     let now_ms = 1_700_000_060_000u64;
     let snaps = vec![
-        make_snapshot(tid, SnapshotTrigger::TurnStart, Some("Turn 1 日本語"), None, true, 1_700_000_055_000),
-        make_snapshot(tid, SnapshotTrigger::PreEdit, None, Some("write_file"), false, 1_700_000_030_000),
-        make_snapshot(tid, SnapshotTrigger::Manual, Some("Before refactor"), None, true, 1_700_000_000_000),
-        make_snapshot(tid, SnapshotTrigger::PreRestore, Some("Safety"), None, false, 1_699_996_400_000),
-        make_snapshot(tid, SnapshotTrigger::RaceFork, Some("Racer #1"), None, false, 1_699_913_600_000),
+        make_snapshot(
+            tid,
+            SnapshotTrigger::TurnStart,
+            Some("Turn 1 日本語"),
+            None,
+            true,
+            1_700_000_055_000,
+        ),
+        make_snapshot(
+            tid,
+            SnapshotTrigger::PreEdit,
+            None,
+            Some("write_file"),
+            false,
+            1_700_000_030_000,
+        ),
+        make_snapshot(
+            tid,
+            SnapshotTrigger::Manual,
+            Some("Before refactor"),
+            None,
+            true,
+            1_700_000_000_000,
+        ),
+        make_snapshot(
+            tid,
+            SnapshotTrigger::PreRestore,
+            Some("Safety"),
+            None,
+            false,
+            1_699_996_400_000,
+        ),
+        make_snapshot(
+            tid,
+            SnapshotTrigger::RaceFork,
+            Some("Racer #1"),
+            None,
+            false,
+            1_699_913_600_000,
+        ),
     ];
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
     let mut tl = empty_timeline(&tid.to_string());
@@ -137,7 +172,10 @@ fn renders_all_triggers_pins_utf8_stats_and_responsive_breakpoints() {
     .unwrap();
     let screen = buffer_text(&term);
 
-    assert!(screen.contains("Stage · ⟲ Time-Travel Snapshots"), "{screen}");
+    assert!(
+        screen.contains("Stage · ⟲ Time-Travel Snapshots"),
+        "{screen}"
+    );
     assert!(screen.contains("SNAPSHOTS · TIMELINE"), "{screen}");
     assert!(screen.contains("Turn"), "{screen}");
     assert!(screen.contains("Edit"), "{screen}");
@@ -154,7 +192,15 @@ fn renders_all_triggers_pins_utf8_stats_and_responsive_breakpoints() {
     assert_eq!(res.hit_map[0].snapshot_id, snaps[0].id);
     assert_eq!(res.max_scroll, 0);
 
-    for (w, h) in [(96, 20), (80, 18), (64, 16), (48, 12), (28, 7), (100, 5), (0, 0)] {
+    for (w, h) in [
+        (96, 20),
+        (80, 18),
+        (64, 16),
+        (48, 12),
+        (28, 7),
+        (100, 5),
+        (0, 0),
+    ] {
         let mut narrow = Terminal::new(TestBackend::new(w, h)).unwrap();
         narrow
             .draw(|f| {
@@ -181,7 +227,14 @@ fn renders_all_triggers_pins_utf8_stats_and_responsive_breakpoints() {
 #[test]
 fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     let tid = ThreadId::new_v7();
-    let snap = make_snapshot(tid, SnapshotTrigger::Manual, Some("CP 1"), None, false, 1_700_000_000_000);
+    let snap = make_snapshot(
+        tid,
+        SnapshotTrigger::Manual,
+        Some("CP 1"),
+        None,
+        false,
+        1_700_000_000_000,
+    );
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
 
     // Empty state
@@ -204,7 +257,10 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     })
     .unwrap();
     let empty_screen = buffer_text(&term);
-    assert!(empty_screen.contains("No checkpoints captured yet"), "{empty_screen}");
+    assert!(
+        empty_screen.contains("No checkpoints captured yet"),
+        "{empty_screen}"
+    );
 
     // Loading diff
     let mut tl = empty_timeline(&tid.to_string());
@@ -227,7 +283,10 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     })
     .unwrap();
     let loading_screen = buffer_text(&term);
-    assert!(loading_screen.contains("Loading snapshot diff"), "{loading_screen}");
+    assert!(
+        loading_screen.contains("Loading snapshot diff"),
+        "{loading_screen}"
+    );
 
     // Empty diff
     tl.diff_loading = None;
@@ -269,7 +328,8 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
         files_changed: 1,
         insertions: 2,
         deletions: 1,
-        diff_text: "diff --git a/a.rs b/a.rs\n@@ -1,2 +1,3 @@\n-old line\n+new line\n+extra line".to_string(),
+        diff_text: "diff --git a/a.rs b/a.rs\n@@ -1,2 +1,3 @@\n-old line\n+new line\n+extra line"
+            .to_string(),
         truncated: true,
     });
     tl.diff_scroll_y = 1;
@@ -296,7 +356,10 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
 
     // Armed confirmations
     for (kind, expected) in [
-        (ArmedSnapshotActionKind::RewindAndFork, "Confirm Rewind & Fork"),
+        (
+            ArmedSnapshotActionKind::RewindAndFork,
+            "Confirm Rewind & Fork",
+        ),
         (
             ArmedSnapshotActionKind::RestoreFilesOnly,
             "Confirm In-Place Restore (saves safety checkpoint)?",
@@ -328,7 +391,10 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
         .unwrap();
         let armed_screen = buffer_text(&term);
         assert!(armed_screen.contains(expected), "{armed_screen}");
-        assert!(armed_screen.contains("[y] Yes / [n] Cancel"), "{armed_screen}");
+        assert!(
+            armed_screen.contains("[y] Yes / [n] Cancel"),
+            "{armed_screen}"
+        );
         assert!(!armed_screen.contains('\u{2716}'));
     }
 }
@@ -336,8 +402,22 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
 #[test]
 fn trace_pane_renders_checkpoint_badges_and_drilldown_card_safely() {
     let tid = ThreadId::new_v7();
-    let turn_snap = make_snapshot(tid, SnapshotTrigger::TurnStart, Some("Before turn"), None, false, 1_000);
-    let mut tool_snap = make_snapshot(tid, SnapshotTrigger::PreEdit, None, Some("Edit"), false, 1_200);
+    let turn_snap = make_snapshot(
+        tid,
+        SnapshotTrigger::TurnStart,
+        Some("Before turn"),
+        None,
+        false,
+        1_000,
+    );
+    let mut tool_snap = make_snapshot(
+        tid,
+        SnapshotTrigger::PreEdit,
+        None,
+        Some("Edit"),
+        false,
+        1_200,
+    );
     tool_snap.tool_call_id = Some("call-edit-1".to_string());
     let snaps = vec![turn_snap, tool_snap];
 
@@ -462,8 +542,22 @@ fn trace_pane_renders_checkpoint_badges_and_drilldown_card_safely() {
 #[test]
 fn renders_diff_mode_hints_errors_and_height_thresholds() {
     let tid = ThreadId::new_v7();
-    let s_new = make_snapshot(tid, SnapshotTrigger::Manual, Some("New"), None, false, 2_000);
-    let s_old = make_snapshot(tid, SnapshotTrigger::TurnStart, Some("Old"), None, false, 1_000);
+    let s_new = make_snapshot(
+        tid,
+        SnapshotTrigger::Manual,
+        Some("New"),
+        None,
+        false,
+        2_000,
+    );
+    let s_old = make_snapshot(
+        tid,
+        SnapshotTrigger::TurnStart,
+        Some("Old"),
+        None,
+        false,
+        1_000,
+    );
     let snaps = vec![s_new.clone(), s_old.clone()];
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
 
@@ -514,7 +608,10 @@ fn renders_diff_mode_hints_errors_and_height_thresholds() {
     })
     .unwrap();
     let err_screen = buffer_text(&term);
-    assert!(err_screen.contains("Diff error: git exploded"), "{err_screen}");
+    assert!(
+        err_screen.contains("Diff error: git exploded"),
+        "{err_screen}"
+    );
 
     // VsLive empty diff with has_previous=true hints to press Tab
     tl.diff_error = None;
@@ -578,7 +675,10 @@ fn renders_diff_mode_hints_errors_and_height_thresholds() {
     })
     .unwrap();
     let bin_screen = buffer_text(&term);
-    assert!(bin_screen.contains("Binary or mode-only changes (3 files)"), "{bin_screen}");
+    assert!(
+        bin_screen.contains("Binary or mode-only changes (3 files)"),
+        "{bin_screen}"
+    );
 
     // Total height 14 (inner.height == 12) renders a non-blank diff box
     tl.diff_preview = Some(SnapshotDiffSummary {
@@ -618,7 +718,10 @@ fn renders_diff_mode_hints_errors_and_height_thresholds() {
         })
         .unwrap();
     let screen_14 = buffer_text(&term_14);
-    assert!(res_14.diff_viewport_height.is_some_and(|h| h > 0), "{screen_14}");
+    assert!(
+        res_14.diff_viewport_height.is_some_and(|h| h > 0),
+        "{screen_14}"
+    );
     assert!(screen_14.contains("+visible line"), "{screen_14}");
 
     // Total height 12 (inner.height == 10) renders the height hint

@@ -28,11 +28,50 @@ pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
 ];
 
 const INTERPRETER_OR_WRAPPER_BINS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "fish", "ksh", "ash", "busybox", "python", "python3", "node",
-    "perl", "ruby", "sudo", "env", "xargs", "find", "command", "exec", "nohup", "nice", "time",
-    "timeout", "stdbuf", "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt",
-    "taskset", "setsid", "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript",
-    "pwsh", "powershell",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "fish",
+    "ksh",
+    "ash",
+    "busybox",
+    "python",
+    "python3",
+    "node",
+    "perl",
+    "ruby",
+    "sudo",
+    "env",
+    "xargs",
+    "find",
+    "command",
+    "exec",
+    "nohup",
+    "nice",
+    "time",
+    "timeout",
+    "stdbuf",
+    "eval",
+    "doas",
+    "pkexec",
+    "su",
+    "strace",
+    "ltrace",
+    "ionice",
+    "chrt",
+    "taskset",
+    "setsid",
+    "watch",
+    "builtin",
+    "source",
+    ".",
+    "awk",
+    "gawk",
+    "mawk",
+    "osascript",
+    "pwsh",
+    "powershell",
 ];
 
 fn is_shell_prefix_or_keyword(token: &str, base_lower: &str) -> bool {
@@ -313,9 +352,7 @@ fn is_readonly_nix_flake_check_flag(tok: &str) -> bool {
         return true;
     }
     if let Some(short) = tok.strip_prefix('-') {
-        return !short.is_empty()
-            && !short.starts_with('-')
-            && short.chars().all(|c| c == 'v');
+        return !short.is_empty() && !short.starts_with('-') && short.chars().all(|c| c == 'v');
     }
     false
 }
@@ -401,7 +438,15 @@ fn is_unsafe_find_for_pattern(pattern: &str, seg: &str, words: &[String]) -> boo
 fn is_readonly_git_branch_flag(tok: &str) -> bool {
     if matches!(
         tok,
-        "--list" | "--show-current" | "-a" | "--all" | "-r" | "--remotes" | "-v" | "-vv" | "--verbose"
+        "--list"
+            | "--show-current"
+            | "-a"
+            | "--all"
+            | "-r"
+            | "--remotes"
+            | "-v"
+            | "-vv"
+            | "--verbose"
     ) {
         return true;
     }

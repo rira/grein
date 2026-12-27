@@ -10,8 +10,8 @@ mod layout;
 pub mod live_phase;
 mod modal_dispatch;
 mod modals;
-pub mod pane_telemetry;
 mod palette_modal;
+pub mod pane_telemetry;
 mod panes;
 mod permission_modal;
 mod pin_modal;
@@ -22,20 +22,17 @@ mod race_modal;
 pub mod race_pane;
 pub mod screen_links;
 mod session_picker;
-pub mod snapshots_pane;
 mod settings_modal;
 pub(crate) mod side_question_modal;
 mod sidebar;
 mod sidebar_subagents;
 mod sidebar_worktrees;
 mod slash_popup;
+pub mod snapshots_pane;
 mod split_panes;
 mod stage_dispatch;
 mod subagent_pane;
 mod terminal_pane;
-pub mod tower_pane;
-pub(crate) mod trace_bars;
-pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -50,6 +47,9 @@ mod tests_subagent_pane;
 mod tests_tower_pane;
 #[cfg(test)]
 mod tests_trace_pane;
+pub mod tower_pane;
+pub(crate) mod trace_bars;
+pub(crate) mod trace_pane;
 
 pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;
@@ -60,12 +60,12 @@ pub(crate) use composer::{
 };
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
+pub(crate) use layout::contrast_fg_for_bg;
 pub(crate) use layout::rounded_block;
 pub use layout::{
     border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines, theme_text_fg,
     theme_text_style,
 };
-pub(crate) use layout::contrast_fg_for_bg;
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub(crate) use profile_modal::badge_tone_color;
 pub use queued_strip::{queued_strip_height, QueuedStripHitMap, QueuedStripItemHit};
@@ -224,11 +224,7 @@ pub fn render_app_mut(f: &mut Frame, state: &mut AppState) {
 }
 
 /// Renders all active workspace panes, updates viewport scroll bounds, and applies explicit color fallback.
-pub fn render_app_mut_with_color_support(
-    f: &mut Frame,
-    state: &mut AppState,
-    truecolor: bool,
-) {
+pub fn render_app_mut_with_color_support(f: &mut Frame, state: &mut AppState, truecolor: bool) {
     let mut cache = std::mem::take(&mut state.render_cache);
     let output = render_frame_with_color_support(f, state, truecolor, true, Some(&mut cache));
     state.render_cache = cache;
@@ -416,13 +412,8 @@ fn render_app_inner(
         let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
         let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
         let mut permission_max_scroll = state.modals.permission_max_scroll;
-        let tower_modal = render_control_tower_modal_overlay(
-            f,
-            state,
-            theme,
-            home_dir,
-            &mut occluded_rects,
-        );
+        let tower_modal =
+            render_control_tower_modal_overlay(f, state, theme, home_dir, &mut occluded_rects);
         let cursor_pos = if tower_modal.modal_rect.is_some() {
             None
         } else {
@@ -543,8 +534,7 @@ fn render_app_inner(
     let focused = state.focused_pane();
     let transcript_focused = matches!(focused, FocusedPane::Transcript);
     let terminal_focused = state.interaction.focused_pane == PaneFocus::Terminal;
-    let composer_focused =
-        show_composer && state.interaction.focused_pane == PaneFocus::Composer;
+    let composer_focused = show_composer && state.interaction.focused_pane == PaneFocus::Composer;
 
     let tree_result = if state.ui_prefs.sidebar_hidden || layout.tree_area.width == 0 {
         TreeRenderResult {
@@ -645,7 +635,9 @@ fn render_app_inner(
         render_subagent_strip(f, strip_area, &active_subagents, theme);
     }
 
-    let effective_search = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
+    let effective_search = updated_search
+        .as_ref()
+        .unwrap_or(&state.interaction.transcript_search);
     let active_sa_count = active_subagents.len();
     let cursor_pos = render_status_and_cursor(
         f,
@@ -661,13 +653,8 @@ fn render_app_inner(
     let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
     let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
     let mut permission_max_scroll = state.modals.permission_max_scroll;
-    let tower_modal = render_control_tower_modal_overlay(
-        f,
-        state,
-        theme,
-        home_dir,
-        &mut occluded_rects,
-    );
+    let tower_modal =
+        render_control_tower_modal_overlay(f, state, theme, home_dir, &mut occluded_rects);
     let cursor_pos = if tower_modal.modal_rect.is_some() {
         None
     } else {

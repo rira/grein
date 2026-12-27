@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use grein_core::ThreadKind;
 use grein_tui::app::{App, AppAction, FocusedPane, SidebarView, ThreadItem};
 use grein_tui::engine_port::{
@@ -93,7 +91,12 @@ fn pty_row_from_str(text: &str, total_cols: usize) -> Vec<PtyCell> {
     row
 }
 
-fn make_pty_snapshot(lines: &[&str], rows: u16, cols: u16, mode: PtyMouseMode) -> PtyScreenSnapshot {
+fn make_pty_snapshot(
+    lines: &[&str],
+    rows: u16,
+    cols: u16,
+    mode: PtyMouseMode,
+) -> PtyScreenSnapshot {
     let mut cells = vec![vec![PtyCell::default(); cols as usize]; rows as usize];
     for (r, line) in lines.iter().enumerate() {
         if r >= rows as usize {
@@ -140,15 +143,23 @@ fn build_app() -> (App, Arc<RecordingClipboard>) {
             anchors: Vec::new(),
         },
     ];
-    app.thread_store.thread_meta
+    app.thread_store
+        .thread_meta
         .insert("a1".to_string(), make_meta("a1", None, ThreadKind::Agent));
-    app.thread_store.thread_meta
-        .insert("a2".to_string(), make_meta("a2", Some("a1"), ThreadKind::Agent));
-    app.thread_store.thread_meta
-        .insert("s1".to_string(), make_meta("s1", Some("a1"), ThreadKind::Terminal));
-    app.thread_store.active_transcript_md = "## Assistant\nalpha_token beta_token gamma\nsecond_line_here\n".to_string();
-    app.thread_store.thread_transcripts
-        .insert("a1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_meta.insert(
+        "a2".to_string(),
+        make_meta("a2", Some("a1"), ThreadKind::Agent),
+    );
+    app.thread_store.thread_meta.insert(
+        "s1".to_string(),
+        make_meta("s1", Some("a1"), ThreadKind::Terminal),
+    );
+    app.thread_store.active_transcript_md =
+        "## Assistant\nalpha_token beta_token gamma\nsecond_line_here\n".to_string();
+    app.thread_store.thread_transcripts.insert(
+        "a1".to_string(),
+        app.thread_store.active_transcript_md.clone(),
+    );
     app.thread_store.thread_transcripts.insert(
         "a2".to_string(),
         "## Assistant\nbeta_pane_alpha beta_pane_word\nsecond_beta_line\n".to_string(),
@@ -190,7 +201,8 @@ fn build_app() -> (App, Arc<RecordingClipboard>) {
 }
 
 fn find_rendered_row(app: &App, needle: &str) -> usize {
-    app.interaction.last_rendered_lines
+    app.interaction
+        .last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains(needle)))
         .unwrap_or_else(|| panic!("missing rendered line containing {needle:?}"))
@@ -243,7 +255,8 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("alpha")
@@ -262,7 +275,8 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("alpha_token")
@@ -277,7 +291,8 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("✦ alpha_token beta_token gamma")
@@ -315,13 +330,17 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("+let ")
     );
     assert_eq!(
-        app.interaction.pane_selection.as_ref().and_then(|s| s.thread_id.as_ref()),
+        app.interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|s| s.thread_id.as_ref()),
         None
     );
 
@@ -346,13 +365,19 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
         MouseEventKind::Up(MouseButton::Left),
         MouseEventKind::Down(MouseButton::Left),
     ] {
-        app.handle_mouse_event(mouse(kind, right_inner.x + 6, right_inner.y, KeyModifiers::NONE));
+        app.handle_mouse_event(mouse(
+            kind,
+            right_inner.x + 6,
+            right_inner.y,
+            KeyModifiers::NONE,
+        ));
     }
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("test")
@@ -367,7 +392,8 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     assert!(app.dopamine.copy_flash.is_none());
     assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("cargo test --locked")
@@ -430,13 +456,16 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     mark_transcript_word(&mut app);
     app.open_command_palette("");
     assert!(!app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::SUPER)));
-    if app.is_palette_active() { app.modals.active = None; }
+    if app.is_palette_active() {
+        app.modals.active = None;
+    }
     app.clear_pane_selection();
 
     // 3. Ctrl+C in Agent Composer: selected copies (even with draft or busy turn); unselected clears draft / cancels
     app.composer.input_buffer = "keep my draft".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
-    app.thread_store.thread_statuses
+    app.thread_store
+        .thread_statuses
         .insert("a1".to_string(), "streaming".to_string());
     mark_transcript_word(&mut app);
     app.pending_actions.clear();
@@ -570,7 +599,10 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
         app.handle_mouse_event(mouse(kind, alpha_x + 1, vis_y, KeyModifiers::NONE));
     }
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    assert_eq!(clip.copies().last().map(String::as_str), Some("alpha_token"));
+    assert_eq!(
+        clip.copies().last().map(String::as_str),
+        Some("alpha_token")
+    );
     assert!(!app.should_quit());
     assert!(app.modals.quit_confirm().is_none());
     assert!(!app.has_copyable_selection());
@@ -630,7 +662,10 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     app.set_focus(FocusedPane::Tree);
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert_eq!(
-        app.interaction.pane_selection.as_ref().and_then(|s| s.thread_id.as_deref()),
+        app.interaction
+            .pane_selection
+            .as_ref()
+            .and_then(|s| s.thread_id.as_deref()),
         Some("a1")
     );
     // Even if selection survived manually while previewing a2, render guard suppresses bleed
@@ -676,7 +711,12 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     let term_inner = app.interaction.pane_rects.right_inner.unwrap();
     app.thread_store.pty_screens.insert(
         "s1".to_string(),
-        make_pty_snapshot(&["hello_term"], term_inner.height, term_inner.width, PtyMouseMode::None),
+        make_pty_snapshot(
+            &["hello_term"],
+            term_inner.height,
+            term_inner.width,
+            PtyMouseMode::None,
+        ),
     );
     draw(&mut term, &mut app);
     app.pending_actions.clear();
@@ -755,7 +795,8 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.split.selection_slot, Some(SlotId::Slot2));
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("beta_pane_word")
@@ -764,12 +805,25 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
 
     // Re-draw and verify Composer is STILL in Slot1 (a1), not Slot2 (a2)
     draw(&mut term, &mut app);
-    assert!(app.split.hit_for_slot(SlotId::Slot1).unwrap().composer_inner.is_some());
-    assert!(app.split.hit_for_slot(SlotId::Slot2).unwrap().composer_inner.is_none());
+    assert!(app
+        .split
+        .hit_for_slot(SlotId::Slot1)
+        .unwrap()
+        .composer_inner
+        .is_some());
+    assert!(app
+        .split
+        .hit_for_slot(SlotId::Slot2)
+        .unwrap()
+        .composer_inner
+        .is_none());
 
     // 2. Plain Ctrl+C does NOT steal unfocused a2's selection; Ctrl+Shift+C copies a2's selection, clears it, and flashes ONLY Slot2's border!
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    assert!(clip.copies().is_empty(), "plain Ctrl+C must not copy unfocused split pane");
+    assert!(
+        clip.copies().is_empty(),
+        "plain Ctrl+C must not copy unfocused split pane"
+    );
     assert!(app.interaction.pane_selection.is_some());
     assert!(app.handle_key_event(key(
         KeyCode::Char('C'),
@@ -778,7 +832,11 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     assert_eq!(clip.copies(), vec!["beta_pane_word".to_string()]);
     assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.split.selection_slot, None);
-    let flash = app.dopamine.copy_flash.as_ref().expect("targeted copy_flash");
+    let flash = app
+        .dopamine
+        .copy_flash
+        .as_ref()
+        .expect("targeted copy_flash");
     assert_eq!(flash.slot_id, Some(SlotId::Slot2));
     assert!(flash.border_only);
 
@@ -841,7 +899,8 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
         KeyModifiers::NONE
     )));
     assert_eq!(
-        app.interaction.pane_selection
+        app.interaction
+            .pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("beta_pane_word")

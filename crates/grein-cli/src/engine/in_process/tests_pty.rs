@@ -8,7 +8,11 @@ fn test_is_worktree_cwd_detects_git_file_and_xdg_bases() {
 
     let plain = temp.path().join("plain");
     std::fs::create_dir_all(&plain).expect("mkdir plain");
-    assert!(!is_worktree_cwd_with_bases(&plain, &worktrees_base, &shadow_base));
+    assert!(!is_worktree_cwd_with_bases(
+        &plain,
+        &worktrees_base,
+        &shadow_base
+    ));
 
     let primary_repo = temp.path().join("primary");
     std::fs::create_dir_all(primary_repo.join(".git")).expect("mkdir .git dir");
@@ -28,7 +32,11 @@ fn test_is_worktree_cwd_detects_git_file_and_xdg_bases() {
     ));
 
     let xdg_wt = worktrees_base.join("repo-0123456789abcdef/feat");
-    assert!(is_worktree_cwd_with_bases(&xdg_wt, &worktrees_base, &shadow_base));
+    assert!(is_worktree_cwd_with_bases(
+        &xdg_wt,
+        &worktrees_base,
+        &shadow_base
+    ));
 
     let xdg_shadow = shadow_base.join("plain-0123456789abcdef");
     assert!(is_worktree_cwd_with_bases(

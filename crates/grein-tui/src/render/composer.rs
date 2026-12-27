@@ -5,12 +5,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
-pub(crate) use super::composer_layout::{
-    layout_composer_visual_rows, layout_composer_visual_rows_styled,
-    ComposerVisualLayout, ComposerVisualRow,
-};
 #[cfg(test)]
 pub(crate) use super::composer_layout::style_composer_markdown;
+pub(crate) use super::composer_layout::{
+    layout_composer_visual_rows, layout_composer_visual_rows_styled, ComposerVisualLayout,
+    ComposerVisualRow,
+};
 
 pub(crate) const COMPOSER_PROMPT_GUTTER_WIDTH: u16 = 2;
 const COMPOSER_PROMPT_GLYPH: &str = "ᛇ ";
@@ -254,8 +254,15 @@ pub(super) fn render_composer_pane(
     let mut composer_block = super::layout::rounded_block(theme, composer_focused);
     let completion_hint = active_completion.map(|ac| {
         let counter = format!("{}/{}", ac.selected_idx + 1, ac.matches.len());
-        let accept_key = state.ui_prefs.keymap.display_for(crate::keymap::BindableAction::AcceptCompletion);
-        if composer_inner_width >= 34 { format!(" {accept_key} accept · {counter} ") } else { format!(" {counter} ") }
+        let accept_key = state
+            .ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::AcceptCompletion);
+        if composer_inner_width >= 34 {
+            format!(" {accept_key} accept · {counter} ")
+        } else {
+            format!(" {counter} ")
+        }
     });
     let is_editing_queued = state
         .composer
@@ -265,21 +272,39 @@ pub(super) fn render_composer_pane(
     let visible_completion_hint = completion_hint
         .as_deref()
         .filter(|h| composer_inner_width as usize >= str_display_width(h));
-    if let Some(edit) = state.composer.editing_queued.as_ref().filter(|e| e.thread_id == thread_id) {
-        let pos = state.thread_store.thread_queued_turns.get(thread_id)
-            .and_then(|q| q.iter().position(|i| i.queue_id == edit.queue_id)).map_or(1, |i| i + 1);
+    if let Some(edit) = state
+        .composer
+        .editing_queued
+        .as_ref()
+        .filter(|e| e.thread_id == thread_id)
+    {
+        let pos = state
+            .thread_store
+            .thread_queued_turns
+            .get(thread_id)
+            .and_then(|q| q.iter().position(|i| i.queue_id == edit.queue_id))
+            .map_or(1, |i| i + 1);
         let full = format!(" ✎ Editing queued [{pos}] — Enter save · Esc cancel ");
         let short = format!(" ✎ [{pos}] ");
-        let label = if composer_inner_width as usize >= str_display_width(&full) { full } else { format!(" ✎ Editing [{pos}] ") };
+        let label = if composer_inner_width as usize >= str_display_width(&full) {
+            full
+        } else {
+            format!(" ✎ Editing [{pos}] ")
+        };
         let reserve = visible_completion_hint.map_or(0, |h| str_display_width(h) + 1);
         let budget = (composer_inner_width as usize).saturating_sub(reserve);
-        let style = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
+        let style = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD);
         if budget >= str_display_width(&label) {
-            composer_block = composer_block.title_top(Line::from(Span::styled(label, style)).left_aligned());
+            composer_block =
+                composer_block.title_top(Line::from(Span::styled(label, style)).left_aligned());
         } else if budget >= str_display_width(&short) {
-            composer_block = composer_block.title_top(Line::from(Span::styled(short, style)).left_aligned());
+            composer_block =
+                composer_block.title_top(Line::from(Span::styled(short, style)).left_aligned());
         }
-    } else if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
+    } else if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14
+    {
         let reserve = visible_completion_hint.map_or(0, |h| str_display_width(h) + 1);
         if (composer_inner_width as usize).saturating_sub(reserve) >= 9 {
             composer_block = composer_block.title_top(
@@ -332,8 +357,7 @@ pub(super) fn render_composer_pane(
                     let prefix = " ⊘ Cancelling \"";
                     let inner_max = left_budget.saturating_sub(str_display_width(prefix) + 2);
                     if inner_max >= 3 {
-                        let clipped =
-                            crate::app::truncate_preview_text(cancel_preview, inner_max);
+                        let clipped = crate::app::truncate_preview_text(cancel_preview, inner_max);
                         composer_block = composer_block.title_top(
                             Line::from(Span::styled(
                                 format!("{prefix}{clipped}\" "),
@@ -359,9 +383,12 @@ pub(super) fn render_composer_pane(
             }
         }
     }
-    if let Some(footer_line) =
-        super::pane_telemetry::format_agent_footer_line(state, thread_id, composer_area.width, theme)
-    {
+    if let Some(footer_line) = super::pane_telemetry::format_agent_footer_line(
+        state,
+        thread_id,
+        composer_area.width,
+        theme,
+    ) {
         composer_block = composer_block.title_bottom(footer_line.right_aligned());
     }
 
@@ -372,7 +399,12 @@ pub(super) fn render_composer_pane(
     let chips_row_height = if let Some(inner) = composer_inner {
         if !state.composer.pending_attachments.is_empty() && inner.height >= 2 {
             let chips_area = Rect::new(inner.x, inner.y, inner.width, 1);
-            render_composer_attachment_chips(f, chips_area, &state.composer.pending_attachments, theme)
+            render_composer_attachment_chips(
+                f,
+                chips_area,
+                &state.composer.pending_attachments,
+                theme,
+            )
         } else {
             0
         }
@@ -382,7 +414,8 @@ pub(super) fn render_composer_pane(
 
     let inner_height = c_inner.height.saturating_sub(chips_row_height).max(1);
     let mut composer_scroll_y = state
-        .composer.composer_scroll_y
+        .composer
+        .composer_scroll_y
         .min(visual_line_count.saturating_sub(inner_height));
     if composer_layout.cursor_row < composer_scroll_y {
         composer_scroll_y = composer_layout.cursor_row;
@@ -424,7 +457,10 @@ pub(super) fn render_composer_pane(
                     .fg(theme.muted)
                     .add_modifier(Modifier::ITALIC),
             ));
-            f.render_widget(ratatui::widgets::Paragraph::new(placeholder_line), text_area);
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(placeholder_line),
+                text_area,
+            );
         } else {
             f.render_widget(
                 ratatui::widgets::Paragraph::new(composer_layout.lines)

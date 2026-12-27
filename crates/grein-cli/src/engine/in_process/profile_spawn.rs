@@ -126,7 +126,13 @@ impl EngineRuntime {
         let scope_for_task = scope_key.clone();
         self.driver_registry.track_pod_scope(scope_key);
         let prepared = tokio::task::spawn_blocking(move || {
-            isolation.prepare_spawn(&cfg, &scope_for_task, &workspace_dir, base_spawn, &state_dir)
+            isolation.prepare_spawn(
+                &cfg,
+                &scope_for_task,
+                &workspace_dir,
+                base_spawn,
+                &state_dir,
+            )
         })
         .await
         .map_err(|e| EngineError::Transport(format!("prepare_spawn task panicked: {e}")))?
@@ -255,11 +261,9 @@ impl EngineRuntime {
             return Some(gate_arc as Arc<dyn PermissionPolicyPort>);
         }
 
-        let computed = self.policy_resolver.build_profile_runtime_policy(
-            &mode,
-            &canonical_ws,
-            &profile_cfg,
-        );
+        let computed =
+            self.policy_resolver
+                .build_profile_runtime_policy(&mode, &canonical_ws, &profile_cfg);
         let gate = Arc::new(PolicyGate::new(computed));
         guard.insert(cache_key, (mode, profile_cfg.policy, Arc::clone(&gate)));
         Some(gate as Arc<dyn PermissionPolicyPort>)
@@ -359,11 +363,19 @@ mod tests {
         let engine = InProcessEngine::with_dependencies(deps).expect("engine");
 
         let root_a = engine
-            .create_root_with_profile(Some("Root A"), Some(ws_a.to_str().unwrap()), Some("default"))
+            .create_root_with_profile(
+                Some("Root A"),
+                Some(ws_a.to_str().unwrap()),
+                Some("default"),
+            )
             .await
             .expect("root a");
         let root_b = engine
-            .create_root_with_profile(Some("Root B"), Some(ws_b.to_str().unwrap()), Some("default"))
+            .create_root_with_profile(
+                Some("Root B"),
+                Some(ws_b.to_str().unwrap()),
+                Some("default"),
+            )
             .await
             .expect("root b");
 
@@ -393,7 +405,10 @@ mod tests {
             .and_then(|m| m.parent_thread_id.as_deref())
             .expect("root_b group")
             .to_string();
-        let next = engine.delete_thread(&root_b_group).await.expect("delete root_b group");
+        let next = engine
+            .delete_thread(&root_b_group)
+            .await
+            .expect("delete root_b group");
         assert_eq!(next, root_a.thread_id);
         assert_eq!(
             engine.runtime.profile_policy_gates.lock().unwrap().len(),
@@ -438,7 +453,11 @@ mod tests {
 
         let engine = InProcessEngine::with_dependencies(deps).expect("engine");
         let root_b = engine
-            .create_root_with_profile(Some("Root B"), Some(ws_b.to_str().unwrap()), Some("default"))
+            .create_root_with_profile(
+                Some("Root B"),
+                Some(ws_b.to_str().unwrap()),
+                Some("default"),
+            )
             .await
             .expect("root b");
         let b_tid = parse_typed_id::<ThreadId>(&root_b.thread_id).expect("parse b tid");
