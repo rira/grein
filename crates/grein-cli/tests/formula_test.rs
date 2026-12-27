@@ -75,6 +75,30 @@ fn assert_workflow_hygiene(workflow_name: &str, content: &str) {
 fn test_ci_workflow_hygiene() {
     let content = read_repo_file(".github/workflows/ci.yml");
     assert_workflow_hygiene("ci.yml", &content);
+    assert_eq!(
+        content.matches("Swatinem/rust-cache@").count(),
+        2,
+        "ci.yml must use Swatinem/rust-cache in both fmt-and-clippy and test jobs"
+    );
+    assert_eq!(
+        content.matches("cache-on-failure: true").count(),
+        2,
+        "ci.yml must enable cache-on-failure on both rust-cache steps"
+    );
+    assert!(
+        content.contains("shared-key: \"ci-fmt-and-clippy\"")
+            && content.contains("shared-key: \"ci-test\""),
+        "ci.yml must use distinct shared-key values for fmt-and-clippy and test"
+    );
+    assert!(
+        content.contains("matrix.os == 'macos-15-intel'")
+            && content.contains("RUST_TEST_THREADS: \"2\""),
+        "ci.yml must set RUST_TEST_THREADS: \"2\" on macos-15-intel"
+    );
+    assert!(
+        content.contains("matrix.os != 'macos-15-intel'"),
+        "ci.yml must preserve default parallelism on ubuntu-24.04"
+    );
 }
 
 #[test]
@@ -128,8 +152,9 @@ fn test_release_workflow_hardening_and_tap_formula() {
     let mac_test_step = &content[mac_test_start..mac_test_end];
     assert!(
         mac_test_step.contains("matrix.target == 'x86_64-apple-darwin'")
+            && mac_test_step.contains("RUST_TEST_THREADS: \"2\"")
             && mac_test_step.contains("cargo test --workspace --locked"),
-        "macOS test step must execute full workspace test suite, got:\n{mac_test_step}"
+        "macOS test step must execute full workspace test suite on x86_64-apple-darwin with RUST_TEST_THREADS=2, got:\n{mac_test_step}"
     );
     assert!(
         content.contains("Smoke-test native binary version"),
@@ -144,13 +169,16 @@ fn test_release_workflow_hardening_and_tap_formula() {
         .unwrap_or(content.len());
     let smoke_step = &content[smoke_start..smoke_end];
     assert!(
-        !smoke_step.lines().any(|l| l.trim_start().starts_with("if:")),
-        "Smoke-test native binary version must run unconditionally on all primary matrix targets, got:\n{smoke_step}"
+        smoke_step.contains("if: matrix.cross != true"),
+        "Smoke-test native binary version must run on all non-cross native targets, got:\n{smoke_step}"
     );
 
     assert!(
-        content.contains("codesign --force --sign - \"$BIN_PATH\""),
-        "release.yml must ad-hoc codesign macOS binaries after strip -x"
+        content.contains("codesign --force --sign - \"$BIN_PATH\"")
+            && content.contains("codesign --verify --strict \"$BIN_PATH\"")
+            && content.contains("lipo -archs \"$BIN_PATH\"")
+            && content.contains("otool -l \"$BIN_PATH\""),
+        "release.yml must ad-hoc codesign, verify signature, check arch, and check minos on macOS binaries after strip -x"
     );
 
     assert!(
@@ -223,25 +251,54 @@ fn test_release_workflow_hardening_and_tap_formula() {
     );
 
     assert_eq!(
-        content.matches("runner: macos-").count(),
+        content.matches("Swatinem/rust-cache@").count(),
         1,
-        "release.yml must use a single macOS runner to avoid simultaneous runner contention"
+        "release.yml must use Swatinem/rust-cache in the build job"
+    );
+    assert!(
+        content.contains("shared-key: \"release-${{ matrix.target }}\"")
+            && content.contains("cache-on-failure: true"),
+        "release.yml rust-cache must set shared-key per target and cache-on-failure: true"
+    );
+    assert_eq!(
+        content.matches("runner: macos-").count(),
+        2,
+        "release.yml must split macOS builds into two parallel macOS runner jobs"
     );
     assert_eq!(
         content.matches("runner: macos-15-intel").count(),
-        1,
-        "release.yml must use a single macos-15-intel runner to avoid simultaneous runner contention"
+        2,
+        "release.yml must run both macOS targets on macos-15-intel"
     );
     assert!(
-        content.contains("extra_target: aarch64-apple-darwin"),
-        "release.yml must cross-compile aarch64-apple-darwin via extra_target on the macos-15-intel runner"
+        !content.contains("extra_target"),
+        "release.yml must not bundle aarch64-apple-darwin via extra_target"
+    );
+    let x86_macos_start = content
+        .find("- target: x86_64-apple-darwin")
+        .expect("release.yml must define x86_64-apple-darwin matrix entry");
+    let arm_macos_start = content
+        .find("- target: aarch64-apple-darwin")
+        .expect("release.yml must define aarch64-apple-darwin matrix entry");
+    let linux_start = content
+        .find("- target: x86_64-unknown-linux-gnu")
+        .expect("release.yml must define x86_64-unknown-linux-gnu matrix entry");
+    let x86_macos_entry = &content[x86_macos_start..arm_macos_start];
+    let arm_macos_entry = &content[arm_macos_start..linux_start];
+    assert!(
+        x86_macos_entry.contains("runner: macos-15-intel")
+            && x86_macos_entry.contains("deployment_target: \"13.0\"")
+            && !x86_macos_entry.contains("cross: true"),
+        "x86_64-apple-darwin matrix entry must build natively on macos-15-intel, got:\n{x86_macos_entry}"
     );
     assert!(
-        content.contains("dist-${{ matrix.extra_target }}"),
-        "release.yml must upload the cross-compiled artifact under dist-${{{{ matrix.extra_target }}}}"
+        arm_macos_entry.contains("runner: macos-15-intel")
+            && arm_macos_entry.contains("deployment_target: \"13.0\"")
+            && arm_macos_entry.contains("cross: true"),
+        "aarch64-apple-darwin matrix entry must cross-compile on macos-15-intel with deployment_target 13.0, got:\n{arm_macos_entry}"
     );
     assert!(
-        content.contains("Build cross-compiled release binary"),
-        "release.yml must define the Build cross-compiled release binary step"
+        content.contains("name: dist-${{ matrix.target }}"),
+        "release.yml must upload each target artifact under dist-${{{{ matrix.target }}}}"
     );
 }
