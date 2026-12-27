@@ -1,4 +1,3 @@
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -65,19 +64,13 @@ impl SshSocketForwardProvider {
     }
 
     async fn probe_remote_socket(&self, host: &str) -> Result<PathBuf, RemoteError> {
-        let interactive = std::io::stdin().is_terminal();
-        let batch_opt = if interactive {
-            "BatchMode=no"
-        } else {
-            "BatchMode=yes"
-        };
         let connect_opt = Self::connect_timeout_opt(self.probe_timeout);
 
         let mut cmd = TokioCommand::new(&self.ssh_bin);
         cmd.args([
             "-T",
             "-o",
-            batch_opt,
+            "BatchMode=yes",
             "-o",
             &connect_opt,
             "-o",
@@ -91,11 +84,7 @@ impl SshSocketForwardProvider {
             "status",
             "--json",
         ])
-        .stdin(if interactive {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -134,8 +123,10 @@ impl SshSocketForwardProvider {
             }
         };
 
-        let stdout = await_bounded_output(stdout_task).await;
-        let stderr = await_bounded_output(stderr_task).await;
+        let (stdout, stderr) = tokio::join!(
+            await_bounded_output(stdout_task),
+            await_bounded_output(stderr_task)
+        );
 
         if status.code() == Some(255) {
             let detail = if stderr.is_empty() {
@@ -143,11 +134,15 @@ impl SshSocketForwardProvider {
             } else {
                 stderr
             };
-            return Err(RemoteError::SshFailed(detail));
+            return Err(RemoteError::SshFailed(format!(
+                "{detail} (Ensure SSH key auth or ssh-agent is configured for {host}.)"
+            )));
         }
 
         let lower_stderr = stderr.to_ascii_lowercase();
-        if status.code() == Some(127) || lower_stderr.contains("command not found") {
+        if status.code() == Some(127)
+            || (!status.success() && lower_stderr.contains("command not found"))
+        {
             let detail = if stderr.is_empty() {
                 format!("remote command exited with status {status}")
             } else {
@@ -219,17 +214,12 @@ impl RemoteTransportPort for SshSocketForwardProvider {
 
         let forward_spec = format!("{}:{}", local_socket.display(), remote_socket.display());
         let connect_opt = Self::connect_timeout_opt(self.connect_timeout);
-        let batch_opt = if std::io::stdin().is_terminal() {
-            "BatchMode=no"
-        } else {
-            "BatchMode=yes"
-        };
 
         let mut cmd = TokioCommand::new(&self.ssh_bin);
         cmd.args([
             "-N",
             "-o",
-            batch_opt,
+            "BatchMode=yes",
             "-o",
             &connect_opt,
             "-o",
@@ -262,14 +252,21 @@ impl RemoteTransportPort for SshSocketForwardProvider {
 
         let deadline = Instant::now() + self.connect_timeout;
         loop {
-            if let Some(status) = child.try_wait()? {
-                let stderr = await_bounded_output(stderr_task).await;
-                let detail = if stderr.is_empty() {
-                    format!("ssh tunnel exited early with status {status}")
-                } else {
-                    stderr
-                };
-                return Err(RemoteError::SshFailed(detail));
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let stderr = await_bounded_output(stderr_task).await;
+                    let detail = if stderr.is_empty() {
+                        format!("ssh tunnel exited early with status {status}")
+                    } else {
+                        stderr
+                    };
+                    return Err(RemoteError::SshFailed(detail));
+                }
+                Err(err) => {
+                    abort_task(stderr_task);
+                    return Err(RemoteError::Io(err));
+                }
+                Ok(None) => {}
             }
 
             if is_socket_ready(&local_socket).await {
@@ -366,12 +363,8 @@ impl Drop for SshTunnelGuard {
                 drop(inner._temp_dir);
             });
         } else {
-            let _ = std::thread::Builder::new()
-                .name("grein-ssh-reaper".to_string())
-                .spawn(move || {
-                    terminate_child_sync(&mut inner.child);
-                    drop(inner._temp_dir);
-                });
+            terminate_child_sync(&mut inner.child);
+            drop(inner._temp_dir);
         }
     }
 }

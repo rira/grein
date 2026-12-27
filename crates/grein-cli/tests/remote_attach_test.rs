@@ -164,6 +164,16 @@ fn cli_binary_rejects_remote_leading_dash_host() {
         .stderr(predicate::str::contains("'-'"));
 }
 
+#[test]
+fn cli_binary_rejects_remote_without_tty() {
+    Command::cargo_bin("grein")
+        .expect("grein bin")
+        .args(["--remote", "devbox"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("interactive terminal"));
+}
+
 #[tokio::test]
 async fn run_remote_session_attaches_without_creating_local_workspace_root() {
     let temp = tempfile::Builder::new()
@@ -275,4 +285,5 @@ async fn run_remote_session_attaches_without_creating_local_workspace_root() {
     );
 
     daemon_handle.abort();
+    let _ = daemon_handle.await;
 }

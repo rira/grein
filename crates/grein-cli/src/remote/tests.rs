@@ -249,7 +249,7 @@ printf '%s\n' '{"running":false,"pid":null,"pid_alive":false,"socket_path":"/tmp
 }
 
 #[tokio::test]
-async fn open_tunnel_forwards_socket_and_cleans_up_on_drop() {
+async fn open_tunnel_forwards_socket_and_cleans_up_on_shutdown() {
     let temp = tempfile::tempdir().expect("tempdir");
     let ssh_script = temp.path().join("fake-ssh");
     let log_path = temp.path().join("calls.jsonl");
@@ -457,7 +457,7 @@ async fn tunnel_connect_timeout_returns_timeout_and_cleans_up() {
     let provider = SshSocketForwardProvider::with_config(
         ssh_script,
         Duration::from_secs(5),
-        Duration::from_millis(150),
+        Duration::from_millis(400),
     );
     let target = RemoteTarget::parse(
         "dev@example.internal",
@@ -470,15 +470,41 @@ async fn tunnel_connect_timeout_returns_timeout_and_cleans_up() {
     };
     assert!(matches!(err, RemoteError::TunnelTimeout(_)), "{err:?}");
 
-    if let Ok(raw_pid) = std::fs::read_to_string(&pid_path) {
-        if let Ok(pid) = raw_pid.trim().parse::<u32>() {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-            while is_pid_alive(pid) && tokio::time::Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            assert!(!is_pid_alive(pid), "timed-out ssh child must be reaped");
-        }
+    let raw_pid = std::fs::read_to_string(&pid_path)
+        .expect("fake ssh must record its PID before connect timeout elapses");
+    let pid: u32 = raw_pid.trim().parse().expect("valid numeric PID");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while is_pid_alive(pid) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(!is_pid_alive(pid), "timed-out ssh child must be reaped");
+}
+
+#[tokio::test]
+async fn probe_exit_0_with_command_not_found_stderr_warning_succeeds() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    let log_path = temp.path().join("calls.jsonl");
+    let pid_path = temp.path().join("ssh.pid");
+    let base_script = fake_forwarding_ssh_script(&log_path, &pid_path, "/tmp/remote.sock");
+    let patched = base_script.replace(
+        "        printf '%s\\n'",
+        "        printf '%s\\n' 'zsh:1: command not found: benign_rc_tool' >&2\n        printf '%s\\n'",
+    );
+    write_executable_script(&ssh_script, &patched);
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let target = RemoteTarget::parse("dev@example.internal", None).expect("target");
+    let mut handle = provider
+        .open_tunnel(&target)
+        .await
+        .expect("benign stderr warning on exit 0 must not fail probe");
+    assert!(handle.is_alive());
+    handle.shutdown().await;
 }
 
 #[tokio::test]

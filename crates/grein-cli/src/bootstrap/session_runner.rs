@@ -121,23 +121,45 @@ where
         Output = Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>,
     >,
 {
-    let mut tunnel = transport.open_tunnel(target).await?;
+    let mut signals = RemoteTerminationSignals::install()?;
+    let mut tunnel: Option<Box<dyn crate::remote::RemoteTunnelHandle>> = None;
+
     let result = async {
+        let Some(first_tunnel) = signals.select(transport.open_tunnel(target)).await? else {
+            return Ok(());
+        };
+        tunnel = Some(first_tunnel);
+
         loop {
-            let fut = run_remote_tui_session_with_runner(
-                tunnel.local_socket_path(),
-                target,
-                config,
-                Arc::clone(&prefs),
-                &mut runner,
-            );
-            let reason = wait_for_session_or_termination_signal(fut).await?;
-            match reason {
+            let local_sock = tunnel
+                .as_ref()
+                .expect("tunnel initialized")
+                .local_socket_path()
+                .to_path_buf();
+            let tui_res = signals
+                .select(run_remote_tui_session_with_runner(
+                    &local_sock,
+                    target,
+                    config,
+                    Arc::clone(&prefs),
+                    tunnel.as_mut().expect("tunnel initialized").as_mut(),
+                    &mut runner,
+                ))
+                .await?;
+            match tui_res {
                 None | Some(TuiExitReason::Quit) | Some(TuiExitReason::ReloadServer) => break,
                 Some(TuiExitReason::Reload) => {
-                    if !tunnel.is_alive() {
-                        tunnel.shutdown().await;
-                        tunnel = transport.open_tunnel(target).await?;
+                    let alive = tunnel.as_mut().map(|t| t.is_alive()).unwrap_or(false);
+                    if !alive {
+                        if let Some(mut old) = tunnel.take() {
+                            old.shutdown().await;
+                        }
+                        let Some(next_tunnel) =
+                            signals.select(transport.open_tunnel(target)).await?
+                        else {
+                            break;
+                        };
+                        tunnel = Some(next_tunnel);
                     }
                 }
             }
@@ -145,39 +167,86 @@ where
         Ok(())
     }
     .await;
-    tunnel.shutdown().await;
+
+    if let Some(mut active) = tunnel.take() {
+        active.shutdown().await;
+    }
     result
 }
 
 #[cfg(unix)]
-async fn wait_for_session_or_termination_signal<Fut>(
-    fut: Fut,
-) -> Result<Option<TuiExitReason>, Box<dyn std::error::Error + Send + Sync>>
-where
-    Fut: std::future::Future<
-        Output = Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>,
-    >,
-{
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut sigterm = signal(SignalKind::terminate())?;
-    let mut sighup = signal(SignalKind::hangup())?;
-    tokio::select! {
-        res = fut => res.map(Some),
-        _ = sigterm.recv() => Ok(None),
-        _ = sighup.recv() => Ok(None),
+struct RemoteTerminationSignals {
+    sigterm: tokio::signal::unix::Signal,
+    sighup: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl RemoteTerminationSignals {
+    fn install() -> std::io::Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Ok(Self {
+            sigterm: signal(SignalKind::terminate())?,
+            sighup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    async fn select<Fut, T, E>(&mut self, fut: Fut) -> Result<Option<T>, E>
+    where
+        Fut: std::future::Future<Output = Result<T, E>>,
+    {
+        tokio::select! {
+            res = fut => res.map(Some),
+            _ = self.sigterm.recv() => Ok(None),
+            _ = self.sighup.recv() => Ok(None),
+        }
     }
 }
 
 #[cfg(not(unix))]
-async fn wait_for_session_or_termination_signal<Fut>(
-    fut: Fut,
-) -> Result<Option<TuiExitReason>, Box<dyn std::error::Error + Send + Sync>>
-where
-    Fut: std::future::Future<
-        Output = Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>,
-    >,
-{
-    fut.await.map(Some)
+struct RemoteTerminationSignals;
+
+#[cfg(not(unix))]
+impl RemoteTerminationSignals {
+    fn install() -> std::io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn select<Fut, T, E>(&mut self, fut: Fut) -> Result<Option<T>, E>
+    where
+        Fut: std::future::Future<Output = Result<T, E>>,
+    {
+        fut.await.map(Some)
+    }
+}
+
+async fn connect_remote_socket_with_retry(
+    socket_path: &Path,
+    tunnel: &mut dyn crate::remote::RemoteTunnelHandle,
+) -> Result<UnixSocketEngineClient, Box<dyn std::error::Error + Send + Sync>> {
+    let mut last_err = None;
+    for attempt in 0..20 {
+        match UnixSocketEngineClient::connect(socket_path).await {
+            Ok(client) => return Ok(client),
+            Err(err) => {
+                let retryable = matches!(
+                    &err,
+                    crate::engine::EngineError::Transport(msg)
+                        if {
+                            let lower = msg.to_ascii_lowercase();
+                            lower.contains("connection refused")
+                                || lower.contains("no such file")
+                                || lower.contains("not found")
+                        }
+                );
+                if !retryable || !tunnel.is_alive() || attempt == 19 {
+                    return Err(Box::new(err));
+                }
+                last_err = Some(err);
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+    Err(Box::new(last_err.expect("last_err recorded")))
 }
 
 async fn run_remote_tui_session_with_runner<F, Fut>(
@@ -185,6 +254,7 @@ async fn run_remote_tui_session_with_runner<F, Fut>(
     target: &RemoteTarget,
     config: &BootstrapConfig,
     prefs: Arc<dyn PreferenceRepository>,
+    tunnel: &mut dyn crate::remote::RemoteTunnelHandle,
     runner: &mut F,
 ) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>>
 where
@@ -207,14 +277,16 @@ where
         }
     };
 
-    let transport = Arc::new(UnixSocketEngineClient::connect(socket_path).await.map_err(
-        |err| {
-            Box::new(std::io::Error::new(
-                std::io::ErrorKind::ConnectionRefused,
-                connect_err_msg(&err),
-            )) as Box<dyn std::error::Error + Send + Sync>
-        },
-    )?);
+    let transport = Arc::new(
+        connect_remote_socket_with_retry(socket_path, tunnel)
+            .await
+            .map_err(|err| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    connect_err_msg(&err),
+                )) as Box<dyn std::error::Error + Send + Sync>
+            })?,
+    );
     let server_info = transport.fetch_server_info().await.map_err(|err| {
         Box::new(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
