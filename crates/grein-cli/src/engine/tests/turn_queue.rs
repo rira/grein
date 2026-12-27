@@ -442,7 +442,7 @@ async fn cancel_turn_pauses_queue_and_resume_drains_and_steer_runs_immediately()
     })
     .await;
     let q_after = engine
-        .enqueue_thread_turn(&main.thread_id, "stay paused after steer", &[])
+        .enqueue_thread_turn(&main.thread_id, "drains after steer", &[])
         .await
         .expect("enqueue after steer");
     assert!(!q_after.started);
@@ -463,22 +463,34 @@ async fn cancel_turn_pauses_queue_and_resume_drains_and_steer_runs_immediately()
     wait_for_event(&mut rx, |e| {
         matches!(
             e,
+            TuiEngineEvent::UserTurnStarted { content, .. } if content == "drains after steer"
+        )
+    })
+    .await;
+    wait_for_event(&mut rx, |e| {
+        matches!(
+            e,
             TuiEngineEvent::ThreadStatusChanged { thread_id, status }
                 if thread_id == &main.thread_id && status == "idle"
         )
     })
     .await;
 
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let transcript = engine
         .get_thread_transcript(&main.thread_id)
         .await
         .expect("transcript");
+    let steer_idx = transcript
+        .iter()
+        .position(|t| t.content == "urgent steer")
+        .expect("urgent steer in transcript");
+    let after_idx = transcript
+        .iter()
+        .position(|t| t.content == "drains after steer")
+        .expect("drains after steer in transcript");
     assert!(
-        !transcript
-            .iter()
-            .any(|t| t.content == "stay paused after steer"),
-        "paused item behind steer must not fire until resumed: {transcript:?}"
+        steer_idx < after_idx,
+        "steer must run before previously queued item: {transcript:?}"
     );
 
     engine.shutdown().await;

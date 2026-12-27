@@ -9,6 +9,7 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use super::super::types::EngineError;
+use super::turn_queue_helpers::finish_drain_resume;
 use super::EngineRuntime;
 
 #[derive(Clone)]
@@ -23,6 +24,7 @@ pub(super) struct QueuedTurn {
 struct ThreadTurnQueueState {
     queue: VecDeque<QueuedTurn>,
     paused: bool,
+    paused_before_steer: Option<bool>,
     delete_pause_count: usize,
     paused_before_delete: bool,
     active_queue_id: Option<String>,
@@ -41,6 +43,7 @@ impl Default for ThreadTurnQueueState {
         Self {
             queue: VecDeque::new(),
             paused: false,
+            paused_before_steer: None,
             delete_pause_count: 0,
             paused_before_delete: false,
             active_queue_id: None,
@@ -82,6 +85,12 @@ pub(super) enum SteerPlan {
         spawn_drain: Option<u64>,
         cancel_prev_paused: Option<bool>,
     },
+}
+
+#[derive(Debug)]
+pub(super) struct DrainResumePlan {
+    pub(super) event: Option<EngineStreamEvent>,
+    pub(super) spawn_drain: Option<u64>,
 }
 
 pub(super) enum PopOutcome {
@@ -163,13 +172,12 @@ impl SteerCancelGuard {
 impl Drop for SteerCancelGuard {
     fn drop(&mut self) {
         if !self.committed {
-            if let Some(ev) = self.runtime.turn_queues.rollback_steer_cancel(
+            let plan = self.runtime.turn_queues.rollback_steer_cancel(
                 &self.thread_id,
                 &self.queue_id,
                 self.prev_paused,
-            ) {
-                self.runtime.emit_tui(ev);
-            }
+            );
+            finish_drain_resume(&self.runtime, self.thread_id.clone(), plan);
         }
     }
 }
@@ -205,7 +213,8 @@ pub(super) struct DeletePauseGuard {
 impl Drop for DeletePauseGuard {
     fn drop(&mut self) {
         for id in self.ids.drain(..) {
-            self.runtime.turn_queues.end_delete_pause(&id);
+            let plan = self.runtime.turn_queues.end_delete_pause(&id);
+            finish_drain_resume(&self.runtime, id, plan);
         }
     }
 }
@@ -259,6 +268,7 @@ impl TurnQueueRegistry {
             && entry.direct_active_count == 0
         {
             entry.paused = false;
+            entry.paused_before_steer = None;
             Some(EngineStreamEvent::TurnQueueUpdated {
                 thread_id: thread_id.to_string(),
                 queued: Vec::new(),
@@ -269,7 +279,7 @@ impl TurnQueueRegistry {
         }
     }
 
-    fn clear_worker_running(&self, thread_id: &str, worker_gen: u64) {
+    pub(super) fn clear_worker_running(&self, thread_id: &str, worker_gen: u64) {
         if let Ok(mut map) = self.queues.lock() {
             if let Some(entry) = map.get_mut(thread_id) {
                 if entry.worker_running && entry.worker_gen == worker_gen {
@@ -312,9 +322,19 @@ impl TurnQueueRegistry {
         thread_id: &str,
         queue_id: &str,
         prev_paused: bool,
-    ) -> Option<EngineStreamEvent> {
-        let mut map = self.queues.lock().ok()?;
-        let entry = map.get_mut(thread_id)?;
+    ) -> DrainResumePlan {
+        let Ok(mut map) = self.queues.lock() else {
+            return DrainResumePlan {
+                event: None,
+                spawn_drain: None,
+            };
+        };
+        let Some(entry) = map.get_mut(thread_id) else {
+            return DrainResumePlan {
+                event: None,
+                spawn_drain: None,
+            };
+        };
         entry.steer_cancel_count = entry.steer_cancel_count.saturating_sub(1);
         if entry.steer_cancel_count == 0 {
             let _ = entry.steer_watch.send(false);
@@ -333,19 +353,27 @@ impl TurnQueueRegistry {
                 && entry.direct_active_count == 0
             {
                 entry.paused = false;
+                entry.paused_before_steer = None;
             } else if !entry.queue.iter().any(|q| q.steer) {
-                entry.paused = prev_paused;
+                entry.paused = entry.paused_before_steer.take().unwrap_or(prev_paused);
             }
+        } else if !entry.queue.iter().any(|q| q.steer) {
+            entry.paused_before_delete = entry.paused_before_steer.take().unwrap_or(prev_paused);
         }
-        if removed || entry.paused != paused_before {
-            Some(EngineStreamEvent::TurnQueueUpdated {
-                thread_id: thread_id.to_string(),
-                queued: to_summaries(&entry.queue),
-                paused: entry.paused,
-            })
-        } else {
-            None
-        }
+        let spawn_drain = (entry.delete_pause_count == 0
+            && !entry.worker_running
+            && !entry.queue.is_empty()
+            && (!entry.paused || entry.queue.iter().any(|q| q.steer)))
+        .then(|| start_worker_locked(entry));
+        let event =
+            (removed || entry.paused != paused_before || spawn_drain.is_some()).then(|| {
+                EngineStreamEvent::TurnQueueUpdated {
+                    thread_id: thread_id.to_string(),
+                    queued: to_summaries(&entry.queue),
+                    paused: entry.paused,
+                }
+            });
+        DrainResumePlan { event, spawn_drain }
     }
 
     pub(super) fn enqueue(
@@ -363,6 +391,7 @@ impl TurnQueueRegistry {
             && entry.direct_active_count == 0
         {
             entry.paused = false;
+            entry.paused_before_steer = None;
         }
         let busy = entry.worker_running
             || entry.active_user_node_id.is_some()
@@ -398,7 +427,15 @@ impl TurnQueueRegistry {
             entry.active_queue_id = Some(item.queue_id.clone());
             return Ok(SteerPlan::StartImmediately { item, worker_gen });
         }
-        let prev_paused = entry.paused;
+        let effective_paused = if entry.delete_pause_count > 0 {
+            entry.paused_before_delete
+        } else {
+            entry.paused
+        };
+        let prev_paused = entry.paused_before_steer.unwrap_or(effective_paused);
+        if !entry.queue.iter().any(|q| q.steer) {
+            entry.paused_before_steer = Some(effective_paused);
+        }
         let should_cancel = entry.active_user_node_id.is_some()
             || entry.active_queue_id.is_some()
             || entry.direct_active_count > 0;
@@ -465,13 +502,26 @@ impl TurnQueueRegistry {
             .queue
             .remove(pos)
             .ok_or_else(|| EngineError::NotFound(format!("queued turn {queue_id}")))?;
-        if entry.delete_pause_count == 0
-            && entry.queue.is_empty()
-            && !entry.worker_running
-            && entry.active_user_node_id.is_none()
-            && entry.direct_active_count == 0
-        {
-            entry.paused = false;
+        if entry.delete_pause_count == 0 {
+            if entry.queue.is_empty()
+                && !entry.worker_running
+                && entry.active_user_node_id.is_none()
+                && entry.direct_active_count == 0
+            {
+                entry.paused = false;
+                entry.paused_before_steer = None;
+            } else if removed_item.steer && !entry.queue.iter().any(|q| q.steer) {
+                let restore = entry.paused_before_steer.take().unwrap_or(false);
+                entry.paused = if entry.queue.is_empty() {
+                    false
+                } else {
+                    restore
+                };
+            }
+        } else if removed_item.steer && !entry.queue.iter().any(|q| q.steer) {
+            if let Some(restore) = entry.paused_before_steer.take() {
+                entry.paused_before_delete = restore;
+            }
         }
         let event = EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
@@ -495,6 +545,9 @@ impl TurnQueueRegistry {
         if entry.delete_pause_count == 0 {
             entry.paused = false;
         }
+        if entry.paused_before_steer.is_some() {
+            entry.paused_before_steer = Some(false);
+        }
         let spawn_drain = (!entry.worker_running && !entry.paused && !entry.queue.is_empty())
             .then(|| start_worker_locked(entry));
         let event = EngineStreamEvent::TurnQueueUpdated {
@@ -508,23 +561,21 @@ impl TurnQueueRegistry {
     pub(super) fn pause_on_cancel(&self, thread_id: &str) -> Option<EngineStreamEvent> {
         let mut map = self.queues.lock().ok()?;
         let entry = map.get_mut(thread_id)?;
-        let in_flight = entry.worker_running
-            || entry.active_user_node_id.is_some()
-            || entry.direct_active_count > 0;
-        if !in_flight && entry.queue.is_empty() {
+        if entry.queue.is_empty() {
             return None;
         }
-        let changed = !entry.paused;
         entry.paused = true;
-        if changed || !entry.queue.is_empty() {
-            Some(EngineStreamEvent::TurnQueueUpdated {
-                thread_id: thread_id.to_string(),
-                queued: to_summaries(&entry.queue),
-                paused: true,
-            })
-        } else {
-            None
+        if entry.paused_before_steer.is_some() {
+            entry.paused_before_steer = Some(true);
         }
+        if entry.delete_pause_count > 0 {
+            entry.paused_before_delete = true;
+        }
+        Some(EngineStreamEvent::TurnQueueUpdated {
+            thread_id: thread_id.to_string(),
+            queued: to_summaries(&entry.queue),
+            paused: true,
+        })
     }
 
     pub(super) fn pause_on_turn_error(&self, thread_id: &str) -> Option<EngineStreamEvent> {
@@ -534,6 +585,12 @@ impl TurnQueueRegistry {
             return None;
         }
         entry.paused = true;
+        if entry.paused_before_steer.is_some() {
+            entry.paused_before_steer = Some(true);
+        }
+        if entry.delete_pause_count > 0 {
+            entry.paused_before_delete = true;
+        }
         Some(EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
             queued: to_summaries(&entry.queue),
@@ -564,8 +621,13 @@ impl TurnQueueRegistry {
         if next_is_steer || (!entry.paused && !entry.queue.is_empty()) {
             if let Some(item) = entry.queue.pop_front() {
                 entry.active_queue_id = Some(item.queue_id.clone());
-                if item.steer && entry.queue.is_empty() {
-                    entry.paused = false;
+                if item.steer && !entry.queue.iter().any(|q| q.steer) {
+                    let restore = entry.paused_before_steer.take().unwrap_or(false);
+                    entry.paused = if entry.queue.is_empty() {
+                        false
+                    } else {
+                        restore
+                    };
                 }
                 let event = EngineStreamEvent::TurnQueueUpdated {
                     thread_id: thread_id.to_string(),
@@ -577,6 +639,7 @@ impl TurnQueueRegistry {
         }
         let event = if entry.queue.is_empty() && entry.paused {
             entry.paused = false;
+            entry.paused_before_steer = None;
             Some(EngineStreamEvent::TurnQueueUpdated {
                 thread_id: thread_id.to_string(),
                 queued: Vec::new(),
@@ -610,20 +673,57 @@ impl TurnQueueRegistry {
             ids: ids.to_vec(),
         }
     }
-    pub(super) fn end_delete_pause(&self, thread_id: &str) {
-        if let Ok(mut map) = self.queues.lock() {
-            if let Some(entry) = map.get_mut(thread_id) {
-                entry.delete_pause_count = entry.delete_pause_count.saturating_sub(1);
-                if entry.delete_pause_count == 0 {
-                    entry.paused = entry.paused_before_delete;
-                }
+    pub(super) fn end_delete_pause(&self, thread_id: &str) -> DrainResumePlan {
+        let Ok(mut map) = self.queues.lock() else {
+            return DrainResumePlan {
+                event: None,
+                spawn_drain: None,
+            };
+        };
+        let Some(entry) = map.get_mut(thread_id) else {
+            return DrainResumePlan {
+                event: None,
+                spawn_drain: None,
+            };
+        };
+        let paused_before = entry.paused;
+        entry.delete_pause_count = entry.delete_pause_count.saturating_sub(1);
+        if entry.delete_pause_count == 0 {
+            entry.paused = if entry.queue.iter().any(|q| q.steer) {
+                true
+            } else {
+                entry.paused_before_delete
+            };
+            entry.paused_before_delete = false;
+            if entry.paused
+                && entry.queue.is_empty()
+                && !entry.worker_running
+                && entry.active_user_node_id.is_none()
+                && entry.direct_active_count == 0
+            {
+                entry.paused = false;
+                entry.paused_before_steer = None;
             }
         }
+        let spawn_drain = (entry.delete_pause_count == 0
+            && !entry.worker_running
+            && !entry.queue.is_empty()
+            && (!entry.paused || entry.queue.iter().any(|q| q.steer)))
+        .then(|| start_worker_locked(entry));
+        let event = (entry.paused != paused_before || spawn_drain.is_some()).then(|| {
+            EngineStreamEvent::TurnQueueUpdated {
+                thread_id: thread_id.to_string(),
+                queued: to_summaries(&entry.queue),
+                paused: entry.paused,
+            }
+        });
+        DrainResumePlan { event, spawn_drain }
     }
     pub(super) fn clear_for_thread(&self, thread_id: &str) {
         if let Ok(mut map) = self.queues.lock() {
             if let Some(entry) = map.get_mut(thread_id) {
                 entry.queue.clear();
+                entry.paused_before_steer = None;
                 if entry.delete_pause_count == 0 {
                     entry.paused = false;
                 }
