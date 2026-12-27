@@ -104,7 +104,7 @@ fn test_release_workflow_hardening_and_tap_formula() {
         .find("Run Linux workspace test suite")
         .expect("release.yml must have Run Linux workspace test suite step");
     let linux_test_end = content[linux_test_start..]
-        .find("Run Apple Silicon macOS workspace test suite")
+        .find("Run macOS workspace test suite")
         .map(|offset| linux_test_start + offset)
         .unwrap_or(content.len());
     let linux_test_step = &content[linux_test_start..linux_test_end];
@@ -115,29 +115,37 @@ fn test_release_workflow_hardening_and_tap_formula() {
     );
 
     assert!(
-        content.contains("Run Apple Silicon macOS workspace test suite"),
-        "release.yml must run Apple Silicon macOS workspace test suite before packaging"
+        content.contains("Run macOS workspace test suite"),
+        "release.yml must run macOS workspace test suite before packaging"
     );
     let mac_test_start = content
-        .find("Run Apple Silicon macOS workspace test suite")
-        .expect("release.yml must have Run Apple Silicon macOS workspace test suite step");
+        .find("Run macOS workspace test suite")
+        .expect("release.yml must have Run macOS workspace test suite step");
     let mac_test_end = content[mac_test_start..]
         .find("Build release binary")
         .map(|offset| mac_test_start + offset)
         .unwrap_or(content.len());
     let mac_test_step = &content[mac_test_start..mac_test_end];
     assert!(
-        mac_test_step.contains("matrix.target == 'aarch64-apple-darwin'")
+        mac_test_step.contains("matrix.target == 'x86_64-apple-darwin'")
             && mac_test_step.contains("cargo test --workspace --locked"),
-        "Apple Silicon macOS test step must execute full workspace test suite, got:\n{mac_test_step}"
+        "macOS test step must execute full workspace test suite, got:\n{mac_test_step}"
     );
     assert!(
         content.contains("Smoke-test native binary version"),
         "release.yml must smoke-test native binary --version"
     );
+    let smoke_start = content
+        .find("Smoke-test native binary version")
+        .expect("release.yml must have Smoke-test native binary version step");
+    let smoke_end = content[smoke_start..]
+        .find("Package release archive and checksum")
+        .map(|offset| smoke_start + offset)
+        .unwrap_or(content.len());
+    let smoke_step = &content[smoke_start..smoke_end];
     assert!(
-        content.contains("matrix.target != 'x86_64-apple-darwin'"),
-        "release.yml must skip native smoke-test on cross-compiled x86_64-apple-darwin"
+        !smoke_step.lines().any(|l| l.trim_start().starts_with("if:")),
+        "Smoke-test native binary version must run unconditionally on all primary matrix targets, got:\n{smoke_step}"
     );
 
     assert!(
@@ -215,13 +223,18 @@ fn test_release_workflow_hardening_and_tap_formula() {
     );
 
     assert_eq!(
-        content.matches("runner: macos-15").count(),
+        content.matches("runner: macos-").count(),
         1,
-        "release.yml must use a single macos-15 runner to avoid simultaneous runner contention"
+        "release.yml must use a single macOS runner to avoid simultaneous runner contention"
+    );
+    assert_eq!(
+        content.matches("runner: macos-15-intel").count(),
+        1,
+        "release.yml must use a single macos-15-intel runner to avoid simultaneous runner contention"
     );
     assert!(
-        content.contains("extra_target: x86_64-apple-darwin"),
-        "release.yml must cross-compile x86_64-apple-darwin via extra_target on the macos-15 runner"
+        content.contains("extra_target: aarch64-apple-darwin"),
+        "release.yml must cross-compile aarch64-apple-darwin via extra_target on the macos-15-intel runner"
     );
     assert!(
         content.contains("dist-${{ matrix.extra_target }}"),
