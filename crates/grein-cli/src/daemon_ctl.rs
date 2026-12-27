@@ -49,6 +49,59 @@ pub fn read_pid_file(pid_path: &Path) -> Option<u32> {
     (pid > 0).then_some(pid)
 }
 
+pub(crate) fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    match std::fs::symlink_metadata(pid_path) {
+        Ok(meta) => {
+            use std::os::unix::fs::MetadataExt;
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("refusing symlink pid path {}", pid_path.display()),
+                ));
+            }
+            if !meta.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("pid path {} is not a regular file", pid_path.display()),
+                ));
+            }
+            let expected_uid = current_euid();
+            if meta.uid() != expected_uid {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "pid file {} is owned by uid {}, expected {}",
+                        pid_path.display(),
+                        meta.uid(),
+                        expected_uid
+                    ),
+                ));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let parent = pid_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".pid.")
+        .rand_bytes(6)
+        .tempfile_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    writeln!(tmp.as_file_mut(), "{pid}")?;
+    tmp.persist(pid_path).map_err(|err| err.error)?;
+    Ok(())
+}
+
 fn name_matches_grein(candidate: &str) -> bool {
     let trimmed = candidate.trim();
     let base = Path::new(trimmed)
