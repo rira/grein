@@ -299,6 +299,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
                 super::flush_thread_stream_reveal(app, &thread_id);
+                app.purge_permissions_for_thread(&thread_id);
                 app.clear_stale_cancelling_for_status(&thread_id, &status);
                 app.thread_store
                     .streaming_assistant_threads

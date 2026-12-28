@@ -8,6 +8,7 @@ use crate::subagent_watch::SubagentObserverPort;
 
 use super::super::types::EngineError;
 use super::listener::ListenerContext;
+use super::EngineRuntime;
 
 pub(super) enum TurnPhase {
     Idle {
@@ -262,27 +263,35 @@ impl ListenerContext {
             }
         }
     }
+}
 
+pub(super) fn emit_idle_reconcile_status(runtime: &EngineRuntime, thread_id: &str) {
+    let Some(tid) = super::super::types::parse_typed_id::<grein_core::model::ThreadId>(thread_id)
+    else {
+        return;
+    };
+    let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
+        return;
+    };
+    let status = if thread.status == ThreadStatus::Error {
+        "error"
+    } else {
+        if thread.status != ThreadStatus::Idle {
+            let _ = runtime
+                .storage
+                .update_thread_status(&tid, ThreadStatus::Idle);
+        }
+        "idle"
+    };
+    runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+        thread_id: tid.0.to_string(),
+        status: status.to_string(),
+    });
+}
+
+impl ListenerContext {
     pub(super) fn emit_idle_reconcile_status(&self) {
-        let Ok(Some(thread)) = self.runtime.storage.get_thread(&self.tid) else {
-            return;
-        };
-        let status = if thread.status == ThreadStatus::Error {
-            "error"
-        } else {
-            if thread.status != ThreadStatus::Idle {
-                let _ = self
-                    .runtime
-                    .storage
-                    .update_thread_status(&self.tid, ThreadStatus::Idle);
-            }
-            "idle"
-        };
-        self.runtime
-            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                thread_id: self.thread_id.clone(),
-                status: status.to_string(),
-            });
+        emit_idle_reconcile_status(&self.runtime, &self.thread_id);
     }
 
     pub(super) fn cancel_unsolicited_if_active(&mut self) {

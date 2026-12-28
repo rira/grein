@@ -29,8 +29,12 @@ pub(super) fn process_queue_or_race_local_event(
                 );
                 dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
-                if result.started && deferred_thread.is_some() {
-                    app.set_persistent_notice("Queued prompt had already started");
+                if deferred_thread.is_some() {
+                    if result.started {
+                        app.set_persistent_notice("Queued prompt had already started");
+                    } else if result.queue_id.is_empty() {
+                        app.set_persistent_notice("Queued turn could not be confirmed");
+                    }
                 }
                 if !result.queue_id.is_empty() && !result.started {
                     dispatch_state
@@ -41,17 +45,6 @@ pub(super) fn process_queue_or_race_local_event(
                             thread_id: pop_tid,
                             queue_id: result.queue_id.clone(),
                         });
-                    }
-                }
-                if !result.started && result.queue_id.is_empty() {
-                    let cleared_same_edit = app
-                        .composer
-                        .editing_queued
-                        .as_ref()
-                        .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid);
-                    if cleared_same_edit {
-                        app.composer.editing_queued = None;
-                        app.restore_stashed_thread_draft(&thread_id);
                     }
                 }
                 let mut remove_key = false;

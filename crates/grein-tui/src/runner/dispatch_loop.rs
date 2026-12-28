@@ -780,13 +780,18 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         .as_ref()
         .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid)
     {
-        if result.started {
+        if result.started || result.queue_id.is_empty() {
             app.composer.editing_queued = None;
             app.restore_stashed_thread_draft(thread_id);
             if !had_deferred_pop {
-                app.set_persistent_notice("Queued turn already started — kept edits as draft");
+                let notice = if result.started {
+                    "Queued turn already started — kept edits as draft"
+                } else {
+                    "Queued turn could not be confirmed — kept edits as draft"
+                };
+                app.set_persistent_notice(notice);
             }
-        } else if !result.queue_id.is_empty() {
+        } else {
             if let Some(edit) = app.composer.editing_queued.as_mut() {
                 edit.queue_id = result.queue_id.clone();
             }
@@ -802,13 +807,18 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         }
         return;
     };
-    if result.started {
+    if result.started || result.queue_id.is_empty() {
         app.composer
             .pending_edit_originals
             .remove(&(edit_tid.clone(), lid.to_string()));
         if !had_deferred_pop {
             restore_prompt_as_draft(app, &edit_tid, edit_prompt);
-            app.set_persistent_notice("Queued turn already started — kept edits as draft");
+            let notice = if result.started {
+                "Queued turn already started — kept edits as draft"
+            } else {
+                "Queued turn could not be confirmed — kept edits as draft"
+            };
+            app.set_persistent_notice(notice);
         }
     } else if !had_deferred_pop && !result.queue_id.is_empty() {
         rekey_pending_edit_original(app, &edit_tid, lid, &result.queue_id);
