@@ -463,3 +463,130 @@ fn rollback_steer_cancel_respects_error_pause_and_delete_pause() {
         }) if queued.len() == 1 && queued[0].queue_id == "q1"
     ));
 }
+
+#[test]
+fn rollback_steer_cancel_when_already_removed_preserves_newer_pause_or_resume() {
+    let reg = TurnQueueRegistry::default();
+    reg.increment_direct_active("t1");
+    assert!(matches!(
+        reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
+        EnqueuePlan::Queued { .. }
+    ));
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    let (_removed, _plan) = reg.remove("t1", "s1").unwrap();
+    assert!(reg.pause_on_cancel("t1").is_some());
+    reg.clear_worker_running("t1", 1);
+
+    let rollback = reg.rollback_steer_cancel("t1", "s1", false);
+    assert!(rollback.spawn_drain.is_none());
+    let snap = reg.snapshot_all();
+    assert_eq!(snap.len(), 1);
+    assert!(snap[0].paused);
+
+    let reg2 = TurnQueueRegistry::default();
+    reg2.increment_direct_active("t2");
+    assert!(matches!(
+        reg2.enqueue("t2", dummy_turn("q1", false)).unwrap(),
+        EnqueuePlan::Queued { .. }
+    ));
+    assert!(matches!(
+        reg2.steer("t2", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    let (_removed, _plan) = reg2.remove("t2", "s1").unwrap();
+    let (_ev, _spawn) = reg2.resume("t2").unwrap();
+    let rollback2 = reg2.rollback_steer_cancel("t2", "s1", true);
+    assert!(rollback2.event.is_none());
+    let snap2 = reg2.snapshot_all();
+    assert_eq!(snap2.len(), 1);
+    assert!(!snap2[0].paused);
+}
+
+#[test]
+fn remove_last_steer_respawns_drain_when_worker_not_running() {
+    let reg = TurnQueueRegistry::default();
+    reg.increment_direct_active("t1");
+    assert!(matches!(
+        reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
+        EnqueuePlan::Queued { .. }
+    ));
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    reg.clear_worker_running("t1", 1);
+
+    let (removed, plan) = reg.remove("t1", "s1").unwrap();
+    assert_eq!(removed.queue_id, "s1");
+    assert!(plan.spawn_drain.is_some());
+    assert!(matches!(
+        plan.event,
+        Some(EngineStreamEvent::TurnQueueUpdated {
+            queued,
+            paused: false,
+            ..
+        }) if queued.len() == 1 && queued[0].queue_id == "q1"
+    ));
+}
+
+#[test]
+fn pause_for_delete_during_steer_and_clear_for_thread_do_not_leave_sticky_pause() {
+    let reg = TurnQueueRegistry::default();
+    reg.increment_direct_active("t1");
+    assert!(matches!(
+        reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
+        EnqueuePlan::Queued { .. }
+    ));
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    {
+        let mut map = reg.lock_queues().unwrap();
+        let entry = map.get_mut("t1").unwrap();
+        entry.paused_before_delete = entry.paused_before_steer.unwrap_or(entry.paused);
+        entry.delete_pause_count = 1;
+        entry.paused = true;
+    }
+    assert!(
+        !reg.lock_queues()
+            .unwrap()
+            .get("t1")
+            .unwrap()
+            .paused_before_delete
+    );
+    reg.clear_for_thread("t1");
+    let resume = reg.end_delete_pause("t1");
+    assert!(resume.spawn_drain.is_none());
+    assert!(reg.snapshot_all().is_empty());
+}
+
+#[test]
+fn drain_resume_suppressed_after_abort_all_workers() {
+    let reg = TurnQueueRegistry::default();
+    reg.increment_direct_active("t1");
+    assert!(matches!(
+        reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
+        EnqueuePlan::Queued { .. }
+    ));
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    {
+        let mut map = reg.lock_queues().unwrap();
+        let entry = map.get_mut("t1").unwrap();
+        entry.paused_before_delete = false;
+        entry.delete_pause_count = 1;
+        entry.paused = true;
+    }
+    reg.abort_all_workers();
+
+    let rollback = reg.rollback_steer_cancel("t1", "s1", false);
+    assert!(rollback.spawn_drain.is_none());
+    let resume = reg.end_delete_pause("t1");
+    assert!(resume.spawn_drain.is_none());
+}

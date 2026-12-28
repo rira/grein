@@ -262,8 +262,8 @@ impl AgentTurnService {
         queue_id: &str,
     ) -> Result<RemovedQueuedTurn, EngineError> {
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
-        let (removed, event) = self.runtime.turn_queues.remove(&canonical_id, queue_id)?;
-        self.runtime.emit_tui(event);
+        let (removed, plan) = self.runtime.turn_queues.remove(&canonical_id, queue_id)?;
+        finish_drain_resume(&self.runtime, canonical_id, plan);
         Ok(removed)
     }
 
