@@ -61,7 +61,7 @@ pub(super) struct UnsolicitedActivityTracker {
     current_wakeup_subagents: HashSet<String>,
 }
 
-fn is_terminal_tool_status(status: &str) -> bool {
+pub(super) fn is_terminal_tool_status(status: &str) -> bool {
     matches!(
         status.trim().to_ascii_lowercase().as_str(),
         "completed" | "done" | "failed" | "error" | "cancelled" | "canceled" | "aborted"

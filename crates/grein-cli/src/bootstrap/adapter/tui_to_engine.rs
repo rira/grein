@@ -3,7 +3,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use super::stream_bridge::spawn_event_bridge;
+use super::stream_bridge::{spawn_event_bridge, ResubscribeFn};
 use super::turn_error_dedup::{dispatch_turn_via_guard, TurnErrorDedup};
 use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
 use grein_core::port::dto::ExecutionSpan;
@@ -28,7 +28,7 @@ pub enum InitialSessionMode {
 
 /// Adapts an engine client (any [`GreinEngine`]) to [`TuiEnginePort`].
 pub struct EngineClientPort<E> {
-    pub(super) client: E,
+    pub(super) client: Arc<E>,
     pub(super) prefs: Arc<dyn PreferenceRepository>,
     pub(super) initial_mode: InitialSessionMode,
     pub(super) events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
@@ -60,7 +60,7 @@ impl<E> EngineClientPort<E> {
     ) -> Self {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         Self {
-            client,
+            client: Arc::new(client),
             prefs,
             initial_mode,
             events_tx,
@@ -642,11 +642,22 @@ where
             .ok_or_else(|| io::Error::other("event stream already subscribed"))?;
         if let Some(engine_rx) = self.client.subscribe_events().await.map_err(to_io)? {
             self.has_live_stream.store(true, Ordering::SeqCst);
+            let client_weak = Arc::downgrade(&self.client);
+            let resubscribe: ResubscribeFn = Arc::new(move || {
+                let client_weak = client_weak.clone();
+                Box::pin(async move {
+                    let Some(client) = client_weak.upgrade() else {
+                        return Ok(None);
+                    };
+                    client.subscribe_events().await
+                })
+            });
             spawn_event_bridge(
                 engine_rx,
                 self.events_tx.clone(),
                 Arc::clone(&self.turn_dedup),
                 Arc::clone(&self.has_live_stream),
+                Some(resubscribe),
             );
         }
         Ok(rx)
