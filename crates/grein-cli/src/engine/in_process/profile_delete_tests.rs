@@ -445,9 +445,15 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
 
     let perm_req_id = timeout(Duration::from_secs(2), async {
         loop {
-            if let Some(EngineStreamEvent::PermissionRequested { request_id, .. }) = rx.recv().await
+            if let Some(EngineStreamEvent::PermissionRequested {
+                request_id,
+                thread_id,
+                ..
+            }) = rx.recv().await
             {
-                break request_id;
+                if thread_id.as_deref() == Some(doomed_child.thread_id.as_str()) {
+                    break request_id;
+                }
             }
         }
     })
@@ -478,9 +484,12 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
             {
                 saw_cleared = true;
             }
-            EngineStreamEvent::ExecutionSpanUpdated { ref span, .. }
-                if span.span_id == expected_span_id
-                    && span.phase == grein_core::port::dto::SpanPhase::Cancelled =>
+            EngineStreamEvent::ExecutionSpanUpdated {
+                ref thread_id,
+                ref span,
+            } if thread_id == &doomed_child.thread_id
+                && span.span_id == expected_span_id
+                && span.phase == grein_core::port::dto::SpanPhase::Cancelled =>
             {
                 saw_perm_cancelled = true;
             }
