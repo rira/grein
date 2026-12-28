@@ -32,11 +32,14 @@ enum ResubscribeOutcome {
     Stopped,
 }
 
+type SleepFn = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
 async fn try_resubscribe(
     resub: &ResubscribeFn,
     tx: &mpsc::UnboundedSender<TuiEngineEvent>,
     attempts: &mut usize,
     backoff: &mut Duration,
+    sleep_fn: &SleepFn,
 ) -> ResubscribeOutcome {
     while *attempts < MAX_RESUBSCRIBE_ATTEMPTS {
         if *attempts > 0 {
@@ -44,7 +47,7 @@ async fn try_resubscribe(
             *backoff = backoff.saturating_mul(2).min(MAX_RESUBSCRIBE_BACKOFF);
             tokio::select! {
                 _ = tx.closed() => return ResubscribeOutcome::ReceiverClosed,
-                _ = tokio::time::sleep(delay) => {}
+                _ = sleep_fn(delay) => {}
             }
         }
         let attempt_res = tokio::select! {
@@ -81,6 +84,7 @@ pub(super) fn spawn_event_bridge(
     has_live_stream: Arc<AtomicBool>,
     resubscribe: Option<ResubscribeFn>,
 ) {
+    let sleep_fn: SleepFn = Arc::new(|d| Box::pin(tokio::time::sleep(d)));
     spawn_event_bridge_with_policy(
         engine_rx,
         tx,
@@ -89,9 +93,11 @@ pub(super) fn spawn_event_bridge(
         resubscribe,
         INITIAL_RESUBSCRIBE_BACKOFF,
         HEALTHY_STREAM_WINDOW,
+        sleep_fn,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_event_bridge_with_policy(
     mut engine_rx: mpsc::Receiver<TuiEngineEvent>,
     tx: mpsc::UnboundedSender<TuiEngineEvent>,
@@ -100,6 +106,7 @@ fn spawn_event_bridge_with_policy(
     resubscribe: Option<ResubscribeFn>,
     initial_backoff: Duration,
     healthy_window: Duration,
+    sleep_fn: SleepFn,
 ) {
     tokio::spawn(async move {
         let mut saw_disconnected = false;
@@ -126,7 +133,15 @@ fn spawn_event_bridge_with_policy(
                 let Some(ref resub) = resubscribe else {
                     break;
                 };
-                match try_resubscribe(resub, &tx, &mut resubscribe_attempts, &mut backoff).await {
+                match try_resubscribe(
+                    resub,
+                    &tx,
+                    &mut resubscribe_attempts,
+                    &mut backoff,
+                    &sleep_fn,
+                )
+                .await
+                {
                     ResubscribeOutcome::Reconnected(new_rx) => {
                         engine_rx = new_rx;
                         last_reconnected_at = Some(tokio::time::Instant::now());
@@ -605,10 +620,16 @@ mod tests {
         let dedup = Arc::new(TurnErrorDedup::default());
         let live = Arc::new(AtomicBool::new(true));
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let delays = Arc::new(std::sync::Mutex::new(Vec::new()));
         let calls_ref = Arc::clone(&calls);
+        let delays_ref = Arc::clone(&delays);
         let resub: ResubscribeFn = Arc::new(move || {
             let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
             Box::pin(async move { Err(EngineError::Transport(format!("retry-{n} failed"))) })
+        });
+        let sleep_fn: SleepFn = Arc::new(move |d| {
+            delays_ref.lock().unwrap().push(d);
+            Box::pin(async {})
         });
 
         spawn_event_bridge_with_policy(
@@ -619,8 +640,8 @@ mod tests {
             Some(resub),
             Duration::from_millis(10),
             Duration::from_secs(5),
+            sleep_fn,
         );
-        let start = tokio::time::Instant::now();
         drop(tx1);
 
         let ev = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
@@ -632,7 +653,67 @@ mod tests {
             TuiEngineEvent::DaemonDisconnected { reason } if reason == "event stream closed"
         ));
         assert_eq!(calls.load(Ordering::SeqCst), MAX_RESUBSCRIBE_ATTEMPTS);
-        assert!(start.elapsed() >= Duration::from_millis(25));
+        assert_eq!(
+            *delays.lock().unwrap(),
+            vec![Duration::from_millis(10), Duration::from_millis(20)]
+        );
+        assert!(!live.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn stream_bridge_zero_event_ok_some_applies_backoff_between_reconnects() {
+        let (tx1, rx1) = mpsc::channel(4);
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let dedup = Arc::new(TurnErrorDedup::default());
+        let live = Arc::new(AtomicBool::new(true));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let delays = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let calls_ref = Arc::clone(&calls);
+        let delays_ref = Arc::clone(&delays);
+        let resub: ResubscribeFn = Arc::new(move || {
+            calls_ref.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                let (_tx, rx) = mpsc::channel(4);
+                Ok(Some(rx))
+            })
+        });
+        let sleep_fn: SleepFn = Arc::new(move |d| {
+            delays_ref.lock().unwrap().push(d);
+            Box::pin(async {})
+        });
+
+        spawn_event_bridge_with_policy(
+            rx1,
+            out_tx,
+            dedup,
+            Arc::clone(&live),
+            Some(resub),
+            Duration::from_millis(10),
+            Duration::from_secs(5),
+            sleep_fn,
+        );
+        drop(tx1);
+        for _ in 0..3 {
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+                    .await
+                    .expect("reconnect timeout")
+                    .expect("reconnect event"),
+                TuiEngineEvent::DaemonReconnected
+            ));
+        }
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+                .await
+                .expect("disconnect timeout")
+                .expect("disconnect event"),
+            TuiEngineEvent::DaemonDisconnected { .. }
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), MAX_RESUBSCRIBE_ATTEMPTS);
+        assert_eq!(
+            *delays.lock().unwrap(),
+            vec![Duration::from_millis(10), Duration::from_millis(20)]
+        );
         assert!(!live.load(Ordering::SeqCst));
     }
 
@@ -643,13 +724,19 @@ mod tests {
         let dedup = Arc::new(TurnErrorDedup::default());
         let live = Arc::new(AtomicBool::new(true));
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let first_called = Arc::new(tokio::sync::Notify::new());
+        let entered_sleep = Arc::new(tokio::sync::Notify::new());
         let calls_ref = Arc::clone(&calls);
-        let first_ref = Arc::clone(&first_called);
+        let entered_ref = Arc::clone(&entered_sleep);
         let resub: ResubscribeFn = Arc::new(move || {
             calls_ref.fetch_add(1, Ordering::SeqCst);
-            first_ref.notify_one();
             Box::pin(async { Err(EngineError::Transport("still failing".into())) })
+        });
+        let sleep_fn: SleepFn = Arc::new(move |_d| {
+            let n = Arc::clone(&entered_ref);
+            Box::pin(async move {
+                n.notify_one();
+                std::future::pending::<()>().await;
+            })
         });
 
         spawn_event_bridge_with_policy(
@@ -658,17 +745,18 @@ mod tests {
             dedup,
             Arc::clone(&live),
             Some(resub),
-            Duration::from_secs(10),
+            Duration::from_millis(10),
             Duration::from_secs(5),
+            sleep_fn,
         );
         drop(tx);
-        tokio::time::timeout(Duration::from_secs(2), first_called.notified())
+        tokio::time::timeout(Duration::from_secs(2), entered_sleep.notified())
             .await
-            .expect("first resubscribe call");
+            .expect("entered backoff sleep");
         drop(out_rx);
         tokio::time::timeout(Duration::from_secs(2), async {
             while live.load(Ordering::SeqCst) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
         })
         .await
@@ -677,26 +765,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_bridge_resets_attempts_after_idle_healthy_window() {
+    async fn stream_bridge_resets_attempts_and_backoff_after_idle_healthy_window() {
         let (tx1, rx1) = mpsc::channel(4);
         let (out_tx, mut out_rx) = mpsc::unbounded_channel();
         let dedup = Arc::new(TurnErrorDedup::default());
         let live = Arc::new(AtomicBool::new(true));
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let delays = Arc::new(std::sync::Mutex::new(Vec::new()));
         let holder: Arc<std::sync::Mutex<Option<mpsc::Sender<TuiEngineEvent>>>> =
             Arc::new(std::sync::Mutex::new(None));
         let calls_ref = Arc::clone(&calls);
+        let delays_ref = Arc::clone(&delays);
         let holder_ref = Arc::clone(&holder);
         let resub: ResubscribeFn = Arc::new(move || {
             let n = calls_ref.fetch_add(1, Ordering::SeqCst) + 1;
             let holder_inner = Arc::clone(&holder_ref);
             Box::pin(async move {
                 let (tx, rx) = mpsc::channel(4);
-                if n == 3 || n == 4 {
+                if n == 3 {
                     *holder_inner.lock().unwrap() = Some(tx);
                 }
                 Ok(Some(rx))
             })
+        });
+        let sleep_fn: SleepFn = Arc::new(move |d| {
+            delays_ref.lock().unwrap().push(d);
+            Box::pin(async {})
         });
 
         spawn_event_bridge_with_policy(
@@ -706,7 +800,8 @@ mod tests {
             Arc::clone(&live),
             Some(resub),
             Duration::from_millis(5),
-            Duration::from_millis(40),
+            Duration::from_millis(20),
+            sleep_fn,
         );
         drop(tx1);
         for _ in 0..3 {
@@ -718,28 +813,32 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 3);
 
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(35)).await;
         drop(holder.lock().unwrap().take());
-        let ev = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
-            .await
-            .expect("second wave reconnect timeout")
-            .expect("second wave reconnect");
-        assert!(matches!(ev, TuiEngineEvent::DaemonReconnected));
-        assert_eq!(calls.load(Ordering::SeqCst), 4);
-
-        drop(holder.lock().unwrap().take());
-        let mut disconnected = false;
-        while let Some(ev) = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
-            .await
-            .expect("disconnect loop timeout")
-        {
-            if matches!(ev, TuiEngineEvent::DaemonDisconnected { .. }) {
-                disconnected = true;
-                break;
-            }
+        for _ in 0..3 {
+            let ev = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+                .await
+                .expect("second wave reconnect timeout")
+                .expect("second wave reconnect");
+            assert!(matches!(ev, TuiEngineEvent::DaemonReconnected));
         }
-        assert!(disconnected);
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+                .await
+                .expect("disconnect timeout")
+                .expect("disconnect event"),
+            TuiEngineEvent::DaemonDisconnected { .. }
+        ));
         assert_eq!(calls.load(Ordering::SeqCst), 6);
+        assert_eq!(
+            *delays.lock().unwrap(),
+            vec![
+                Duration::from_millis(5),
+                Duration::from_millis(10),
+                Duration::from_millis(5),
+                Duration::from_millis(10),
+            ]
+        );
         assert!(!live.load(Ordering::SeqCst));
     }
 }

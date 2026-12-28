@@ -310,3 +310,120 @@ async fn test_listener_child_tool_call_skips_pre_tool_snapshot() {
     h.await.expect("listener exit");
     let _ = driver.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_cmd_disconnect_with_live_ev_tx_in_unsolicited_persists_and_closes() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+    let mut rx = engine.runtime.event_bus.subscribe();
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-disc".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    ev_tx
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-disc".into(),
+            text: "unsolicited partial".into(),
+            parent_tool_use_id: None,
+        })
+        .expect("send chunk");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, EngineStreamEvent::StreamChunk { .. }) {
+                return;
+            }
+        }
+        panic!("closed before chunk");
+    })
+    .await
+    .expect("chunk timeout");
+
+    drop(cmd_tx);
+    h.await.expect("listener exit");
+
+    let thread = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    let node = engine
+        .runtime
+        .storage
+        .get_node(&thread.active_leaf_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.content, "unsolicited partial");
+    drop(ev_tx);
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_abort_cancels_deferred_start_solicited_without_zombie_turn() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    for i in 0..100 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-defer".into(),
+                text: format!("d-{i} "),
+                parent_tool_use_id: None,
+            })
+            .expect("send chunk");
+    }
+    let (done_tx, done_rx) = oneshot::channel();
+    let (start_ack_tx, start_ack_rx) = oneshot::channel();
+    let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx: start_ack_tx,
+        })
+        .expect("send start");
+    cmd_tx
+        .send(SessionListenerCmd::AbortSolicited {
+            ack_tx: abort_ack_tx,
+        })
+        .expect("send abort");
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-defer".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let _ = abort_ack_rx.await.expect("abort ack");
+    assert!(
+        start_ack_rx.await.is_err(),
+        "deferred StartSolicited must be cancelled"
+    );
+    assert!(
+        done_rx.await.is_err(),
+        "cancelled StartSolicited must drop done_tx"
+    );
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.expect("listener exit");
+    let _ = driver.shutdown().await;
+}

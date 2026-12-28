@@ -746,6 +746,9 @@ pub(super) fn spawn_session_listener(
     )
 }
 
+/// Note: child subagent tool calls (`parent_tool_use_id` present) intentionally skip
+/// per-tool `PreEdit` snapshots to prevent listener starvation under heavy fan-out;
+/// rollback granularity for shared-worktree subagents falls back to the parent's pre-turn snapshot.
 fn is_turn_starting_cmd(cmd: &SessionListenerCmd) -> bool {
     matches!(
         cmd,
@@ -753,33 +756,19 @@ fn is_turn_starting_cmd(cmd: &SessionListenerCmd) -> bool {
     )
 }
 
-fn dispatch_cmd(ctx: &mut ListenerContext, cmd: SessionListenerCmd) {
-    ctx.handle_cmd(cmd);
-}
-
 async fn drain_events_on_cmd_disconnect(
     ctx: &mut ListenerContext,
     events: &mut mpsc::UnboundedReceiver<DriverEvent>,
 ) {
-    let mut closed = false;
-    let mut capped = true;
     for _ in 0..MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
         match events.try_recv() {
             Ok(ev) => ctx.handle_event(ev).await,
-            Err(mpsc::error::TryRecvError::Disconnected) => {
-                closed = true;
-                capped = false;
-                break;
-            }
-            Err(mpsc::error::TryRecvError::Empty) => {
-                capped = false;
+            Err(mpsc::error::TryRecvError::Disconnected | mpsc::error::TryRecvError::Empty) => {
                 break;
             }
         }
     }
-    if closed || capped || ctx.phase.is_solicited() || (events.is_closed() && events.is_empty()) {
-        ctx.handle_stream_closed();
-    }
+    ctx.handle_stream_closed();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -816,34 +805,39 @@ pub(super) fn spawn_session_listener_with_observer(
         };
 
         let mut consecutive_events: usize = 0;
-        let mut pending_turn_cmds: std::collections::VecDeque<SessionListenerCmd> =
+        let mut pending_cmds: std::collections::VecDeque<SessionListenerCmd> =
             std::collections::VecDeque::new();
         loop {
-            if !pending_turn_cmds.is_empty() {
+            if !pending_cmds.is_empty() {
                 match cmd_rx.try_recv() {
-                    Ok(cmd) if !is_turn_starting_cmd(&cmd) => {
-                        consecutive_events = 0;
-                        dispatch_cmd(&mut ctx, cmd);
-                        continue;
-                    }
-                    Ok(turn_start_cmd) => {
-                        pending_turn_cmds.push_back(turn_start_cmd);
-                    }
+                    Ok(cmd) => match cmd {
+                        SessionListenerCmd::AbortSolicited { ack_tx }
+                        | SessionListenerCmd::CancelSolicited { ack_tx } => {
+                            let cancelled_deferred = pending_cmds
+                                .iter()
+                                .any(|c| matches!(c, SessionListenerCmd::StartSolicited { .. }));
+                            pending_cmds.retain(|c| {
+                                !matches!(c, SessionListenerCmd::StartSolicited { .. })
+                            });
+                            if !cancelled_deferred {
+                                ctx.handle_cmd(SessionListenerCmd::AbortSolicited { ack_tx });
+                            } else {
+                                let _ = ack_tx.send(false);
+                            }
+                            consecutive_events = 0;
+                        }
+                        other => pending_cmds.push_back(other),
+                    },
                     Err(mpsc::error::TryRecvError::Disconnected) => {
                         drain_events_on_cmd_disconnect(&mut ctx, &mut events).await;
                         break;
                     }
                     Err(mpsc::error::TryRecvError::Empty) => {}
                 }
-                if let Some(dl) = ctx.phase.quiet_deadline() {
-                    if tokio::time::Instant::now() >= dl {
-                        consecutive_events = 0;
-                        ctx.handle_quiet_timeout();
-                    }
-                }
                 match events.try_recv() {
                     Ok(ev) => {
                         ctx.handle_event(ev).await;
+                        tokio::task::yield_now().await;
                         continue;
                     }
                     Err(mpsc::error::TryRecvError::Disconnected) => {
@@ -852,8 +846,13 @@ pub(super) fn spawn_session_listener_with_observer(
                     }
                     Err(mpsc::error::TryRecvError::Empty) => {
                         consecutive_events = 0;
-                        if let Some(cmd) = pending_turn_cmds.pop_front() {
-                            dispatch_cmd(&mut ctx, cmd);
+                        if let Some(dl) = ctx.phase.quiet_deadline() {
+                            if tokio::time::Instant::now() >= dl {
+                                ctx.handle_quiet_timeout();
+                            }
+                        }
+                        while let Some(cmd) = pending_cmds.pop_front() {
+                            ctx.handle_cmd(cmd);
                         }
                         continue;
                     }
@@ -863,11 +862,11 @@ pub(super) fn spawn_session_listener_with_observer(
                 match cmd_rx.try_recv() {
                     Ok(cmd) if !is_turn_starting_cmd(&cmd) => {
                         consecutive_events = 0;
-                        dispatch_cmd(&mut ctx, cmd);
+                        ctx.handle_cmd(cmd);
                         continue;
                     }
                     Ok(turn_start_cmd) => {
-                        pending_turn_cmds.push_back(turn_start_cmd);
+                        pending_cmds.push_back(turn_start_cmd);
                         continue;
                     }
                     Err(mpsc::error::TryRecvError::Disconnected) => {
@@ -904,7 +903,7 @@ pub(super) fn spawn_session_listener_with_observer(
                         break;
                     };
                     consecutive_events = 0;
-                    dispatch_cmd(&mut ctx, cmd);
+                    ctx.handle_cmd(cmd);
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {
                     consecutive_events = 0;
