@@ -296,7 +296,7 @@ impl AgentTurnService {
             let mut drained = Vec::with_capacity(keys.len());
             for k in keys {
                 if let Some(rec) = state.pending_permissions.remove(&k) {
-                    drained.push(rec);
+                    drained.push((k, rec));
                 }
             }
             (
@@ -309,8 +309,12 @@ impl AgentTurnService {
         if session_info.is_some() || in_flight.is_some() {
             self.runtime.span_collector.on_cancel_requested(thread_id);
         }
-        for rec in drained_perms {
-            let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
+        if let Some(task) = super::listener_meta::cancel_drained_permissions(
+            &self.runtime,
+            thread_id,
+            drained_perms,
+        ) {
+            let _ = task.await;
         }
         if session_info.is_none() && in_flight.is_none() && listener_cmd_tx.is_none() {
             if let Some(tid) = parse_typed_id::<ThreadId>(thread_id) {
@@ -377,8 +381,26 @@ impl AgentTurnService {
                 .await;
             }
         } else if let Some(tx) = listener_cmd_tx {
-            if tx.send(SessionListenerCmd::CancelUnsolicited).is_err() {
-                let no_new_turn = self.runtime.in_flight_turns.get(thread_id).is_none();
+            let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+            let acked = if tx
+                .send(SessionListenerCmd::CancelUnsolicited { ack_tx })
+                .is_ok()
+            {
+                tokio::time::timeout(Duration::from_secs(2), ack_rx)
+                    .await
+                    .is_ok_and(|res| res.is_ok())
+            } else {
+                false
+            };
+            if !acked {
+                let is_busy_in_queue = self
+                    .runtime
+                    .turn_queues
+                    .busy_thread_ids()
+                    .iter()
+                    .any(|id| id == thread_id);
+                let no_new_turn =
+                    !is_busy_in_queue && self.runtime.in_flight_turns.get(thread_id).is_none();
                 let same_or_no_session = self.runtime.lock().ok().is_some_and(|state| match state
                     .active_acp_sessions
                     .get(thread_id)

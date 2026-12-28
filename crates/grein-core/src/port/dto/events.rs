@@ -164,6 +164,9 @@ pub enum EngineStreamEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<PermissionOption>,
     },
+    PermissionsCleared {
+        thread_id: String,
+    },
     ThreadStatusChanged {
         thread_id: String,
         status: String,

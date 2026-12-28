@@ -98,7 +98,13 @@ impl ThreadService {
                         .await;
                     }
                 } else if let Some(tx) = listener_cmd_tx {
-                    let _ = tx.send(SessionListenerCmd::CancelUnsolicited);
+                    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+                    if tx
+                        .send(SessionListenerCmd::CancelUnsolicited { ack_tx })
+                        .is_ok()
+                    {
+                        let _ = tokio::time::timeout(Duration::from_secs(2), ack_rx).await;
+                    }
                 }
             });
         }

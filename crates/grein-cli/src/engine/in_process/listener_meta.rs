@@ -216,7 +216,7 @@ impl ListenerContext {
                 ..
             }
         );
-        let _ = self.cancel_pending_permissions();
+        let (_, cancel_task) = self.cancel_pending_permissions();
         self.user_chunk_buf.clear();
         self.unsolicited_tracker.reset();
         if !already_emitted {
@@ -229,7 +229,14 @@ impl ListenerContext {
             );
         }
         self.phase = TurnPhase::idle();
-        let _ = ack_tx.send(already_emitted);
+        if let Some(task) = cancel_task {
+            tokio::spawn(async move {
+                let _ = task.await;
+                let _ = ack_tx.send(already_emitted);
+            });
+        } else {
+            let _ = ack_tx.send(already_emitted);
+        }
     }
 
     fn finish_permission_wait(&mut self, session_id: &str, restore_waiting_status: bool) {
@@ -262,7 +269,52 @@ impl ListenerContext {
             self.arm_unsolicited_quiet();
         }
     }
+}
 
+pub(super) fn cancel_drained_permissions(
+    runtime: &EngineRuntime,
+    thread_id: &str,
+    drained: Vec<(String, super::PendingPermissionRecord)>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if drained.is_empty() {
+        return None;
+    }
+    for (key, rec) in &drained {
+        runtime
+            .span_collector
+            .on_permission_resolved(&rec.thread_id, key, false, None);
+    }
+    runtime.emit_tui(EngineStreamEvent::PermissionsCleared {
+        thread_id: thread_id.to_string(),
+    });
+    Some(tokio::spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        for (key, rec) in drained {
+            tasks.spawn(async move {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    rec.driver.respond_permission(rec.json_rpc_id, None),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => tracing::warn!(
+                        request_id = %key,
+                        error = %err,
+                        "failed to cancel pending permission"
+                    ),
+                    Err(_) => tracing::warn!(
+                        request_id = %key,
+                        "timed out cancelling pending permission"
+                    ),
+                }
+            });
+        }
+        while tasks.join_next().await.is_some() {}
+    }))
+}
+
+impl ListenerContext {
     pub(super) fn cancel_pending_permissions(
         &mut self,
     ) -> (usize, Option<tokio::task::JoinHandle<()>>) {
@@ -285,40 +337,8 @@ impl ListenerContext {
             })
             .unwrap_or_default();
         let count = drained.len();
-        if count == 0 {
-            return (0, None);
-        }
-        for (key, rec) in &drained {
-            self.runtime
-                .span_collector
-                .on_permission_resolved(&rec.thread_id, key, false, None);
-        }
-        let handle = tokio::spawn(async move {
-            let mut tasks = tokio::task::JoinSet::new();
-            for (key, rec) in drained {
-                tasks.spawn(async move {
-                    match tokio::time::timeout(
-                        std::time::Duration::from_secs(2),
-                        rec.driver.respond_permission(rec.json_rpc_id, None),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(err)) => tracing::warn!(
-                            request_id = %key,
-                            error = %err,
-                            "failed to cancel pending permission"
-                        ),
-                        Err(_) => tracing::warn!(
-                            request_id = %key,
-                            "timed out cancelling pending permission"
-                        ),
-                    }
-                });
-            }
-            while tasks.join_next().await.is_some() {}
-        });
-        (count, Some(handle))
+        let handle = cancel_drained_permissions(&self.runtime, &self.thread_id, drained);
+        (count, handle)
     }
 
     pub(super) fn handle_cmd(&mut self, cmd: SessionListenerCmd) {
@@ -347,7 +367,7 @@ impl ListenerContext {
                                 self.emit_idle_reconcile_status();
                             }
                         }
-                    } else if drained > 0 {
+                    } else if drained > 0 && !matches!(self.phase, TurnPhase::Solicited { .. }) {
                         self.emit_idle_reconcile_status();
                     }
                 }
@@ -407,8 +427,8 @@ impl ListenerContext {
             SessionListenerCmd::CancelSolicited { ack_tx } => {
                 self.abort_solicited_with_reason(ack_tx, "cancelled");
             }
-            SessionListenerCmd::CancelUnsolicited => {
-                self.cancel_unsolicited_if_active();
+            SessionListenerCmd::CancelUnsolicited { ack_tx } => {
+                self.cancel_unsolicited_if_active(ack_tx);
             }
             SessionListenerCmd::RestoreWaitingAfterPermission { session_id } => {
                 self.finish_permission_wait(&session_id, true);

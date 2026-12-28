@@ -774,6 +774,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
     result: &crate::engine_port::EnqueueTurnResult,
     had_deferred_pop: bool,
 ) {
+    let mut cleared_same_edit = false;
     if app
         .composer
         .editing_queued
@@ -783,6 +784,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         if result.started || result.queue_id.is_empty() {
             app.composer.editing_queued = None;
             app.restore_stashed_thread_draft(thread_id);
+            cleared_same_edit = true;
             if !had_deferred_pop {
                 let notice = if result.started {
                     "Queued turn already started — kept edits as draft"
@@ -791,10 +793,8 @@ pub(super) fn handle_deferred_edit_on_enqueued(
                 };
                 app.set_persistent_notice(notice);
             }
-        } else {
-            if let Some(edit) = app.composer.editing_queued.as_mut() {
-                edit.queue_id = result.queue_id.clone();
-            }
+        } else if let Some(edit) = app.composer.editing_queued.as_mut() {
+            edit.queue_id = result.queue_id.clone();
         }
     }
     let Some((edit_tid, edit_prompt)) = state.deferred_edits.remove(lid) else {
@@ -811,7 +811,7 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         app.composer
             .pending_edit_originals
             .remove(&(edit_tid.clone(), lid.to_string()));
-        if !had_deferred_pop {
+        if !had_deferred_pop && !cleared_same_edit {
             restore_prompt_as_draft(app, &edit_tid, edit_prompt);
             let notice = if result.started {
                 "Queued turn already started — kept edits as draft"
@@ -820,23 +820,13 @@ pub(super) fn handle_deferred_edit_on_enqueued(
             };
             app.set_persistent_notice(notice);
         }
-    } else if !had_deferred_pop && !result.queue_id.is_empty() {
+    } else if !had_deferred_pop {
         rekey_pending_edit_original(app, &edit_tid, lid, &result.queue_id);
         app.pending_actions.push_back(AppAction::EditQueuedPrompt {
             thread_id: edit_tid,
             queue_id: result.queue_id.clone(),
             prompt: edit_prompt,
         });
-    } else if !had_deferred_pop && edit_tid == thread_id {
-        app.composer
-            .pending_edit_originals
-            .remove(&(edit_tid.clone(), lid.to_string()));
-        restore_prompt_as_draft(app, &edit_tid, edit_prompt);
-        app.set_persistent_notice("Queued turn already started — kept edits as draft");
-    } else if result.queue_id.is_empty() {
-        app.composer
-            .pending_edit_originals
-            .remove(&(edit_tid, lid.to_string()));
     } else if let Some(orig) = app
         .composer
         .pending_edit_originals

@@ -294,14 +294,23 @@ impl ListenerContext {
         emit_idle_reconcile_status(&self.runtime, &self.thread_id);
     }
 
-    pub(super) fn cancel_unsolicited_if_active(&mut self) {
+    pub(super) fn cancel_unsolicited_if_active(&mut self, ack_tx: oneshot::Sender<()>) {
         if matches!(self.phase, TurnPhase::Solicited { .. }) {
+            let _ = ack_tx.send(());
             return;
         }
-        self.cancel_pending_permissions();
+        let (_, cancel_task) = self.cancel_pending_permissions();
         if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
             self.emit_idle_reconcile_status();
             self.runtime.reconcile_parent_idle(&self.thread_id, true);
+            if let Some(task) = cancel_task {
+                tokio::spawn(async move {
+                    let _ = task.await;
+                    let _ = ack_tx.send(());
+                });
+            } else {
+                let _ = ack_tx.send(());
+            }
             return;
         }
         self.user_chunk_buf.clear();
@@ -344,5 +353,13 @@ impl ListenerContext {
             self.emit_idle_reconcile_status();
         }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);
+        if let Some(task) = cancel_task {
+            tokio::spawn(async move {
+                let _ = task.await;
+                let _ = ack_tx.send(());
+            });
+        } else {
+            let _ = ack_tx.send(());
+        }
     }
 }
