@@ -545,7 +545,12 @@ fn pause_for_delete_during_steer_and_clear_for_thread_do_not_leave_sticky_pause(
         SteerPlan::Queued { .. }
     ));
     reg.begin_delete_pause(&["t1".to_string()]);
-    let _ = reg.end_delete_pause("t1");
+    let resume_while_steer = reg.end_delete_pause("t1");
+    assert!(resume_while_steer.event.is_none());
+    assert!(resume_while_steer.spawn_drain.is_none());
+    let snap_while_steer = reg.snapshot_all();
+    assert_eq!(snap_while_steer.len(), 1);
+    assert!(snap_while_steer[0].paused);
     assert!(matches!(
         reg.pop_next_runnable("t1", 1),
         PopOutcome::WaitSteer(_)
@@ -594,7 +599,12 @@ fn remove_last_non_steer_item_while_active_clears_paused_and_delete_pause() {
     ));
     assert!(reg2.pause_on_turn_error("t2").is_some());
     reg2.begin_delete_pause(&["t2".to_string()]);
-    let (_removed, _plan) = reg2.remove("t2", "q1").unwrap();
+    let (_removed, plan_del) = reg2.remove("t2", "q1").unwrap();
+    assert!(plan_del.spawn_drain.is_none());
+    assert!(matches!(
+        plan_del.event,
+        Some(EngineStreamEvent::TurnQueueUpdated { paused: true, .. })
+    ));
     let resume = reg2.end_delete_pause("t2");
     assert!(resume.spawn_drain.is_none());
     assert!(reg2.snapshot_all().is_empty());
@@ -621,7 +631,12 @@ fn rollback_steer_cancel_on_empty_queue_while_active_clears_paused() {
     ));
     assert!(reg2.pause_on_turn_error("t2").is_some());
     reg2.begin_delete_pause(&["t2".to_string()]);
-    let _rollback2 = reg2.rollback_steer_cancel("t2", "s1", true);
+    let rollback2 = reg2.rollback_steer_cancel("t2", "s1", true);
+    assert!(rollback2.spawn_drain.is_none());
+    assert!(matches!(
+        rollback2.event,
+        Some(EngineStreamEvent::TurnQueueUpdated { paused: true, .. })
+    ));
     let resume2 = reg2.end_delete_pause("t2");
     assert!(resume2.spawn_drain.is_none());
     assert!(reg2.snapshot_all().is_empty());
@@ -637,8 +652,16 @@ fn is_worker_active_tracks_matching_generation_and_shutdown() {
     ));
     assert!(reg.is_worker_active("t1", 1));
     assert!(!reg.is_worker_active("t1", 2));
-    reg.abort_all_workers();
+    reg.clear_worker_running("t1", 1);
     assert!(!reg.is_worker_active("t1", 1));
+
+    assert!(matches!(
+        reg.enqueue("t2", dummy_turn("q2", false)).unwrap(),
+        EnqueuePlan::StartImmediately { worker_gen: 1, .. }
+    ));
+    assert!(reg.is_worker_active("t2", 1));
+    reg.abort_all_workers();
+    assert!(!reg.is_worker_active("t2", 1));
 }
 
 #[test]
