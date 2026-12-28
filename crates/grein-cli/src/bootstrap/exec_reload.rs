@@ -161,28 +161,40 @@ mod tests {
         std::fs::set_permissions(path, PermissionsExt::from_mode(0o755)).expect("chmod");
     }
 
-    fn seed_stale_unix_socket(path: &Path) {
+    async fn seed_stale_unix_socket(path: &Path) {
         #[cfg(unix)]
         {
-            use std::os::unix::net::{UnixListener, UnixStream};
-            use std::time::{Duration, Instant};
+            use std::os::unix::net::UnixListener;
+            use std::time::Duration;
+            use tokio::time::Instant;
 
             drop(UnixListener::bind(path).expect("seed stale unix socket"));
 
             let deadline = Instant::now() + Duration::from_secs(1);
+            let mut backoff = Duration::from_millis(10);
             loop {
-                let last_outcome = match UnixStream::connect(path) {
-                    Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => return,
-                    Err(err) => format!("err: {err}"),
-                    Ok(_) => "connected".to_string(),
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let last_outcome = if remaining.is_zero() {
+                    "deadline expired".to_string()
+                } else {
+                    match tokio::time::timeout(remaining, tokio::net::UnixStream::connect(path))
+                        .await
+                    {
+                        Ok(Err(err)) if err.kind() == io::ErrorKind::ConnectionRefused => return,
+                        Ok(Err(err)) => format!("err: {err}"),
+                        Ok(Ok(_)) => "connected".to_string(),
+                        Err(_) => "connect timed out".to_string(),
+                    }
                 };
-                if Instant::now() >= deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
                     panic!(
                         "stale socket {} did not become ConnectionRefused within 1s ({last_outcome})",
                         path.display()
                     );
                 }
-                std::thread::sleep(Duration::from_millis(5));
+                tokio::time::sleep(backoff.min(remaining)).await;
+                backoff = (backoff * 2).min(Duration::from_millis(50));
             }
         }
         #[cfg(not(unix))]
@@ -310,7 +322,7 @@ mod tests {
         };
 
         std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");
-        seed_stale_unix_socket(&default_sock);
+        seed_stale_unix_socket(&default_sock).await;
         let mut captured_default = None;
         let disp_default = handle_attach_exit_reason_with(
             TuiExitReason::ReloadServer,
@@ -332,7 +344,7 @@ mod tests {
         assert_eq!(captured_default, Some((default_sock, default_db)));
 
         std::fs::create_dir_all(custom_sock.parent().unwrap()).expect("mkdir custom");
-        seed_stale_unix_socket(&custom_sock);
+        seed_stale_unix_socket(&custom_sock).await;
         let mut captured_custom = None;
         let disp_custom = handle_attach_exit_reason_with(
             TuiExitReason::ReloadServer,
