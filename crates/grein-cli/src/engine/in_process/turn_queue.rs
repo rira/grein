@@ -542,29 +542,18 @@ impl TurnQueueRegistry {
             .queue
             .remove(pos)
             .ok_or_else(|| EngineError::NotFound(format!("queued turn {queue_id}")))?;
-        if entry.delete_pause_count == 0 {
-            if entry.queue.is_empty()
-                && !entry.worker_running
-                && entry.active_user_node_id.is_none()
-                && entry.direct_active_count == 0
-            {
+        if entry.queue.is_empty() {
+            entry.paused_before_steer = None;
+            if entry.delete_pause_count == 0 {
                 entry.paused = false;
-                entry.paused_before_steer = None;
-            } else if removed_item.steer && !entry.queue.iter().any(|q| q.steer) {
-                let restore = entry.paused_before_steer.take().unwrap_or(false);
-                entry.paused = if entry.queue.is_empty() {
-                    false
-                } else {
-                    restore
-                };
+            } else {
+                entry.paused_before_delete = false;
             }
         } else if removed_item.steer && !entry.queue.iter().any(|q| q.steer) {
-            if let Some(restore) = entry.paused_before_steer.take() {
-                entry.paused_before_delete = if entry.queue.is_empty() {
-                    false
-                } else {
-                    restore
-                };
+            if entry.delete_pause_count == 0 {
+                entry.paused = entry.paused_before_steer.take().unwrap_or(false);
+            } else if let Some(restore) = entry.paused_before_steer.take() {
+                entry.paused_before_delete = restore;
             }
         }
         let shutting_down = self.shutting_down.load(Ordering::Acquire);
