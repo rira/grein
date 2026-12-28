@@ -412,7 +412,7 @@ async fn test_abort_cancels_deferred_start_solicited_without_zombie_turn() {
         cmd_rx,
     );
 
-    let _ = abort_ack_rx.await.expect("abort ack");
+    assert!(!abort_ack_rx.await.expect("abort ack"));
     assert!(
         start_ack_rx.await.is_err(),
         "deferred StartSolicited must be cancelled"
@@ -425,5 +425,314 @@ async fn test_abort_cancels_deferred_start_solicited_without_zombie_turn() {
     drop(ev_tx);
     drop(cmd_tx);
     h.await.expect("listener exit");
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_cmd_disconnect_with_over_cap_buffered_events_persists_and_closes() {
+    use grein_core::model::ThreadStatus;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    for i in 0..80 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-cap".into(),
+                text: format!("c-{i} "),
+                parent_tool_use_id: None,
+            })
+            .expect("send chunk");
+    }
+    drop(cmd_tx);
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-cap".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+    tokio::time::timeout(Duration::from_secs(2), h)
+        .await
+        .expect("listener exit timeout")
+        .expect("listener exit");
+
+    let thread = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    assert_eq!(thread.status, ThreadStatus::Idle);
+    let node = engine
+        .runtime
+        .storage
+        .get_node(&thread.active_leaf_id)
+        .unwrap()
+        .unwrap();
+    assert!(node.content.contains("c-0 "));
+    assert!(node.content.contains("c-63 "));
+    let spans = engine
+        .runtime
+        .span_collector
+        .list_spans(&main.thread_id)
+        .expect("spans");
+    assert!(spans.iter().all(|s| s.phase.is_terminal()));
+    drop(ev_tx);
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_cancel_solicited_preserves_cancelled_reason_over_abort_reason() {
+    use grein_core::port::dto::SubagentStatus;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+    let mut rx = engine.runtime.event_bus.subscribe();
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-cancel-reason".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let (done_tx, _done_rx) = oneshot::channel();
+    let (start_ack_tx, start_ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx: start_ack_tx,
+        })
+        .unwrap();
+    start_ack_rx.await.unwrap();
+
+    ev_tx
+        .send(DriverEvent::ToolCall {
+            session_id: "s-cancel-reason".into(),
+            tool_call_id: "sa-cancel".into(),
+            name: "invoke_subagent".into(),
+            title: "Worker".into(),
+            args: json!({"Role": "Worker", "TypeName": "research"}),
+            status: "pending".into(),
+            kind: None,
+            claude_tool_name: None,
+            raw_input: None,
+            parent_tool_use_id: None,
+        })
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(
+                ev,
+                EngineStreamEvent::SubagentUpdated { ref subagent, .. }
+                    if subagent.id == "sa-cancel" && subagent.status == SubagentStatus::Running
+            ) {
+                return;
+            }
+        }
+        panic!("closed before subagent running");
+    })
+    .await
+    .expect("subagent running");
+
+    for i in 0..80 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-cancel-reason".into(),
+                text: format!("r-{i} "),
+                parent_tool_use_id: None,
+            })
+            .unwrap();
+    }
+    let (prep_tx, prep_rx) = oneshot::channel();
+    let (cancel_ack_tx, cancel_ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::PrepareSolicited { reply_tx: prep_tx })
+        .unwrap();
+    cmd_tx
+        .send(SessionListenerCmd::CancelSolicited {
+            ack_tx: cancel_ack_tx,
+        })
+        .unwrap();
+
+    let already_emitted = tokio::time::timeout(Duration::from_secs(2), cancel_ack_rx)
+        .await
+        .expect("cancel ack timeout")
+        .expect("cancel ack");
+    assert!(!already_emitted);
+    assert!(
+        prep_rx.await.is_err(),
+        "deferred PrepareSolicited must be cancelled"
+    );
+
+    let failed_activity = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            if let EngineStreamEvent::SubagentUpdated { subagent, .. } = ev {
+                if subagent.id == "sa-cancel" && subagent.status == SubagentStatus::Failed {
+                    return subagent.activity;
+                }
+            }
+        }
+        panic!("closed before failed subagent");
+    })
+    .await
+    .expect("failed subagent event");
+    assert_eq!(failed_activity.as_deref(), Some("cancelled"));
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.expect("listener exit");
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_deferred_sync_leaf_preserves_fifo_and_bounded_drain_does_not_starve_turn() {
+    use grein_core::model::{AuthorRole, ConversationNode};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let custom_node = ConversationNode::new(
+        NodeId::new(),
+        Some(leaf),
+        AuthorRole::User,
+        "custom leaf".into(),
+    );
+    let custom_leaf = custom_node.id;
+    engine
+        .runtime
+        .storage
+        .insert_node(&custom_node)
+        .expect("insert custom leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    for i in 0..200 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-fifo".into(),
+                text: format!("f-{i} "),
+                parent_tool_use_id: None,
+            })
+            .unwrap();
+    }
+    let (done_tx, done_rx) = oneshot::channel();
+    let (start_ack_tx, start_ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx: start_ack_tx,
+        })
+        .unwrap();
+    cmd_tx
+        .send(SessionListenerCmd::SyncLeaf(custom_leaf))
+        .unwrap();
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-fifo".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    tokio::time::timeout(Duration::from_secs(2), start_ack_rx)
+        .await
+        .expect("StartSolicited must not starve behind 200 chunks")
+        .expect("start ack");
+
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-fifo".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    let persisted_leaf = tokio::time::timeout(Duration::from_secs(2), done_rx)
+        .await
+        .expect("done_rx timeout")
+        .expect("done_rx")
+        .expect("solicited result");
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.expect("listener exit");
+
+    let node = engine
+        .runtime
+        .storage
+        .get_node(&persisted_leaf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        node.parent_id,
+        Some(custom_leaf),
+        "SyncLeaf must run after StartSolicited in FIFO order"
+    );
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_cmd_disconnect_while_deferred_cmds_pending_drops_channels_and_closes() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    for i in 0..100 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-disc-def".into(),
+                text: format!("x-{i} "),
+                parent_tool_use_id: None,
+            })
+            .unwrap();
+    }
+    let (prep_tx, prep_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::PrepareSolicited { reply_tx: prep_tx })
+        .unwrap();
+    drop(cmd_tx);
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-disc-def".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    tokio::time::timeout(Duration::from_secs(2), h)
+        .await
+        .expect("listener exit timeout")
+        .expect("listener exit");
+    assert!(prep_rx.await.is_err());
+    drop(ev_tx);
     let _ = driver.shutdown().await;
 }
