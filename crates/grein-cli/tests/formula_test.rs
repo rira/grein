@@ -161,10 +161,10 @@ fn test_release_workflow_hardening_and_tap_formula() {
         .unwrap_or(content.len());
     let mac_test_step = &content[mac_test_start..mac_test_end];
     assert!(
-        mac_test_step.contains("matrix.target == 'x86_64-apple-darwin'")
+        mac_test_step.contains("matrix.target == 'aarch64-apple-darwin'")
             && mac_test_step.contains("RUST_TEST_THREADS: \"2\"")
             && mac_test_step.contains("cargo test --workspace --locked"),
-        "macOS test step must execute full workspace test suite on x86_64-apple-darwin with RUST_TEST_THREADS=2, got:\n{mac_test_step}"
+        "macOS test step must execute full workspace test suite on aarch64-apple-darwin with RUST_TEST_THREADS=2, got:\n{mac_test_step}"
     );
     assert!(
         content.contains("Smoke-test native binary version"),
@@ -287,9 +287,9 @@ fn test_release_workflow_hardening_and_tap_formula() {
         "release.yml must split macOS builds into two parallel macOS runner jobs"
     );
     assert_eq!(
-        content.matches("runner: macos-15-intel").count(),
+        content.matches("runner: macos-15\n").count(),
         2,
-        "release.yml must run both macOS targets on macos-15-intel"
+        "release.yml must run both macOS targets on macos-15"
     );
     assert!(
         !content.contains("extra_target"),
@@ -314,16 +314,16 @@ fn test_release_workflow_hardening_and_tap_formula() {
     let x86_macos_entry = matrix_entry("x86_64-apple-darwin");
     let arm_macos_entry = matrix_entry("aarch64-apple-darwin");
     assert!(
-        x86_macos_entry.contains("runner: macos-15-intel")
+        x86_macos_entry.contains("runner: macos-15\n")
             && x86_macos_entry.contains("deployment_target: \"13.0\"")
-            && !x86_macos_entry.contains("cross: true"),
-        "x86_64-apple-darwin matrix entry must build natively on macos-15-intel, got:\n{x86_macos_entry}"
+            && x86_macos_entry.contains("cross: true"),
+        "x86_64-apple-darwin matrix entry must cross-compile on macos-15 with deployment_target 13.0, got:\n{x86_macos_entry}"
     );
     assert!(
-        arm_macos_entry.contains("runner: macos-15-intel")
+        arm_macos_entry.contains("runner: macos-15\n")
             && arm_macos_entry.contains("deployment_target: \"13.0\"")
-            && arm_macos_entry.contains("cross: true"),
-        "aarch64-apple-darwin matrix entry must cross-compile on macos-15-intel with deployment_target 13.0, got:\n{arm_macos_entry}"
+            && !arm_macos_entry.contains("cross: true"),
+        "aarch64-apple-darwin matrix entry must build natively on macos-15 with deployment_target 13.0, got:\n{arm_macos_entry}"
     );
     assert!(
         content.contains("name: dist-${{ matrix.target }}"),

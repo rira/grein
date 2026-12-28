@@ -28,12 +28,12 @@ jobs:
       matrix:
         include:
           - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            deployment_target: "13.0"
-          - target: aarch64-apple-darwin
-            runner: macos-15-intel
+            runner: macos-15
             deployment_target: "13.0"
             cross: true
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            deployment_target: "13.0"
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
@@ -132,7 +132,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Run macOS workspace test suite
-        if: matrix.target == 'x86_64-apple-darwin'
+        if: matrix.target == 'aarch64-apple-darwin'
         timeout-minutes: 30
         env:
           RUST_TEST_THREADS: "2"
