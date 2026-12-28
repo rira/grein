@@ -199,4 +199,12 @@ mod tests {
             "slow consumer must be evicted on overflow"
         );
     }
+
+    #[test]
+    fn try_subscribe_returns_none_after_clear() {
+        let bus = EventBus::new();
+        assert!(bus.try_subscribe().is_some());
+        bus.clear();
+        assert!(bus.try_subscribe().is_none());
+    }
 }

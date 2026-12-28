@@ -166,7 +166,10 @@ impl ListenerContext {
                     .map(str::trim)
                     .is_some_and(|s| !s.is_empty());
                 if is_child_tool_call {
-                    self.child_tool_call_ids.insert(tool_call_id.clone());
+                    let trimmed_id = tool_call_id.trim();
+                    if !trimmed_id.is_empty() {
+                        self.child_tool_call_ids.insert(trimmed_id.to_string());
+                    }
                 } else {
                     self.runtime
                         .capture_pre_tool_snapshot(
@@ -215,10 +218,16 @@ impl ListenerContext {
                     parent_tool_use_id.as_deref(),
                 );
                 if matches!(
-                    status.to_ascii_lowercase().as_str(),
-                    "completed" | "failed" | "cancelled" | "canceled" | "done" | "error"
+                    status.trim().to_ascii_lowercase().as_str(),
+                    "completed"
+                        | "failed"
+                        | "cancelled"
+                        | "canceled"
+                        | "done"
+                        | "error"
+                        | "aborted"
                 ) {
-                    self.child_tool_call_ids.remove(&tool_call_id);
+                    self.child_tool_call_ids.remove(tool_call_id.trim());
                 }
                 let ctx = ListenerToolContext {
                     runtime: &self.runtime,
@@ -377,7 +386,7 @@ impl ListenerContext {
                 .await
                 .unwrap_or((None, PolicyDecision::Deny));
                 if !matches!(decision, PolicyDecision::Deny)
-                    && !self.child_tool_call_ids.contains(&tool_call_id)
+                    && !self.child_tool_call_ids.contains(tool_call_id.trim())
                 {
                     self.runtime
                         .capture_pre_tool_snapshot(
@@ -745,9 +754,6 @@ fn is_turn_starting_cmd(cmd: &SessionListenerCmd) -> bool {
 }
 
 fn dispatch_cmd(ctx: &mut ListenerContext, cmd: SessionListenerCmd) {
-    if matches!(cmd, SessionListenerCmd::StartSolicited { .. }) {
-        ctx.child_tool_call_ids.clear();
-    }
     ctx.handle_cmd(cmd);
 }
 
@@ -755,17 +761,23 @@ async fn drain_events_on_cmd_disconnect(
     ctx: &mut ListenerContext,
     events: &mut mpsc::UnboundedReceiver<DriverEvent>,
 ) {
+    let mut closed = false;
+    let mut capped = true;
     for _ in 0..MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
         match events.try_recv() {
             Ok(ev) => ctx.handle_event(ev).await,
             Err(mpsc::error::TryRecvError::Disconnected) => {
-                ctx.handle_stream_closed();
-                return;
+                closed = true;
+                capped = false;
+                break;
             }
-            Err(mpsc::error::TryRecvError::Empty) => return,
+            Err(mpsc::error::TryRecvError::Empty) => {
+                capped = false;
+                break;
+            }
         }
     }
-    if events.is_closed() && events.is_empty() {
+    if closed || capped || ctx.phase.is_solicited() || (events.is_closed() && events.is_empty()) {
         ctx.handle_stream_closed();
     }
 }
@@ -804,12 +816,33 @@ pub(super) fn spawn_session_listener_with_observer(
         };
 
         let mut consecutive_events: usize = 0;
-        let mut pending_cmd: Option<SessionListenerCmd> = None;
+        let mut pending_turn_cmds: std::collections::VecDeque<SessionListenerCmd> =
+            std::collections::VecDeque::new();
         loop {
-            if let Some(cmd) = pending_cmd.take() {
+            if !pending_turn_cmds.is_empty() {
+                match cmd_rx.try_recv() {
+                    Ok(cmd) if !is_turn_starting_cmd(&cmd) => {
+                        consecutive_events = 0;
+                        dispatch_cmd(&mut ctx, cmd);
+                        continue;
+                    }
+                    Ok(turn_start_cmd) => {
+                        pending_turn_cmds.push_back(turn_start_cmd);
+                    }
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        drain_events_on_cmd_disconnect(&mut ctx, &mut events).await;
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                }
+                if let Some(dl) = ctx.phase.quiet_deadline() {
+                    if tokio::time::Instant::now() >= dl {
+                        consecutive_events = 0;
+                        ctx.handle_quiet_timeout();
+                    }
+                }
                 match events.try_recv() {
                     Ok(ev) => {
-                        pending_cmd = Some(cmd);
                         ctx.handle_event(ev).await;
                         continue;
                     }
@@ -819,7 +852,9 @@ pub(super) fn spawn_session_listener_with_observer(
                     }
                     Err(mpsc::error::TryRecvError::Empty) => {
                         consecutive_events = 0;
-                        dispatch_cmd(&mut ctx, cmd);
+                        if let Some(cmd) = pending_turn_cmds.pop_front() {
+                            dispatch_cmd(&mut ctx, cmd);
+                        }
                         continue;
                     }
                 }
@@ -832,7 +867,7 @@ pub(super) fn spawn_session_listener_with_observer(
                         continue;
                     }
                     Ok(turn_start_cmd) => {
-                        pending_cmd = Some(turn_start_cmd);
+                        pending_turn_cmds.push_back(turn_start_cmd);
                         continue;
                     }
                     Err(mpsc::error::TryRecvError::Disconnected) => {
