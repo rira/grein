@@ -811,14 +811,20 @@ pub(super) fn handle_deferred_edit_on_enqueued(
         app.composer
             .pending_edit_originals
             .remove(&(edit_tid.clone(), lid.to_string()));
-        if !had_deferred_pop && !cleared_same_edit {
-            restore_prompt_as_draft(app, &edit_tid, edit_prompt);
-            let notice = if result.started {
-                "Queued turn already started — kept edits as draft"
-            } else {
-                "Queued turn could not be confirmed — kept edits as draft"
-            };
-            app.set_persistent_notice(notice);
+        if !had_deferred_pop {
+            let skip_dup =
+                cleared_same_edit && edit_tid == thread_id && !app.composer.input_buffer.is_empty();
+            if !skip_dup {
+                restore_prompt_as_draft(app, &edit_tid, edit_prompt);
+            }
+            if !cleared_same_edit {
+                let notice = if result.started {
+                    "Queued turn already started — kept edits as draft"
+                } else {
+                    "Queued turn could not be confirmed — kept edits as draft"
+                };
+                app.set_persistent_notice(notice);
+            }
         }
     } else if !had_deferred_pop {
         rekey_pending_edit_original(app, &edit_tid, lid, &result.queue_id);

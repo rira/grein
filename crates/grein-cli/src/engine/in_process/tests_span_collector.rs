@@ -512,3 +512,39 @@ fn list_spans_preserves_multi_level_same_ms_topological_order() {
     assert!(pos("z-turn") < pos("m-sub"));
     assert!(pos("m-sub") < pos("a-tool"));
 }
+
+#[test]
+fn on_cancel_requested_closes_open_permission_spans_as_cancelled() {
+    let (_storage, tid, host, emitted) = setup_collector();
+    host.on_stream_event(&EngineStreamEvent::UserTurnStarted {
+        thread_id: tid.clone(),
+        queue_id: None,
+        user_node_id: "u-cp".into(),
+        content: "run".into(),
+        attachment_count: 0,
+    });
+    host.on_stream_event(&EngineStreamEvent::PermissionRequested {
+        request_id: "req-open".into(),
+        description: "Confirm".into(),
+        thread_id: Some(tid.clone()),
+        tool_name: Some("Bash".into()),
+        options: Vec::new(),
+    });
+    emitted.lock().unwrap().clear();
+
+    host.on_cancel_requested(&tid);
+
+    let spans = host.list_spans(&tid).expect("spans");
+    let perm = spans
+        .iter()
+        .find(|s| s.span_id == "perm:req-open")
+        .expect("perm span");
+    assert_eq!(perm.phase, SpanPhase::Cancelled);
+    assert_eq!(perm.summary.as_deref(), Some("cancelled"));
+    assert!(perm.ended_at_ms.is_some());
+    assert!(emitted.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        EngineStreamEvent::ExecutionSpanUpdated { span, .. }
+            if span.span_id == "perm:req-open" && span.phase == SpanPhase::Cancelled
+    )));
+}

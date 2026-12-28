@@ -303,14 +303,7 @@ impl ListenerContext {
         if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
             self.emit_idle_reconcile_status();
             self.runtime.reconcile_parent_idle(&self.thread_id, true);
-            if let Some(task) = cancel_task {
-                tokio::spawn(async move {
-                    let _ = task.await;
-                    let _ = ack_tx.send(());
-                });
-            } else {
-                let _ = ack_tx.send(());
-            }
+            super::listener_meta::spawn_ack_after_cancel(cancel_task, ack_tx, ());
             return;
         }
         self.user_chunk_buf.clear();
@@ -353,13 +346,6 @@ impl ListenerContext {
             self.emit_idle_reconcile_status();
         }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);
-        if let Some(task) = cancel_task {
-            tokio::spawn(async move {
-                let _ = task.await;
-                let _ = ack_tx.send(());
-            });
-        } else {
-            let _ = ack_tx.send(());
-        }
+        super::listener_meta::spawn_ack_after_cancel(cancel_task, ack_tx, ());
     }
 }

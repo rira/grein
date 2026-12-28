@@ -623,3 +623,93 @@ fn prompt_enqueued_strips_ghost_local_pending_when_server_id_present_or_empty() 
         .collect();
     assert_eq!(ids3, vec!["q-srv-3"]);
 }
+
+#[test]
+fn deferred_edit_on_started_turn_restores_when_no_stash_or_different_thread() {
+    let mut app = build_queue_test_app("t1");
+    let mut state = RunnerDispatchState::default();
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "local-1".to_string(),
+            content: "orig".to_string(),
+            attachment_count: 0,
+            created_at_ms: 1,
+        }],
+    );
+    assert!(app.begin_edit_queued_prompt("t1", "local-1"));
+    app.composer.input_buffer.clear();
+    state.deferred_edits.insert(
+        "local-1".to_string(),
+        ("t1".to_string(), "my edit".to_string()),
+    );
+    let started = EnqueueTurnResult {
+        queue_id: String::new(),
+        started: true,
+    };
+
+    crate::runner::dispatch_loop::handle_deferred_edit_on_enqueued(
+        &mut app, &mut state, "local-1", "t1", &started, false,
+    );
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "my edit");
+
+    // Different edit_tid restores into edit_tid's draft even if active composer is non-empty.
+    app.composer.input_buffer.clear();
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "local-2".to_string(),
+            content: "orig2".to_string(),
+            attachment_count: 0,
+            created_at_ms: 2,
+        }],
+    );
+    assert!(app.begin_edit_queued_prompt("t1", "local-2"));
+    app.composer.input_buffer = "active text".to_string();
+    state.deferred_edits.insert(
+        "local-2".to_string(),
+        ("t2".to_string(), "other edit".to_string()),
+    );
+    crate::runner::dispatch_loop::handle_deferred_edit_on_enqueued(
+        &mut app, &mut state, "local-2", "t1", &started, false,
+    );
+    assert_eq!(
+        app.thread_store.thread_drafts.get("t2").map(String::as_str),
+        Some("other edit")
+    );
+}
+
+#[test]
+fn deferred_edit_on_started_turn_skips_duplicate_when_stashed_draft_restored() {
+    let mut app = build_queue_test_app("t1");
+    let mut state = RunnerDispatchState::default();
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "local-3".to_string(),
+            content: "orig3".to_string(),
+            attachment_count: 0,
+            created_at_ms: 3,
+        }],
+    );
+    assert!(app.begin_edit_queued_prompt("t1", "local-3"));
+    app.thread_store
+        .thread_drafts
+        .insert("t1".to_string(), "stashed draft".to_string());
+    app.composer.input_buffer.clear();
+    state.deferred_edits.insert(
+        "local-3".to_string(),
+        ("t1".to_string(), "edited3".to_string()),
+    );
+    let started = EnqueueTurnResult {
+        queue_id: String::new(),
+        started: true,
+    };
+
+    crate::runner::dispatch_loop::handle_deferred_edit_on_enqueued(
+        &mut app, &mut state, "local-3", "t1", &started, false,
+    );
+    assert!(app.composer.editing_queued.is_none());
+    assert_eq!(app.composer.input_buffer, "stashed draft");
+}

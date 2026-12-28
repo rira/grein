@@ -389,3 +389,56 @@ fn plan_strip_height_reserves_header_row_for_stalled_turn_with_plan() {
         .insert("t-1".into(), true);
     assert_eq!(crate::render::checklist::plan_strip_height(&app, false), 2);
 }
+
+#[test]
+fn permissions_cleared_is_not_activity_and_purges_only_target_thread_without_clearing_stalled() {
+    let mut app = seed_agent_app("t-1");
+    let old_ms =
+        crate::status::now_epoch_ms().saturating_sub(DEFAULT_TURN_STALL_THRESHOLD_MS + 60_000);
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".into(), "waiting".into());
+    app.thread_store
+        .thread_turn_started_ms
+        .insert("t-1".into(), old_ms);
+    app.thread_store
+        .thread_last_acp_activity_ms
+        .insert("t-1".into(), old_ms);
+    let mut p1 = PendingPermission::simple("p-1", "allow t1?");
+    p1.thread_id = Some("t-1".into());
+    let mut p2 = PendingPermission::simple("p-2", "allow t2?");
+    p2.thread_id = Some("t-2".into());
+    app.push_permission(p1);
+    app.push_permission(p2);
+
+    let ev = TuiEngineEvent::PermissionsCleared {
+        thread_id: "t-1".into(),
+    };
+    assert_eq!(ev.activity_thread_id(), None);
+    apply_engine_event(&mut app, ev);
+
+    assert!(!app
+        .modals
+        .all_pending_permissions()
+        .iter()
+        .any(|(p, _)| p.thread_id.as_deref() == Some("t-1")));
+    assert_eq!(
+        app.modals
+            .all_pending_permissions()
+            .iter()
+            .filter(|(p, _)| p.thread_id.as_deref() == Some("t-2"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        app.thread_store
+            .thread_last_acp_activity_ms
+            .get("t-1")
+            .copied(),
+        Some(old_ms)
+    );
+    assert!(matches!(
+        resolve_live_thread_phase(&app, "t-1"),
+        LiveThreadPhase::Stalled { .. }
+    ));
+}
