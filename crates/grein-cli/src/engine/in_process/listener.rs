@@ -26,6 +26,8 @@ use super::listener_tools::{
 use super::listener_unsolicited::{TurnPhase, UnsolicitedActivityTracker};
 use super::{EngineRuntime, PendingPermissionRecord, SessionListenerCmd};
 
+const MAX_CONSECUTIVE_EVENTS_BEFORE_CMD: usize = 64;
+
 pub(super) struct ListenerContext {
     pub(super) runtime: Arc<EngineRuntime>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
@@ -158,16 +160,22 @@ impl ListenerContext {
                     solicited_turn_seq: self.solicited_turn_seq,
                     wakeup_seq: self.wakeup_seq,
                 };
-                self.runtime
-                    .capture_pre_tool_snapshot(
-                        &self.thread_id,
-                        &tool_call_id,
-                        &name,
-                        kind.as_deref(),
-                        claude_tool_name.as_deref(),
-                        raw_input.as_ref().unwrap_or(&args),
-                    )
-                    .await;
+                let is_child_tool_call = parent_tool_use_id
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty());
+                if !is_child_tool_call {
+                    self.runtime
+                        .capture_pre_tool_snapshot(
+                            &self.thread_id,
+                            &tool_call_id,
+                            &name,
+                            kind.as_deref(),
+                            claude_tool_name.as_deref(),
+                            raw_input.as_ref().unwrap_or(&args),
+                        )
+                        .await;
+                }
                 self.tool_tracker.handle_tool_call(
                     &ctx,
                     ToolCallInput {
@@ -750,7 +758,31 @@ pub(super) fn spawn_session_listener_with_observer(
             unsolicited_tracker: UnsolicitedActivityTracker::default(),
         };
 
+        let mut consecutive_events: usize = 0;
         loop {
+            if consecutive_events >= MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
+                consecutive_events = 0;
+                match cmd_rx.try_recv() {
+                    Ok(cmd) => {
+                        ctx.handle_cmd(cmd);
+                        continue;
+                    }
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        while let Ok(ev) = events.try_recv() {
+                            ctx.handle_event(ev).await;
+                        }
+                        if matches!(
+                            events.try_recv(),
+                            Err(mpsc::error::TryRecvError::Disconnected)
+                        ) {
+                            ctx.handle_stream_closed();
+                        }
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                }
+            }
+
             let quiet_deadline = ctx.phase.quiet_deadline();
             let sleep_fut = async move {
                 match quiet_deadline {
@@ -766,18 +798,34 @@ pub(super) fn spawn_session_listener_with_observer(
                         ctx.handle_stream_closed();
                         break;
                     };
+                    consecutive_events += 1;
                     ctx.handle_event(ev).await;
                 }
                 cmd_opt = cmd_rx.recv() => {
                     let Some(cmd) = cmd_opt else {
+                        while let Ok(ev) = events.try_recv() {
+                            ctx.handle_event(ev).await;
+                        }
+                        if matches!(
+                            events.try_recv(),
+                            Err(mpsc::error::TryRecvError::Disconnected)
+                        ) {
+                            ctx.handle_stream_closed();
+                        }
                         break;
                     };
+                    consecutive_events = 0;
                     ctx.handle_cmd(cmd);
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {
+                    consecutive_events = 0;
                     ctx.handle_quiet_timeout();
                 }
             }
         }
     })
 }
+
+#[cfg(test)]
+#[path = "listener_tests.rs"]
+mod tests;

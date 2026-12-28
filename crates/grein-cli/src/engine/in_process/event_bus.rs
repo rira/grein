@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use grein_core::port::dto::EngineStreamEvent;
 use tokio::sync::mpsc;
 
-pub(super) const EVENT_BUS_CHANNEL_CAPACITY: usize = 1024;
+pub(super) const EVENT_BUS_CHANNEL_CAPACITY: usize = 4096;
 
 type EventTap = Arc<dyn Fn(&EngineStreamEvent) + Send + Sync>;
 
@@ -137,6 +137,25 @@ impl EventBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_bus_capacity_is_4096_and_handles_burst_above_1024() {
+        assert_eq!(EVENT_BUS_CHANNEL_CAPACITY, 4096);
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+
+        for i in 0..2048 {
+            bus.emit(EngineStreamEvent::Error {
+                message: format!("burst-{i}"),
+            });
+        }
+        for i in 0..2048 {
+            let ev = rx.try_recv().expect("burst event must not be evicted");
+            assert!(
+                matches!(ev, EngineStreamEvent::Error { message } if message == format!("burst-{i}"))
+            );
+        }
+    }
 
     #[test]
     fn slow_consumer_is_evicted_when_bounded_channel_fills() {

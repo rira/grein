@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use grein_core::port::dto::{
-    SpanKind, SpanPhase, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    ExecutionSpan, SpanKind, SpanPhase, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
     SubagentTranscriptEntryKind,
 };
 
@@ -9,6 +11,49 @@ use super::tracker::{
     DETAIL_EMIT_THROTTLE_MS, MAX_DETAIL_BYTES, MAX_ERROR_CHARS,
 };
 use super::SpanCollectorHost;
+
+#[derive(Clone, Copy, Default)]
+struct ChildTimestamps {
+    start_explicit: bool,
+    end_explicit: bool,
+}
+
+fn subagent_child_order_key<'a>(span: &'a ExecutionSpan, subagent_id: &str) -> (u8, u64, &'a str) {
+    let prefix = format!("subchild:{subagent_id}:");
+    if let Some(idx) = span
+        .span_id
+        .strip_prefix(&prefix)
+        .and_then(|raw| raw.parse::<u64>().ok())
+    {
+        (0, idx, span.span_id.as_str())
+    } else {
+        (1, span.started_at_ms, span.span_id.as_str())
+    }
+}
+
+fn child_span_same_identity(existing: &ExecutionSpan, candidate: &ExecutionSpan) -> bool {
+    existing.kind == candidate.kind && existing.name == candidate.name
+}
+
+fn child_span_content_eq(
+    existing: &ExecutionSpan,
+    candidate: &ExecutionSpan,
+    ts_meta: ChildTimestamps,
+) -> bool {
+    existing.kind == candidate.kind
+        && existing.name == candidate.name
+        && existing.phase == candidate.phase
+        && existing.summary == candidate.summary
+        && existing.detail == candidate.detail
+        && existing.error == candidate.error
+        && existing.file_paths == candidate.file_paths
+        && existing.exit_code == candidate.exit_code
+        && existing.input_tokens == candidate.input_tokens
+        && existing.output_tokens == candidate.output_tokens
+        && (!ts_meta.start_explicit || existing.started_at_ms == candidate.started_at_ms)
+        && existing.ended_at_ms.is_some() == candidate.ended_at_ms.is_some()
+        && (!ts_meta.end_explicit || existing.ended_at_ms == candidate.ended_at_ms)
+}
 
 fn map_subagent_status(status: SubagentStatus) -> SpanPhase {
     match status {
@@ -158,8 +203,101 @@ impl SpanCollectorHost {
         };
 
         if replace {
+            Self::replace_subagent_children(
+                tracker,
+                thread_id,
+                subagent_id,
+                &subagent_span_id,
+                &trace_id,
+                subagent_terminal,
+                entries,
+                now,
+                fx,
+            );
+            return;
+        }
+
+        Self::apply_transcript_entries(
+            tracker,
+            thread_id,
+            subagent_id,
+            &subagent_span_id,
+            &trace_id,
+            subagent_terminal,
+            entries,
+            now,
+            fx,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn replace_subagent_children(
+        tracker: &mut ThreadSpanTracker,
+        thread_id: &str,
+        subagent_id: &str,
+        subagent_span_id: &str,
+        trace_id: &str,
+        subagent_terminal: bool,
+        entries: &[SubagentTranscriptEntry],
+        now: u64,
+        fx: &mut PendingEffects,
+    ) {
+        let mut old_children: Vec<ExecutionSpan> = tracker
+            .spans
+            .values()
+            .filter(|s| s.parent_span_id.as_deref() == Some(subagent_span_id))
+            .cloned()
+            .collect();
+        old_children.sort_by(|a, b| {
+            subagent_child_order_key(a, subagent_id).cmp(&subagent_child_order_key(b, subagent_id))
+        });
+
+        if entries.is_empty() {
+            if !old_children.is_empty() {
+                tracker.spans.retain(|id, s| {
+                    let keep = s.parent_span_id.as_deref() != Some(subagent_span_id);
+                    if !keep {
+                        tracker.last_detail_emit_ms.remove(id);
+                    }
+                    keep
+                });
+                tracker.subagent_last_child_id.remove(subagent_id);
+                fx.delete_children_of
+                    .push((thread_id.to_string(), subagent_span_id.to_string()));
+            }
+            return;
+        }
+
+        let mut scratch = ThreadSpanTracker::default();
+        let mut scratch_fx = PendingEffects::default();
+        let mut scratch_ts_meta: HashMap<String, ChildTimestamps> = HashMap::new();
+        Self::apply_transcript_entries(
+            &mut scratch,
+            thread_id,
+            subagent_id,
+            subagent_span_id,
+            trace_id,
+            subagent_terminal,
+            entries,
+            now,
+            &mut scratch_fx,
+            Some(&mut scratch_ts_meta),
+        );
+        let mut new_children: Vec<ExecutionSpan> = scratch.spans.into_values().collect();
+        new_children.sort_by(|a, b| {
+            subagent_child_order_key(a, subagent_id).cmp(&subagent_child_order_key(b, subagent_id))
+        });
+
+        let can_diff_in_place = new_children.len() >= old_children.len()
+            && old_children
+                .iter()
+                .zip(new_children.iter())
+                .all(|(old, cand)| child_span_same_identity(old, cand));
+
+        if !can_diff_in_place {
             tracker.spans.retain(|id, s| {
-                let keep = s.parent_span_id.as_deref() != Some(subagent_span_id.as_str());
+                let keep = s.parent_span_id.as_deref() != Some(subagent_span_id);
                 if !keep {
                     tracker.last_detail_emit_ms.remove(id);
                 }
@@ -167,17 +305,131 @@ impl SpanCollectorHost {
             });
             tracker.subagent_last_child_id.remove(subagent_id);
             fx.delete_children_of
-                .push((thread_id.to_string(), subagent_span_id.clone()));
+                .push((thread_id.to_string(), subagent_span_id.to_string()));
+            for mut cand in new_children {
+                let sid = tracker.next_subagent_child_id(subagent_id);
+                cand.span_id = sid.clone();
+                if cand.phase.is_terminal() {
+                    fx.persist_and_emit(cand.clone());
+                } else {
+                    tracker.last_detail_emit_ms.insert(sid.clone(), now);
+                    fx.emit_only(cand.clone());
+                }
+                tracker
+                    .subagent_last_child_id
+                    .insert(subagent_id.to_string(), sid.clone());
+                tracker.spans.insert(sid, cand);
+            }
+            return;
         }
 
-        for entry in entries {
-            let ts = entry.timestamp_ms.unwrap_or(now);
-            if Self::try_update_prev_subagent_tool(tracker, subagent_id, entry, ts, fx)
-                || Self::try_extend_subagent_phase(tracker, subagent_id, entry, now, fx)
-            {
+        let mut last_child_id: Option<String> = None;
+        let mut new_iter = new_children.into_iter();
+        for old in old_children {
+            let Some(mut cand) = new_iter.next() else {
+                break;
+            };
+            let ts_meta = scratch_ts_meta
+                .get(&cand.span_id)
+                .copied()
+                .unwrap_or_default();
+            if child_span_content_eq(&old, &cand, ts_meta) {
+                last_child_id = Some(old.span_id);
                 continue;
             }
-            tracker.close_subagent_children(&subagent_span_id, true, SpanPhase::Completed, ts, fx);
+            let span_id = old.span_id;
+            cand.span_id = span_id.clone();
+            if !ts_meta.start_explicit {
+                cand.started_at_ms = old.started_at_ms;
+            }
+            if !ts_meta.end_explicit && old.phase == cand.phase && old.ended_at_ms.is_some() {
+                cand.ended_at_ms = old.ended_at_ms;
+            }
+            if let Some(end) = cand.ended_at_ms {
+                cand.ended_at_ms = Some(end.max(cand.started_at_ms));
+            }
+            if cand.phase.is_terminal() {
+                tracker.last_detail_emit_ms.remove(&span_id);
+                fx.persist_and_emit(cand.clone());
+            } else {
+                tracker.last_detail_emit_ms.insert(span_id.clone(), now);
+                fx.emit_only(cand.clone());
+            }
+            tracker.spans.insert(span_id.clone(), cand);
+            last_child_id = Some(span_id);
+        }
+        for mut cand in new_iter {
+            let sid = tracker.next_subagent_child_id(subagent_id);
+            cand.span_id = sid.clone();
+            if cand.phase.is_terminal() {
+                fx.persist_and_emit(cand.clone());
+            } else {
+                tracker.last_detail_emit_ms.insert(sid.clone(), now);
+                fx.emit_only(cand.clone());
+            }
+            tracker.spans.insert(sid.clone(), cand);
+            last_child_id = Some(sid);
+        }
+        match last_child_id {
+            Some(id) => {
+                tracker
+                    .subagent_last_child_id
+                    .insert(subagent_id.to_string(), id);
+            }
+            None => {
+                tracker.subagent_last_child_id.remove(subagent_id);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_transcript_entries(
+        tracker: &mut ThreadSpanTracker,
+        thread_id: &str,
+        subagent_id: &str,
+        subagent_span_id: &str,
+        trace_id: &str,
+        subagent_terminal: bool,
+        entries: &[SubagentTranscriptEntry],
+        now: u64,
+        fx: &mut PendingEffects,
+        mut ts_meta: Option<&mut HashMap<String, ChildTimestamps>>,
+    ) {
+        for entry in entries {
+            let has_explicit_ts = entry.timestamp_ms.is_some();
+            let ts = entry.timestamp_ms.unwrap_or(now);
+            if Self::try_update_prev_subagent_tool(tracker, subagent_id, entry, ts, fx) {
+                if let (Some(meta_map), Some(last_id)) = (
+                    ts_meta.as_deref_mut(),
+                    tracker.subagent_last_child_id.get(subagent_id),
+                ) {
+                    meta_map.entry(last_id.clone()).or_default().end_explicit = has_explicit_ts;
+                }
+                continue;
+            }
+            if Self::try_extend_subagent_phase(tracker, subagent_id, entry, now, fx) {
+                continue;
+            }
+            let closed_ids: Vec<String> = if ts_meta.is_some() {
+                tracker
+                    .spans
+                    .values()
+                    .filter(|s| {
+                        !s.phase.is_terminal()
+                            && s.parent_span_id.as_deref() == Some(subagent_span_id)
+                            && s.kind == SpanKind::Phase
+                    })
+                    .map(|s| s.span_id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            tracker.close_subagent_children(subagent_span_id, true, SpanPhase::Completed, ts, fx);
+            if let Some(meta_map) = ts_meta.as_deref_mut() {
+                for closed_id in closed_ids {
+                    meta_map.entry(closed_id).or_default().end_explicit = has_explicit_ts;
+                }
+            }
             let (kind, name, mut phase, error) = match entry.kind {
                 SubagentTranscriptEntryKind::ToolCall => (
                     SpanKind::Tool,
@@ -229,9 +481,9 @@ impl SpanCollectorHost {
             let sid = tracker.next_subagent_child_id(subagent_id);
             let mut span = ThreadSpanTracker::make_span(
                 thread_id,
-                trace_id.clone(),
+                trace_id.to_string(),
                 sid.clone(),
-                Some(subagent_span_id.clone()),
+                Some(subagent_span_id.to_string()),
                 kind,
                 name,
                 phase,
@@ -249,6 +501,15 @@ impl SpanCollectorHost {
             } else {
                 tracker.last_detail_emit_ms.insert(sid.clone(), now);
                 fx.emit_only(span.clone());
+            }
+            if let Some(meta_map) = ts_meta.as_deref_mut() {
+                meta_map.insert(
+                    sid.clone(),
+                    ChildTimestamps {
+                        start_explicit: has_explicit_ts,
+                        end_explicit: phase.is_terminal() && has_explicit_ts,
+                    },
+                );
             }
             tracker
                 .subagent_last_child_id
@@ -451,5 +712,144 @@ mod tests {
         assert!(!tracker.spans.contains_key("subchild:sa-1:0"));
         assert!(!tracker.spans.contains_key("subchild:sa-1:1"));
         assert!(tracker.spans.contains_key("subchild:sa-1:2"));
+    }
+
+    #[test]
+    fn handle_subagent_transcript_replace_diffs_unchanged_and_partial_updates() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+
+        let base_entries = vec![
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Read".into(),
+                detail: Some("a.rs".into()),
+                timestamp_ms: Some(10),
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Grep".into(),
+                detail: Some("b.rs".into()),
+                timestamp_ms: Some(11),
+            },
+        ];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-diff",
+            1,
+            &base_entries,
+            true,
+            20,
+            &mut fx,
+        );
+        assert!(fx.delete_children_of.is_empty());
+        assert_eq!(fx.emit.len(), 4);
+        fx.emit.clear();
+        fx.persist.clear();
+
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-diff",
+            2,
+            &base_entries,
+            true,
+            520,
+            &mut fx,
+        );
+        assert!(fx.delete_children_of.is_empty());
+        assert!(fx.emit.is_empty(), "unchanged replace must emit nothing");
+        assert!(
+            fx.persist.is_empty(),
+            "unchanged replace must persist nothing"
+        );
+
+        let mut extended = base_entries.clone();
+        extended.push(SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Grep result".into(),
+            detail: Some("found 2 matches".into()),
+            timestamp_ms: Some(15),
+        });
+        extended.push(SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Glob".into(),
+            detail: Some("*.rs".into()),
+            timestamp_ms: Some(16),
+        });
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-diff",
+            3,
+            &extended,
+            true,
+            1020,
+            &mut fx,
+        );
+        assert!(fx.delete_children_of.is_empty());
+        let emitted_names: Vec<&str> = fx.emit.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(emitted_names, vec!["Grep", "Glob"]);
+        assert_eq!(fx.persist.len(), 1);
+        assert_eq!(fx.persist[0].span_id, "subchild:sa-diff:1");
+        assert_eq!(fx.persist[0].phase, SpanPhase::Completed);
+        assert_eq!(
+            tracker
+                .subagent_last_child_id
+                .get("sa-diff")
+                .map(String::as_str),
+            Some("subchild:sa-diff:2")
+        );
+        assert!(tracker.spans.contains_key("subchild:sa-diff:0"));
+        assert!(tracker.spans.contains_key("subchild:sa-diff:1"));
+        assert!(tracker.spans.contains_key("subchild:sa-diff:2"));
+    }
+
+    #[test]
+    fn handle_subagent_transcript_replace_ignores_ticking_none_timestamps() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+
+        let entries = vec![
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Thought,
+                title: "Thinking".into(),
+                detail: Some("analyzing".into()),
+                timestamp_ms: None,
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Read".into(),
+                detail: Some("lib.rs".into()),
+                timestamp_ms: None,
+            },
+        ];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-nots",
+            1,
+            &entries,
+            true,
+            100,
+            &mut fx,
+        );
+        fx.emit.clear();
+        fx.persist.clear();
+
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-nots",
+            2,
+            &entries,
+            true,
+            600,
+            &mut fx,
+        );
+        assert!(fx.delete_children_of.is_empty());
+        assert!(fx.emit.is_empty());
+        assert!(fx.persist.is_empty());
     }
 }
