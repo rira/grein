@@ -263,6 +263,44 @@ impl ListenerContext {
         }
     }
 
+    pub(super) fn cancel_pending_permissions(&mut self) -> usize {
+        self.awaiting_permission = false;
+        let drained: Vec<(String, super::PendingPermissionRecord)> = self
+            .runtime
+            .lock()
+            .map(|mut state| {
+                let keys: Vec<String> = state
+                    .pending_permissions
+                    .iter()
+                    .filter(|(_, rec)| {
+                        rec.thread_id == self.thread_id || rec.session_id == self.session_id
+                    })
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                keys.into_iter()
+                    .filter_map(|k| state.pending_permissions.remove(&k).map(|rec| (k, rec)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let count = drained.len();
+        if count > 0 {
+            for (key, rec) in &drained {
+                self.runtime.span_collector.on_permission_resolved(
+                    &rec.thread_id,
+                    key,
+                    false,
+                    None,
+                );
+            }
+            tokio::spawn(async move {
+                for (_, rec) in drained {
+                    let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
+                }
+            });
+        }
+        count
+    }
+
     pub(super) fn handle_cmd(&mut self, cmd: SessionListenerCmd) {
         match cmd {
             SessionListenerCmd::PrepareSolicited { reply_tx } => {
@@ -273,11 +311,17 @@ impl ListenerContext {
                     ..
                 } = &self.phase
                 {
-                    if !accumulated_text.trim().is_empty() || *streaming_emitted || *wakeup_active {
+                    let should_finalize =
+                        !accumulated_text.trim().is_empty() || *streaming_emitted || *wakeup_active;
+                    let drained = self.cancel_pending_permissions();
+                    if should_finalize {
                         self.finalize_unsolicited();
                     } else {
                         self.unsolicited_tracker.reset();
                         self.phase = TurnPhase::idle();
+                        if drained > 0 {
+                            self.emit_idle_reconcile_status();
+                        }
                     }
                 }
                 if let Ok(Some(t)) = self.runtime.storage.get_thread(&self.tid) {
@@ -290,6 +334,9 @@ impl ListenerContext {
                 done_tx,
                 ack_tx,
             } => {
+                if matches!(self.phase, TurnPhase::Unsolicited { .. }) || self.awaiting_permission {
+                    self.cancel_pending_permissions();
+                }
                 self.solicited_turn_seq += 1;
                 self.current_leaf_id = user_node_id;
                 self.awaiting_permission = false;

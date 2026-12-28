@@ -316,9 +316,6 @@ impl EngineStreamEvent {
             | Self::ToolResult { thread_id, .. }
             | Self::ToolActivityUpdated { thread_id, .. }
             | Self::PlanUpdated { thread_id, .. }
-            | Self::SubagentUpdated { thread_id, .. }
-            | Self::SubagentTranscriptUpdated { thread_id, .. }
-            | Self::ExecutionSpanUpdated { thread_id, .. }
             | Self::PermissionRequested {
                 thread_id: Some(thread_id),
                 ..

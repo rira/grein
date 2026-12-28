@@ -500,3 +500,126 @@ async fn edit_queued_prompt_defers_local_pending_and_restores_draft_on_not_found
         Some("Queued turn already started — kept edits as draft")
     );
 }
+
+#[test]
+fn prompt_enqueued_strips_ghost_local_pending_when_server_id_present_or_empty() {
+    let mut app = build_queue_test_app("t1");
+    let mut state = RunnerDispatchState::default();
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+
+    // Case 1: server queue_id already present from earlier TurnQueueUpdated.
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![
+            QueuedTurnSummary {
+                queue_id: "q-srv-1".to_string(),
+                content: "hello".to_string(),
+                attachment_count: 0,
+                created_at_ms: 1,
+            },
+            QueuedTurnSummary {
+                queue_id: "local-pending-1".to_string(),
+                content: "hello".to_string(),
+                attachment_count: 0,
+                created_at_ms: 1,
+            },
+        ],
+    );
+    state
+        .claimed_local_queue_ids
+        .insert("local-pending-1".to_string());
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::PromptEnqueued {
+            thread_id: "t1".to_string(),
+            local_id: Some("local-pending-1".to_string()),
+            result: EnqueueTurnResult {
+                queue_id: "q-srv-1".to_string(),
+                started: false,
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+    let ids1: Vec<&str> = app.thread_store.thread_queued_turns["t1"]
+        .iter()
+        .map(|i| i.queue_id.as_str())
+        .collect();
+    assert_eq!(ids1, vec!["q-srv-1"]);
+    assert!(!state.claimed_local_queue_ids.contains("local-pending-1"));
+    assert_eq!(
+        state.local_to_server_queue_ids.get("local-pending-1"),
+        Some(&("t1".to_string(), "q-srv-1".to_string()))
+    );
+
+    // Case 2: empty server queue_id removes ghost local-pending-* and cleans edit state.
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "local-pending-2".to_string(),
+            content: "ghost".to_string(),
+            attachment_count: 0,
+            created_at_ms: 2,
+        }],
+    );
+    state
+        .claimed_local_queue_ids
+        .insert("local-pending-2".to_string());
+    assert!(app.begin_edit_queued_prompt("t1", "local-pending-2"));
+    app.composer.pending_edit_originals.insert(
+        ("t1".to_string(), "local-pending-2".to_string()),
+        "orig".to_string(),
+    );
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::PromptEnqueued {
+            thread_id: "t1".to_string(),
+            local_id: Some("local-pending-2".to_string()),
+            result: EnqueueTurnResult {
+                queue_id: String::new(),
+                started: false,
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+    assert!(!app.thread_store.thread_queued_turns.contains_key("t1"));
+    assert!(!state.claimed_local_queue_ids.contains("local-pending-2"));
+    assert!(!state
+        .local_to_server_queue_ids
+        .contains_key("local-pending-2"));
+    assert!(!app
+        .composer
+        .pending_edit_originals
+        .contains_key(&("t1".to_string(), "local-pending-2".to_string())));
+    assert!(app.composer.editing_queued.is_none());
+
+    // Case 3: new server queue_id renames local-pending-* in place.
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "local-pending-3".to_string(),
+            content: "rename me".to_string(),
+            attachment_count: 0,
+            created_at_ms: 3,
+        }],
+    );
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::PromptEnqueued {
+            thread_id: "t1".to_string(),
+            local_id: Some("local-pending-3".to_string()),
+            result: EnqueueTurnResult {
+                queue_id: "q-srv-3".to_string(),
+                started: false,
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+    let ids3: Vec<&str> = app.thread_store.thread_queued_turns["t1"]
+        .iter()
+        .map(|i| i.queue_id.as_str())
+        .collect();
+    assert_eq!(ids3, vec!["q-srv-3"]);
+}

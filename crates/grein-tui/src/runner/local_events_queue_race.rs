@@ -43,16 +43,27 @@ pub(super) fn process_queue_or_race_local_event(
                         });
                     }
                 }
+                if !result.started && result.queue_id.is_empty() {
+                    let cleared_same_edit = app
+                        .composer
+                        .editing_queued
+                        .as_ref()
+                        .is_some_and(|e| e.thread_id == thread_id && e.queue_id == lid);
+                    if cleared_same_edit {
+                        app.composer.editing_queued = None;
+                        app.restore_stashed_thread_draft(&thread_id);
+                    }
+                }
                 let mut remove_key = false;
                 if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
-                    if result.started {
-                        items.retain(|i| i.queue_id != lid);
-                    } else if !result.queue_id.is_empty()
-                        && !items.iter().any(|i| i.queue_id == result.queue_id)
+                    if result.started
+                        || result.queue_id.is_empty()
+                        || (result.queue_id != lid
+                            && items.iter().any(|i| i.queue_id == result.queue_id))
                     {
-                        if let Some(existing) = items.iter_mut().find(|i| i.queue_id == lid) {
-                            existing.queue_id = result.queue_id;
-                        }
+                        items.retain(|i| i.queue_id != lid);
+                    } else if let Some(existing) = items.iter_mut().find(|i| i.queue_id == lid) {
+                        existing.queue_id = result.queue_id;
                     }
                     remove_key = items.is_empty();
                 }

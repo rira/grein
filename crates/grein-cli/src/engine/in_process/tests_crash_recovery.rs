@@ -349,3 +349,137 @@ async fn shutdown_clears_non_idle_thread_statuses() {
         ThreadStatus::Error
     );
 }
+
+#[tokio::test]
+async fn cancel_turn_on_idle_and_error_thread_emits_reconcile_status_without_turn_cancelled() {
+    use std::sync::Arc;
+    use tokio::sync::{mpsc, Notify};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid = parse_typed_id::<ThreadId>(&main.thread_id).expect("tid");
+    let mut rx = engine.subscribe_tui_events();
+
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn on idle thread");
+    let mut idle_events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        idle_events.push(ev);
+    }
+    assert!(idle_events.iter().any(|e| matches!(
+        e,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == &main.thread_id && status == "idle"
+    )));
+    assert!(!idle_events
+        .iter()
+        .any(|e| matches!(e, EngineStreamEvent::TurnCancelled { .. })));
+
+    engine
+        .runtime
+        .storage
+        .update_thread_status(&tid, ThreadStatus::Error)
+        .expect("set error status");
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn on error thread");
+    let mut err_events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        err_events.push(ev);
+    }
+    assert!(err_events.iter().any(|e| matches!(
+        e,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == &main.thread_id && status == "error"
+    )));
+    assert!(!err_events
+        .iter()
+        .any(|e| matches!(e, EngineStreamEvent::TurnCancelled { .. })));
+    assert_eq!(
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .expect("get_thread")
+            .expect("exists")
+            .status,
+        ThreadStatus::Error
+    );
+
+    engine
+        .runtime
+        .storage
+        .update_thread_status(&tid, ThreadStatus::Idle)
+        .expect("reset idle");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = super::tests_listener::dummy_driver().await;
+    let (_ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = super::listener::spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-idle-reconcile".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.active_acp_sessions.insert(
+            main.thread_id.clone(),
+            super::ActiveAcpSession {
+                provider_id: "stub".into(),
+                driver_scope_key: "default".into(),
+                session_id: "s-idle-reconcile".into(),
+                driver_gen: 1,
+                supports_image_prompts: false,
+                model: None,
+                mode: None,
+                effort: None,
+                config_options: Vec::new(),
+                available_commands: Vec::new(),
+                commands_settled: true,
+                has_legacy_model: false,
+                has_legacy_mode: false,
+                pending_landmarks: Vec::new(),
+                plan_entries: Vec::new(),
+                context_usage: None,
+                cmd_tx: cmd_tx.clone(),
+                commands_notify: Arc::new(Notify::new()),
+                listener_handle: None,
+            },
+        );
+    }
+
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn with active idle session");
+    let ev = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match rx.recv().await {
+                Some(e @ EngineStreamEvent::ThreadStatusChanged { .. }) => return e,
+                Some(_) => {}
+                None => panic!("event bus closed"),
+            }
+        }
+    })
+    .await
+    .expect("expected ThreadStatusChanged reconciliation from idle listener");
+    assert!(matches!(
+        ev,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == main.thread_id && status == "idle"
+    ));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    drop(cmd_tx);
+    let _ = h.await;
+    let _ = driver.shutdown().await;
+    engine.shutdown().await;
+}

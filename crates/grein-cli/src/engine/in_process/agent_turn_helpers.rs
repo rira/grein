@@ -315,8 +315,8 @@ impl AgentTurnService {
         if session_info.is_none() && in_flight.is_none() && listener_cmd_tx.is_none() {
             if let Some(tid) = parse_typed_id::<ThreadId>(thread_id) {
                 if let Some(thread) = self.runtime.storage.get_thread(&tid).map_err(storage_err)? {
+                    let canonical_id = tid.0.to_string();
                     if !matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Error) {
-                        let canonical_id = tid.0.to_string();
                         self.runtime
                             .storage
                             .update_thread_status(&tid, ThreadStatus::Idle)
@@ -331,6 +331,17 @@ impl AgentTurnService {
                             stop_reason: Some("cancelled".to_string()),
                             billed_tokens: None,
                         });
+                    } else {
+                        let status = if thread.status == ThreadStatus::Error {
+                            "error"
+                        } else {
+                            "idle"
+                        };
+                        self.runtime
+                            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                                thread_id: canonical_id,
+                                status: status.to_string(),
+                            });
                     }
                 }
             }
@@ -365,13 +376,40 @@ impl AgentTurnService {
                 .await;
             }
         } else if let Some(tx) = listener_cmd_tx {
-            let _ = tx.send(SessionListenerCmd::CancelUnsolicited);
+            if tx.send(SessionListenerCmd::CancelUnsolicited).is_err() {
+                self.emit_idle_reconcile_status(thread_id);
+            }
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
         if let Some(err) = cancel_err {
             return Err(err);
         }
         Ok(())
+    }
+
+    fn emit_idle_reconcile_status(&self, thread_id: &str) {
+        let Some(tid) = parse_typed_id::<ThreadId>(thread_id) else {
+            return;
+        };
+        let Ok(Some(thread)) = self.runtime.storage.get_thread(&tid) else {
+            return;
+        };
+        let status = if thread.status == ThreadStatus::Error {
+            "error"
+        } else {
+            if thread.status != ThreadStatus::Idle {
+                let _ = self
+                    .runtime
+                    .storage
+                    .update_thread_status(&tid, ThreadStatus::Idle);
+            }
+            "idle"
+        };
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: tid.0.to_string(),
+                status: status.to_string(),
+            });
     }
 
     pub(super) async fn cancel_turn(&self, thread_id: &str) -> Result<(), EngineError> {

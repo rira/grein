@@ -262,3 +262,68 @@ fn worktree_diff_stat_and_event_serde_roundtrip() {
         serde_json::from_str(&event_json).expect("decode WorktreeDiffStatsUpdated");
     assert_eq!(event_decoded, event);
 }
+
+#[test]
+fn activity_thread_id_excludes_subagent_and_span_poller_events() {
+    let excluded = [
+        EngineStreamEvent::SubagentUpdated {
+            thread_id: "t-1".to_string(),
+            subagent: SubagentSnapshot {
+                id: "sa-1".to_string(),
+                role: "Worker".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Running,
+                started_at_ms: 1,
+                completed_at_ms: None,
+            },
+        },
+        EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: "t-1".to_string(),
+            subagent_id: "sa-1".to_string(),
+            seq: 1,
+            entries: Vec::new(),
+            replace: false,
+            has_rich_log: false,
+        },
+        EngineStreamEvent::ExecutionSpanUpdated {
+            thread_id: "t-1".to_string(),
+            span: Box::new(ExecutionSpan {
+                schema_version: EXECUTION_SPAN_SCHEMA_VERSION.to_string(),
+                trace_id: "tr-1".to_string(),
+                span_id: "sp-1".to_string(),
+                parent_span_id: None,
+                thread_id: "t-1".to_string(),
+                kind: SpanKind::Turn,
+                name: "turn".to_string(),
+                phase: SpanPhase::Running,
+                started_at_ms: 1,
+                ended_at_ms: None,
+                input_tokens: None,
+                output_tokens: None,
+                summary: None,
+                detail: None,
+                file_paths: Vec::new(),
+                exit_code: None,
+                error: None,
+            }),
+        },
+    ];
+    for ev in &excluded {
+        assert_eq!(
+            ev.activity_thread_id(),
+            None,
+            "poller event must not mask parent stall detection: {ev:?}"
+        );
+    }
+
+    assert_eq!(
+        EngineStreamEvent::StreamChunk {
+            thread_id: "t-1".to_string(),
+            content: "ok".to_string(),
+        }
+        .activity_thread_id(),
+        Some("t-1")
+    );
+}

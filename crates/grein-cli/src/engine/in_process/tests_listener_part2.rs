@@ -494,3 +494,190 @@ async fn test_listener_concurrent_subagents_do_not_prematurely_finalize_siblings
     h.await.unwrap();
     let _ = driver.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_prepare_and_start_solicited_from_unsolicited_cancel_pending_permissions() {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use grein_acp::{AcpInitializeResult, AcpSessionInfo, AgentDriverError};
+    use grein_core::port::dto::SpanPhase;
+
+    struct RecordingCancelPermDriver {
+        responses: Mutex<Vec<(serde_json::Value, Option<String>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentDriver for RecordingCancelPermDriver {
+        fn is_running(&self) -> bool {
+            true
+        }
+        async fn initialize(&self) -> Result<AcpInitializeResult, AgentDriverError> {
+            unreachable!("not used")
+        }
+        async fn authenticate(&self, _method_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn new_session(
+            &self,
+            _cwd: &Path,
+            _system_prompt_append: Option<&str>,
+        ) -> Result<AcpSessionInfo, AgentDriverError> {
+            unreachable!("not used")
+        }
+        async fn send_prompt(
+            &self,
+            _session_id: &str,
+            _prompt: &str,
+        ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, AgentDriverError> {
+            Ok(mpsc::unbounded_channel().1)
+        }
+        fn subscribe_session(&self, _session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
+            mpsc::unbounded_channel().1
+        }
+        async fn respond_permission(
+            &self,
+            request_id: serde_json::Value,
+            option_id: Option<&str>,
+        ) -> Result<(), AgentDriverError> {
+            self.responses
+                .lock()
+                .unwrap()
+                .push((request_id, option_id.map(str::to_string)));
+            Ok(())
+        }
+        async fn cancel_session(&self, _session_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn close_session(&self, _session_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn shutdown(&self) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+    }
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let rec = Arc::new(RecordingCancelPermDriver {
+        responses: Mutex::new(Vec::new()),
+    });
+    let driver: Arc<dyn AgentDriver> = rec.clone();
+    let mut rx = engine.subscribe_tui_events();
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-unsol-perm".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let send_perm = |id: u64| {
+        ev_tx
+            .send(DriverEvent::PermissionRequested {
+                session_id: "s-unsol-perm".into(),
+                request_id: json!(id),
+                tool_call_id: format!("tc-{id}"),
+                tool_name: "run_cmd".into(),
+                title: "Run".into(),
+                args: json!({}),
+                kind: None,
+                claude_tool_name: None,
+                options: vec![AcpPermissionOption {
+                    option_id: "allow".into(),
+                    name: "Allow".into(),
+                    kind: "allow_once".into(),
+                }],
+            })
+            .unwrap();
+    };
+
+    async fn wait_for_perm_key(rx: &mut mpsc::Receiver<TuiEngineEvent>) -> String {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(TuiEngineEvent::PermissionRequested { request_id, .. }) =
+                    rx.recv().await
+                {
+                    return request_id;
+                }
+            }
+        })
+        .await
+        .expect("PermissionRequested")
+    }
+
+    // 1. PrepareSolicited from Unsolicited cancels and prunes pending permission.
+    send_perm(11);
+    let key1 = wait_for_perm_key(&mut rx).await;
+    let (prep_tx, prep_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::PrepareSolicited { reply_tx: prep_tx })
+        .unwrap();
+    prep_rx.await.unwrap();
+    assert!(engine
+        .runtime
+        .lock()
+        .unwrap()
+        .pending_permissions
+        .is_empty());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rec.responses.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("respond_permission(None) called on PrepareSolicited");
+    assert_eq!(*rec.responses.lock().unwrap(), vec![(json!(11), None)]);
+    let span1 = engine
+        .runtime
+        .span_collector
+        .list_spans(&main.thread_id)
+        .expect("spans")
+        .into_iter()
+        .find(|s| s.span_id == format!("perm:{key1}"))
+        .expect("perm span");
+    assert_eq!(span1.phase, SpanPhase::Cancelled);
+
+    // 2. Direct StartSolicited from Unsolicited also cancels and prunes pending permission.
+    send_perm(12);
+    let _key2 = wait_for_perm_key(&mut rx).await;
+    let (done_tx, _done_rx) = oneshot::channel();
+    let (ack_tx, ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx,
+        })
+        .unwrap();
+    ack_rx.await.unwrap();
+    assert!(engine
+        .runtime
+        .lock()
+        .unwrap()
+        .pending_permissions
+        .is_empty());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rec.responses.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("respond_permission(None) called on StartSolicited");
+    assert_eq!(
+        *rec.responses.lock().unwrap(),
+        vec![(json!(11), None), (json!(12), None)]
+    );
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+}

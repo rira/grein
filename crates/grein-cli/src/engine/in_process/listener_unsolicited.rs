@@ -263,11 +263,38 @@ impl ListenerContext {
         }
     }
 
+    pub(super) fn emit_idle_reconcile_status(&self) {
+        let Ok(Some(thread)) = self.runtime.storage.get_thread(&self.tid) else {
+            return;
+        };
+        let status = if thread.status == ThreadStatus::Error {
+            "error"
+        } else {
+            if thread.status != ThreadStatus::Idle {
+                let _ = self
+                    .runtime
+                    .storage
+                    .update_thread_status(&self.tid, ThreadStatus::Idle);
+            }
+            "idle"
+        };
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: self.thread_id.clone(),
+                status: status.to_string(),
+            });
+    }
+
     pub(super) fn cancel_unsolicited_if_active(&mut self) {
-        if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
+        if matches!(self.phase, TurnPhase::Solicited { .. }) {
             return;
         }
-        self.awaiting_permission = false;
+        self.cancel_pending_permissions();
+        if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
+            self.emit_idle_reconcile_status();
+            self.runtime.reconcile_parent_idle(&self.thread_id, true);
+            return;
+        }
         self.user_chunk_buf.clear();
         self.unsolicited_tracker.reset();
         let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
@@ -278,6 +305,7 @@ impl ListenerContext {
             "cancelled",
             false,
         );
+        let mut emitted_cancelled = false;
         if let TurnPhase::Unsolicited {
             accumulated_text,
             streaming_emitted,
@@ -300,7 +328,11 @@ impl ListenerContext {
                         thread_id: self.thread_id.clone(),
                         status: "idle".to_string(),
                     });
+                emitted_cancelled = true;
             }
+        }
+        if !emitted_cancelled {
+            self.emit_idle_reconcile_status();
         }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);
     }

@@ -173,49 +173,6 @@ fn all_progress_events_advance_activity_and_clear_stalled_while_staying_busy() {
                 priority: None,
             }],
         },
-        TuiEngineEvent::SubagentUpdated {
-            thread_id: "t-1".into(),
-            subagent: SubagentSnapshot {
-                id: "s1".into(),
-                role: "R".into(),
-                agent_type: "research".into(),
-                model: None,
-                activity: None,
-                status: SubagentStatus::Running,
-                started_at_ms: 1,
-                completed_at_ms: None,
-            },
-        },
-        TuiEngineEvent::SubagentTranscriptUpdated {
-            thread_id: "t-1".into(),
-            subagent_id: "s1".into(),
-            seq: 1,
-            entries: Vec::new(),
-            replace: false,
-            has_rich_log: false,
-        },
-        TuiEngineEvent::ExecutionSpanUpdated {
-            thread_id: "t-1".into(),
-            span: Box::new(ExecutionSpan {
-                schema_version: EXECUTION_SPAN_SCHEMA_VERSION.to_string(),
-                trace_id: "tr-1".to_string(),
-                span_id: "sp-1".to_string(),
-                parent_span_id: None,
-                thread_id: "t-1".to_string(),
-                kind: SpanKind::Turn,
-                name: "turn".to_string(),
-                phase: SpanPhase::Running,
-                started_at_ms: 1,
-                ended_at_ms: None,
-                input_tokens: None,
-                output_tokens: None,
-                summary: None,
-                detail: None,
-                file_paths: Vec::new(),
-                exit_code: None,
-                error: None,
-            }),
-        },
         TuiEngineEvent::PermissionRequested {
             request_id: "p-ev".into(),
             description: "allow?".into(),
@@ -259,6 +216,83 @@ fn all_progress_events_advance_activity_and_clear_stalled_while_staying_busy() {
             phase.is_busy() && !matches!(phase, LiveThreadPhase::Stalled { .. }),
             "expected busy non-stalled phase, got {phase:?}"
         );
+    }
+
+    let poller_events = vec![
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "t-1".into(),
+            subagent: SubagentSnapshot {
+                id: "s1".into(),
+                role: "R".into(),
+                agent_type: "research".into(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Running,
+                started_at_ms: 1,
+                completed_at_ms: None,
+            },
+        },
+        TuiEngineEvent::SubagentTranscriptUpdated {
+            thread_id: "t-1".into(),
+            subagent_id: "s1".into(),
+            seq: 1,
+            entries: Vec::new(),
+            replace: false,
+            has_rich_log: false,
+        },
+        TuiEngineEvent::ExecutionSpanUpdated {
+            thread_id: "t-1".into(),
+            span: Box::new(ExecutionSpan {
+                schema_version: EXECUTION_SPAN_SCHEMA_VERSION.to_string(),
+                trace_id: "tr-1".to_string(),
+                span_id: "sp-1".to_string(),
+                parent_span_id: None,
+                thread_id: "t-1".to_string(),
+                kind: SpanKind::Turn,
+                name: "turn".to_string(),
+                phase: SpanPhase::Running,
+                started_at_ms: 1,
+                ended_at_ms: None,
+                input_tokens: None,
+                output_tokens: None,
+                summary: None,
+                detail: None,
+                file_paths: Vec::new(),
+                exit_code: None,
+                error: None,
+            }),
+        },
+    ];
+    for ev in poller_events {
+        app.purge_permissions_for_thread("t-1");
+        app.thread_store.thread_active_tools.remove("t-1");
+        app.thread_store.thread_active_tool.remove("t-1");
+        app.thread_store.thread_thoughts.remove("t-1");
+        app.thread_store
+            .thread_last_acp_activity_ms
+            .insert("t-1".into(), 1);
+        app.thread_store
+            .thread_turn_started_ms
+            .insert("t-1".into(), 1);
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".into(), "waiting".into());
+        assert!(matches!(
+            resolve_live_thread_phase(&app, "t-1"),
+            LiveThreadPhase::Stalled { .. }
+        ));
+        apply_engine_event(&mut app, ev);
+        assert_eq!(
+            app.thread_store
+                .thread_last_acp_activity_ms
+                .get("t-1")
+                .copied(),
+            Some(1)
+        );
+        assert!(matches!(
+            resolve_live_thread_phase(&app, "t-1"),
+            LiveThreadPhase::Stalled { .. }
+        ));
     }
 }
 
