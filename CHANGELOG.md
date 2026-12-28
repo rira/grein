@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-28
+
+### Fixed
+- **Turn Queue Sticky-Paused & Drain Respawn (`grein-cli`, #172):** Restored prior `paused` state after `steer()` completes, avoided sticky `paused = true` when cancelling on an empty queue, respawned drain workers on `end_delete_pause`/`rollback_steer_cancel`/`remove`, and added `shutting_down` guards across queue mutations.
+- **SessionListener Backpressure & EventBus Resilience (`grein-cli`, #173):** Bounded `SessionListener` event draining before servicing control commands (preserving `CancelSolicited` vs `AbortSolicited` reasons, active+deferred aborts, and `SyncLeaf` FIFO order), skipped per-child `PreEdit` snapshots for child subagent tool calls, diffed subagent transcript spans to reduce burst volume, raised `EventBus` capacity to 4096, and added bounded standalone resubscribe with exponential backoff.
+- **Idle-Cancel Reconciliation, Unsolicited Permissions & TUI Queue Sync (`grein-core`, `grein-cli`, `grein-tui`, #174):** Added `EngineStreamEvent::PermissionsCleared`, awaited bounded concurrent permission cancellation across turn/delete/startup-cancel paths, guarded idle-cancel fallback reconciliation under `thread_locks` against active sessions/turns/queues, stripped ghost `local-pending-*` queue entries, fixed deferred edit draft restoration, and purged stale permissions across turn/status transitions while keeping subagent poller events non-activity.
+- **`exec_reload` Socket Flake (`grein-cli`, #171):** Added async `seed_stale_unix_socket` helper with bounded retry backoff to eliminate the `exec_reload` Unix socket test flake.
+
 ## [0.25.0] - 2026-12-27
 
 > **Note:** `v0.25.0` supersedes the unpublished `v0.24.0` tag and includes all `0.24.0` security, stability, and architectural changes (`#152`–`#165`) below.
