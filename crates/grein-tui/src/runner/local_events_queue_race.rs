@@ -29,8 +29,12 @@ pub(super) fn process_queue_or_race_local_event(
                 );
                 dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
-                if result.started && deferred_thread.is_some() {
-                    app.set_persistent_notice("Queued prompt had already started");
+                if deferred_thread.is_some() {
+                    if result.started {
+                        app.set_persistent_notice("Queued prompt had already started");
+                    } else if result.queue_id.is_empty() {
+                        app.set_persistent_notice("Queued turn could not be confirmed");
+                    }
                 }
                 if !result.queue_id.is_empty() && !result.started {
                     dispatch_state
@@ -45,14 +49,14 @@ pub(super) fn process_queue_or_race_local_event(
                 }
                 let mut remove_key = false;
                 if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
-                    if result.started {
-                        items.retain(|i| i.queue_id != lid);
-                    } else if !result.queue_id.is_empty()
-                        && !items.iter().any(|i| i.queue_id == result.queue_id)
+                    if result.started
+                        || result.queue_id.is_empty()
+                        || (result.queue_id != lid
+                            && items.iter().any(|i| i.queue_id == result.queue_id))
                     {
-                        if let Some(existing) = items.iter_mut().find(|i| i.queue_id == lid) {
-                            existing.queue_id = result.queue_id;
-                        }
+                        items.retain(|i| i.queue_id != lid);
+                    } else if let Some(existing) = items.iter_mut().find(|i| i.queue_id == lid) {
+                        existing.queue_id = result.queue_id;
                     }
                     remove_key = items.is_empty();
                 }

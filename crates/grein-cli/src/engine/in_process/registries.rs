@@ -40,7 +40,9 @@ pub(super) enum SessionListenerCmd {
     CancelSolicited {
         ack_tx: oneshot::Sender<bool>,
     },
-    CancelUnsolicited,
+    CancelUnsolicited {
+        ack_tx: oneshot::Sender<()>,
+    },
     RestoreWaitingAfterPermission {
         session_id: String,
     },

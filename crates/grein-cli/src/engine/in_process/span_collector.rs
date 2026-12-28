@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use grein_acp::AcpUsage;
 use grein_core::port::dto::{
-    EngineStreamEvent, ExecutionSpan, PermissionDecisionScope, SpanPhase,
+    EngineStreamEvent, ExecutionSpan, PermissionDecisionScope, SpanKind, SpanPhase,
     DEFAULT_MAX_TRACE_SPANS_PER_THREAD, DEFAULT_MAX_TRACE_TURNS,
 };
 use grein_core::port::outbound::SessionRepository;
@@ -355,6 +355,15 @@ impl SpanCollectorHost {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut fx = PendingEffects::default();
             if let Some(tracker) = guard.get_mut(thread_id) {
+                tracker.perm_to_tool_call.clear();
+                for span in tracker.spans.values_mut() {
+                    if span.kind == SpanKind::WaitPermission && !span.phase.is_terminal() {
+                        span.phase = SpanPhase::Cancelled;
+                        span.ended_at_ms = Some(now.max(span.started_at_ms));
+                        span.summary = Some("cancelled".to_string());
+                        fx.persist_and_emit(span.clone());
+                    }
+                }
                 if tracker.active_turn_span_id.is_some() {
                     tracker.transition_phase(
                         thread_id,

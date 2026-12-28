@@ -807,6 +807,17 @@ impl TurnQueueRegistry {
             .map(|(tid, _)| tid.clone())
             .collect()
     }
+
+    pub(super) fn is_thread_busy(&self, thread_id: &str) -> bool {
+        let Ok(map) = self.queues.lock() else {
+            return false;
+        };
+        map.get(thread_id).is_some_and(|entry| {
+            entry.worker_running
+                || entry.active_user_node_id.is_some()
+                || entry.direct_active_count > 0
+        })
+    }
 }
 
 #[cfg(test)]

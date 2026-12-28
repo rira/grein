@@ -8,6 +8,7 @@ use crate::subagent_watch::SubagentObserverPort;
 
 use super::super::types::EngineError;
 use super::listener::ListenerContext;
+use super::EngineRuntime;
 
 pub(super) enum TurnPhase {
     Idle {
@@ -262,12 +263,49 @@ impl ListenerContext {
             }
         }
     }
+}
 
-    pub(super) fn cancel_unsolicited_if_active(&mut self) {
-        if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
+pub(super) fn emit_idle_reconcile_status(runtime: &EngineRuntime, thread_id: &str) {
+    let Some(tid) = super::super::types::parse_typed_id::<grein_core::model::ThreadId>(thread_id)
+    else {
+        return;
+    };
+    let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
+        return;
+    };
+    let status = if thread.status == ThreadStatus::Error {
+        "error"
+    } else {
+        if thread.status != ThreadStatus::Idle {
+            let _ = runtime
+                .storage
+                .update_thread_status(&tid, ThreadStatus::Idle);
+        }
+        "idle"
+    };
+    runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+        thread_id: tid.0.to_string(),
+        status: status.to_string(),
+    });
+}
+
+impl ListenerContext {
+    pub(super) fn emit_idle_reconcile_status(&self) {
+        emit_idle_reconcile_status(&self.runtime, &self.thread_id);
+    }
+
+    pub(super) fn cancel_unsolicited_if_active(&mut self, ack_tx: oneshot::Sender<()>) {
+        if matches!(self.phase, TurnPhase::Solicited { .. }) {
+            let _ = ack_tx.send(());
             return;
         }
-        self.awaiting_permission = false;
+        let (_, cancel_task) = self.cancel_pending_permissions();
+        if !matches!(self.phase, TurnPhase::Unsolicited { .. }) {
+            self.emit_idle_reconcile_status();
+            self.runtime.reconcile_parent_idle(&self.thread_id, true);
+            super::listener_meta::spawn_ack_after_cancel(cancel_task, ack_tx, ());
+            return;
+        }
         self.user_chunk_buf.clear();
         self.unsolicited_tracker.reset();
         let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
@@ -278,6 +316,7 @@ impl ListenerContext {
             "cancelled",
             false,
         );
+        let mut emitted_cancelled = false;
         if let TurnPhase::Unsolicited {
             accumulated_text,
             streaming_emitted,
@@ -300,8 +339,13 @@ impl ListenerContext {
                         thread_id: self.thread_id.clone(),
                         status: "idle".to_string(),
                     });
+                emitted_cancelled = true;
             }
         }
+        if !emitted_cancelled {
+            self.emit_idle_reconcile_status();
+        }
         self.runtime.reconcile_parent_idle(&self.thread_id, true);
+        super::listener_meta::spawn_ack_after_cancel(cancel_task, ack_tx, ());
     }
 }

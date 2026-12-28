@@ -39,6 +39,7 @@ struct RemediationStubDriver {
     init_block: Option<Arc<Notify>>,
     shutdown_delay: Duration,
     shutdown_completed: AtomicBool,
+    perm_response_delay: Mutex<Option<Duration>>,
 }
 
 impl RemediationStubDriver {
@@ -55,6 +56,7 @@ impl RemediationStubDriver {
             init_block: None,
             shutdown_delay: Duration::ZERO,
             shutdown_completed: AtomicBool::new(false),
+            perm_response_delay: Mutex::new(None),
         }
     }
 
@@ -122,6 +124,10 @@ impl AgentDriver for RemediationStubDriver {
         request_id: serde_json::Value,
         option_id: Option<&str>,
     ) -> Result<(), AgentDriverError> {
+        let delay = *self.perm_response_delay.lock().unwrap();
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         self.prompt_responded
             .lock()
             .unwrap()
@@ -861,4 +867,107 @@ async fn unsolicited_permission_acp_mode_auto_allow_rearms_quiet_timer() {
 
     assert_eq!(driver.prompt_responded.lock().unwrap().len(), 1);
     drop(cmd_tx);
+}
+
+#[tokio::test]
+async fn abort_hung_turn_waits_for_slow_permission_cancel_and_ack_above_500ms() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let driver = Arc::new(RemediationStubDriver::new());
+    *driver.perm_response_delay.lock().unwrap() = Some(Duration::from_millis(650));
+    let engine = build_engine(temp.path(), Arc::clone(&driver), None);
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: grein_core::model::NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let mut rx = engine.subscribe_tui_events();
+
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+    let driver_for_ack = Arc::clone(&driver);
+    let ack_task = tokio::spawn(async move {
+        if let Some(SessionListenerCmd::CancelSolicited { ack_tx }) = cmd_rx.recv().await {
+            assert_eq!(
+                *driver_for_ack.prompt_responded.lock().unwrap(),
+                vec![(json!(77), None)],
+                "abort_hung_turn must await permission cancel before sending CancelSolicited"
+            );
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            let _ = ack_tx.send(true);
+        }
+    });
+    engine.runtime.lock().unwrap().active_acp_sessions.insert(
+        main.thread_id.clone(),
+        super::ActiveAcpSession {
+            provider_id: "stub".into(),
+            driver_scope_key: "default".into(),
+            session_id: "s-slow-abort".into(),
+            driver_gen: 1,
+            supports_image_prompts: false,
+            model: None,
+            mode: None,
+            effort: None,
+            config_options: Vec::new(),
+            available_commands: Vec::new(),
+            commands_settled: true,
+            has_legacy_model: false,
+            has_legacy_mode: false,
+            pending_landmarks: Vec::new(),
+            plan_entries: Vec::new(),
+            context_usage: None,
+            cmd_tx: cmd_tx.clone(),
+            commands_notify: Arc::new(Notify::new()),
+            listener_handle: None,
+        },
+    );
+    engine.runtime.lock().unwrap().pending_permissions.insert(
+        "s-slow-abort:77".into(),
+        super::PendingPermissionRecord {
+            driver: Arc::clone(&driver) as Arc<dyn AgentDriver>,
+            json_rpc_id: json!(77),
+            options: Vec::new(),
+            session_id: "s-slow-abort".into(),
+            thread_id: main.thread_id.clone(),
+            request: grein_acp::ToolInvocationRequest::new("bash", json!({})),
+            policy_gate: None,
+        },
+    );
+    let handle = super::ActiveSessionHandle {
+        session_id: "s-slow-abort".into(),
+        driver_gen: 1,
+        supports_image_prompts: false,
+        cmd_tx,
+    };
+    let mut submit_handle = tokio::spawn(std::future::pending::<
+        Result<(), grein_acp::AgentDriverError>,
+    >());
+    let (_done_tx, mut done_rx) = oneshot::channel();
+    engine
+        .agent_turn_service
+        .abort_hung_turn(
+            tid,
+            &main.thread_id,
+            leaf,
+            &handle,
+            &mut submit_handle,
+            &mut done_rx,
+        )
+        .await
+        .expect("abort ok");
+    ack_task.await.unwrap();
+
+    assert_eq!(
+        *driver.prompt_responded.lock().unwrap(),
+        vec![(json!(77), None)]
+    );
+    assert!(driver.closed_sessions.lock().unwrap().is_empty());
+    let mut saw_cancelled = false;
+    while let Ok(ev) = rx.try_recv() {
+        if matches!(ev, TuiEngineEvent::TurnCancelled { .. }) {
+            saw_cancelled = true;
+        }
+    }
+    assert!(!saw_cancelled);
+    assert!(
+        super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT
+            > super::listener_meta::PERMISSION_CANCEL_TIMEOUT,
+        "listener cancel ack timeout must exceed inner permission cancel timeout"
+    );
 }

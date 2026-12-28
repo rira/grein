@@ -171,6 +171,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             attachment_count,
         } => {
             app.touch_thread_activity(&thread_id);
+            app.purge_permissions_for_thread(&thread_id);
             apply_user_turn_started(
                 app,
                 thread_id,

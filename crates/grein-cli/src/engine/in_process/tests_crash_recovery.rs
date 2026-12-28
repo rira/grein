@@ -349,3 +349,490 @@ async fn shutdown_clears_non_idle_thread_statuses() {
         ThreadStatus::Error
     );
 }
+
+#[tokio::test]
+async fn cancel_turn_on_idle_and_error_thread_emits_reconcile_status_without_turn_cancelled() {
+    use std::sync::Arc;
+    use tokio::sync::{mpsc, Notify};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid = parse_typed_id::<ThreadId>(&main.thread_id).expect("tid");
+    let mut rx = engine.subscribe_tui_events();
+
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn on idle thread");
+    let mut idle_events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        idle_events.push(ev);
+    }
+    assert!(idle_events.iter().any(|e| matches!(
+        e,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == &main.thread_id && status == "idle"
+    )));
+    assert!(!idle_events
+        .iter()
+        .any(|e| matches!(e, EngineStreamEvent::TurnCancelled { .. })));
+
+    engine
+        .runtime
+        .storage
+        .update_thread_status(&tid, ThreadStatus::Error)
+        .expect("set error status");
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn on error thread");
+    let mut err_events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        err_events.push(ev);
+    }
+    assert!(err_events.iter().any(|e| matches!(
+        e,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == &main.thread_id && status == "error"
+    )));
+    assert!(!err_events
+        .iter()
+        .any(|e| matches!(e, EngineStreamEvent::TurnCancelled { .. })));
+    assert_eq!(
+        engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .expect("get_thread")
+            .expect("exists")
+            .status,
+        ThreadStatus::Error
+    );
+
+    engine
+        .runtime
+        .storage
+        .update_thread_status(&tid, ThreadStatus::Idle)
+        .expect("reset idle");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = super::tests_listener::dummy_driver().await;
+    let (_ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = super::listener::spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-idle-reconcile".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.active_acp_sessions.insert(
+            main.thread_id.clone(),
+            super::ActiveAcpSession {
+                provider_id: "stub".into(),
+                driver_scope_key: "default".into(),
+                session_id: "s-idle-reconcile".into(),
+                driver_gen: 1,
+                supports_image_prompts: false,
+                model: None,
+                mode: None,
+                effort: None,
+                config_options: Vec::new(),
+                available_commands: Vec::new(),
+                commands_settled: true,
+                has_legacy_model: false,
+                has_legacy_mode: false,
+                pending_landmarks: Vec::new(),
+                plan_entries: Vec::new(),
+                context_usage: None,
+                cmd_tx: cmd_tx.clone(),
+                commands_notify: Arc::new(Notify::new()),
+                listener_handle: None,
+            },
+        );
+    }
+
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn with active idle session");
+    let ev = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match rx.recv().await {
+                Some(e @ EngineStreamEvent::ThreadStatusChanged { .. }) => return e,
+                Some(_) => {}
+                None => panic!("event bus closed"),
+            }
+        }
+    })
+    .await
+    .expect("expected ThreadStatusChanged reconciliation from idle listener");
+    assert!(matches!(
+        ev,
+        EngineStreamEvent::ThreadStatusChanged { thread_id, status }
+            if thread_id == main.thread_id && status == "idle"
+    ));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    drop(cmd_tx);
+    let _ = h.await;
+    let _ = driver.shutdown().await;
+    engine.shutdown().await;
+}
+
+fn make_stub_session(
+    session_id: &str,
+    driver_gen: u64,
+    cmd_tx: tokio::sync::mpsc::UnboundedSender<super::SessionListenerCmd>,
+) -> super::ActiveAcpSession {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    super::ActiveAcpSession {
+        provider_id: "stub".into(),
+        driver_scope_key: "default".into(),
+        session_id: session_id.to_string(),
+        driver_gen,
+        supports_image_prompts: false,
+        model: None,
+        mode: None,
+        effort: None,
+        config_options: Vec::new(),
+        available_commands: Vec::new(),
+        commands_settled: true,
+        has_legacy_model: false,
+        has_legacy_mode: false,
+        pending_landmarks: Vec::new(),
+        plan_entries: Vec::new(),
+        context_usage: None,
+        cmd_tx,
+        commands_notify: Arc::new(Notify::new()),
+        listener_handle: None,
+    }
+}
+
+fn insert_unacked_session(engine: &InProcessEngine, thread_id: &str, session_id: &str) {
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    drop(cmd_rx); // forces CancelUnsolicited send failure -> unacked fallback path
+    engine.runtime.lock().unwrap().active_acp_sessions.insert(
+        thread_id.to_string(),
+        make_stub_session(session_id, 1, cmd_tx),
+    );
+}
+
+fn saw_idle_status(
+    rx: &mut tokio::sync::mpsc::Receiver<EngineStreamEvent>,
+    thread_id: &str,
+) -> bool {
+    let mut found = false;
+    while let Ok(ev) = rx.try_recv() {
+        if matches!(
+            ev,
+            EngineStreamEvent::ThreadStatusChanged {
+                thread_id: ref tid,
+                ref status,
+            } if tid == thread_id && status == "idle"
+        ) {
+            found = true;
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_emits_idle_when_matching_session_is_free() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    insert_unacked_session(&engine, &main.thread_id, "s-free");
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    assert!(saw_idle_status(&mut rx, &main.thread_id));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_skips_idle_when_turn_queue_busy() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    insert_unacked_session(&engine, &main.thread_id, "s-qbusy");
+    engine
+        .runtime
+        .turn_queues
+        .increment_direct_active(&main.thread_id);
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    assert!(!saw_idle_status(&mut rx, &main.thread_id));
+
+    engine.runtime.turn_queues.remove_thread(&main.thread_id);
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_skips_idle_when_thread_lock_held() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    insert_unacked_session(&engine, &main.thread_id, "s-locked");
+    let guard = engine
+        .runtime
+        .thread_locks
+        .try_acquire(&main.thread_id)
+        .unwrap()
+        .expect("lock free");
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    assert!(!saw_idle_status(&mut rx, &main.thread_id));
+
+    drop(guard);
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_skips_idle_when_in_flight_turn_present() {
+    use std::sync::Arc;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.runtime.lock().unwrap().active_acp_sessions.insert(
+        main.thread_id.clone(),
+        make_stub_session("s-inflight", 1, cmd_tx),
+    );
+    let rt = Arc::clone(&engine.runtime);
+    let tid = main.thread_id.clone();
+    let task = tokio::spawn(async move {
+        if let Some(super::SessionListenerCmd::CancelUnsolicited { ack_tx }) = cmd_rx.recv().await {
+            let (abort_tx, _abort_rx) = tokio::sync::watch::channel(false);
+            let (_done_tx, done_rx) = tokio::sync::watch::channel(false);
+            rt.in_flight_turns.register(&tid, abort_tx, done_rx);
+            drop(ack_tx);
+        }
+    });
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    task.await.unwrap();
+    assert!(!saw_idle_status(&mut rx, &main.thread_id));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_skips_idle_when_session_removed() {
+    use std::sync::Arc;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.runtime.lock().unwrap().active_acp_sessions.insert(
+        main.thread_id.clone(),
+        make_stub_session("s-orig", 1, cmd_tx),
+    );
+    let rt = Arc::clone(&engine.runtime);
+    let tid = main.thread_id.clone();
+    let task = tokio::spawn(async move {
+        if let Some(super::SessionListenerCmd::CancelUnsolicited { ack_tx }) = cmd_rx.recv().await {
+            rt.lock().unwrap().active_acp_sessions.remove(&tid);
+            drop(ack_tx);
+        }
+    });
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    task.await.unwrap();
+    assert!(!saw_idle_status(&mut rx, &main.thread_id));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_unsolicited_unacked_skips_idle_when_session_replaced() {
+    use std::sync::Arc;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let mut rx = engine.subscribe_tui_events();
+    let (replaced_tx, _replaced_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.runtime.lock().unwrap().active_acp_sessions.insert(
+        main.thread_id.clone(),
+        make_stub_session("s-old", 1, cmd_tx),
+    );
+    let rt = Arc::clone(&engine.runtime);
+    let tid = main.thread_id.clone();
+    let task = tokio::spawn(async move {
+        if let Some(super::SessionListenerCmd::CancelUnsolicited { ack_tx }) = cmd_rx.recv().await {
+            rt.lock()
+                .unwrap()
+                .active_acp_sessions
+                .insert(tid, make_stub_session("s-new", 2, replaced_tx));
+            drop(ack_tx);
+        }
+    });
+
+    engine.cancel_turn(&main.thread_id).await.expect("cancel");
+    task.await.unwrap();
+    assert!(!saw_idle_status(&mut rx, &main.thread_id));
+
+    engine.runtime.lock().unwrap().active_acp_sessions.clear();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_cancel_drains_pending_permissions_and_emits_permissions_cleared() {
+    use grein_acp::{
+        AcpInitializeResult, AcpSessionInfo, AgentDriver, AgentDriverError, DriverEvent,
+        ToolInvocationRequest,
+    };
+    use grein_core::port::dto::SpanPhase;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    struct RecordingPermDriver {
+        responses: Mutex<Vec<(serde_json::Value, Option<String>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentDriver for RecordingPermDriver {
+        fn is_running(&self) -> bool {
+            true
+        }
+        async fn initialize(&self) -> Result<AcpInitializeResult, AgentDriverError> {
+            unreachable!("not used")
+        }
+        async fn authenticate(&self, _method_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn new_session(
+            &self,
+            _cwd: &Path,
+            _system_prompt_append: Option<&str>,
+        ) -> Result<AcpSessionInfo, AgentDriverError> {
+            unreachable!("not used")
+        }
+        async fn send_prompt(
+            &self,
+            _session_id: &str,
+            _prompt: &str,
+        ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, AgentDriverError> {
+            Ok(mpsc::unbounded_channel().1)
+        }
+        fn subscribe_session(&self, _session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
+            mpsc::unbounded_channel().1
+        }
+        async fn respond_permission(
+            &self,
+            request_id: serde_json::Value,
+            option_id: Option<&str>,
+        ) -> Result<(), AgentDriverError> {
+            self.responses
+                .lock()
+                .unwrap()
+                .push((request_id, option_id.map(str::to_string)));
+            Ok(())
+        }
+        async fn cancel_session(&self, _session_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn close_session(&self, _session_id: &str) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+        async fn shutdown(&self) -> Result<(), AgentDriverError> {
+            Ok(())
+        }
+    }
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let rec = Arc::new(RecordingPermDriver {
+        responses: Mutex::new(Vec::new()),
+    });
+    let driver: Arc<dyn AgentDriver> = rec.clone();
+    let mut rx = engine.subscribe_tui_events();
+
+    engine
+        .runtime
+        .span_collector
+        .on_stream_event(&EngineStreamEvent::UserTurnStarted {
+            thread_id: main.thread_id.clone(),
+            queue_id: None,
+            user_node_id: "u-sc".into(),
+            content: "go".into(),
+            attachment_count: 0,
+        });
+    engine
+        .runtime
+        .span_collector
+        .on_stream_event(&EngineStreamEvent::PermissionRequested {
+            request_id: "s-sc:99".into(),
+            description: "allow?".into(),
+            thread_id: Some(main.thread_id.clone()),
+            tool_name: Some("bash".into()),
+            options: Vec::new(),
+        });
+    engine.runtime.lock().unwrap().pending_permissions.insert(
+        "s-sc:99".into(),
+        super::PendingPermissionRecord {
+            driver: Arc::clone(&driver),
+            json_rpc_id: serde_json::json!(99),
+            options: Vec::new(),
+            session_id: "s-sc".into(),
+            thread_id: main.thread_id.clone(),
+            request: ToolInvocationRequest::new("bash", serde_json::json!({})),
+            policy_gate: None,
+        },
+    );
+    let _token = engine.runtime.startup_cancels.register(&main.thread_id);
+    while rx.try_recv().is_ok() {}
+
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel during startup");
+
+    assert!(engine
+        .runtime
+        .lock()
+        .unwrap()
+        .pending_permissions
+        .is_empty());
+    assert_eq!(
+        *rec.responses.lock().unwrap(),
+        vec![(serde_json::json!(99), None)]
+    );
+    let mut saw_cleared = false;
+    while let Ok(ev) = rx.try_recv() {
+        if matches!(
+            ev,
+            EngineStreamEvent::PermissionsCleared { thread_id } if thread_id == main.thread_id
+        ) {
+            saw_cleared = true;
+        }
+    }
+    assert!(saw_cleared);
+    let span = engine
+        .runtime
+        .span_collector
+        .list_spans(&main.thread_id)
+        .expect("spans")
+        .into_iter()
+        .find(|s| s.span_id == "perm:s-sc:99")
+        .expect("perm span");
+    assert_eq!(span.phase, SpanPhase::Cancelled);
+
+    let _ = driver.shutdown().await;
+    engine.shutdown().await;
+}

@@ -34,24 +34,9 @@ impl ThreadService {
                     });
                     let sid_opt = session_info.as_ref().map(|(sid, _, _, _)| sid.clone());
                     let cmd_tx = session_info.as_ref().map(|(_, _, _, tx)| tx.clone());
-                    let keys: Vec<String> = state
-                        .pending_permissions
-                        .iter()
-                        .filter(|(_, rec)| {
-                            rec.thread_id == thread_id
-                                || sid_opt.as_deref() == Some(rec.session_id.as_str())
-                        })
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    let mut drained = Vec::with_capacity(keys.len());
-                    for k in keys {
-                        if let Some(rec) = state.pending_permissions.remove(&k) {
-                            drained.push(rec);
-                        }
-                    }
-                    EngineRuntime::prune_pending_permissions_locked(
+                    let drained = super::listener_meta::drain_pending_permissions_for_thread(
                         &mut state,
-                        Some(&thread_id),
+                        &thread_id,
                         sid_opt.as_deref(),
                     );
                     (
@@ -64,12 +49,14 @@ impl ThreadService {
                 if session_info.is_some() || in_flight.is_some() {
                     runtime.span_collector.on_cancel_requested(&thread_id);
                 }
-                for rec in drained_perms {
-                    let _ = tokio::time::timeout(
-                        Duration::from_millis(500),
-                        rec.driver.respond_permission(rec.json_rpc_id, None),
-                    )
-                    .await;
+                if let Some(task) = super::listener_meta::cancel_drained_permissions(
+                    &runtime,
+                    &thread_id,
+                    drained_perms,
+                ) {
+                    if let Err(err) = task.await {
+                        tracing::warn!(error = %err, "permission cancel task failed during delete");
+                    }
                 }
                 if session_info.is_none() && in_flight.is_none() && listener_cmd_tx.is_none() {
                     return;
@@ -98,7 +85,17 @@ impl ThreadService {
                         .await;
                     }
                 } else if let Some(tx) = listener_cmd_tx {
-                    let _ = tx.send(SessionListenerCmd::CancelUnsolicited);
+                    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+                    if tx
+                        .send(SessionListenerCmd::CancelUnsolicited { ack_tx })
+                        .is_ok()
+                    {
+                        let _ = tokio::time::timeout(
+                            super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT,
+                            ack_rx,
+                        )
+                        .await;
+                    }
                 }
             });
         }
