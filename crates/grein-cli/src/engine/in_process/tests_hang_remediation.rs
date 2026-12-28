@@ -881,8 +881,14 @@ async fn abort_hung_turn_waits_for_slow_permission_cancel_and_ack_above_500ms() 
     let mut rx = engine.subscribe_tui_events();
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+    let driver_for_ack = Arc::clone(&driver);
     let ack_task = tokio::spawn(async move {
         if let Some(SessionListenerCmd::CancelSolicited { ack_tx }) = cmd_rx.recv().await {
+            assert_eq!(
+                *driver_for_ack.prompt_responded.lock().unwrap(),
+                vec![(json!(77), None)],
+                "abort_hung_turn must await permission cancel before sending CancelSolicited"
+            );
             tokio::time::sleep(Duration::from_millis(650)).await;
             let _ = ack_tx.send(true);
         }
@@ -959,4 +965,9 @@ async fn abort_hung_turn_waits_for_slow_permission_cancel_and_ack_above_500ms() 
         }
     }
     assert!(!saw_cancelled);
+    assert!(
+        super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT
+            > super::listener_meta::PERMISSION_CANCEL_TIMEOUT,
+        "listener cancel ack timeout must exceed inner permission cancel timeout"
+    );
 }
