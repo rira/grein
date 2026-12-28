@@ -736,7 +736,7 @@ async fn test_prepare_solicited_and_cancel_unsolicited_wait_for_permission_cance
             request_id: serde_json::Value,
             option_id: Option<&str>,
         ) -> Result<(), AgentDriverError> {
-            self.entered.notify_waiters();
+            self.entered.notify_one();
             self.gate.notified().await;
             self.responses
                 .lock()
@@ -826,7 +826,7 @@ async fn test_prepare_solicited_and_cancel_unsolicited_wait_for_permission_cance
         .await
         .expect("respond_permission entered for PrepareSolicited");
     assert!(prep_rx.try_recv().is_err());
-    gate.notify_waiters();
+    gate.notify_one();
     tokio::time::timeout(Duration::from_secs(2), &mut prep_rx)
         .await
         .expect("PrepareSolicited ack after gate release")
@@ -844,7 +844,7 @@ async fn test_prepare_solicited_and_cancel_unsolicited_wait_for_permission_cance
         .await
         .expect("respond_permission entered for CancelUnsolicited");
     assert!(ack_rx.try_recv().is_err());
-    gate.notify_waiters();
+    gate.notify_one();
     tokio::time::timeout(Duration::from_secs(2), &mut ack_rx)
         .await
         .expect("CancelUnsolicited ack after gate release")

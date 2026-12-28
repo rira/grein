@@ -443,13 +443,11 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
             .await
     });
 
-    timeout(Duration::from_secs(2), async {
+    let perm_req_id = timeout(Duration::from_secs(2), async {
         loop {
-            if matches!(
-                rx.recv().await,
-                Some(EngineStreamEvent::PermissionRequested { .. })
-            ) {
-                break;
+            if let Some(EngineStreamEvent::PermissionRequested { request_id, .. }) = rx.recv().await
+            {
+                break request_id;
             }
         }
     })
@@ -470,6 +468,33 @@ async fn delete_group_pre_cancels_active_queued_and_permission_child_without_han
     .expect("delete_thread ok");
 
     let _ = timeout(Duration::from_secs(2), turn_task).await;
+    let mut saw_cleared = false;
+    let mut saw_perm_cancelled = false;
+    let expected_span_id = format!("perm:{perm_req_id}");
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            EngineStreamEvent::PermissionsCleared { ref thread_id }
+                if thread_id == &doomed_child.thread_id =>
+            {
+                saw_cleared = true;
+            }
+            EngineStreamEvent::ExecutionSpanUpdated { ref span, .. }
+                if span.span_id == expected_span_id
+                    && span.phase == grein_core::port::dto::SpanPhase::Cancelled =>
+            {
+                saw_perm_cancelled = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_cleared,
+        "delete pre-cancel must emit PermissionsCleared for doomed child"
+    );
+    assert!(
+        saw_perm_cancelled,
+        "delete pre-cancel must cancel perm:* span for doomed child"
+    );
     assert_eq!(
         *driver.perm_responses.lock().unwrap(),
         vec![None],
