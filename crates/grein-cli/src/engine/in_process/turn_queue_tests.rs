@@ -544,13 +544,7 @@ fn pause_for_delete_during_steer_and_clear_for_thread_do_not_leave_sticky_pause(
         reg.steer("t1", dummy_turn("s1", true)).unwrap(),
         SteerPlan::Queued { .. }
     ));
-    {
-        let mut map = reg.lock_queues().unwrap();
-        let entry = map.get_mut("t1").unwrap();
-        entry.paused_before_delete = entry.paused_before_steer.unwrap_or(entry.paused);
-        entry.delete_pause_count = 1;
-        entry.paused = true;
-    }
+    reg.begin_delete_pause(&["t1".to_string()]);
     assert!(
         !reg.lock_queues()
             .unwrap()
@@ -558,6 +552,10 @@ fn pause_for_delete_during_steer_and_clear_for_thread_do_not_leave_sticky_pause(
             .unwrap()
             .paused_before_delete
     );
+    let resume_non_cleared = reg.end_delete_pause("t1");
+    assert!(resume_non_cleared.spawn_drain.is_none());
+
+    reg.begin_delete_pause(&["t1".to_string()]);
     reg.clear_for_thread("t1");
     let resume = reg.end_delete_pause("t1");
     assert!(resume.spawn_drain.is_none());
@@ -565,7 +563,21 @@ fn pause_for_delete_during_steer_and_clear_for_thread_do_not_leave_sticky_pause(
 }
 
 #[test]
-fn drain_resume_suppressed_after_abort_all_workers() {
+fn rollback_steer_cancel_on_empty_queue_while_active_clears_paused() {
+    let reg = TurnQueueRegistry::default();
+    reg.increment_direct_active("t1");
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s1", true)).unwrap(),
+        SteerPlan::Queued { .. }
+    ));
+    assert!(reg.pause_on_turn_error("t1").is_some());
+    let rollback = reg.rollback_steer_cancel("t1", "s1", false);
+    assert!(rollback.spawn_drain.is_none());
+    assert!(reg.snapshot_all().is_empty());
+}
+
+#[test]
+fn drain_resume_and_new_submissions_suppressed_after_abort_all_workers() {
     let reg = TurnQueueRegistry::default();
     reg.increment_direct_active("t1");
     assert!(matches!(
@@ -576,17 +588,28 @@ fn drain_resume_suppressed_after_abort_all_workers() {
         reg.steer("t1", dummy_turn("s1", true)).unwrap(),
         SteerPlan::Queued { .. }
     ));
-    {
-        let mut map = reg.lock_queues().unwrap();
-        let entry = map.get_mut("t1").unwrap();
-        entry.paused_before_delete = false;
-        entry.delete_pause_count = 1;
-        entry.paused = true;
-    }
     reg.abort_all_workers();
 
     let rollback = reg.rollback_steer_cancel("t1", "s1", false);
     assert!(rollback.spawn_drain.is_none());
-    let resume = reg.end_delete_pause("t1");
-    assert!(resume.spawn_drain.is_none());
+    let (_ev, resume_spawn) = reg.resume("t1").unwrap();
+    assert!(resume_spawn.is_none());
+    assert!(matches!(
+        reg.enqueue("t1", dummy_turn("q2", false)).unwrap(),
+        EnqueuePlan::Queued {
+            spawn_drain: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        reg.steer("t1", dummy_turn("s2", true)).unwrap(),
+        SteerPlan::Queued {
+            spawn_drain: None,
+            cancel_prev_paused: None,
+            ..
+        }
+    ));
+    let (_removed, remove_plan) = reg.remove("t1", "s2").unwrap();
+    assert!(remove_plan.spawn_drain.is_none());
+    assert!(!reg.is_worker_active("t1", 1));
 }

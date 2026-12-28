@@ -36,6 +36,9 @@ fn spawn_queue_worker_with_handle(
 
         if let Some((item, cancel_guard)) = initial_item {
             if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
+                if !runtime.turn_queues.is_worker_active(&thread_id, worker_gen) {
+                    return;
+                }
                 if service
                     .execute_queued_turn_with_guard(&thread_id, item, guard, Some(cancel_guard))
                     .await
@@ -103,25 +106,27 @@ pub(super) fn finish_drain_resume(
     thread_id: String,
     plan: DrainResumePlan,
 ) {
-    if let Some(ev) = plan.event {
-        runtime.emit_tui(ev);
-    }
     if let Some(worker_gen) = plan.spawn_drain {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let profile_service = ProfileService::new(Arc::clone(runtime));
-            spawn_queue_worker_with_handle(
-                &handle,
-                Arc::clone(runtime),
-                profile_service,
-                thread_id,
-                worker_gen,
-                None,
-            );
-        } else {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
             runtime
                 .turn_queues
                 .clear_worker_running(&thread_id, worker_gen);
+            return;
+        };
+        if let Some(ev) = plan.event {
+            runtime.emit_tui(ev);
         }
+        let profile_service = ProfileService::new(Arc::clone(runtime));
+        spawn_queue_worker_with_handle(
+            &handle,
+            Arc::clone(runtime),
+            profile_service,
+            thread_id,
+            worker_gen,
+            None,
+        );
+    } else if let Some(ev) = plan.event {
+        runtime.emit_tui(ev);
     }
 }
 
