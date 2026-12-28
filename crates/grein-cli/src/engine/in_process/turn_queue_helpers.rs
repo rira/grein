@@ -8,11 +8,127 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};
 use super::agent_turn_service::AgentTurnService;
+use super::profile_service::ProfileService;
 use super::turn_queue::{
-    ActiveTurnGuard, DirectTurnGuard, EnqueuePlan, PopOutcome, QueuedTurn, SteerCancelGuard,
-    SteerPlan, WorkerRunningGuard,
+    ActiveTurnGuard, DirectTurnGuard, DrainResumePlan, EnqueuePlan, PopOutcome, QueuedTurn,
+    SteerCancelGuard, SteerPlan, WorkerRunningGuard,
 };
-use super::StartupCancelGuard;
+use super::{EngineRuntime, StartupCancelGuard};
+
+fn spawn_queue_worker_with_handle(
+    handle: &tokio::runtime::Handle,
+    runtime: Arc<EngineRuntime>,
+    profile_service: ProfileService,
+    thread_id: String,
+    worker_gen: u64,
+    initial_item: Option<(QueuedTurn, StartupCancelGuard)>,
+) {
+    let tid_for_reg = thread_id.clone();
+    let runtime_for_reg = Arc::clone(&runtime);
+    let join_handle = handle.spawn(async move {
+        let service = AgentTurnService::new(Arc::clone(&runtime), profile_service);
+        let mut running_guard = WorkerRunningGuard {
+            runtime: Arc::clone(&runtime),
+            thread_id: thread_id.clone(),
+            worker_gen,
+            active: true,
+        };
+
+        if let Some((item, cancel_guard)) = initial_item {
+            if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
+                if !runtime.turn_queues.is_worker_active(&thread_id, worker_gen) {
+                    return;
+                }
+                if service
+                    .execute_queued_turn_with_guard(&thread_id, item, guard, Some(cancel_guard))
+                    .await
+                    .is_err()
+                {
+                    if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
+                        runtime.emit_tui(ev);
+                    }
+                }
+            }
+        }
+
+        loop {
+            let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await else {
+                break;
+            };
+            match runtime
+                .turn_queues
+                .pop_next_runnable(&thread_id, worker_gen)
+            {
+                PopOutcome::WaitSteer(mut rx) => {
+                    drop(guard);
+                    if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
+                        break;
+                    }
+                }
+                PopOutcome::Run { item, event } => {
+                    let startup_cancel = StartupCancelGuard::new(Arc::clone(&runtime), &thread_id);
+                    runtime.emit_tui(event);
+                    if service
+                        .execute_queued_turn_with_guard(
+                            &thread_id,
+                            item,
+                            guard,
+                            Some(startup_cancel),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
+                            runtime.emit_tui(ev);
+                        }
+                    }
+                }
+                PopOutcome::Stop { event } => {
+                    if let Some(ev) = event {
+                        runtime.emit_tui(ev);
+                    }
+                    running_guard.disarm();
+                    drop(guard);
+                    break;
+                }
+            }
+        }
+    });
+    runtime_for_reg.turn_queues.register_worker_abort(
+        &tid_for_reg,
+        worker_gen,
+        join_handle.abort_handle(),
+    );
+}
+
+pub(super) fn finish_drain_resume(
+    runtime: &Arc<EngineRuntime>,
+    thread_id: String,
+    plan: DrainResumePlan,
+) {
+    if let Some(worker_gen) = plan.spawn_drain {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            runtime
+                .turn_queues
+                .clear_worker_running(&thread_id, worker_gen);
+            return;
+        };
+        if let Some(ev) = plan.event {
+            runtime.emit_tui(ev);
+        }
+        let profile_service = ProfileService::new(Arc::clone(runtime));
+        spawn_queue_worker_with_handle(
+            &handle,
+            Arc::clone(runtime),
+            profile_service,
+            thread_id,
+            worker_gen,
+            None,
+        );
+    } else if let Some(ev) = plan.event {
+        runtime.emit_tui(ev);
+    }
+}
 
 impl AgentTurnService {
     pub(super) fn canonical_agent_thread_id(
@@ -57,80 +173,14 @@ impl AgentTurnService {
         worker_gen: u64,
         initial_item: Option<(QueuedTurn, StartupCancelGuard)>,
     ) {
-        let runtime = Arc::clone(&self.runtime);
-        let profile_service = self.profile_service.clone();
-        let tid_for_reg = thread_id.clone();
-        let handle = tokio::spawn(async move {
-            let service = AgentTurnService::new(Arc::clone(&runtime), profile_service);
-            let mut running_guard = WorkerRunningGuard {
-                runtime: Arc::clone(&runtime),
-                thread_id: thread_id.clone(),
-                worker_gen,
-                active: true,
-            };
-
-            if let Some((item, cancel_guard)) = initial_item {
-                if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
-                    if service
-                        .execute_queued_turn_with_guard(&thread_id, item, guard, Some(cancel_guard))
-                        .await
-                        .is_err()
-                    {
-                        if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
-                            runtime.emit_tui(ev);
-                        }
-                    }
-                }
-            }
-
-            loop {
-                let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await else {
-                    break;
-                };
-                match runtime
-                    .turn_queues
-                    .pop_next_runnable(&thread_id, worker_gen)
-                {
-                    PopOutcome::WaitSteer(mut rx) => {
-                        drop(guard);
-                        if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
-                            break;
-                        }
-                    }
-                    PopOutcome::Run { item, event } => {
-                        let startup_cancel =
-                            StartupCancelGuard::new(Arc::clone(&runtime), &thread_id);
-                        runtime.emit_tui(event);
-                        if service
-                            .execute_queued_turn_with_guard(
-                                &thread_id,
-                                item,
-                                guard,
-                                Some(startup_cancel),
-                            )
-                            .await
-                            .is_err()
-                        {
-                            if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
-                                runtime.emit_tui(ev);
-                            }
-                        }
-                    }
-                    PopOutcome::Stop { event } => {
-                        if let Some(ev) = event {
-                            runtime.emit_tui(ev);
-                        }
-                        running_guard.disarm();
-                        drop(guard);
-                        break;
-                    }
-                }
-            }
-        });
-        self.runtime.turn_queues.register_worker_abort(
-            &tid_for_reg,
+        let handle = tokio::runtime::Handle::current();
+        spawn_queue_worker_with_handle(
+            &handle,
+            Arc::clone(&self.runtime),
+            self.profile_service.clone(),
+            thread_id,
             worker_gen,
-            handle.abort_handle(),
+            initial_item,
         );
     }
 
@@ -217,8 +267,8 @@ impl AgentTurnService {
         queue_id: &str,
     ) -> Result<RemovedQueuedTurn, EngineError> {
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
-        let (removed, event) = self.runtime.turn_queues.remove(&canonical_id, queue_id)?;
-        self.runtime.emit_tui(event);
+        let (removed, plan) = self.runtime.turn_queues.remove(&canonical_id, queue_id)?;
+        finish_drain_resume(&self.runtime, canonical_id, plan);
         Ok(removed)
     }
 
