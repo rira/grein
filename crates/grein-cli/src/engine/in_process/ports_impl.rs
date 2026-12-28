@@ -590,7 +590,7 @@ impl EngineEventPort for InProcessEngine {
     async fn subscribe_events(
         &self,
     ) -> Result<Option<mpsc::Receiver<EngineStreamEvent>>, EngineError> {
-        Ok(Some(InProcessEngine::subscribe_tui_events(self)))
+        Ok(self.runtime.event_bus.try_subscribe())
     }
 
     async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {

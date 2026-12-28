@@ -231,7 +231,7 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
     mut writer: OwnedWriteHalf,
     mut backoff: ReconnectBackoff,
 ) -> mpsc::Receiver<EngineStreamEvent> {
-    let (tx, rx) = mpsc::channel(1024);
+    let (tx, rx) = mpsc::channel(4096);
     tokio::spawn(async move {
         let mut line = String::new();
 

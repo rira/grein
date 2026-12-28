@@ -19,10 +19,11 @@ struct ChildTimestamps {
 }
 
 fn subagent_child_order_key<'a>(span: &'a ExecutionSpan, subagent_id: &str) -> (u8, u64, &'a str) {
-    let prefix = format!("subchild:{subagent_id}:");
     if let Some(idx) = span
         .span_id
-        .strip_prefix(&prefix)
+        .strip_prefix("subchild:")
+        .and_then(|r| r.strip_prefix(subagent_id))
+        .and_then(|r| r.strip_prefix(':'))
         .and_then(|raw| raw.parse::<u64>().ok())
     {
         (0, idx, span.span_id.as_str())
@@ -851,5 +852,93 @@ mod tests {
         assert!(fx.delete_children_of.is_empty());
         assert!(fx.emit.is_empty());
         assert!(fx.persist.is_empty());
+    }
+
+    #[test]
+    fn handle_subagent_transcript_replace_empty_clears_existing_children() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+
+        let entries = vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Read".into(),
+            detail: Some("main.rs".into()),
+            timestamp_ms: Some(10),
+        }];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-empty",
+            1,
+            &entries,
+            true,
+            10,
+            &mut fx,
+        );
+        assert!(tracker.spans.contains_key("subchild:sa-empty:0"));
+        fx.delete_children_of.clear();
+
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-empty",
+            2,
+            &[],
+            true,
+            20,
+            &mut fx,
+        );
+        assert_eq!(
+            fx.delete_children_of,
+            vec![("t-1".to_string(), "subagent:sa-empty".to_string())]
+        );
+        assert!(!tracker.spans.contains_key("subchild:sa-empty:0"));
+    }
+
+    #[test]
+    fn handle_subagent_transcript_replace_identity_mismatch_deletes_and_rebuilds() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+
+        let first = vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Read".into(),
+            detail: Some("a.rs".into()),
+            timestamp_ms: Some(10),
+        }];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-mismatch",
+            1,
+            &first,
+            true,
+            10,
+            &mut fx,
+        );
+        fx.delete_children_of.clear();
+
+        let replaced = vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Glob".into(),
+            detail: Some("**/*.rs".into()),
+            timestamp_ms: Some(20),
+        }];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-mismatch",
+            2,
+            &replaced,
+            true,
+            20,
+            &mut fx,
+        );
+        assert_eq!(
+            fx.delete_children_of,
+            vec![("t-1".to_string(), "subagent:sa-mismatch".to_string())]
+        );
+        assert!(!tracker.spans.contains_key("subchild:sa-mismatch:0"));
+        assert!(tracker.spans.contains_key("subchild:sa-mismatch:1"));
     }
 }

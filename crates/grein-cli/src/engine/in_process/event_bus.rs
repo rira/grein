@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use grein_core::port::dto::EngineStreamEvent;
@@ -17,6 +18,7 @@ type EventTap = Arc<dyn Fn(&EngineStreamEvent) + Send + Sync>;
 pub(super) struct EventBus {
     subscribers: Arc<Mutex<Vec<mpsc::Sender<EngineStreamEvent>>>>,
     taps: Arc<Mutex<Vec<EventTap>>>,
+    closed: AtomicBool,
 }
 
 impl EventBus {
@@ -110,6 +112,16 @@ impl EventBus {
         rx
     }
 
+    pub(super) fn try_subscribe(&self) -> Option<mpsc::Receiver<EngineStreamEvent>> {
+        let (tx, rx) = mpsc::channel(EVENT_BUS_CHANNEL_CAPACITY);
+        let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        subs.push(tx);
+        Some(rx)
+    }
+
     pub(super) fn emitter_callback(&self) -> Arc<dyn Fn(EngineStreamEvent) + Send + Sync> {
         let subs_ref = Arc::clone(&self.subscribers);
         let taps_ref = Arc::clone(&self.taps);
@@ -128,6 +140,7 @@ impl EventBus {
     pub(super) fn clear(&self) {
         let cleared = {
             let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
+            self.closed.store(true, Ordering::Release);
             std::mem::take(&mut *subs)
         };
         drop(cleared);

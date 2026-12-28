@@ -120,19 +120,9 @@ async fn test_listener_bounds_event_drain_before_servicing_cmd_rx() {
 
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    for i in 0..200 {
-        ev_tx
-            .send(DriverEvent::StreamChunk {
-                session_id: "s-flood".into(),
-                text: format!("flood-{i} "),
-                parent_tool_use_id: None,
-            })
-            .expect("enqueue flood event");
-    }
-    let (reply_tx, reply_rx) = oneshot::channel();
-    cmd_tx
-        .send(SessionListenerCmd::PrepareSolicited { reply_tx })
-        .expect("enqueue cmd");
+    let (done_tx, done_rx) = oneshot::channel();
+    let (start_ack_tx, start_ack_rx) = oneshot::channel();
+    let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
 
     let h = spawn_session_listener(
         Arc::clone(&engine.runtime),
@@ -145,18 +135,89 @@ async fn test_listener_bounds_event_drain_before_servicing_cmd_rx() {
         cmd_rx,
     );
 
-    let _prepared_leaf = reply_rx.await.expect("prepare reply");
-    let mut chunks_before_prepare = 0usize;
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx,
+            ack_tx: start_ack_tx,
+        })
+        .expect("enqueue start");
+    start_ack_rx.await.expect("start ack");
+
+    ev_tx
+        .send(DriverEvent::ToolCall {
+            session_id: "s-flood".into(),
+            tool_call_id: "tc-abort-marker".into(),
+            name: "bash".into(),
+            title: "Run marker".into(),
+            args: json!({"command": "echo ok"}),
+            kind: Some("execute".into()),
+            claude_tool_name: Some("Bash".into()),
+            status: "in_progress".into(),
+            raw_input: None,
+            parent_tool_use_id: None,
+        })
+        .expect("enqueue tool marker");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(
+                ev,
+                EngineStreamEvent::ToolActivityUpdated {
+                    tool_name: Some(_),
+                    ..
+                }
+            ) {
+                return;
+            }
+        }
+        panic!("event stream closed before tool activity marker");
+    })
+    .await
+    .expect("tool activity marker timed out");
+
+    for i in 0..200 {
+        ev_tx
+            .send(DriverEvent::StreamChunk {
+                session_id: "s-flood".into(),
+                text: format!("flood-{i} "),
+                parent_tool_use_id: None,
+            })
+            .expect("enqueue flood event");
+    }
+    cmd_tx
+        .send(SessionListenerCmd::AbortSolicited {
+            ack_tx: abort_ack_tx,
+        })
+        .expect("enqueue abort");
+
+    let already_emitted = abort_ack_rx.await.expect("abort ack");
+    assert!(!already_emitted);
+    assert!(done_rx.await.is_err(), "aborted turn must drop done_tx");
+
+    let mut chunks_before_abort = 0usize;
+    let mut saw_abort_tool_clear = false;
     while let Ok(ev) = rx.try_recv() {
-        if matches!(ev, EngineStreamEvent::StreamChunk { .. }) {
-            chunks_before_prepare += 1;
+        match ev {
+            EngineStreamEvent::StreamChunk { .. } => chunks_before_abort += 1,
+            EngineStreamEvent::ToolActivityUpdated {
+                tool_name: None, ..
+            } => {
+                saw_abort_tool_clear = true;
+                break;
+            }
+            _ => {}
         }
     }
     assert!(
-        chunks_before_prepare >= MAX_CONSECUTIVE_EVENTS_BEFORE_CMD && chunks_before_prepare < 200,
-        "cmd_rx must be serviced before all 200 flooded events drain (saw {chunks_before_prepare})"
+        saw_abort_tool_clear,
+        "abort must emit ToolActivityUpdated(None)"
+    );
+    assert!(
+        chunks_before_abort <= MAX_CONSECUTIVE_EVENTS_BEFORE_CMD,
+        "abort must preempt flooded events after at most {MAX_CONSECUTIVE_EVENTS_BEFORE_CMD} chunks (saw {chunks_before_abort})"
     );
 
+    drop(ev_tx);
     drop(cmd_tx);
     h.await.expect("listener exit");
     let _ = driver.shutdown().await;

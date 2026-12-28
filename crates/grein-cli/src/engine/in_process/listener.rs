@@ -43,6 +43,7 @@ pub(super) struct ListenerContext {
     pub(super) user_chunk_buf: String,
     pub(super) tool_tracker: ListenerToolTracker,
     pub(super) unsolicited_tracker: UnsolicitedActivityTracker,
+    child_tool_call_ids: std::collections::HashSet<String>,
 }
 
 impl ListenerContext {
@@ -164,7 +165,9 @@ impl ListenerContext {
                     .as_deref()
                     .map(str::trim)
                     .is_some_and(|s| !s.is_empty());
-                if !is_child_tool_call {
+                if is_child_tool_call {
+                    self.child_tool_call_ids.insert(tool_call_id.clone());
+                } else {
                     self.runtime
                         .capture_pre_tool_snapshot(
                             &self.thread_id,
@@ -211,6 +214,12 @@ impl ListenerContext {
                     &status,
                     parent_tool_use_id.as_deref(),
                 );
+                if matches!(
+                    status.to_ascii_lowercase().as_str(),
+                    "completed" | "failed" | "cancelled" | "canceled" | "done" | "error"
+                ) {
+                    self.child_tool_call_ids.remove(&tool_call_id);
+                }
                 let ctx = ListenerToolContext {
                     runtime: &self.runtime,
                     observer: self.subagent_observer.as_ref(),
@@ -367,7 +376,9 @@ impl ListenerContext {
                 })
                 .await
                 .unwrap_or((None, PolicyDecision::Deny));
-                if !matches!(decision, PolicyDecision::Deny) {
+                if !matches!(decision, PolicyDecision::Deny)
+                    && !self.child_tool_call_ids.contains(&tool_call_id)
+                {
                     self.runtime
                         .capture_pre_tool_snapshot(
                             &self.thread_id,
@@ -726,6 +737,39 @@ pub(super) fn spawn_session_listener(
     )
 }
 
+fn is_turn_starting_cmd(cmd: &SessionListenerCmd) -> bool {
+    matches!(
+        cmd,
+        SessionListenerCmd::PrepareSolicited { .. } | SessionListenerCmd::StartSolicited { .. }
+    )
+}
+
+fn dispatch_cmd(ctx: &mut ListenerContext, cmd: SessionListenerCmd) {
+    if matches!(cmd, SessionListenerCmd::StartSolicited { .. }) {
+        ctx.child_tool_call_ids.clear();
+    }
+    ctx.handle_cmd(cmd);
+}
+
+async fn drain_events_on_cmd_disconnect(
+    ctx: &mut ListenerContext,
+    events: &mut mpsc::UnboundedReceiver<DriverEvent>,
+) {
+    for _ in 0..MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
+        match events.try_recv() {
+            Ok(ev) => ctx.handle_event(ev).await,
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                ctx.handle_stream_closed();
+                return;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => return,
+        }
+    }
+    if events.is_closed() && events.is_empty() {
+        ctx.handle_stream_closed();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_session_listener_with_observer(
     runtime: Arc<EngineRuntime>,
@@ -756,30 +800,48 @@ pub(super) fn spawn_session_listener_with_observer(
             user_chunk_buf: String::new(),
             tool_tracker,
             unsolicited_tracker: UnsolicitedActivityTracker::default(),
+            child_tool_call_ids: std::collections::HashSet::new(),
         };
 
         let mut consecutive_events: usize = 0;
+        let mut pending_cmd: Option<SessionListenerCmd> = None;
         loop {
-            if consecutive_events >= MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
-                consecutive_events = 0;
-                match cmd_rx.try_recv() {
-                    Ok(cmd) => {
-                        ctx.handle_cmd(cmd);
+            if let Some(cmd) = pending_cmd.take() {
+                match events.try_recv() {
+                    Ok(ev) => {
+                        pending_cmd = Some(cmd);
+                        ctx.handle_event(ev).await;
                         continue;
                     }
                     Err(mpsc::error::TryRecvError::Disconnected) => {
-                        while let Ok(ev) = events.try_recv() {
-                            ctx.handle_event(ev).await;
-                        }
-                        if matches!(
-                            events.try_recv(),
-                            Err(mpsc::error::TryRecvError::Disconnected)
-                        ) {
-                            ctx.handle_stream_closed();
-                        }
+                        ctx.handle_stream_closed();
                         break;
                     }
-                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Empty) => {
+                        consecutive_events = 0;
+                        dispatch_cmd(&mut ctx, cmd);
+                        continue;
+                    }
+                }
+            }
+            if consecutive_events >= MAX_CONSECUTIVE_EVENTS_BEFORE_CMD {
+                match cmd_rx.try_recv() {
+                    Ok(cmd) if !is_turn_starting_cmd(&cmd) => {
+                        consecutive_events = 0;
+                        dispatch_cmd(&mut ctx, cmd);
+                        continue;
+                    }
+                    Ok(turn_start_cmd) => {
+                        pending_cmd = Some(turn_start_cmd);
+                        continue;
+                    }
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        drain_events_on_cmd_disconnect(&mut ctx, &mut events).await;
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => {
+                        consecutive_events = 0;
+                    }
                 }
             }
 
@@ -803,19 +865,11 @@ pub(super) fn spawn_session_listener_with_observer(
                 }
                 cmd_opt = cmd_rx.recv() => {
                     let Some(cmd) = cmd_opt else {
-                        while let Ok(ev) = events.try_recv() {
-                            ctx.handle_event(ev).await;
-                        }
-                        if matches!(
-                            events.try_recv(),
-                            Err(mpsc::error::TryRecvError::Disconnected)
-                        ) {
-                            ctx.handle_stream_closed();
-                        }
+                        drain_events_on_cmd_disconnect(&mut ctx, &mut events).await;
                         break;
                     };
                     consecutive_events = 0;
-                    ctx.handle_cmd(cmd);
+                    dispatch_cmd(&mut ctx, cmd);
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {
                     consecutive_events = 0;
