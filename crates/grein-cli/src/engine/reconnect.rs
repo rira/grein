@@ -109,6 +109,8 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "session.list_profiles"
             | "profiles.set_default"
             | "policy.set_approval_mode"
+            | "review.get"
+            | "review.list"
     )
 }
 

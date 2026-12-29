@@ -387,6 +387,7 @@ macro_rules! impl_default_auxiliary_ports {
         impl crate::engine::WorktreeUseCasePort for $ty {}
         impl crate::engine::RaceUseCasePort for $ty {}
         impl crate::engine::SnapshotUseCasePort for $ty {}
+        impl crate::engine::ReviewInboxPort for $ty {}
         impl crate::engine::AutocompleteContextPort for $ty {}
     };
 }

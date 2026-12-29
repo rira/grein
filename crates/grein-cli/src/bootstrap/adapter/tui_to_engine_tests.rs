@@ -96,6 +96,7 @@ impl TerminalPtyUseCasePort for QuotaErrorEngine {}
 impl WorktreeUseCasePort for QuotaErrorEngine {}
 impl crate::engine::RaceUseCasePort for QuotaErrorEngine {}
 impl crate::engine::SnapshotUseCasePort for QuotaErrorEngine {}
+impl crate::engine::ReviewInboxPort for QuotaErrorEngine {}
 impl AutocompleteContextPort for QuotaErrorEngine {}
 #[async_trait::async_trait]
 impl EngineEventPort for QuotaErrorEngine {
