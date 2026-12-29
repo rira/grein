@@ -108,6 +108,30 @@ impl UserPrefsStore {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        let ends_with_sep_or_empty = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let bytes = path.as_os_str().as_bytes();
+                matches!(bytes.last(), Some(b'/') | Some(b'\\') | None)
+            }
+            #[cfg(not(unix))]
+            {
+                let s = path.to_string_lossy();
+                s.is_empty() || s.ends_with(['/', '\\'])
+            }
+        };
+        if ends_with_sep_or_empty
+            || !matches!(
+                path.components().next_back(),
+                Some(std::path::Component::Normal(_))
+            )
+            || !has_explicit_final_dir_segment(path)
+        {
+            return Err(CoreError::Storage(
+                "prefs database path must include a private parent directory".to_string(),
+            ));
+        }
         let raw_parent_explicit = {
             #[cfg(unix)]
             {
@@ -149,28 +173,12 @@ impl UserPrefsStore {
         })?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
-
             let expected_uid = crate::paths::current_effective_uid();
             for suffix in ["-wal", "-shm", "-journal"] {
                 let sidecar = sidecar_path(path, suffix);
                 tighten_existing_sidecar(&sidecar, expected_uid)?;
             }
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path)
-                .map_err(|e| {
-                    CoreError::Storage(format!(
-                        "failed to open preferences database '{}': {e}",
-                        path.display()
-                    ))
-                })?;
-            verify_and_tighten_file(&file, path, "preferences database", expected_uid)?;
-            drop(file);
+            ensure_private_db_file(path, expected_uid)?;
         }
         let open_path = match (parent_dir.canonicalize(), path.file_name()) {
             (Ok(dir), Some(name)) => dir.join(name),
@@ -472,18 +480,21 @@ fn sidecar_path(base: &Path, suffix: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn verify_and_tighten_file(
-    file: &std::fs::File,
+fn check_metadata_owner_and_type(
+    meta: &std::fs::Metadata,
     path: &Path,
     label: &str,
     expected_uid: u32,
 ) -> Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::MetadataExt;
 
-    let meta = file.metadata().map_err(|e| {
-        CoreError::Storage(format!("failed to stat {label} '{}': {e}", path.display()))
-    })?;
-    if !meta.is_file() {
+    if meta.file_type().is_symlink() {
+        return Err(CoreError::Storage(format!(
+            "refusing symlink {label} '{}'",
+            path.display()
+        )));
+    }
+    if !meta.file_type().is_file() {
         return Err(CoreError::Storage(format!(
             "{label} path '{}' is not a regular file",
             path.display()
@@ -497,6 +508,22 @@ fn verify_and_tighten_file(
             expected_uid
         )));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_and_tighten_file(
+    file: &std::fs::File,
+    path: &Path,
+    label: &str,
+    expected_uid: u32,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let meta = file.metadata().map_err(|e| {
+        CoreError::Storage(format!("failed to stat {label} '{}': {e}", path.display()))
+    })?;
+    check_metadata_owner_and_type(&meta, path, label, expected_uid)?;
     if (meta.permissions().mode() & 0o777) != 0o600 {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|e| {
@@ -510,9 +537,23 @@ fn verify_and_tighten_file(
 }
 
 #[cfg(unix)]
-fn tighten_existing_sidecar(path: &Path, expected_uid: u32) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+fn tighten_existing_file(path: &Path, label: &str, expected_uid: u32) -> Result<bool> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => {
+            return Err(CoreError::Storage(format!(
+                "failed to stat {label} '{}': {err}",
+                path.display()
+            )));
+        }
+    };
+    check_metadata_owner_and_type(&meta, path, label, expected_uid)?;
+    if (meta.permissions().mode() & 0o777) == 0o600 {
+        return Ok(true);
+    }
     let file = match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -520,15 +561,55 @@ fn tighten_existing_sidecar(path: &Path, expected_uid: u32) -> Result<()> {
         .open(path)
     {
         Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(err) => {
             return Err(CoreError::Storage(format!(
-                "failed to open preferences sidecar '{}': {err}",
+                "failed to open {label} '{}': {err}",
                 path.display()
             )));
         }
     };
-    verify_and_tighten_file(&file, path, "preferences sidecar", expected_uid)
+    verify_and_tighten_file(&file, path, label, expected_uid)?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn ensure_private_db_file(path: &Path, expected_uid: u32) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if tighten_existing_file(path, "preferences database", expected_uid)? {
+        return Ok(());
+    }
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => verify_and_tighten_file(&file, path, "preferences database", expected_uid),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            if tighten_existing_file(path, "preferences database", expected_uid)? {
+                Ok(())
+            } else {
+                Err(CoreError::Storage(format!(
+                    "preferences database '{}' disappeared during open",
+                    path.display()
+                )))
+            }
+        }
+        Err(err) => Err(CoreError::Storage(format!(
+            "failed to create preferences database '{}': {err}",
+            path.display()
+        ))),
+    }
+}
+
+#[cfg(unix)]
+fn tighten_existing_sidecar(path: &Path, expected_uid: u32) -> Result<()> {
+    let _ = tighten_existing_file(path, "preferences sidecar", expected_uid)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -807,3 +888,7 @@ mod tests {
         assert_eq!(db_mode, 0o600);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_open.rs"]
+mod tests_open;

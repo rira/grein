@@ -424,19 +424,21 @@ impl SqliteStorage {
     }
 
     pub fn get_race(&self, race_id: &RaceId) -> Result<Option<RaceSnapshot>> {
-        let conn = self.lock()?;
-        load_race_by_id(&conn, race_id)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        load_race_by_id(&tx, race_id)
     }
 
     pub fn list_races_for_workspace(&self, workspace_root: &str) -> Result<Vec<RaceSnapshot>> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM race_sessions
              WHERE workspace_root = ?1
              ORDER BY created_at_ms DESC, id DESC
              LIMIT ?2"
         );
-        let mut stmt = conn.prepare(&sql)?;
+        let mut stmt = tx.prepare(&sql)?;
         let mut rows = stmt.query(params![workspace_root, MAX_LIST_RACES_LIMIT])?;
         let mut races = Vec::new();
         while let Some(row) = rows.next()? {
@@ -444,18 +446,19 @@ impl SqliteStorage {
         }
         drop(rows);
         drop(stmt);
-        hydrate_racers_for_races(&conn, &mut races)?;
+        hydrate_racers_for_races(&tx, &mut races)?;
         Ok(races)
     }
 
     pub fn list_races(&self) -> Result<Vec<RaceSnapshot>> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let sql = format!(
             "SELECT {SESSION_COLUMNS} FROM race_sessions
              ORDER BY created_at_ms DESC, id DESC
              LIMIT ?1"
         );
-        let mut stmt = conn.prepare(&sql)?;
+        let mut stmt = tx.prepare(&sql)?;
         let mut rows = stmt.query(params![MAX_LIST_RACES_LIMIT])?;
         let mut races = Vec::new();
         while let Some(row) = rows.next()? {
@@ -463,13 +466,14 @@ impl SqliteStorage {
         }
         drop(rows);
         drop(stmt);
-        hydrate_racers_for_races(&conn, &mut races)?;
+        hydrate_racers_for_races(&tx, &mut races)?;
         Ok(races)
     }
 
     pub fn find_race_by_racer_thread(&self, thread_id: &ThreadId) -> Result<Option<RaceSnapshot>> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT race_id FROM race_racers WHERE thread_id = ?1")?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let mut stmt = tx.prepare("SELECT race_id FROM race_racers WHERE thread_id = ?1")?;
         let mut rows = stmt.query(params![thread_id.to_string()])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
@@ -478,7 +482,7 @@ impl SqliteStorage {
         let race_id = RaceId(parse_uuid(0, &race_id_str)?);
         drop(rows);
         drop(stmt);
-        load_race_by_id(&conn, &race_id)
+        load_race_by_id(&tx, &race_id)
     }
 
     pub fn delete_race(&self, race_id: &RaceId) -> Result<bool> {

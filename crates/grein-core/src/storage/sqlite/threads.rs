@@ -62,6 +62,12 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
 }
 
 pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Result<()> {
+    if thread.parent_thread_id == Some(thread.id) {
+        return Err(CoreError::CycleDetected(format!(
+            "thread {} cannot be its own parent",
+            thread.id
+        )));
+    }
     ensure_node_exists(conn, &thread.parent_node_id.0)?;
     if thread.active_leaf_id != thread.parent_node_id {
         ensure_node_exists(conn, &thread.active_leaf_id.0)?;
@@ -120,6 +126,20 @@ impl SqliteStorage {
         )?;
         if exists == 0 {
             return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
+        if replacement_thread.parent_thread_id == Some(replacement_thread.id) {
+            return Err(CoreError::CycleDetected(format!(
+                "thread {} cannot be its own parent",
+                replacement_thread.id
+            )));
+        }
+        if replacement_thread.id != *old_thread_id
+            && replacement_thread.parent_thread_id == Some(*old_thread_id)
+        {
+            return Err(CoreError::CycleDetected(format!(
+                "replacement thread {} cannot have replaced thread {} as parent",
+                replacement_thread.id, old_thread_id
+            )));
         }
         insert_node_with_conn(&tx, new_root)?;
         if replacement_thread.id == *old_thread_id {
@@ -260,12 +280,43 @@ impl SqliteStorage {
         old_parent_id: &ThreadId,
         new_parent_id: Option<&ThreadId>,
     ) -> Result<usize> {
-        let conn = self.lock()?;
-        let new_parent_str = new_parent_id.map(|id| id.0.to_string());
-        let affected = conn.execute(
-            "UPDATE threads SET parent_thread_id = ?1 WHERE parent_thread_id = ?2",
-            params![new_parent_str, old_parent_id.0.to_string()],
-        )?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old_parent_str = old_parent_id.0.to_string();
+        let affected = if let Some(new_parent) = new_parent_id {
+            if new_parent == old_parent_id {
+                return Err(CoreError::CycleDetected(format!(
+                    "cannot reparent children of thread {old_parent_id} onto itself"
+                )));
+            }
+            let new_parent_str = new_parent.0.to_string();
+            let creates_cycle: bool = tx.query_row(
+                "WITH RECURSIVE descendants(id) AS (
+                     SELECT id FROM threads WHERE parent_thread_id = ?1
+                     UNION
+                     SELECT t.id FROM threads t
+                     INNER JOIN descendants d ON t.parent_thread_id = d.id
+                 )
+                 SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)",
+                params![old_parent_str, new_parent_str],
+                |row| row.get(0),
+            )?;
+            if creates_cycle {
+                return Err(CoreError::CycleDetected(format!(
+                    "cannot reparent children of thread {old_parent_id} onto descendant thread {new_parent}"
+                )));
+            }
+            tx.execute(
+                "UPDATE threads SET parent_thread_id = ?1 WHERE parent_thread_id = ?2 AND id != ?1",
+                params![new_parent_str, old_parent_str],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE threads SET parent_thread_id = NULL WHERE parent_thread_id = ?1",
+                params![old_parent_str],
+            )?
+        };
+        tx.commit()?;
         Ok(affected)
     }
 

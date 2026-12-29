@@ -117,11 +117,13 @@ fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usiz
         .map(|(idx, node)| (node.span_id.clone(), idx))
         .collect();
     let mut child_counts = vec![0usize; nodes.len()];
-    for node in nodes.iter_mut() {
+    for (idx, node) in nodes.iter_mut().enumerate() {
         if let Some(parent_id) = node.parent_span_id.as_deref() {
             if let Some(&parent_idx) = index_by_id.get(parent_id) {
-                node.parent_idx = Some(parent_idx);
-                child_counts[parent_idx] += 1;
+                if parent_idx != idx {
+                    node.parent_idx = Some(parent_idx);
+                    child_counts[parent_idx] += 1;
+                }
             }
         }
     }
@@ -141,6 +143,7 @@ fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usiz
     let mut deleted_flags = vec![false; nodes.len()];
     let mut non_turn_remaining = nodes.iter().filter(|n| !n.is_turn).count();
     let mut fallback_cursor = 0usize;
+    let mut turn_fallback_cursor = 0usize;
     let mut ids_to_delete = Vec::with_capacity(to_delete.min(nodes.len()));
     while to_delete > 0 {
         let next_idx = if leaf_heap
@@ -148,10 +151,19 @@ fn compute_leaf_first_prune_ids(nodes: &mut [SpanPruneNode], mut to_delete: usiz
             .is_some_and(|Reverse((is_turn, _, _, _))| !*is_turn)
             || non_turn_remaining == 0
         {
-            let Some(Reverse((_, _, _, idx))) = leaf_heap.pop() else {
-                break;
-            };
-            idx
+            if let Some(Reverse((_, _, _, idx))) = leaf_heap.pop() {
+                idx
+            } else {
+                while turn_fallback_cursor < nodes.len() && deleted_flags[turn_fallback_cursor] {
+                    turn_fallback_cursor += 1;
+                }
+                if turn_fallback_cursor >= nodes.len() {
+                    break;
+                }
+                let idx = turn_fallback_cursor;
+                turn_fallback_cursor += 1;
+                idx
+            }
         } else {
             while fallback_cursor < nodes.len()
                 && (deleted_flags[fallback_cursor] || nodes[fallback_cursor].is_turn)
@@ -928,3 +940,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests_spans.rs"]
+mod tests_spans;

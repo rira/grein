@@ -533,3 +533,101 @@ fn list_races_hydrates_across_racer_batch_chunk_boundary() {
         expected[total_races - 1].1
     );
 }
+
+#[test]
+fn race_reads_observe_consistent_wal_snapshot_under_concurrent_writes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let dir = std::env::temp_dir().join(format!("grein-race-wal-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let db_path = dir.join("session.db");
+
+    let writer = SqliteStorage::open(&db_path).expect("open writer");
+    let reader = SqliteStorage::open(&db_path).expect("open reader");
+
+    let (node_id, parent_id) = setup_node_and_thread(&writer);
+    let r0_tid = create_child_thread(&writer, node_id, parent_id);
+    let r1_tid = create_child_thread(&writer, node_id, parent_id);
+    let workspace = "/ws/wal-snapshot";
+    let race_id = RaceId::new_v7();
+
+    let mut state_one = sample_race(
+        race_id,
+        parent_id,
+        node_id,
+        workspace,
+        1_000,
+        vec![sample_racer(0, r0_tid)],
+    );
+    state_one.prompt = "one".to_string();
+
+    let mut state_two = sample_race(
+        race_id,
+        parent_id,
+        node_id,
+        workspace,
+        1_000,
+        vec![sample_racer(0, r0_tid), sample_racer(1, r1_tid)],
+    );
+    state_two.prompt = "two".to_string();
+
+    writer.upsert_race(&state_one).expect("seed race");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_writer = Arc::clone(&stop);
+    let s1 = state_one.clone();
+    let s2 = state_two.clone();
+    let handle = std::thread::spawn(move || {
+        let mut toggle = false;
+        while !stop_writer.load(Ordering::Relaxed) {
+            let next = if toggle { &s1 } else { &s2 };
+            writer.upsert_race(next).expect("toggle race");
+            toggle = !toggle;
+        }
+    });
+
+    let assert_consistent = |snap: &RaceSnapshot, op: &str| {
+        let expected = match snap.prompt.as_str() {
+            "one" => 1,
+            "two" => 2,
+            other => panic!("unexpected prompt {other}"),
+        };
+        assert_eq!(
+            snap.racers.len(),
+            expected,
+            "{op} observed torn snapshot: prompt={} racers={}",
+            snap.prompt,
+            snap.racers.len()
+        );
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut iterations = 0usize;
+    while std::time::Instant::now() < deadline && iterations < 500 {
+        if let Some(race) = reader.get_race(&race_id).expect("get_race") {
+            assert_consistent(&race, "get_race");
+        }
+        for race in reader.list_races().expect("list_races") {
+            assert_consistent(&race, "list_races");
+        }
+        for race in reader
+            .list_races_for_workspace(workspace)
+            .expect("list_races_for_workspace")
+        {
+            assert_consistent(&race, "list_races_for_workspace");
+        }
+        if let Some(race) = reader
+            .find_race_by_racer_thread(&r0_tid)
+            .expect("find_race_by_racer_thread")
+        {
+            assert_consistent(&race, "find_race_by_racer_thread");
+        }
+        iterations += 1;
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().expect("join writer");
+    drop(reader);
+    let _ = std::fs::remove_dir_all(&dir);
+}

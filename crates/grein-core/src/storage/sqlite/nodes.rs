@@ -194,7 +194,7 @@ impl SqliteStorage {
     ) -> Result<()> {
         let conn = self.lock()?;
         conn.execute(
-            "INSERT OR IGNORE INTO node_anchors (node_id, anchor_id) VALUES (?1, ?2)",
+            "INSERT INTO node_anchors (node_id, anchor_id) VALUES (?1, ?2) ON CONFLICT(node_id, anchor_id) DO NOTHING",
             params![node_id.borrow().to_string(), anchor_id.borrow().to_string()],
         )?;
         Ok(())
@@ -314,8 +314,9 @@ impl SqliteStorage {
         }
 
         let conn = self.lock()?;
-        let mut stmt =
-            conn.prepare("SELECT content FROM nodes WHERE role = ?1 ORDER BY rowid DESC")?;
+        let mut stmt = conn.prepare(
+            "SELECT content FROM nodes WHERE role = ?1 ORDER BY created_at DESC, rowid DESC",
+        )?;
         let mut rows = stmt.query(params![AuthorRole::User.as_str()])?;
 
         let initial_cap = limit.min(256);
@@ -487,5 +488,66 @@ mod tests {
         let over_limit = ensure_under_cap(4, limit, "test_query")
             .expect_err("current_len > limit must reject the next row");
         assert!(matches!(over_limit, CoreError::Storage(_)));
+    }
+
+    #[test]
+    fn link_node_anchor_errors_on_missing_fk_and_ignores_duplicates() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let node = ConversationNode::new_root(AuthorRole::User, "hello");
+        storage.insert_node(&node).expect("insert node");
+        let anchor_id = Uuid::now_v7();
+        let anchor = Anchor {
+            level: 1,
+            title: "Title".to_string(),
+            slug: "title".to_string(),
+            line_number: 1,
+        };
+        storage
+            .insert_anchor(&anchor_id, &anchor)
+            .expect("insert anchor");
+
+        storage
+            .link_node_anchor(node.id.0, anchor_id)
+            .expect("initial link");
+        storage
+            .link_node_anchor(node.id.0, anchor_id)
+            .expect("duplicate link is ignored");
+
+        assert!(storage.link_node_anchor(Uuid::now_v7(), anchor_id).is_err());
+        assert!(storage.link_node_anchor(node.id.0, Uuid::now_v7()).is_err());
+    }
+
+    #[test]
+    fn list_recent_user_prompts_orders_by_created_at_desc_then_rowid_desc() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        {
+            let conn = storage.lock().expect("lock sqlite");
+            for (prompt, created_at) in [
+                ("newer-ts-lower-rowid", 300_i64),
+                ("tie-first-inserted", 200_i64),
+                ("tie-second-inserted", 200_i64),
+                ("older-ts-higher-rowid", 100_i64),
+            ] {
+                conn.execute(
+                    "INSERT INTO nodes (id, parent_id, role, content, created_at)
+                     VALUES (?1, NULL, 'user', ?2, ?3)",
+                    params![Uuid::now_v7().to_string(), prompt, created_at],
+                )
+                .expect("insert prompt node");
+            }
+        }
+
+        let prompts = storage
+            .list_recent_user_prompts(10)
+            .expect("list recent prompts");
+        assert_eq!(
+            prompts,
+            vec![
+                "newer-ts-lower-rowid",
+                "tie-second-inserted",
+                "tie-first-inserted",
+                "older-ts-higher-rowid",
+            ]
+        );
     }
 }

@@ -439,3 +439,130 @@ fn insert_anchor_rejects_line_number_exceeding_i64_max() {
     assert!(matches!(err, CoreError::Validation(_)));
     assert!(storage.get_anchor(anchor_id).expect("get anchor").is_none());
 }
+
+#[test]
+fn reparent_child_threads_rejects_self_and_descendant_cycles() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let root = ConversationNode::new_root(AuthorRole::System, "root");
+    storage.insert_node(&root).expect("insert root");
+    let anchor_id = AnchorId::new_v7();
+
+    let a = storage
+        .create_thread_with_title(root.id, anchor_id, "A")
+        .expect("create A");
+    let b = storage
+        .create_thread_with_parent(root.id, anchor_id, Some("B"), Some(a))
+        .expect("create B");
+    let c = storage
+        .create_thread_with_parent(root.id, anchor_id, Some("C"), Some(b))
+        .expect("create C");
+    let unrelated = storage
+        .create_thread_with_title(root.id, anchor_id, "U")
+        .expect("create unrelated");
+
+    assert!(storage.reparent_child_threads(&a, Some(&a)).is_err());
+    assert!(storage.reparent_child_threads(&a, Some(&b)).is_err());
+    assert!(storage.reparent_child_threads(&a, Some(&c)).is_err());
+
+    assert_eq!(
+        storage
+            .get_thread(b)
+            .expect("get B")
+            .expect("B exists")
+            .parent_thread_id,
+        Some(a)
+    );
+    assert_eq!(
+        storage
+            .get_thread(c)
+            .expect("get C")
+            .expect("C exists")
+            .parent_thread_id,
+        Some(b)
+    );
+
+    assert_eq!(
+        storage
+            .reparent_child_threads(&a, Some(&unrelated))
+            .expect("valid reparent"),
+        1
+    );
+    assert_eq!(
+        storage
+            .get_thread(b)
+            .expect("get B")
+            .expect("B exists")
+            .parent_thread_id,
+        Some(unrelated)
+    );
+}
+
+#[test]
+fn insert_thread_and_replace_thread_root_reject_self_and_replaced_parent_cycles() {
+    let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+    let root = ConversationNode::new_root(AuthorRole::System, "root");
+    storage.insert_node(&root).expect("insert root");
+    let anchor_id = AnchorId::new_v7();
+
+    let self_tid = ThreadId::new_v7();
+    let mut self_thread = Thread::new(self_tid, root.id, anchor_id, root.id, ThreadStatus::Idle);
+    self_thread.parent_thread_id = Some(self_tid);
+    assert!(storage.insert_thread(&self_thread).is_err());
+    assert!(storage.get_thread(self_tid).expect("get self").is_none());
+
+    let existing_tid = storage
+        .create_thread_with_title(root.id, anchor_id, "Existing")
+        .expect("create existing");
+
+    let new_root_same = ConversationNode::new_root(AuthorRole::System, "new root same");
+    let mut same_replacement = storage
+        .get_thread(existing_tid)
+        .expect("get existing")
+        .expect("existing present");
+    same_replacement.set_root_node(new_root_same.id);
+    same_replacement.set_active_leaf(new_root_same.id);
+    same_replacement.parent_thread_id = Some(existing_tid);
+    assert!(storage
+        .replace_thread_root(&existing_tid, &new_root_same, &same_replacement)
+        .is_err());
+    assert!(storage
+        .get_node(new_root_same.id.0)
+        .expect("get same root")
+        .is_none());
+
+    let new_root_cross = ConversationNode::new_root(AuthorRole::System, "new root cross");
+    let cross_tid = ThreadId::new_v7();
+    let mut cross_self = Thread::new(
+        cross_tid,
+        new_root_cross.id,
+        anchor_id,
+        new_root_cross.id,
+        ThreadStatus::Idle,
+    );
+    cross_self.parent_thread_id = Some(cross_tid);
+    assert!(storage
+        .replace_thread_root(&existing_tid, &new_root_cross, &cross_self)
+        .is_err());
+
+    let new_root_old_parent = ConversationNode::new_root(AuthorRole::System, "new root old parent");
+    let cross_old_parent_tid = ThreadId::new_v7();
+    let mut cross_old_parent = Thread::new(
+        cross_old_parent_tid,
+        new_root_old_parent.id,
+        anchor_id,
+        new_root_old_parent.id,
+        ThreadStatus::Idle,
+    );
+    cross_old_parent.parent_thread_id = Some(existing_tid);
+    assert!(storage
+        .replace_thread_root(&existing_tid, &new_root_old_parent, &cross_old_parent)
+        .is_err());
+    assert!(storage
+        .get_thread(existing_tid)
+        .expect("existing preserved")
+        .is_some());
+    assert!(storage
+        .get_thread(cross_old_parent_tid)
+        .expect("cross not inserted")
+        .is_none());
+}
