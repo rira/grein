@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 const MAX_DIFF_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TOTAL_DIFF_BYTES: usize = 8 * 1024 * 1024;
@@ -32,10 +34,36 @@ impl TextDiffer for SimilarTextDiffer {
     }
 }
 
+fn check_diff_control(deadline: Option<Instant>, cancel: Option<&AtomicBool>) -> io::Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "shadow diff cancelled",
+        ));
+    }
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "shadow diff deadline exceeded",
+        ));
+    }
+    Ok(())
+}
+
 fn collect_all_relative_files(
     dir: &Path,
     exclude_paths: &[PathBuf],
 ) -> io::Result<BTreeSet<PathBuf>> {
+    collect_all_relative_files_cancellable(dir, exclude_paths, None, None)
+}
+
+fn collect_all_relative_files_cancellable(
+    dir: &Path,
+    exclude_paths: &[PathBuf],
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<BTreeSet<PathBuf>> {
+    check_diff_control(deadline, cancel)?;
     let mut set = BTreeSet::new();
     if !dir.is_dir() {
         return Ok(set);
@@ -73,10 +101,8 @@ fn collect_all_relative_files(
             if entry.file_type().is_symlink() {
                 return false;
             }
-            if let Some(name) = entry.file_name().to_str() {
-                if name == ".git" || name == crate::shadow::SHADOW_META_FILE {
-                    return false;
-                }
+            if crate::shadow::is_protected_name(entry.file_name()) {
+                return false;
             }
             if entry.depth() > 0
                 && entry.file_type().is_dir()
@@ -89,6 +115,7 @@ fn collect_all_relative_files(
         });
 
     for entry in walker {
+        check_diff_control(deadline, cancel)?;
         let entry = entry?;
         if entry.depth() > 0 && entry.file_type().is_file() {
             if let Ok(rel) = entry.path().strip_prefix(&dir_canon) {
@@ -156,6 +183,15 @@ enum ReadFileOutcome {
 }
 
 fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
+    read_bounded_cancellable(path, None, None)
+}
+
+fn read_bounded_cancellable(
+    path: &Path,
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<ReadFileOutcome> {
+    check_diff_control(deadline, cancel)?;
     let file = match open_nofollow_read(path) {
         Ok(f) => f,
         Err(err) if is_symlink_open_error(&err) => {
@@ -177,6 +213,7 @@ fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
     let mut buf = Vec::with_capacity((meta.len() as usize).min(MAX_DIFF_FILE_BYTES));
     let mut chunk = [0u8; COMPARE_CHUNK_SIZE];
     loop {
+        check_diff_control(deadline, cancel)?;
         match limited.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
@@ -193,6 +230,16 @@ fn read_bounded(path: &Path) -> io::Result<ReadFileOutcome> {
 }
 
 fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
+    files_equal_cancellable(a, b, None, None)
+}
+
+fn files_equal_cancellable(
+    a: &Path,
+    b: &Path,
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<bool> {
+    check_diff_control(deadline, cancel)?;
     let mut file_a = match open_nofollow_read(a) {
         Ok(f) => f,
         Err(err) if err.kind() == io::ErrorKind::NotFound || is_symlink_open_error(&err) => {
@@ -218,12 +265,14 @@ fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
     let mut buf_a = vec![0u8; COMPARE_CHUNK_SIZE];
     let mut buf_b = vec![0u8; COMPARE_CHUNK_SIZE];
     loop {
+        check_diff_control(deadline, cancel)?;
         let na = read_with_eintr(&mut file_a, &mut buf_a)?;
         if na == 0 {
             return Ok(true);
         }
         let mut total_b = 0usize;
         while total_b < na {
+            check_diff_control(deadline, cancel)?;
             let nb = read_with_eintr(&mut file_b, &mut buf_b[total_b..na])?;
             if nb == 0 {
                 return Ok(false);
@@ -302,8 +351,26 @@ pub fn compute_directory_diff_stats_with_excludes(
     shadow: &Path,
     exclude_paths: &[PathBuf],
 ) -> io::Result<(usize, usize, usize)> {
-    let primary_files = collect_all_relative_files(primary, exclude_paths)?;
-    let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
+    compute_directory_diff_stats_with_excludes_cancellable(
+        primary,
+        shadow,
+        exclude_paths,
+        None,
+        None,
+    )
+}
+
+pub(crate) fn compute_directory_diff_stats_with_excludes_cancellable(
+    primary: &Path,
+    shadow: &Path,
+    exclude_paths: &[PathBuf],
+    deadline: Option<Instant>,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<(usize, usize, usize)> {
+    let primary_files =
+        collect_all_relative_files_cancellable(primary, exclude_paths, deadline, cancel)?;
+    let shadow_files =
+        collect_all_relative_files_cancellable(shadow, exclude_paths, deadline, cancel)?;
     let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
 
     let mut files_changed = 0usize;
@@ -311,6 +378,7 @@ pub fn compute_directory_diff_stats_with_excludes(
     let mut deletions = 0usize;
 
     for rel_path in all_files {
+        check_diff_control(deadline, cancel)?;
         let in_primary = primary_files.contains(&rel_path);
         let in_shadow = shadow_files.contains(&rel_path);
         let p_path = primary.join(&rel_path);
@@ -326,7 +394,11 @@ pub fn compute_directory_diff_stats_with_excludes(
         } else {
             None
         };
-        if in_primary && in_shadow && p_len == s_len && files_equal(&p_path, &s_path)? {
+        if in_primary
+            && in_shadow
+            && p_len == s_len
+            && files_equal_cancellable(&p_path, &s_path, deadline, cancel)?
+        {
             continue;
         }
 
@@ -338,7 +410,7 @@ pub fn compute_directory_diff_stats_with_excludes(
         }
 
         let p_bytes = if in_primary {
-            match read_bounded(&p_path)? {
+            match read_bounded_cancellable(&p_path, deadline, cancel)? {
                 ReadFileOutcome::Bytes(b) => Some(b),
                 ReadFileOutcome::TooLarge => None,
                 ReadFileOutcome::Skipped => continue,
@@ -347,7 +419,7 @@ pub fn compute_directory_diff_stats_with_excludes(
             Some(Vec::new())
         };
         let s_bytes = if in_shadow {
-            match read_bounded(&s_path)? {
+            match read_bounded_cancellable(&s_path, deadline, cancel)? {
                 ReadFileOutcome::Bytes(b) => Some(b),
                 ReadFileOutcome::TooLarge => None,
                 ReadFileOutcome::Skipped => continue,
@@ -587,5 +659,59 @@ mod tests {
             read_bounded(&link).expect("read symlink"),
             ReadFileOutcome::Skipped
         ));
+    }
+
+    #[test]
+    fn diff_skips_grein_staging_entries_consistently_with_shadow() {
+        let temp = TempDir::new().expect("tempdir");
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        fs::create_dir_all(&a).expect("mkdir a");
+        fs::create_dir_all(&b).expect("mkdir b");
+        fs::create_dir_all(b.join(".grein-staging-abc123")).expect("mkdir staging dir");
+        fs::write(b.join(".grein-staging-abc123/tmp.txt"), "staging\n").expect("write staging");
+        fs::write(b.join(".grein-staging-file"), "staging-file\n").expect("write staging file");
+
+        assert!(!has_dirty_files(&a, &b, &[]).expect("has_dirty_files"));
+        assert_eq!(
+            count_dirty_files(&a, &b, &[]).expect("count_dirty_files"),
+            0
+        );
+        assert_eq!(
+            compute_directory_diff_stats_with_excludes(&a, &b, &[]).expect("stats"),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn diff_stats_cancellable_honors_cancel_and_deadline() {
+        let temp = TempDir::new().expect("tempdir");
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        fs::create_dir_all(&a).expect("mkdir a");
+        fs::create_dir_all(&b).expect("mkdir b");
+        fs::write(b.join("f.txt"), "hello\n").expect("write");
+
+        let cancelled = AtomicBool::new(true);
+        let cancel_err = compute_directory_diff_stats_with_excludes_cancellable(
+            &a,
+            &b,
+            &[],
+            None,
+            Some(&cancelled),
+        )
+        .expect_err("expected cancellation error");
+        assert_eq!(cancel_err.kind(), io::ErrorKind::Interrupted);
+
+        let expired = Instant::now() - std::time::Duration::from_millis(1);
+        let timeout_err = compute_directory_diff_stats_with_excludes_cancellable(
+            &a,
+            &b,
+            &[],
+            Some(expired),
+            None,
+        )
+        .expect_err("expected deadline timeout");
+        assert_eq!(timeout_err.kind(), io::ErrorKind::TimedOut);
     }
 }

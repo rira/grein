@@ -109,6 +109,53 @@ fn live_fg_pgid(fd: libc::c_int) -> Option<libc::pid_t> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn parse_proc_stat_state_and_pgrp(stat: &str) -> Option<(char, libc::pid_t)> {
+    let after_comm = stat.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_ascii_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let _ppid = fields.next()?;
+    let pgrp = fields.next()?.parse::<libc::pid_t>().ok()?;
+    Some((state, pgrp))
+}
+
+#[cfg(unix)]
+pub(super) fn process_group_has_other_live_member(pgid: libc::pid_t) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return process_group_alive(pgid);
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Ok(member_pid) = name.parse::<libc::pid_t>() else {
+                continue;
+            };
+            if member_pid <= 0 || member_pid == pgid {
+                continue;
+            }
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            if let Some((state, member_pgrp)) = parse_proc_stat_state_and_pgrp(&stat) {
+                if member_pgrp == pgid && !matches!(state, 'Z' | 'X' | 'x') {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        process_group_alive(pgid)
+    }
+}
+
 #[cfg(unix)]
 fn process_group_alive(pgid: libc::pid_t) -> bool {
     if pgid <= 1 {
@@ -649,8 +696,12 @@ impl Drop for InteractivePtySession {
                             }
                             exited
                         };
-                        let pg_alive =
-                            should_signal_pgid(pid, *reaped, live_fg) && process_group_alive(pid);
+                        let pg_alive = should_signal_pgid(pid, *reaped, live_fg)
+                            && if exited {
+                                process_group_has_other_live_member(pid)
+                            } else {
+                                process_group_alive(pid)
+                            };
                         if exited && !pg_alive && !*reaped {
                             *reaped = guard.reaped || guard.try_wait().is_some();
                         }

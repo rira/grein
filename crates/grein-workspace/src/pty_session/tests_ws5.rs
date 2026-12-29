@@ -264,3 +264,79 @@ fn test_reader_reply_try_write_does_not_block_when_write_lock_contended() {
     );
     assert_eq!(&buf[..n as usize], b"\x1b[?62;c\x1b[1;1R");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reap_child_on_eof_reaps_zombie_leader_without_spurious_grace_sleep() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "exit 7"]);
+    // SAFETY: `setpgid(0, 0)` is async-signal-safe and puts the child in its own process group.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setpgid(0, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().expect("spawn short-lived child");
+    let pid = child.id() as libc::pid_t;
+    drop(child);
+
+    let child_arc = Arc::new(Mutex::new(ChildProcess {
+        pid,
+        reaped: false,
+        exit_code: None,
+    }));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if child_arc.lock().unwrap().exited_status_nowait().is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "child did not exit");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Sanity: kill(-pid, 0) succeeds while `pid` is an unreaped zombie leader.
+    assert_eq!(unsafe { libc::kill(-pid, 0) }, 0);
+
+    let (master, _slave) = open_pty_pair(24, 80).expect("open pty pair");
+    let ctx = PtyReaderContext {
+        master: Arc::new(master),
+        write_lock: Arc::new(Mutex::new(())),
+        state: Arc::new(Mutex::new(PtyState::new(24, 80))),
+        child: Arc::clone(&child_arc),
+        shutdown: Arc::new(AtomicBool::new(false)),
+        exited: Arc::new(AtomicBool::new(false)),
+        on_update: Arc::new(|| {}),
+    };
+
+    let started = Instant::now();
+    super::reader::reap_child_on_eof(&ctx);
+    let elapsed = started.elapsed();
+
+    let guard = child_arc.lock().unwrap();
+    assert!(guard.reaped, "zombie child must be reaped immediately");
+    assert_eq!(guard.exit_code, Some(7));
+    assert!(
+        elapsed < Duration::from_millis(18),
+        "reap_child_on_eof stalled for {elapsed:?} treating zombie leader as live PGID member"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parse_proc_stat_handles_parens_and_spaces_in_comm() {
+    let line = "4242 (my (weird) proc) Z 100 4242 4242 0 -1 0 0 0 0 0";
+    assert_eq!(
+        super::parse_proc_stat_state_and_pgrp(line),
+        Some(('Z', 4242))
+    );
+    let running = "4243 (sh) S 4242 4242 4242 0 -1 0 0 0 0 0";
+    assert_eq!(
+        super::parse_proc_stat_state_and_pgrp(running),
+        Some(('S', 4242))
+    );
+}

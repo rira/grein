@@ -222,37 +222,44 @@ fn start_sidecar_passes_hardened_pod_flags_and_returns_container_id() {
     let cid = runtime.start_sidecar(&spec).expect("start sidecar");
     assert_eq!(cid, "cid-sidecar-42");
 
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(call.program, "podman");
+    assert!(call.env.is_empty(), "host podman env must remain empty");
+    let env_file_pos = call
+        .args
+        .iter()
+        .position(|a| a == "--env-file")
+        .expect("expected --env-file argument");
+    let env_file_arg = call.args[env_file_pos + 1].as_str();
     assert_eq!(
-        runner.calls(),
-        vec![RecordedCall {
-            program: "podman".to_string(),
-            args: vec![
-                "run",
-                "-d",
-                "--rm",
-                "--security-opt=no-new-privileges:true",
-                "--pod",
-                "grein-pod-dev-123",
-                "--name",
-                "grein-sidecar-123",
-                "--cap-drop=ALL",
-                "--read-only",
-                "-w",
-                "/workspace",
-                "-v",
-                "/host/repo:/workspace:ro",
-                "-e",
-                "RUST_LOG",
-                "--pids-limit=64",
-                "ghcr.io/grein/sidecar:v1",
-                "sleep",
-                "infinity",
-            ]
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-            env: vec![("RUST_LOG".to_string(), "info".to_string())],
-        }]
+        call.args,
+        vec![
+            "run",
+            "-d",
+            "--rm",
+            "--security-opt=no-new-privileges:true",
+            "--pod",
+            "grein-pod-dev-123",
+            "--name",
+            "grein-sidecar-123",
+            "--cap-drop=ALL",
+            "--read-only",
+            "-w",
+            "/workspace",
+            "-v",
+            "/host/repo:/workspace:ro",
+            "--env-file",
+            env_file_arg,
+            "--pids-limit=64",
+            "ghcr.io/grein/sidecar:v1",
+            "sleep",
+            "infinity",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>()
     );
 }
 
@@ -796,8 +803,12 @@ fn command_failed_redacts_env_secrets() {
         "leaked secret: {command}"
     );
     assert!(
-        command.contains("-e API_SECRET"),
-        "missing env key flag: {command}"
+        command.contains("--env-file "),
+        "missing --env-file flag: {command}"
+    );
+    assert!(
+        !command.contains("API_SECRET"),
+        "env key must not appear in argv: {command}"
     );
     assert!(
         !command.contains("API_SECRET="),

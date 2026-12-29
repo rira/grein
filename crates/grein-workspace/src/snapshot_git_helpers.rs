@@ -72,33 +72,64 @@ fn ensure_no_symlink_ancestors(toplevel: &Path, rel_path: &Path) -> Result<(), W
     Ok(())
 }
 
-pub(super) fn parse_diff_name_status_z(
+const GITLINK_MODE: &str = "160000";
+
+fn parse_raw_header(header_bytes: &[u8]) -> Result<(&str, &str, u8), WorkspaceError> {
+    let header = std::str::from_utf8(header_bytes).map_err(|_| {
+        WorkspaceError::GitError("Non-UTF8 header in git diff --raw -z output".to_string())
+    })?;
+    let body = header.strip_prefix(':').ok_or_else(|| {
+        WorkspaceError::GitError(format!(
+            "Malformed git diff --raw header (missing ':'): {header:?}"
+        ))
+    })?;
+    let mut fields = body.split_ascii_whitespace();
+    let (Some(old_mode), Some(new_mode), Some(_old_sha), Some(_new_sha), Some(status)) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return Err(WorkspaceError::GitError(format!(
+            "Malformed git diff --raw header: {header:?}"
+        )));
+    };
+    let kind = status.as_bytes().first().copied().unwrap_or_default();
+    Ok((old_mode, new_mode, kind))
+}
+
+pub(super) fn parse_diff_raw_z(
     stdout: &[u8],
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), WorkspaceError> {
     let mut delete_paths = Vec::new();
     let mut restore_paths = Vec::new();
     let mut tokens = stdout.split(|&b| b == 0);
 
-    while let Some(status_bytes) = tokens.next() {
-        if status_bytes.is_empty() {
+    while let Some(header_bytes) = tokens.next() {
+        if header_bytes.is_empty() {
             continue;
         }
-        let status = std::str::from_utf8(status_bytes).map_err(|_| {
-            WorkspaceError::GitError("Non-UTF8 status token in git diff -z output".to_string())
-        })?;
-        let kind = status.as_bytes().first().copied().unwrap_or_default();
+        let (old_mode, new_mode, kind) = parse_raw_header(header_bytes)?;
+        let touches_gitlink = old_mode == GITLINK_MODE || new_mode == GITLINK_MODE;
         match kind {
             b'D' => {
                 let raw = tokens.next().ok_or_else(|| {
                     WorkspaceError::GitError("Truncated git diff -z entry for deletion".to_string())
                 })?;
-                delete_paths.push(parse_safe_rel_path(raw)?);
+                let path = parse_safe_rel_path(raw)?;
+                if !touches_gitlink {
+                    delete_paths.push(path);
+                }
             }
             b'A' | b'M' | b'T' => {
                 let raw = tokens.next().ok_or_else(|| {
                     WorkspaceError::GitError("Truncated git diff -z entry for restore".to_string())
                 })?;
-                restore_paths.push(parse_safe_rel_path(raw)?);
+                let path = parse_safe_rel_path(raw)?;
+                if !touches_gitlink {
+                    restore_paths.push(path);
+                }
             }
             b'R' => {
                 let old_raw = tokens.next().ok_or_else(|| {
@@ -107,8 +138,12 @@ pub(super) fn parse_diff_name_status_z(
                 let new_raw = tokens.next().ok_or_else(|| {
                     WorkspaceError::GitError("Truncated git diff -z entry for rename".to_string())
                 })?;
-                delete_paths.push(parse_safe_rel_path(old_raw)?);
-                restore_paths.push(parse_safe_rel_path(new_raw)?);
+                let old_path = parse_safe_rel_path(old_raw)?;
+                let new_path = parse_safe_rel_path(new_raw)?;
+                if !touches_gitlink {
+                    delete_paths.push(old_path);
+                    restore_paths.push(new_path);
+                }
             }
             b'C' => {
                 let _src_raw = tokens.next().ok_or_else(|| {
@@ -117,11 +152,15 @@ pub(super) fn parse_diff_name_status_z(
                 let new_raw = tokens.next().ok_or_else(|| {
                     WorkspaceError::GitError("Truncated git diff -z entry for copy".to_string())
                 })?;
-                restore_paths.push(parse_safe_rel_path(new_raw)?);
+                let new_path = parse_safe_rel_path(new_raw)?;
+                if !touches_gitlink {
+                    restore_paths.push(new_path);
+                }
             }
             _ => {
+                let kind_ch = kind as char;
                 return Err(WorkspaceError::GitError(format!(
-                    "Unsupported git diff --name-status entry: {status:?}"
+                    "Unsupported git diff --raw status: {kind_ch:?}"
                 )));
             }
         }

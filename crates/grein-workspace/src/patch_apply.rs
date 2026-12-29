@@ -341,6 +341,8 @@ pub(crate) fn diff_tree_binary(
             OsStr::new("diff.mnemonicPrefix=false"),
             OsStr::new("diff"),
             OsStr::new("--no-ext-diff"),
+            OsStr::new("--no-textconv"),
+            OsStr::new("--no-color"),
             OsStr::new("--binary"),
             OsStr::new(base_ref),
             OsStr::new(racer_tree),
@@ -853,3 +855,7 @@ pub(crate) fn apply_winner_3way(
         "git apply --3way",
     )))
 }
+
+#[cfg(test)]
+#[path = "patch_apply_tests.rs"]
+mod patch_apply_tests;

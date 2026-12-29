@@ -128,3 +128,65 @@ fn validate_snapshot_ref_enforces_snapshot_id_rules() {
         );
     }
 }
+
+fn run_git_ok(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("git");
+    assert!(status.success(), "git {args:?} in {dir:?} failed");
+}
+
+#[test]
+fn restore_git_snapshot_preserves_gitlink_submodule_directories() {
+    let temp = TempDir::new().expect("tempdir");
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+
+    let sub = repo.join("sub");
+    init_repo(&sub);
+    fs::write(sub.join("sub_v1.txt"), "nested-v1\n").expect("write sub v1");
+    run_git_ok(&sub, &["add", "."]);
+    run_git_ok(&sub, &["commit", "-m", "sub v1"]);
+    run_git_ok(&repo, &["add", "sub"]);
+    run_git_ok(&repo, &["commit", "-m", "add gitlink v1"]);
+
+    let snap_v1 = capture_git_snapshot(&repo, "snap-gitlink-1").expect("snap v1");
+
+    fs::write(sub.join("sub_v2.txt"), "nested-v2\n").expect("write sub v2");
+    run_git_ok(&sub, &["add", "."]);
+    run_git_ok(&sub, &["commit", "-m", "sub v2"]);
+    fs::write(repo.join("README.md"), "updated\n").expect("update readme");
+
+    restore_git_snapshot_in_place(&repo, &snap_v1.handle).expect("restore v1");
+
+    assert_eq!(
+        fs::read_to_string(repo.join("README.md")).expect("read readme"),
+        "hello\n"
+    );
+    assert!(
+        sub.join(".git").exists(),
+        "nested gitlink .git must never be wiped on restore"
+    );
+    assert_eq!(
+        fs::read_to_string(sub.join("sub_v2.txt")).expect("read sub v2"),
+        "nested-v2\n"
+    );
+}
+
+#[test]
+fn parse_diff_raw_z_skips_gitlink_entries_across_statuses() {
+    let raw = b":160000 160000 aaa bbb M\0sub-mod\0\
+:000000 160000 000 bbb A\0sub-add\0\
+:160000 000000 aaa 000 D\0sub-del\0\
+:160000 100644 aaa bbb T\0sub-type\0\
+:100644 100644 aaa bbb M\0keep.txt\0\
+:100644 000000 aaa 000 D\0drop.txt\0";
+    let (delete_paths, restore_paths) =
+        snapshot_git_helpers::parse_diff_raw_z(raw).expect("parse raw diff");
+    assert_eq!(delete_paths, vec![PathBuf::from("drop.txt")]);
+    assert_eq!(restore_paths, vec![PathBuf::from("keep.txt")]);
+}

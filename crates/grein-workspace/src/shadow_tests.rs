@@ -267,3 +267,80 @@ fn shadow_snapshot_aborts_promptly_when_cancel_flag_is_set() {
         assert!(!has_staging_dir(&shadow_base));
     }
 }
+
+#[test]
+fn copy_helpers_refuse_to_wipe_skipped_or_nested_git_dirs() {
+    let temp = TempDir::new().expect("tempdir");
+    let src = temp.path().join("src");
+    let dst = temp.path().join("dst");
+    fs::create_dir_all(&src).expect("mkdir src");
+    fs::create_dir_all(&dst).expect("mkdir dst");
+
+    fs::write(src.join("node_modules"), "file-replacing-dir\n").expect("write src file");
+    let dst_nm = dst.join("node_modules");
+    fs::create_dir_all(&dst_nm).expect("mkdir dst node_modules");
+    fs::write(dst_nm.join("keep.js"), "important\n").expect("write keep.js");
+
+    let opts = super::ShadowCopyOptions::default();
+    let mut budget = super::ShadowCopyBudget::new(&opts);
+    let err = super::copy_file_cow(&src.join("node_modules"), &dst_nm, false, &mut budget)
+        .expect_err("copy_file_cow must refuse removing skipped directory");
+    assert!(
+        dst_nm.join("keep.js").is_file(),
+        "skipped dir must survive: {err}"
+    );
+
+    let nested_src = src.join("sub");
+    let nested_dst = dst.join("sub");
+    fs::create_dir_all(&nested_src).expect("mkdir nested src");
+    fs::write(nested_src.join("a.txt"), "overwrite\n").expect("write a.txt");
+    fs::create_dir_all(nested_dst.join(".git")).expect("mkdir nested .git");
+    fs::write(nested_dst.join("a.txt"), "original\n").expect("write original");
+
+    let mut budget2 = super::ShadowCopyBudget::new(&opts);
+    let dir_err = super::copy_directory_recursive(&src, &dst, &[], false, &mut budget2)
+        .expect_err("copy_directory_recursive must refuse overwriting nested git repo");
+    assert_eq!(
+        fs::read_to_string(nested_dst.join("a.txt")).expect("read nested a.txt"),
+        "original\n",
+        "nested repo file must remain untouched: {dir_err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_deleted_entries_handles_enotdir_symlink_ancestor_and_non_file_leaf() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::new().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow = temp.path().join("shadow");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(primary.join("as-file")).expect("mkdir as-file");
+    fs::create_dir_all(primary.join("as-link")).expect("mkdir as-link");
+    fs::create_dir_all(primary.join("leaf-link")).expect("mkdir leaf-link");
+    fs::create_dir_all(primary.join("leaf-dir")).expect("mkdir leaf-dir");
+    fs::create_dir_all(&shadow).expect("mkdir shadow");
+    fs::create_dir_all(&outside).expect("mkdir outside");
+
+    fs::write(primary.join("as-file/old.txt"), "bye\n").expect("write as-file/old.txt");
+    fs::write(primary.join("as-link/old.txt"), "bye\n").expect("write as-link/old.txt");
+    fs::write(primary.join("leaf-link/old.txt"), "bye\n").expect("write leaf-link/old.txt");
+    fs::write(primary.join("leaf-dir/old.txt"), "bye\n").expect("write leaf-dir/old.txt");
+    fs::write(outside.join("old.txt"), "outside\n").expect("write outside");
+
+    fs::write(shadow.join("as-file"), "now-a-file\n").expect("write shadow as-file");
+    symlink(&outside, shadow.join("as-link")).expect("symlink as-link");
+    fs::create_dir_all(shadow.join("leaf-link")).expect("mkdir shadow leaf-link");
+    symlink(outside.join("old.txt"), shadow.join("leaf-link/old.txt")).expect("symlink leaf");
+    fs::create_dir_all(shadow.join("leaf-dir/old.txt")).expect("mkdir shadow leaf-dir/old.txt");
+
+    let removed = super::remove_deleted_entries(&primary, &shadow, &primary, &[])
+        .expect("remove_deleted_entries must not fail on ENOTDIR or symlinks");
+    assert!(removed);
+    assert!(!primary.join("as-file/old.txt").exists());
+    assert!(!primary.join("as-link/old.txt").exists());
+    assert!(!primary.join("leaf-link/old.txt").exists());
+    assert!(!primary.join("leaf-dir/old.txt").exists());
+    assert!(outside.join("old.txt").is_file());
+}

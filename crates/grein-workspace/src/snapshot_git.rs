@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "snapshot_git_helpers.rs"]
 mod snapshot_git_helpers;
-use snapshot_git_helpers::{clear_restore_blocker, parse_diff_name_status_z, remove_deleted_path};
+use snapshot_git_helpers::{clear_restore_blocker, parse_diff_raw_z, remove_deleted_path};
 
 use crate::allocator::WorkspaceError;
 use crate::patch_apply::{
@@ -284,7 +284,7 @@ pub(crate) fn restore_git_snapshot_in_place(
             OsStr::new("diff.renames=false"),
             OsStr::new("diff"),
             OsStr::new("--no-renames"),
-            OsStr::new("--name-status"),
+            OsStr::new("--raw"),
             OsStr::new("-z"),
             OsStr::new(&current_tree_oid),
             OsStr::new(&target_tree_oid),
@@ -296,16 +296,16 @@ pub(crate) fn restore_git_snapshot_in_place(
     if !diff_out.status.success() {
         return Err(WorkspaceError::GitError(git_stderr_or_status(
             &diff_out,
-            "git diff --name-status",
+            "git diff --raw",
         )));
     }
     if diff_out.stdout_truncated {
         return Err(WorkspaceError::GitError(
-            "git diff --name-status output truncated".to_string(),
+            "git diff --raw output truncated".to_string(),
         ));
     }
 
-    let (delete_paths, restore_paths) = parse_diff_name_status_z(&diff_out.stdout)?;
+    let (delete_paths, restore_paths) = parse_diff_raw_z(&diff_out.stdout)?;
 
     let mut files_removed = 0usize;
     for rel in &delete_paths {

@@ -18,7 +18,8 @@ use super::git::EnvLookup;
 mod shadow_helpers;
 use crate::allocator::{validate_thread_id, WorkspaceError};
 use crate::diff::{
-    compute_directory_diff_stats_with_excludes, compute_directory_diff_with_excludes,
+    compute_directory_diff_stats_with_excludes,
+    compute_directory_diff_stats_with_excludes_cancellable, compute_directory_diff_with_excludes,
     compute_directory_restore_counts, count_dirty_files, has_dirty_files,
 };
 use crate::git_status::inspect_git_status;
@@ -621,10 +622,29 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
                     &snap_path,
                     &cache_base,
                 );
-                compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
+                match compute_directory_diff_stats_with_excludes_cancellable(
+                    &primary_root,
+                    &snap_path,
+                    &excludes,
+                    options.deadline,
+                    options.cancel.as_deref(),
+                ) {
+                    Ok(stats) => stats,
+                    Err(err) => {
+                        let _ = snap.cleanup();
+                        return Err(WorkspaceError::Io(err));
+                    }
+                }
             } else {
                 (0, 0, 0)
             };
+            if cancel.load(Ordering::SeqCst) {
+                let _ = snap.cleanup();
+                return Err(WorkspaceError::Io(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "shadow snapshot cancelled",
+                )));
+            }
             Ok(CapturedSnapshot {
                 handle: SnapshotHandle {
                     snapshot_id: snapshot_id.to_string(),

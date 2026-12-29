@@ -400,7 +400,7 @@ pub(super) fn process_pty_chunk(
 }
 
 #[cfg(unix)]
-fn reap_child_on_eof(ctx: &PtyReaderContext) {
+pub(super) fn reap_child_on_eof(ctx: &PtyReaderContext) {
     let mut exit_code = None;
     let mut confirmed_unreaped = false;
     for _ in 0..50 {
@@ -418,7 +418,7 @@ fn reap_child_on_eof(ctx: &PtyReaderContext) {
                 break;
             }
             if guard.pid > 1 {
-                if super::process_group_alive(guard.pid) {
+                if super::process_group_has_other_live_member(guard.pid) {
                     super::signal_process_group_only(guard.pid, libc::SIGHUP);
                     confirmed_unreaped = true;
                 } else {
@@ -447,7 +447,7 @@ fn reap_child_on_eof(ctx: &PtyReaderContext) {
         if guard.reaped {
             exit_code = guard.exit_code;
         } else {
-            if guard.pid > 1 && super::process_group_alive(guard.pid) {
+            if guard.pid > 1 && super::process_group_has_other_live_member(guard.pid) {
                 super::signal_process_group_only(guard.pid, libc::SIGKILL);
             }
             exit_code = guard.try_wait();

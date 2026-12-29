@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -151,6 +152,7 @@ impl PodmanCliRuntime {
         spec: &ContainerRunSpec,
         detach: bool,
         interactive: bool,
+        env_file: Option<&str>,
     ) -> Result<Vec<String>, ContainerError> {
         let image = validate_non_flag_token(&spec.image, "container image")?;
         if let Some(pod) = spec.pod_name.as_deref() {
@@ -213,15 +215,51 @@ impl PodmanCliRuntime {
             };
             args.push(format_mount_arg(&canonical_mount));
         }
-        for (k, _) in &spec.env {
-            args.push("-e".to_string());
-            args.push(k.clone());
+        if let Some(path) = env_file {
+            args.push("--env-file".to_string());
+            args.push(path.to_string());
+        } else {
+            for (k, _) in &spec.env {
+                args.push("-e".to_string());
+                args.push(k.clone());
+            }
         }
         args.extend(spec.extra_args.iter().cloned());
         args.push(image.to_string());
         args.extend(spec.command.iter().cloned());
         Ok(args)
     }
+}
+
+fn write_private_env_file(
+    env: &[(String, String)],
+) -> Result<tempfile::NamedTempFile, ContainerError> {
+    for (k, v) in env {
+        validate_env_pair(k, v)?;
+        if v.contains(['\n', '\r']) {
+            return Err(ContainerError::InvalidSpec(format!(
+                "environment variable `{k}` value contains newline"
+            )));
+        }
+    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("grein-podman-env-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    let mut file = builder
+        .tempfile()
+        .map_err(|err| ContainerError::Io(format!("failed to create sidecar env file: {err}")))?;
+    for (k, v) in env {
+        writeln!(file, "{k}={v}").map_err(|err| {
+            ContainerError::Io(format!("failed to write sidecar env file: {err}"))
+        })?;
+    }
+    file.flush()
+        .map_err(|err| ContainerError::Io(format!("failed to flush sidecar env file: {err}")))?;
+    Ok(file)
 }
 
 fn json_string_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
@@ -357,8 +395,20 @@ impl ContainerRuntimePort for PodmanCliRuntime {
     }
 
     fn start_sidecar(&self, spec: &ContainerRunSpec) -> Result<String, ContainerError> {
-        let args = self.build_run_args(spec, true, false)?;
-        let out = self.run_checked_with_env(&args, &spec.env)?;
+        let env_file = if spec.env.is_empty() {
+            None
+        } else {
+            Some(write_private_env_file(&spec.env)?)
+        };
+        let env_file_path = match env_file.as_ref() {
+            Some(file) => Some(file.path().to_str().ok_or_else(|| {
+                ContainerError::Io("sidecar env file path is not valid UTF-8".to_string())
+            })?),
+            None => None,
+        };
+        let args = self.build_run_args(spec, true, false, env_file_path)?;
+        let out = self.run_checked_with_env(&args, &[])?;
+        drop(env_file);
         Ok(out.stdout.trim().to_string())
     }
 
@@ -366,7 +416,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
         &self,
         spec: &ContainerRunSpec,
     ) -> Result<(String, Vec<String>), ContainerError> {
-        let args = self.build_run_args(spec, false, true)?;
+        let args = self.build_run_args(spec, false, true, None)?;
         Ok((self.program.clone(), args))
     }
 

@@ -499,3 +499,115 @@ fn remove_pod_fails_closed_when_pod_inspect_fails() {
         "must not invoke pod rm when pod inspect fails"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn start_sidecar_uses_private_env_file_and_empty_host_env() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct InspectingRunner {
+        response: CannedResponse,
+        observed_env: Mutex<Vec<(String, String)>>,
+        observed_env_file: Mutex<Option<(PathBuf, u32, String)>>,
+        observed_args: Mutex<Vec<String>>,
+    }
+
+    impl ContainerCommandRunner for InspectingRunner {
+        fn run(
+            &self,
+            program: &str,
+            args: &[String],
+        ) -> Result<ContainerCommandOutput, ContainerError> {
+            self.run_with_env(program, args, &[])
+        }
+
+        fn run_with_env(
+            &self,
+            _program: &str,
+            args: &[String],
+            env: &[(String, String)],
+        ) -> Result<ContainerCommandOutput, ContainerError> {
+            *self.observed_env.lock().unwrap() = env.to_vec();
+            *self.observed_args.lock().unwrap() = args.to_vec();
+            if let Some(pos) = args.iter().position(|a| a == "--env-file") {
+                if let Some(path_str) = args.get(pos + 1) {
+                    let path = PathBuf::from(path_str);
+                    let mode = std::fs::metadata(&path)
+                        .expect("env file exists")
+                        .permissions()
+                        .mode()
+                        & 0o777;
+                    let content = std::fs::read_to_string(&path).expect("read env file");
+                    *self.observed_env_file.lock().unwrap() = Some((path, mode, content));
+                }
+            }
+            self.response.clone()
+        }
+    }
+
+    let ok_runner = Arc::new(InspectingRunner {
+        response: ok_out("cid-envfile-1\n"),
+        observed_env: Mutex::new(Vec::new()),
+        observed_env_file: Mutex::new(None),
+        observed_args: Mutex::new(Vec::new()),
+    });
+    let rt = PodmanCliRuntime::with_runner("podman", ok_runner.clone());
+    let mut spec = base_run_spec();
+    spec.env = vec![
+        ("API_TOKEN".to_string(), "top-secret-123".to_string()),
+        ("LD_PRELOAD".to_string(), "/evil.so".to_string()),
+    ];
+    let cid = rt.start_sidecar(&spec).expect("start_sidecar");
+    assert_eq!(cid, "cid-envfile-1");
+    assert!(
+        ok_runner.observed_env.lock().unwrap().is_empty(),
+        "start_sidecar must not inject spec.env into host podman process env"
+    );
+    let args = ok_runner.observed_args.lock().unwrap().clone();
+    assert!(
+        !args
+            .iter()
+            .any(|a| a == "-e" || a == "LD_PRELOAD" || a == "API_TOKEN"),
+        "start_sidecar must use --env-file instead of -e: {args:?}"
+    );
+    let (env_path, mode, content) = ok_runner
+        .observed_env_file
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("expected --env-file argument with existing file");
+    assert_eq!(mode, 0o600, "env file must be mode 0600");
+    assert_eq!(content, "API_TOKEN=top-secret-123\nLD_PRELOAD=/evil.so\n");
+    assert!(
+        !env_path.exists(),
+        "env file must be cleaned up on Ok return"
+    );
+
+    let err_runner = Arc::new(InspectingRunner {
+        response: err_out(125, "boom"),
+        observed_env: Mutex::new(Vec::new()),
+        observed_env_file: Mutex::new(None),
+        observed_args: Mutex::new(Vec::new()),
+    });
+    let err_rt = PodmanCliRuntime::with_runner("podman", err_runner.clone());
+    let err = err_rt.start_sidecar(&spec).expect_err("expected failure");
+    assert!(!err.to_string().contains("top-secret-123"));
+    let (err_env_path, _, _) = err_runner
+        .observed_env_file
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("expected env file on error call");
+    assert!(
+        !err_env_path.exists(),
+        "env file must be cleaned up on Err return"
+    );
+
+    let mut newline_spec = base_run_spec();
+    newline_spec.env = vec![("OK".to_string(), "line1\nINJECTED=1".to_string())];
+    let nl_err = rt
+        .start_sidecar(&newline_spec)
+        .expect_err("newline in env value must be rejected for --env-file");
+    assert!(matches!(nl_err, ContainerError::InvalidSpec(_)));
+    assert!(!nl_err.to_string().contains("INJECTED=1"));
+}

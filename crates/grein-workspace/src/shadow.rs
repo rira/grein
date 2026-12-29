@@ -417,7 +417,7 @@ fn write_meta_atomic(meta_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn is_protected_name(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_protected_name(name: &std::ffi::OsStr) -> bool {
     name == ".git"
         || name == SHADOW_META_FILE
         || name.to_string_lossy().starts_with(SHADOW_STAGING_PREFIX)
@@ -518,6 +518,37 @@ fn is_same_filesystem(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn shadow_regular_file_exists(shadow_root: &Path, rel: &Path) -> io::Result<bool> {
+    let mut cur = shadow_root.to_path_buf();
+    let mut components = rel.components().peekable();
+    while let Some(component) = components.next() {
+        cur.push(component);
+        let is_leaf = components.peek().is_none();
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                let ft = meta.file_type();
+                if ft.is_symlink() {
+                    return Ok(false);
+                }
+                if is_leaf {
+                    return Ok(ft.is_file());
+                }
+                if !ft.is_dir() {
+                    return Ok(false);
+                }
+            }
+            Err(err)
+                if err.kind() == io::ErrorKind::NotFound
+                    || err.kind() == io::ErrorKind::NotADirectory =>
+            {
+                return Ok(false);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(false)
+}
+
 /// Removes files in `cur` (under `primary_root`) that no longer exist in the shadow
 /// tree, pruning directories emptied by those removals. Returns whether anything
 /// was removed beneath `cur`.
@@ -556,13 +587,9 @@ fn remove_deleted_entries(
                 Ok(rel) => rel,
                 Err(_) => continue,
             };
-            match fs::symlink_metadata(shadow_root.join(rel)) {
-                Ok(_) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                    fs::remove_file(&path)?;
-                    removed_any = true;
-                }
-                Err(err) => return Err(err),
+            if !shadow_regular_file_exists(shadow_root, rel)? {
+                fs::remove_file(&path)?;
+                removed_any = true;
             }
         }
     }
@@ -662,6 +689,15 @@ fn copy_file_cow(
         Ok(meta) => {
             // Remove first so existing links/targets or replaced directories are never written through.
             if meta.is_dir() {
+                if is_skipped_shadow_dir(dst, dst.file_name().unwrap_or_default()) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!(
+                            "refusing to replace skipped shadow directory: {}",
+                            dst.display()
+                        ),
+                    ));
+                }
                 fs::remove_dir_all(dst)?;
             } else {
                 fs::remove_file(dst)?;
@@ -724,6 +760,17 @@ fn copy_directory_recursive(
         if file_type.is_dir() {
             if is_skipped_shadow_dir(&src_path, &name) {
                 continue;
+            }
+            if fs::symlink_metadata(&dst_path).is_ok_and(|meta| {
+                meta.file_type().is_dir() && is_skipped_shadow_dir(&dst_path, &name)
+            }) {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "refusing to overwrite skipped shadow directory: {}",
+                        dst_path.display()
+                    ),
+                ));
             }
             copy_directory_recursive(&src_path, &dst_path, exclude_paths, same_fs, budget)?;
         } else if file_type.is_file() {
