@@ -48,7 +48,7 @@ jobs:
       matrix:
         os:
           - ubuntu-24.04
-          - macos-15-intel
+          - macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -85,6 +85,9 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - name: Setup Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
 
       - name: Run nix flake check
         run: nix flake check --no-write-lock-file
