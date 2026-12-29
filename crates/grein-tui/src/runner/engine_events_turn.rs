@@ -159,9 +159,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 }
             }
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
-                if was_cancelling {
-                    blocks.cancel_unfinished_tools();
-                }
+                blocks.cancel_unfinished_tools();
                 blocks.clear_active_user_turns();
             }
             app.thread_store
@@ -316,6 +314,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_store.thread_thoughts.remove(&thread_id);
                 app.dopamine.turn_metrics.clear_thread(&thread_id);
                 if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                    blocks.cancel_unfinished_tools();
                     blocks.clear_active_user_turns();
                 }
             } else if matches!(
@@ -446,6 +445,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.purge_permissions_for_thread(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                blocks.cancel_unfinished_tools();
                 blocks.clear_active_user_turns();
             }
             app.thread_store

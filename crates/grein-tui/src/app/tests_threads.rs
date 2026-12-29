@@ -90,3 +90,78 @@ fn connecting_waiting_and_cancelling_animate_prompt_quit_and_mark_thread_busy() 
         .insert("t-1".to_string());
     assert!(stream_set_app.has_active_animation());
 }
+
+#[test]
+fn toggle_transcript_cards_uses_previewed_tree_thread_for_plan() {
+    use super::{FocusedPane, SidebarView, ThreadItem};
+    use crate::engine_port::{PlanEntry, PlanEntryStatus};
+    use crate::ui::tree::{ThreadNode, TreeNode};
+
+    let mut app = super::App::new();
+    app.thread_store.active_thread_id = "active".to_string();
+    let active_item = ThreadItem {
+        id: "active".to_string(),
+        title: "Active".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    };
+    let preview_item = ThreadItem {
+        id: "preview".to_string(),
+        title: "Preview".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    };
+    app.thread_store.threads = vec![active_item, preview_item];
+    app.thread_store.tree.nodes = vec![
+        TreeNode::Thread(ThreadNode {
+            id: "active".to_string(),
+            title: "Active".to_string(),
+        }),
+        TreeNode::Thread(ThreadNode {
+            id: "preview".to_string(),
+            title: "Preview".to_string(),
+        }),
+    ];
+    app.thread_store.tree.select_next();
+    app.thread_store.tree.select_next();
+    app.interaction.focused_pane = FocusedPane::Tree;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
+
+    app.thread_store.thread_plans.insert(
+        "active".to_string(),
+        vec![PlanEntry {
+            content: "active step".to_string(),
+            status: PlanEntryStatus::Pending,
+            priority: None,
+        }],
+    );
+    app.thread_store
+        .thread_plan_collapsed
+        .insert("active".to_string(), false);
+    app.thread_store.thread_plans.insert(
+        "preview".to_string(),
+        vec![PlanEntry {
+            content: "preview step".to_string(),
+            status: PlanEntryStatus::Pending,
+            priority: None,
+        }],
+    );
+    app.thread_store
+        .thread_plan_collapsed
+        .insert("preview".to_string(), false);
+
+    app.toggle_transcript_cards();
+
+    assert_eq!(
+        app.thread_store.thread_plan_collapsed.get("preview"),
+        Some(&true)
+    );
+    assert_eq!(
+        app.thread_store.thread_plan_collapsed.get("active"),
+        Some(&false)
+    );
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Collapsed plan checklist")
+    );
+}

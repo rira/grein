@@ -78,10 +78,20 @@ pub(super) fn apply_user_turn_started(
             app.thread_store
                 .streaming_assistant_threads
                 .remove(&thread_id);
-            app.thread_store
+            let should_set_connecting = app
+                .thread_store
                 .thread_statuses
+                .get(&thread_id)
+                .is_none_or(|status| matches!(status.as_str(), "idle" | "error"));
+            if should_set_connecting {
+                app.thread_store
+                    .thread_statuses
+                    .insert(thread_id.clone(), "connecting".to_string());
+            }
+            app.thread_store
+                .thread_turn_started_ms
                 .entry(thread_id)
-                .or_insert_with(|| "connecting".to_string());
+                .or_insert_with(now_epoch_ms);
             return;
         }
     }

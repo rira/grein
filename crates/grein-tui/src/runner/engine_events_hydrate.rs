@@ -363,6 +363,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.reset_race_scorecard_state();
     app.interaction.thread_snapshots.clear();
     app.reset_snapshots_timeline_state();
+    app.reset_trace_inspector_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();
@@ -523,16 +524,12 @@ pub(in crate::runner) fn apply_resumed_thread(
         app.thread_store.thread_queue_paused.remove(&tid);
     }
     let hydrated_status = hydration_thread_status_str(&thread);
-    if hydrated_status != "idle" {
-        app.thread_store
-            .thread_statuses
-            .insert(tid.clone(), hydrated_status.to_string());
-    } else {
-        app.thread_store
-            .thread_statuses
-            .entry(tid.clone())
-            .or_insert_with(|| "idle".to_string());
-    }
+    app.thread_store
+        .thread_statuses
+        .insert(tid.clone(), hydrated_status.to_string());
+    app.purge_permissions_for_thread(&tid);
+    app.thread_store.thread_plans.remove(&tid);
+    app.thread_store.thread_plan_collapsed.remove(&tid);
     app.thread_store.streaming_assistant_threads.remove(&tid);
     app.thread_store.thread_thoughts.remove(&tid);
     app.thread_store.thread_active_tool.remove(&tid);

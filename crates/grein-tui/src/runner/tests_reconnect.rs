@@ -720,3 +720,82 @@ fn apply_resumed_thread_preserves_active_activity_timestamps() {
         crate::render::live_phase::LiveThreadPhase::Stalled { silent_s: 1200 }
     );
 }
+
+#[test]
+fn apply_resumed_thread_overwrites_stale_status_purges_permissions_and_clears_plan() {
+    use crate::app::{PendingPermission, PermissionUiMeta};
+    use crate::engine_port::{PlanEntry, PlanEntryStatus, ThreadStatus};
+
+    let mut app = App::default();
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "streaming".to_string());
+    app.push_permission_with_meta(
+        PendingPermission {
+            request_id: "perm-1".to_string(),
+            description: "run cmd".to_string(),
+            thread_id: Some("t-1".to_string()),
+            tool_name: Some("shell".to_string()),
+            options: Vec::new(),
+            selected_idx: 0,
+        },
+        PermissionUiMeta::default(),
+    );
+    app.thread_store.thread_plans.insert(
+        "t-1".to_string(),
+        vec![PlanEntry {
+            content: "step".to_string(),
+            status: PlanEntryStatus::Pending,
+            priority: None,
+        }],
+    );
+    app.thread_store
+        .thread_plan_collapsed
+        .insert("t-1".to_string(), true);
+
+    crate::runner::engine_events::apply_resumed_thread(
+        &mut app,
+        HydratedThread {
+            id: "t-1".to_string(),
+            title: "Resumed Idle".to_string(),
+            status: ThreadStatus::Idle,
+            ..HydratedThread::default()
+        },
+        None,
+    );
+
+    assert_eq!(
+        app.thread_store
+            .thread_statuses
+            .get("t-1")
+            .map(String::as_str),
+        Some("idle")
+    );
+    assert!(!app.modals.has_permission_id("perm-1"));
+    assert!(!app.thread_store.thread_plans.contains_key("t-1"));
+    assert!(!app.thread_store.thread_plan_collapsed.contains_key("t-1"));
+}
+
+#[test]
+fn apply_hydrated_session_and_reconnect_clear_trace_inspector() {
+    use crate::app::trace_inspector::TraceInspectorState;
+
+    let mut app = App::default();
+    app.interaction.trace_inspector = Some(TraceInspectorState::new("deleted-thread"));
+
+    let session = HydratedSession {
+        active_thread_id: "t-keep".to_string(),
+        threads: vec![HydratedThread {
+            id: "t-keep".to_string(),
+            title: "Keep".to_string(),
+            ..HydratedThread::default()
+        }],
+    };
+
+    super::engine_events::apply_hydrated_session(&mut app, &session);
+    assert!(app.interaction.trace_inspector.is_none());
+
+    app.interaction.trace_inspector = Some(TraceInspectorState::new("deleted-thread"));
+    apply_reconnected_session(&mut app, &session, Vec::new());
+    assert!(app.interaction.trace_inspector.is_none());
+}

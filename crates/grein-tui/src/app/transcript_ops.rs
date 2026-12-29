@@ -239,7 +239,7 @@ impl App {
             }
         }
 
-        let plan_id = self.thread_store.active_thread_id.clone();
+        let plan_id = target_id;
         let plan_expanded = if self
             .thread_store
             .thread_plans

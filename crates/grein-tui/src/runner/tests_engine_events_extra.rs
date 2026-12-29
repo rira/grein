@@ -485,3 +485,137 @@ fn subagent_removed_clears_watermark_and_expanded_groups_when_only_running_remai
         Some(1)
     );
 }
+
+#[test]
+fn terminal_turn_events_unconditionally_cancel_unfinished_tools() {
+    use crate::app::ThreadItem;
+    use crate::transcript::TranscriptBlock;
+
+    for (label, event) in [
+        (
+            "turn_completed",
+            TuiEngineEvent::TurnCompleted {
+                thread_id: "a1".to_string(),
+                billed_tokens: None,
+            },
+        ),
+        (
+            "status_idle",
+            TuiEngineEvent::ThreadStatusChanged {
+                thread_id: "a1".to_string(),
+                status: "idle".to_string(),
+            },
+        ),
+        (
+            "status_error",
+            TuiEngineEvent::ThreadStatusChanged {
+                thread_id: "a1".to_string(),
+                status: "error".to_string(),
+            },
+        ),
+        (
+            "thread_error",
+            TuiEngineEvent::ThreadError {
+                thread_id: "a1".to_string(),
+                message: "boom".to_string(),
+            },
+        ),
+    ] {
+        let mut app = App::default();
+        app.thread_store.active_thread_id = "a1".to_string();
+        app.thread_store.threads.push(ThreadItem {
+            id: "a1".to_string(),
+            title: "Agent One".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        });
+        app.thread_store
+            .thread_statuses
+            .insert("a1".to_string(), "executing".to_string());
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::UserTurnStarted {
+                thread_id: "a1".to_string(),
+                queue_id: None,
+                user_node_id: "u1".to_string(),
+                content: "run".to_string(),
+                attachment_count: 0,
+            },
+        );
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ToolInvoked {
+                thread_id: "a1".to_string(),
+                tool_name: "shell".to_string(),
+                tool_call_id: Some("tc-1".to_string()),
+                summary: Some("ls".to_string()),
+                started_at_ms: Some(10),
+            },
+        );
+        assert!(!app.thread_store.cancelling_threads.contains_key("a1"));
+
+        apply_engine_event(&mut app, event);
+
+        let blocks = &app.thread_store.thread_blocks["a1"].blocks;
+        assert!(
+            blocks.iter().any(|b| matches!(
+                b,
+                TranscriptBlock::ToolCall {
+                    completed: true,
+                    collapsed: true,
+                    live_status: Some(status),
+                    ..
+                } if status == "cancelled"
+            )),
+            "{label} must finalize unfinished tool calls"
+        );
+    }
+}
+
+#[test]
+fn apply_user_turn_started_bound_local_sets_connecting_from_idle_error_or_absent_and_records_start()
+{
+    use crate::transcript::UserTurnStatus;
+
+    for initial_status in [None, Some("idle"), Some("error"), Some("streaming")] {
+        let mut app = App::default();
+        app.thread_store.active_thread_id = "a1".to_string();
+        if let Some(st) = initial_status {
+            app.thread_store
+                .thread_statuses
+                .insert("a1".to_string(), st.to_string());
+        }
+        app.thread_store
+            .thread_blocks
+            .entry("a1".to_string())
+            .or_default()
+            .push_user_with_status("hello".to_string(), None, UserTurnStatus::Active);
+
+        engine_events::apply_user_turn_started(
+            &mut app,
+            "a1".to_string(),
+            None,
+            "u-local".to_string(),
+            "hello".to_string(),
+            0,
+            true,
+        );
+
+        let expected = match initial_status {
+            Some("streaming") => "streaming",
+            _ => "connecting",
+        };
+        assert_eq!(
+            app.thread_store
+                .thread_statuses
+                .get("a1")
+                .map(String::as_str),
+            Some(expected),
+            "initial_status={initial_status:?}"
+        );
+        assert!(
+            app.thread_store.thread_turn_started_ms.contains_key("a1"),
+            "initial_status={initial_status:?} must record turn start ms"
+        );
+    }
+}
