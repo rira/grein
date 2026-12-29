@@ -83,6 +83,7 @@ define_id!(AnchorId);
 define_id!(BlackboardEntryId);
 define_id!(RaceId);
 define_id!(SnapshotId);
+define_id!(ReviewItemId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

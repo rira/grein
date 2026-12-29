@@ -25,6 +25,9 @@ pub enum CoreError {
     #[error("Blackboard entry not found: {0}")]
     BlackboardEntryNotFound(String),
 
+    #[error("Review item not found: {0}")]
+    ReviewItemNotFound(String),
+
     #[error("Scratchpad limit exceeded: limit={limit}, attempted={attempted}")]
     ScratchpadLimitExceeded { limit: usize, attempted: usize },
 
