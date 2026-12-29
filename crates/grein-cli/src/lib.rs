@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod doctor;
 pub mod engine;
 pub mod headless;
+pub mod mcp;
 pub mod profiles_cmd;
 pub mod remote;
 pub mod sandbox_prefs;
@@ -24,9 +25,9 @@ mod tests_daemon_extra;
 
 pub use args::{
     AgentsArgs, AttachArgs, Cli, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, DoctorArgs,
-    InputFormatArg, OutputFormatArg, ProfileArgs, ProfileCommand, ProfileFormatArg, SettingsArgs,
-    SettingsCommand, SettingsExportArgs, SettingsImportArgs, StatusArgs, TerminalArgs,
-    TerminalCommand, TerminalSetupArgs, TerminalStatusArgs, ThemeArgs, ThemeCommand,
+    InputFormatArg, McpArgs, OutputFormatArg, ProfileArgs, ProfileCommand, ProfileFormatArg,
+    SettingsArgs, SettingsCommand, SettingsExportArgs, SettingsImportArgs, StatusArgs,
+    TerminalArgs, TerminalCommand, TerminalSetupArgs, TerminalStatusArgs, ThemeArgs, ThemeCommand,
     ThemeExportArgs, ThemeImportArgs, ThreadsArgs,
 };
 pub use bootstrap::validate_remote_cli_args;
@@ -41,7 +42,7 @@ pub use discovery::{
 pub use doctor::{collect_doctor_report, handle_doctor, CheckStatus, DoctorCheck, DoctorReport};
 pub use engine::{
     DaemonEngine, EngineClient, EngineError, EngineEvent, InProcessEngine,
-    PermissionDecisionPayload, SessionSnapshot, ThreadSummary, TurnDispatchResult,
+    PermissionDecisionPayload, ReviewInboxPort, SessionSnapshot, ThreadSummary, TurnDispatchResult,
     UnixSocketEngineClient,
 };
 pub use headless::{handle_agents, handle_status, handle_threads, AgentOutput, StatusOutput};

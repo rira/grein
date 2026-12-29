@@ -13,16 +13,19 @@ use super::session_runner::{
     run_in_process_tui,
 };
 use super::{
-    build_doctor_deps, build_headless_deps, build_settings_deps_with_prefs, BootstrapConfig,
+    build_doctor_deps, build_engine_for_db_with_options, build_headless_deps,
+    build_settings_deps_with_prefs, BootstrapConfig,
 };
 use crate::args::{
-    AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, ProfileCommand,
-    SettingsCommand, TerminalCommand, ThemeCommand,
+    AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, McpArgs,
+    ProfileCommand, SettingsCommand, TerminalCommand, ThemeCommand,
 };
 use crate::daemon::default_daemon_log_path;
 use crate::doctor::handle_doctor_with;
-use crate::engine::UnixSocketEngineClient;
-use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with};
+use crate::engine::{GreinEngine, UnixSocketEngineClient};
+use crate::headless::{
+    connect_live_daemon, handle_agents_with, handle_status_with, handle_threads_with,
+};
 use crate::profiles_cmd::handle_profile;
 use crate::settings_cmd::{handle_settings_with, handle_theme_with};
 use crate::terminal::cmd::handle_terminal_command;
@@ -199,6 +202,51 @@ pub(super) async fn dispatch_cli(
                 })?
             };
             handle_profile(&args, repo).map_err(io::Error::other)?;
+        }
+        Some(Command::Mcp(McpArgs { socket, db })) => {
+            if sandbox && socket.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sandbox cannot attach `grein mcp` to a persistent daemon socket",
+                )
+                .into());
+            }
+            let effective_db = if sandbox {
+                config.default_db_path.clone()
+            } else {
+                db.clone().unwrap_or_else(|| config.default_db_path.clone())
+            };
+
+            if let Some(socket_path) = socket {
+                let client = UnixSocketEngineClient::connect(&socket_path).await?;
+                let engine: Arc<dyn GreinEngine> = Arc::new(client);
+                crate::mcp::serve_mcp_stdio(engine, db).await?;
+                return Ok(ExitDisposition::Exit);
+            }
+
+            let explicit_non_default_db = db
+                .as_deref()
+                .is_some_and(|p| p != config.default_db_path.as_path());
+            if !sandbox && !explicit_non_default_db {
+                if let Ok(Some(client)) = connect_live_daemon(&config.default_socket_path).await {
+                    let engine: Arc<dyn GreinEngine> = Arc::new(client);
+                    crate::mcp::serve_mcp_stdio(engine, Some(effective_db)).await?;
+                    return Ok(ExitDisposition::Exit);
+                }
+            }
+
+            let local_engine = Arc::new(build_engine_for_db_with_options(
+                &effective_db,
+                config,
+                registry,
+                prefs,
+                db.is_some(),
+            )?);
+            let dyn_engine: Arc<dyn GreinEngine> =
+                Arc::clone(&local_engine) as Arc<dyn GreinEngine>;
+            let serve_res = crate::mcp::serve_mcp_stdio(dyn_engine, Some(effective_db)).await;
+            local_engine.shutdown().await;
+            serve_res?;
         }
     }
     Ok(ExitDisposition::Exit)

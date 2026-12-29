@@ -71,6 +71,8 @@ pub enum Command {
     Theme(ThemeArgs),
     #[command(about = "Manage execution and sandbox profiles")]
     Profile(ProfileArgs),
+    #[command(about = "Run stdio MCP server for AI agent integration")]
+    Mcp(McpArgs),
 }
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
@@ -116,6 +118,23 @@ pub struct DaemonStatusArgs {
 pub struct AttachArgs {
     #[arg(short, long, value_name = "SOCKET", help = "Unix domain socket path")]
     pub socket: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
+pub struct McpArgs {
+    #[arg(
+        short,
+        long,
+        value_name = "SOCKET",
+        help = "Unix domain socket path override for connecting to grein daemon"
+    )]
+    pub socket: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DB",
+        help = "Session database path override (used when no daemon socket is active)"
+    )]
+    pub db: Option<PathBuf>,
 }
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
