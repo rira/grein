@@ -1,13 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
+use grein_core::model::{ReviewItemId, ThreadId};
 use grein_core::port::dto::{
-    AgentProviderInfo, ReviewInboxFilter, ReviewItem, ReviewItemStatus, SubagentSnapshot,
-    ThreadMeta,
+    AgentProviderInfo, ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, ReviewItemKind,
+    ReviewItemPriority, ReviewItemStatus, SubagentSnapshot, ThreadMeta, UpdateReviewItemInput,
+    UpsertReviewItemInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::engine::{EngineError, GreinEngine, ThreadSummary};
+
+use super::McpDefaultContext;
 
 pub const ALLOWED_TOOLS: &[&str] = &[
     "tower_upsert_review",
@@ -80,6 +84,75 @@ pub struct FleetStatusSnapshot {
     pub review_inbox: ReviewInboxCounts,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpsertReviewToolArgs {
+    kind: ReviewItemKind,
+    title: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    priority: ReviewItemPriority,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    dedupe_key: Option<String>,
+    #[serde(default)]
+    workspace_root: Option<String>,
+    #[serde(default)]
+    thread_id: Option<ThreadId>,
+    #[serde(default)]
+    source_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateReviewToolArgs {
+    id: ReviewItemId,
+    #[serde(default)]
+    kind: Option<ReviewItemKind>,
+    #[serde(default)]
+    status: Option<ReviewItemStatus>,
+    #[serde(default)]
+    priority: Option<ReviewItemPriority>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    source_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveReviewToolArgs {
+    id: ReviewItemId,
+    status: ReviewItemStatus,
+    #[serde(default)]
+    resolution_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ListInboxToolArgs {
+    #[serde(default)]
+    status: Option<ReviewItemStatus>,
+    #[serde(default)]
+    kind: Option<ReviewItemKind>,
+    #[serde(default)]
+    priority: Option<ReviewItemPriority>,
+    #[serde(default)]
+    workspace_root: Option<String>,
+    #[serde(default)]
+    thread_id: Option<ThreadId>,
+    #[serde(default)]
+    include_resolved: bool,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct FleetStatusArgs {
@@ -108,10 +181,10 @@ pub(crate) fn compute_review_counts(items: &[ReviewItem]) -> ReviewInboxCounts {
         }
         if !item.status.is_terminal() {
             match item.priority {
-                grein_core::ReviewItemPriority::Critical => critical += 1,
-                grein_core::ReviewItemPriority::High => high += 1,
-                grein_core::ReviewItemPriority::Normal => normal += 1,
-                grein_core::ReviewItemPriority::Low => low += 1,
+                ReviewItemPriority::Critical => critical += 1,
+                ReviewItemPriority::High => high += 1,
+                ReviewItemPriority::Normal => normal += 1,
+                ReviewItemPriority::Low => low += 1,
             }
         }
     }
@@ -159,26 +232,26 @@ pub(crate) async fn build_fleet_status(
         threads,
         meta_list,
         providers,
-        subagents,
+        &subagents,
         &review_items,
         normalized_filter.as_deref(),
     ))
 }
 
-fn assemble_fleet_snapshot(
-    threads: Vec<ThreadSummary>,
-    meta_list: Vec<ThreadMeta>,
-    providers: Vec<AgentProviderInfo>,
-    subagents: std::collections::HashMap<String, Vec<SubagentSnapshot>>,
-    review_items: &[ReviewItem],
-    workspace_filter: Option<&str>,
-) -> FleetStatusSnapshot {
-    let meta_by_id: BTreeMap<String, ThreadMeta> = meta_list
-        .into_iter()
-        .map(|m| (m.thread_id.clone(), m))
-        .collect();
+#[derive(Default)]
+struct WorkspaceCounts {
+    thread_count: usize,
+    active_thread_count: usize,
+    open_review_count: usize,
+}
 
-    let mut workspace_acc: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+fn collect_fleet_threads_and_workspaces(
+    threads: Vec<ThreadSummary>,
+    meta_by_id: &BTreeMap<String, ThreadMeta>,
+    subagents: &HashMap<String, Vec<SubagentSnapshot>>,
+    workspace_filter: Option<&str>,
+) -> (Vec<FleetThreadSnapshot>, BTreeMap<String, WorkspaceCounts>) {
+    let mut workspace_acc: BTreeMap<String, WorkspaceCounts> = BTreeMap::new();
     let mut fleet_threads = Vec::new();
 
     for t in threads {
@@ -195,15 +268,15 @@ fn assemble_fleet_snapshot(
 
         let is_active = !matches!(t.status, grein_core::model::ThreadStatus::Idle);
         if let Some(ref root) = ws_root {
-            let entry = workspace_acc.entry(root.clone()).or_insert((0, 0, 0));
-            entry.0 += 1;
+            let entry = workspace_acc.entry(root.clone()).or_default();
+            entry.thread_count += 1;
             if is_active {
-                entry.1 += 1;
+                entry.active_thread_count += 1;
             }
         }
 
-        let subagent_count = subagents.get(&t.thread_id).map_or(0, Vec::len);
         fleet_threads.push(FleetThreadSnapshot {
+            subagent_count: subagents.get(&t.thread_id).map_or(0, Vec::len),
             thread_id: t.thread_id,
             title: t.title,
             custom_name: t.custom_name,
@@ -213,31 +286,49 @@ fn assemble_fleet_snapshot(
             agent_provider: t.agent_provider,
             profile_id: t.profile_id,
             merged: t.merged,
-            subagent_count,
         });
     }
+    (fleet_threads, workspace_acc)
+}
 
+fn tally_open_reviews_by_workspace(
+    workspace_acc: &mut BTreeMap<String, WorkspaceCounts>,
+    review_items: &[ReviewItem],
+) {
     for item in review_items {
         if !item.status.is_terminal() {
             if let Some(ref root) = item.workspace_root {
-                let entry = workspace_acc.entry(root.clone()).or_insert((0, 0, 0));
-                entry.2 += 1;
+                let entry = workspace_acc.entry(root.clone()).or_default();
+                entry.open_review_count += 1;
             }
         }
     }
+}
+
+fn assemble_fleet_snapshot(
+    threads: Vec<ThreadSummary>,
+    meta_list: Vec<ThreadMeta>,
+    providers: Vec<AgentProviderInfo>,
+    subagents: &HashMap<String, Vec<SubagentSnapshot>>,
+    review_items: &[ReviewItem],
+    workspace_filter: Option<&str>,
+) -> FleetStatusSnapshot {
+    let meta_by_id: BTreeMap<String, ThreadMeta> = meta_list
+        .into_iter()
+        .map(|m| (m.thread_id.clone(), m))
+        .collect();
+    let (fleet_threads, mut workspace_acc) =
+        collect_fleet_threads_and_workspaces(threads, &meta_by_id, subagents, workspace_filter);
+    tally_open_reviews_by_workspace(&mut workspace_acc, review_items);
 
     let workspaces = workspace_acc
         .into_iter()
-        .map(
-            |(workspace_root, (thread_count, active_thread_count, open_review_count))| {
-                FleetWorkspaceSummary {
-                    workspace_root,
-                    thread_count,
-                    active_thread_count,
-                    open_review_count,
-                }
-            },
-        )
+        .map(|(workspace_root, counts)| FleetWorkspaceSummary {
+            workspace_root,
+            thread_count: counts.thread_count,
+            active_thread_count: counts.active_thread_count,
+            open_review_count: counts.open_review_count,
+        })
         .collect();
 
     let agents = providers
@@ -259,164 +350,110 @@ fn assemble_fleet_snapshot(
     }
 }
 
+fn schema_upsert_review() -> Value {
+    json!({
+        "name": "tower_upsert_review",
+        "description": "Create or idempotently update (by dedupe_key) a PR, artifact, decision, or blocker review item in the grein Control Tower inbox.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "title"],
+            "properties": {
+                "kind": { "type": "string", "enum": ["pr", "artifact", "decision", "blocker"] },
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "summary": { "type": "string", "maxLength": 4000 },
+                "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
+                "target": { "type": "string", "maxLength": 2048 },
+                "dedupe_key": { "type": "string", "maxLength": 256 },
+                "workspace_root": { "type": "string", "maxLength": 2048 },
+                "thread_id": { "type": "string" },
+                "source_agent": { "type": "string", "maxLength": 128 }
+            }
+        }
+    })
+}
+
+fn schema_update_review() -> Value {
+    json!({
+        "name": "tower_update_review",
+        "description": "Update metadata, priority, or status of an existing Control Tower review item.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": { "type": "string" },
+                "kind": { "type": "string", "enum": ["pr", "artifact", "decision", "blocker"] },
+                "status": { "type": "string", "enum": ["pending", "in_review", "approved", "changes_requested", "dismissed"] },
+                "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "summary": { "type": "string", "maxLength": 4000 },
+                "target": { "type": "string", "maxLength": 2048 },
+                "source_agent": { "type": "string", "maxLength": 128 }
+            }
+        }
+    })
+}
+
+fn schema_resolve_review() -> Value {
+    json!({
+        "name": "tower_resolve_review",
+        "description": "Resolve a Control Tower review item with a terminal status (approved, changes_requested, or dismissed) and optional resolution_note.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "status"],
+            "properties": {
+                "id": { "type": "string" },
+                "status": { "type": "string", "enum": ["approved", "changes_requested", "dismissed"] },
+                "resolution_note": { "type": "string", "maxLength": 2000 }
+            }
+        }
+    })
+}
+
+fn schema_list_inbox() -> Value {
+    json!({
+        "name": "tower_list_inbox",
+        "description": "List Control Tower review inbox items with optional filters and bounded limit (default 50, max 200).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "status": { "type": "string", "enum": ["pending", "in_review", "approved", "changes_requested", "dismissed"] },
+                "kind": { "type": "string", "enum": ["pr", "artifact", "decision", "blocker"] },
+                "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
+                "workspace_root": { "type": "string", "maxLength": 2048 },
+                "thread_id": { "type": "string" },
+                "include_resolved": { "type": "boolean" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+            }
+        }
+    })
+}
+
+fn schema_fleet_status() -> Value {
+    json!({
+        "name": "tower_fleet_status",
+        "description": "Return a read-only snapshot of active workspaces, threads, agents, and review inbox counts.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "workspace_root": { "type": "string", "maxLength": 2048 }
+            }
+        }
+    })
+}
+
 pub(crate) fn list_tools_response() -> Value {
     json!({
         "tools": [
-            {
-                "name": "tower_upsert_review",
-                "description": "Create or idempotently update (by dedupe_key) a PR, artifact, decision, or blocker review item in the grein Control Tower inbox.",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["kind", "title"],
-                    "properties": {
-                        "kind": {
-                            "type": "string",
-                            "enum": ["pr", "artifact", "decision", "blocker"]
-                        },
-                        "title": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
-                        },
-                        "summary": {
-                            "type": "string",
-                            "maxLength": 4000
-                        },
-                        "priority": {
-                            "type": "string",
-                            "enum": ["critical", "high", "normal", "low"]
-                        },
-                        "target": {
-                            "type": "string",
-                            "maxLength": 2048
-                        },
-                        "dedupe_key": {
-                            "type": "string",
-                            "maxLength": 256
-                        },
-                        "workspace_root": {
-                            "type": "string",
-                            "maxLength": 2048
-                        },
-                        "thread_id": {
-                            "type": "string"
-                        },
-                        "source_agent": {
-                            "type": "string",
-                            "maxLength": 128
-                        }
-                    }
-                }
-            },
-            {
-                "name": "tower_update_review",
-                "description": "Update metadata, priority, or status of an existing Control Tower review item.",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["id"],
-                    "properties": {
-                        "id": { "type": "string" },
-                        "kind": {
-                            "type": "string",
-                            "enum": ["pr", "artifact", "decision", "blocker"]
-                        },
-                        "status": {
-                            "type": "string",
-                            "enum": ["pending", "in_review", "approved", "changes_requested", "dismissed"]
-                        },
-                        "priority": {
-                            "type": "string",
-                            "enum": ["critical", "high", "normal", "low"]
-                        },
-                        "title": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
-                        },
-                        "summary": {
-                            "type": "string",
-                            "maxLength": 4000
-                        },
-                        "target": {
-                            "type": "string",
-                            "maxLength": 2048
-                        },
-                        "source_agent": {
-                            "type": "string",
-                            "maxLength": 128
-                        }
-                    }
-                }
-            },
-            {
-                "name": "tower_resolve_review",
-                "description": "Resolve a Control Tower review item with a terminal status (approved, changes_requested, or dismissed) and optional resolution_note.",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["id", "status"],
-                    "properties": {
-                        "id": { "type": "string" },
-                        "status": {
-                            "type": "string",
-                            "enum": ["approved", "changes_requested", "dismissed"]
-                        },
-                        "resolution_note": {
-                            "type": "string",
-                            "maxLength": 2000
-                        }
-                    }
-                }
-            },
-            {
-                "name": "tower_list_inbox",
-                "description": "List Control Tower review inbox items with optional filters and bounded limit (default 50, max 200).",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "status": {
-                            "type": "string",
-                            "enum": ["pending", "in_review", "approved", "changes_requested", "dismissed"]
-                        },
-                        "kind": {
-                            "type": "string",
-                            "enum": ["pr", "artifact", "decision", "blocker"]
-                        },
-                        "priority": {
-                            "type": "string",
-                            "enum": ["critical", "high", "normal", "low"]
-                        },
-                        "workspace_root": {
-                            "type": "string",
-                            "maxLength": 2048
-                        },
-                        "thread_id": { "type": "string" },
-                        "include_resolved": { "type": "boolean" },
-                        "limit": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 200
-                        }
-                    }
-                }
-            },
-            {
-                "name": "tower_fleet_status",
-                "description": "Return a read-only snapshot of active workspaces, threads, agents, and review inbox counts.",
-                "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "workspace_root": {
-                            "type": "string",
-                            "maxLength": 2048
-                        }
-                    }
-                }
-            }
+            schema_upsert_review(),
+            schema_update_review(),
+            schema_resolve_review(),
+            schema_list_inbox(),
+            schema_fleet_status()
         ]
     })
 }
@@ -425,12 +462,7 @@ fn tool_success(payload: Value) -> Value {
     let text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     json!({
         "isError": false,
-        "content": [
-            {
-                "type": "text",
-                "text": text
-            }
-        ],
+        "content": [{ "type": "text", "text": text }],
         "structuredContent": payload
     })
 }
@@ -438,13 +470,105 @@ fn tool_success(payload: Value) -> Value {
 fn tool_error(message: impl Into<String>) -> Value {
     json!({
         "isError": true,
-        "content": [
-            {
-                "type": "text",
-                "text": message.into()
-            }
-        ]
+        "content": [{ "type": "text", "text": message.into() }]
     })
+}
+
+fn encode_tool_result<T: Serialize>(res: Result<T, EngineError>) -> Value {
+    match res {
+        Ok(value) => match serde_json::to_value(&value) {
+            Ok(encoded) => tool_success(encoded),
+            Err(err) => tool_error(err.to_string()),
+        },
+        Err(err) => tool_error(err.to_string()),
+    }
+}
+
+async fn handle_upsert_tool(
+    engine: &dyn GreinEngine,
+    default_context: &McpDefaultContext,
+    args: Value,
+) -> Value {
+    let parsed: UpsertReviewToolArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(err) => return tool_error(err.to_string()),
+    };
+    let input = UpsertReviewItemInput {
+        kind: parsed.kind,
+        title: parsed.title,
+        summary: parsed.summary,
+        priority: parsed.priority,
+        target: parsed.target,
+        dedupe_key: parsed.dedupe_key,
+        workspace_root: parsed
+            .workspace_root
+            .or_else(|| default_context.workspace_root.clone()),
+        thread_id: parsed.thread_id.or(default_context.thread_id),
+        source_agent: parsed.source_agent,
+    };
+    encode_tool_result(engine.upsert_review_item(input).await)
+}
+
+async fn handle_update_tool(engine: &dyn GreinEngine, args: Value) -> Value {
+    let parsed: UpdateReviewToolArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(err) => return tool_error(err.to_string()),
+    };
+    let input = UpdateReviewItemInput {
+        id: parsed.id,
+        kind: parsed.kind,
+        status: parsed.status,
+        priority: parsed.priority,
+        title: parsed.title,
+        summary: parsed.summary,
+        target: parsed.target,
+        source_agent: parsed.source_agent,
+    };
+    encode_tool_result(engine.update_review_item(input).await)
+}
+
+async fn handle_resolve_tool(engine: &dyn GreinEngine, args: Value) -> Value {
+    let parsed: ResolveReviewToolArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(err) => return tool_error(err.to_string()),
+    };
+    let input = ResolveReviewItemInput {
+        id: parsed.id,
+        status: parsed.status,
+        resolution_note: parsed.resolution_note,
+    };
+    encode_tool_result(engine.resolve_review_item(input).await)
+}
+
+async fn handle_list_inbox_tool(engine: &dyn GreinEngine, args: Value) -> Value {
+    let parsed: ListInboxToolArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(err) => return tool_error(err.to_string()),
+    };
+    let filter = ReviewInboxFilter {
+        status: parsed.status,
+        kind: parsed.kind,
+        priority: parsed.priority,
+        workspace_root: parsed.workspace_root,
+        thread_id: parsed.thread_id,
+        include_resolved: parsed.include_resolved,
+        limit: parsed.limit,
+    };
+    match engine.list_review_items(filter).await {
+        Ok(items) => {
+            let counts = compute_review_counts(&items);
+            tool_success(json!({ "items": items, "counts": counts }))
+        }
+        Err(err) => tool_error(err.to_string()),
+    }
+}
+
+async fn handle_fleet_status_tool(engine: &dyn GreinEngine, args: Value) -> Value {
+    let parsed: FleetStatusArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(err) => return tool_error(err.to_string()),
+    };
+    encode_tool_result(build_fleet_status(engine, parsed.workspace_root.as_deref()).await)
 }
 
 pub(crate) enum ToolDispatchResult {
@@ -454,6 +578,7 @@ pub(crate) enum ToolDispatchResult {
 
 pub(crate) async fn call_tool(
     engine: &dyn GreinEngine,
+    default_context: &McpDefaultContext,
     name: &str,
     arguments: Value,
 ) -> ToolDispatchResult {
@@ -462,76 +587,21 @@ pub(crate) async fn call_tool(
     } else {
         arguments
     };
-
     match name {
         "tower_upsert_review" => {
-            let input = match serde_json::from_value(args) {
-                Ok(parsed) => parsed,
-                Err(err) => return ToolDispatchResult::Handled(tool_error(err.to_string())),
-            };
-            match engine.upsert_review_item(input).await {
-                Ok(item) => match serde_json::to_value(&item) {
-                    Ok(v) => ToolDispatchResult::Handled(tool_success(v)),
-                    Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-                },
-                Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-            }
+            ToolDispatchResult::Handled(handle_upsert_tool(engine, default_context, args).await)
         }
         "tower_update_review" => {
-            let input = match serde_json::from_value(args) {
-                Ok(parsed) => parsed,
-                Err(err) => return ToolDispatchResult::Handled(tool_error(err.to_string())),
-            };
-            match engine.update_review_item(input).await {
-                Ok(item) => match serde_json::to_value(&item) {
-                    Ok(v) => ToolDispatchResult::Handled(tool_success(v)),
-                    Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-                },
-                Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-            }
+            ToolDispatchResult::Handled(handle_update_tool(engine, args).await)
         }
         "tower_resolve_review" => {
-            let input = match serde_json::from_value(args) {
-                Ok(parsed) => parsed,
-                Err(err) => return ToolDispatchResult::Handled(tool_error(err.to_string())),
-            };
-            match engine.resolve_review_item(input).await {
-                Ok(item) => match serde_json::to_value(&item) {
-                    Ok(v) => ToolDispatchResult::Handled(tool_success(v)),
-                    Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-                },
-                Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-            }
+            ToolDispatchResult::Handled(handle_resolve_tool(engine, args).await)
         }
         "tower_list_inbox" => {
-            let filter = match serde_json::from_value(args) {
-                Ok(parsed) => parsed,
-                Err(err) => return ToolDispatchResult::Handled(tool_error(err.to_string())),
-            };
-            match engine.list_review_items(filter).await {
-                Ok(items) => {
-                    let counts = compute_review_counts(&items);
-                    let payload = json!({
-                        "items": items,
-                        "counts": counts
-                    });
-                    ToolDispatchResult::Handled(tool_success(payload))
-                }
-                Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-            }
+            ToolDispatchResult::Handled(handle_list_inbox_tool(engine, args).await)
         }
         "tower_fleet_status" => {
-            let parsed: FleetStatusArgs = match serde_json::from_value(args) {
-                Ok(v) => v,
-                Err(err) => return ToolDispatchResult::Handled(tool_error(err.to_string())),
-            };
-            match build_fleet_status(engine, parsed.workspace_root.as_deref()).await {
-                Ok(snapshot) => match serde_json::to_value(&snapshot) {
-                    Ok(v) => ToolDispatchResult::Handled(tool_success(v)),
-                    Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-                },
-                Err(err) => ToolDispatchResult::Handled(tool_error(err.to_string())),
-            }
+            ToolDispatchResult::Handled(handle_fleet_status_tool(engine, args).await)
         }
         unknown => ToolDispatchResult::UnknownTool(unknown.to_string()),
     }

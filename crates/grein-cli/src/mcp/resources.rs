@@ -1,15 +1,12 @@
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use grein_core::blackboard::{Blackboard, BlackboardEntry};
+use grein_core::blackboard::Blackboard;
 use grein_core::model::ReviewItemId;
 use grein_core::review_inbox::ReviewInboxFilter;
-use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::{json, Value};
 
 use crate::engine::GreinEngine;
 
 use super::tools::{build_fleet_status, compute_review_counts};
+use super::McpDefaultContext;
 
 pub const URI_TOWER_INBOX: &str = "grein://tower/inbox";
 pub const URI_TOWER_INBOX_PREFIX: &str = "grein://tower/inbox/";
@@ -18,23 +15,6 @@ pub const URI_TOWER_FLEET: &str = "grein://tower/fleet";
 pub const URI_WORKSPACE_BLACKBOARD: &str = "grein://workspace/blackboard";
 
 const BLACKBOARD_RECENT_PROMPTS_LIMIT: usize = 20;
-
-pub type BlackboardReader = Arc<dyn Fn() -> Vec<BlackboardEntry> + Send + Sync>;
-
-pub(crate) fn read_only_blackboard_reader(db_path: Option<PathBuf>) -> BlackboardReader {
-    Arc::new(move || {
-        let Some(ref path) = db_path else {
-            return Vec::new();
-        };
-        if !path.is_file() {
-            return Vec::new();
-        }
-        let Ok(storage) = SqliteStorage::open_read_only(path) else {
-            return Vec::new();
-        };
-        storage.list_blackboard_entries().unwrap_or_default()
-    })
-}
 
 pub(crate) fn list_resources_response() -> Value {
     json!({
@@ -94,81 +74,105 @@ fn json_resource_response(uri: &str, payload: &Value) -> Result<Value, ResourceR
     }))
 }
 
+async fn read_inbox_resource(
+    engine: &dyn GreinEngine,
+    uri: &str,
+) -> Result<Value, ResourceReadError> {
+    let items = engine
+        .list_review_items(ReviewInboxFilter {
+            include_resolved: true,
+            limit: Some(grein_core::MAX_REVIEW_INBOX_LIMIT),
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    let counts = compute_review_counts(&items);
+    json_resource_response(uri, &json!({ "items": items, "counts": counts }))
+}
+
+async fn read_inbox_item_resource(
+    engine: &dyn GreinEngine,
+    uri: &str,
+    raw_id: &str,
+) -> Result<Value, ResourceReadError> {
+    let trimmed = raw_id.trim();
+    if trimmed.is_empty() || trimmed.contains('/') {
+        return Err(ResourceReadError::InvalidParams(format!(
+            "invalid review item id in URI `{uri}`"
+        )));
+    }
+    let item_id: ReviewItemId = serde_json::from_value(Value::String(trimmed.to_string()))
+        .map_err(|_| {
+            ResourceReadError::InvalidParams(format!("invalid review item UUID `{trimmed}`"))
+        })?;
+    let item = engine
+        .get_review_item(&item_id)
+        .await
+        .map_err(|e| ResourceReadError::Internal(e.to_string()))?
+        .ok_or_else(|| ResourceReadError::NotFound(format!("review item {item_id}")))?;
+    let payload =
+        serde_json::to_value(&item).map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    json_resource_response(uri, &payload)
+}
+
+async fn read_fleet_resource(
+    engine: &dyn GreinEngine,
+    uri: &str,
+) -> Result<Value, ResourceReadError> {
+    let snapshot = build_fleet_status(engine, None)
+        .await
+        .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    let payload =
+        serde_json::to_value(&snapshot).map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    json_resource_response(uri, &payload)
+}
+
+async fn read_blackboard_resource(
+    engine: &dyn GreinEngine,
+    default_context: &McpDefaultContext,
+    uri: &str,
+) -> Result<Value, ResourceReadError> {
+    let entries = engine
+        .list_blackboard_entries()
+        .await
+        .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    let markdown = Blackboard::from_entries(entries.clone()).to_markdown();
+    let workspace_scope = default_context.workspace_root.as_deref();
+    let fleet = build_fleet_status(engine, workspace_scope)
+        .await
+        .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
+    let recent_prompts = engine
+        .list_recent_user_prompts(BLACKBOARD_RECENT_PROMPTS_LIMIT)
+        .await
+        .unwrap_or_default();
+    let payload = json!({
+        "workspace_root": workspace_scope,
+        "entries": entries,
+        "markdown": markdown,
+        "workspaces": fleet.workspaces,
+        "recent_prompts": recent_prompts,
+        "open_review_count": fleet.review_inbox.open
+    });
+    json_resource_response(uri, &payload)
+}
+
 pub(crate) async fn read_resource(
     engine: &dyn GreinEngine,
-    blackboard_reader: &BlackboardReader,
+    default_context: &McpDefaultContext,
     uri: &str,
 ) -> Result<Value, ResourceReadError> {
     if uri == URI_TOWER_INBOX {
-        let items = engine
-            .list_review_items(ReviewInboxFilter {
-                include_resolved: true,
-                limit: Some(grein_core::MAX_REVIEW_INBOX_LIMIT),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
-        let counts = compute_review_counts(&items);
-        let payload = json!({
-            "items": items,
-            "counts": counts
-        });
-        return json_resource_response(uri, &payload);
+        return read_inbox_resource(engine, uri).await;
     }
-
     if let Some(raw_id) = uri.strip_prefix(URI_TOWER_INBOX_PREFIX) {
-        let trimmed = raw_id.trim();
-        if trimmed.is_empty() || trimmed.contains('/') {
-            return Err(ResourceReadError::InvalidParams(format!(
-                "invalid review item id in URI `{uri}`"
-            )));
-        }
-        let item_id: ReviewItemId = serde_json::from_value(Value::String(trimmed.to_string()))
-            .map_err(|_| {
-                ResourceReadError::InvalidParams(format!("invalid review item UUID `{trimmed}`"))
-            })?;
-        let item = engine
-            .get_review_item(&item_id)
-            .await
-            .map_err(|e| ResourceReadError::Internal(e.to_string()))?
-            .ok_or_else(|| ResourceReadError::NotFound(format!("review item {item_id}")))?;
-        let payload =
-            serde_json::to_value(&item).map_err(|e| ResourceReadError::Internal(e.to_string()))?;
-        return json_resource_response(uri, &payload);
+        return read_inbox_item_resource(engine, uri, raw_id).await;
     }
-
     if uri == URI_TOWER_FLEET {
-        let snapshot = build_fleet_status(engine, None)
-            .await
-            .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
-        let payload = serde_json::to_value(&snapshot)
-            .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
-        return json_resource_response(uri, &payload);
+        return read_fleet_resource(engine, uri).await;
     }
-
     if uri == URI_WORKSPACE_BLACKBOARD {
-        let reader = Arc::clone(blackboard_reader);
-        let entries = tokio::task::spawn_blocking(move || (reader)())
-            .await
-            .unwrap_or_default();
-        let markdown = Blackboard::from_entries(entries.clone()).to_markdown();
-        let fleet = build_fleet_status(engine, None)
-            .await
-            .map_err(|e| ResourceReadError::Internal(e.to_string()))?;
-        let recent_prompts = engine
-            .list_recent_user_prompts(BLACKBOARD_RECENT_PROMPTS_LIMIT)
-            .await
-            .unwrap_or_default();
-        let payload = json!({
-            "entries": entries,
-            "markdown": markdown,
-            "workspaces": fleet.workspaces,
-            "recent_prompts": recent_prompts,
-            "open_review_count": fleet.review_inbox.open
-        });
-        return json_resource_response(uri, &payload);
+        return read_blackboard_resource(engine, default_context, uri).await;
     }
-
     Err(ResourceReadError::NotFound(format!(
         "unknown resource URI: {uri}"
     )))

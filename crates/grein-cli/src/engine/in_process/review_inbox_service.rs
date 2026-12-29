@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use grein_core::blackboard::BlackboardEntry;
 use grein_core::error::CoreError;
 use grein_core::model::ReviewItemId;
 use grein_core::port::dto::EngineStreamEvent;
@@ -95,6 +96,16 @@ impl ReviewInboxService {
         tokio::task::spawn_blocking(move || storage.list_review_items(&filter))
             .await
             .map_err(|e| EngineError::Storage(format!("review list task failed: {e}")))?
+            .map_err(map_review_core_err)
+    }
+
+    pub(super) async fn list_blackboard_entries(
+        &self,
+    ) -> Result<Vec<BlackboardEntry>, EngineError> {
+        let storage = Arc::clone(&self.runtime.storage);
+        tokio::task::spawn_blocking(move || storage.list_blackboard_entries())
+            .await
+            .map_err(|e| EngineError::Storage(format!("blackboard list task failed: {e}")))?
             .map_err(map_review_core_err)
     }
 }

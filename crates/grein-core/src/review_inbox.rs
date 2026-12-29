@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -230,7 +231,7 @@ impl UpsertReviewItemInput {
             MAX_REVIEW_SUMMARY_CHARS,
             &mut violations,
         );
-        let target = validate_optional_target(self.target.as_deref(), &mut violations);
+        let target = validate_optional_target(self.target.as_deref(), false, &mut violations);
         let dedupe_key = validate_optional_single_line(
             "dedupe_key",
             self.dedupe_key.as_deref(),
@@ -305,19 +306,15 @@ impl UpdateReviewItemInput {
         let summary = self.summary.as_deref().map(|raw| {
             validate_multiline_text("summary", raw, MAX_REVIEW_SUMMARY_CHARS, &mut violations)
         });
-        let target = match self.target.as_deref() {
-            Some(raw) => validate_optional_target(Some(raw), &mut violations),
-            None => None,
-        };
-        let source_agent = match self.source_agent.as_deref() {
-            Some(raw) => validate_optional_single_line(
+        let target = validate_optional_target(self.target.as_deref(), true, &mut violations);
+        let source_agent = self.source_agent.as_deref().map(|raw| {
+            validate_required_single_line(
                 "source_agent",
-                Some(raw),
+                raw,
                 MAX_REVIEW_SOURCE_AGENT_CHARS,
                 &mut violations,
-            ),
-            None => None,
-        };
+            )
+        });
 
         finish_validation(violations)?;
 
@@ -509,7 +506,79 @@ fn validate_multiline_text(
     trimmed.to_string()
 }
 
-fn validate_optional_target(raw: Option<&str>, violations: &mut Vec<String>) -> Option<String> {
+fn has_parent_dir_traversal(path_str: &str) -> bool {
+    Path::new(path_str)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+        || path_str.split(['/', '\\']).any(|seg| seg == "..")
+}
+
+fn is_uri_scheme_prefix(prefix: &str, rest: &str) -> bool {
+    if prefix.contains('/') || prefix.contains('\\') {
+        return false;
+    }
+    let starts_ascii_alpha = prefix
+        .as_bytes()
+        .first()
+        .copied()
+        .is_some_and(|b| b.is_ascii_alphabetic());
+    if !starts_ascii_alpha {
+        return false;
+    }
+    let is_windows_drive = prefix.len() == 1 && (rest.starts_with('/') || rest.starts_with('\\'));
+    let is_file_line_ref =
+        prefix.contains('.') && !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    if is_windows_drive || is_file_line_ref {
+        return false;
+    }
+    prefix
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+fn validate_target_uri(trimmed: &str, prefix: &str, rest: &str, violations: &mut Vec<String>) {
+    let scheme_lower = prefix.to_ascii_lowercase();
+    if scheme_lower != "http" && scheme_lower != "https" {
+        violations.push(format!(
+            "target URI scheme `{scheme_lower}:` is not allowed (only http://, https://, or file path)"
+        ));
+        return;
+    }
+    let Some(after_slashes) = rest.strip_prefix("//") else {
+        violations.push("target HTTP(S) URL must start with http:// or https://".to_string());
+        return;
+    };
+    let authority = after_slashes.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        violations.push("target HTTP(S) URL must have a valid host and no whitespace".to_string());
+        return;
+    }
+    if has_parent_dir_traversal(after_slashes) {
+        violations
+            .push("target URL must not contain parent-directory traversal (`..`)".to_string());
+    }
+}
+
+fn validate_target_file_path(trimmed: &str, violations: &mut Vec<String>) {
+    if trimmed.starts_with("//") {
+        violations.push("target must not be a protocol-relative URL (`//...`)".to_string());
+        return;
+    }
+    if trimmed.starts_with("\\\\") {
+        violations.push("target must not be a UNC network path (`\\\\...`)".to_string());
+        return;
+    }
+    if has_parent_dir_traversal(trimmed) {
+        violations
+            .push("target path must not contain parent-directory traversal (`..`)".to_string());
+    }
+}
+
+fn validate_optional_target(
+    raw: Option<&str>,
+    reject_empty_when_present: bool,
+    violations: &mut Vec<String>,
+) -> Option<String> {
     let value = raw?;
     if value.chars().any(char::is_control) {
         violations.push("target must not contain control characters, NUL, or newlines".to_string());
@@ -517,6 +586,9 @@ fn validate_optional_target(raw: Option<&str>, violations: &mut Vec<String>) -> 
     }
     let trimmed = value.trim();
     if trimmed.is_empty() {
+        if reject_empty_when_present {
+            violations.push("target must not be empty".to_string());
+        }
         return None;
     }
     if trimmed.chars().count() > MAX_REVIEW_TARGET_CHARS {
@@ -524,53 +596,12 @@ fn validate_optional_target(raw: Option<&str>, violations: &mut Vec<String>) -> 
             "target exceeds maximum length of {MAX_REVIEW_TARGET_CHARS} chars"
         ));
     }
-
-    if let Some((prefix, rest)) = trimmed.split_once(':') {
-        let prefix_has_path_sep = prefix.contains('/') || prefix.contains('\\');
-        if !prefix_has_path_sep {
-            let is_windows_drive = prefix.len() == 1
-                && prefix
-                    .as_bytes()
-                    .first()
-                    .copied()
-                    .is_some_and(|b| b.is_ascii_alphabetic())
-                && (rest.starts_with('/') || rest.starts_with('\\'));
-            let is_file_line_ref = prefix.contains('.')
-                && !rest.is_empty()
-                && rest.bytes().all(|b| b.is_ascii_digit());
-            if !is_windows_drive && !is_file_line_ref {
-                let is_scheme_syntax = prefix
-                    .as_bytes()
-                    .first()
-                    .copied()
-                    .is_some_and(|b| b.is_ascii_alphabetic())
-                    && prefix
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
-                if is_scheme_syntax {
-                    let scheme_lower = prefix.to_ascii_lowercase();
-                    if scheme_lower != "http" && scheme_lower != "https" {
-                        violations.push(format!(
-                            "target URI scheme `{scheme_lower}:` is not allowed (only http://, https://, or file path)"
-                        ));
-                    } else if let Some(after_slashes) = rest.strip_prefix("//") {
-                        let authority = after_slashes.split(['/', '?', '#']).next().unwrap_or("");
-                        if authority.is_empty() || trimmed.chars().any(char::is_whitespace) {
-                            violations.push(
-                                "target HTTP(S) URL must have a valid host and no whitespace"
-                                    .to_string(),
-                            );
-                        }
-                    } else {
-                        violations.push(
-                            "target HTTP(S) URL must start with http:// or https://".to_string(),
-                        );
-                    }
-                }
-            }
+    match trimmed.split_once(':') {
+        Some((prefix, rest)) if is_uri_scheme_prefix(prefix, rest) => {
+            validate_target_uri(trimmed, prefix, rest, violations);
         }
+        _ => validate_target_file_path(trimmed, violations),
     }
-
     Some(trimmed.to_string())
 }
 
@@ -680,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn upsert_validation_rejects_unsafe_target_schemes_and_control_chars() {
+    fn upsert_validation_rejects_unsafe_target_schemes_traversal_and_control_chars() {
         for bad_target in [
             "javascript:alert(1)",
             "JaVaScRiPt:alert(1)",
@@ -690,6 +721,13 @@ mod tests {
             "https://",
             "https://example.com/has space",
             "http:relative",
+            "https://example.com/a/../secret",
+            "//evil.example.com/payload",
+            "\\\\fileserver\\share\\secret.txt",
+            "../etc/passwd",
+            "crates/../../etc/passwd",
+            "crates\\..\\secret.rs",
+            "..",
             "crates/lib.rs\nrm -rf /",
             "crates/lib.rs\0hidden",
             "crates/lib.rs\x1b[31m",
@@ -713,6 +751,51 @@ mod tests {
                 "expected target validation error for `{bad_target}`, got: {err}"
             );
         }
+    }
+
+    #[test]
+    fn update_validation_rejects_empty_and_whitespace_only_optional_fields() {
+        let noop = UpdateReviewItemInput {
+            id: ReviewItemId::new_v7(),
+            kind: None,
+            status: None,
+            priority: None,
+            title: None,
+            summary: None,
+            target: None,
+            source_agent: None,
+        };
+        assert!(noop.normalized_and_validated().is_err());
+
+        let blank_target = UpdateReviewItemInput {
+            id: ReviewItemId::new_v7(),
+            kind: None,
+            status: None,
+            priority: None,
+            title: None,
+            summary: None,
+            target: Some("   ".to_string()),
+            source_agent: None,
+        };
+        let err_target = blank_target
+            .normalized_and_validated()
+            .expect_err("whitespace-only target must fail");
+        assert!(err_target.to_string().contains("target"));
+
+        let blank_agent = UpdateReviewItemInput {
+            id: ReviewItemId::new_v7(),
+            kind: None,
+            status: None,
+            priority: None,
+            title: None,
+            summary: None,
+            target: None,
+            source_agent: Some("   ".to_string()),
+        };
+        let err_agent = blank_agent
+            .normalized_and_validated()
+            .expect_err("whitespace-only source_agent must fail");
+        assert!(err_agent.to_string().contains("source_agent"));
     }
 
     #[test]

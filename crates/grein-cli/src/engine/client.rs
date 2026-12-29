@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use grein_core::blackboard::BlackboardEntry;
 use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
@@ -646,5 +647,8 @@ impl ReviewInboxPort for EngineClient {
         filter: ReviewInboxFilter,
     ) -> Result<Vec<ReviewItem>, EngineError> {
         self.inner.list_review_items(filter).await
+    }
+    async fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>, EngineError> {
+        self.inner.list_blackboard_entries().await
     }
 }

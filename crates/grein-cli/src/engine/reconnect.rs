@@ -111,6 +111,7 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "policy.set_approval_mode"
             | "review.get"
             | "review.list"
+            | "workspace.blackboard"
     )
 }
 

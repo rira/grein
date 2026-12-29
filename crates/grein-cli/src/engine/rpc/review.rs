@@ -44,6 +44,7 @@ pub(super) async fn route(
             };
             to_json(&engine.list_review_items(filter).await?)?
         }
+        "workspace.blackboard" => to_json(&engine.list_blackboard_entries().await?)?,
         _ => return Ok(None),
     };
     Ok(Some(value))

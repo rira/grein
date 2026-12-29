@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use grein_core::blackboard::BlackboardEntry;
 use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
@@ -597,5 +598,8 @@ impl<T: ReviewInboxPort + ?Sized> ReviewInboxPort for Arc<T> {
         filter: ReviewInboxFilter,
     ) -> Result<Vec<ReviewItem>, EngineError> {
         (**self).list_review_items(filter).await
+    }
+    async fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>, EngineError> {
+        (**self).list_blackboard_entries().await
     }
 }
