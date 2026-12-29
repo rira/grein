@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-29
+
+### Fixed
+- **Bounded, Cancellable Pre-Turn Shadow Snapshots & Startup Lock Preemption (`grein-workspace`, `grein-cli`):** Added shared `is_skipped_shadow_dir` filtering across copy, diff, and restore to skip nested `.git` repos and unambiguous generated directories (`node_modules`, `target`, `.venv`, etc., without skipping `dist`, `build`, or `vendor`), enforced `10,000` files / `256 MiB` / `5s` deadline caps plus cooperative `AtomicBool` cancellation on `ShadowCopyIsolator`, emitted `"connecting"` before `capture_pre_turn_snapshot`, released `agent_options`'s `_turn_guard` before `wait_for_available_commands`, preempted in-flight `agent_options` startup on turn/cancel, and made queue-worker lock acquisition cancellable.
+- **Post-Cancel Wedged Session Recovery & Engine Hang Hardening (`grein-cli`):** Updated `invalidate_wedged_session` to clear stale persisted `acp_session_id` in SQLite, invalidate dead drivers, and force-invalidate sole-owner drivers on `close_session` timeout while preserving shared drivers with sibling sessions; cleared stale `acp_session_id` on live-driver resume failures/timeouts and deferred persistence until after `activate_session_for_thread`; drained and cancelled pending permissions in `reset_thread_acp_session`; filtered `cancel_session` and `close_session_if_running` by `driver_gen`; closed the cancel-before-send race via atomic `dispatch_state` and deferred `"waiting"` until after `StartSolicited` ack; bounded `PrepareSolicited`/`StartSolicited`/`AbortSolicited` acks, Phase 2 `done_rx` completion (without killing slow Phase 1 tool calls/thinking), and `respond_permission` calls; added a 50ms `SessionListener` event-drain slice with multi-command drain; and supervised queue workers so panics mark thread `Error`, pause the queue, and allow clean recovery.
+- **Preview Plan Strip & Phase Transition Hardening (`grein-tui`):** Parameterized plan and subagent strip layout/rendering by `display_thread_id` in single-pane preview mode (and aligned `split_panes.rs`), started `UserTurnStarted` in `"connecting"` to avoid `"waiting"` flicker, seeded `thread_turn_started_ms` on `"connecting"` and `"waiting"`, guarded empty `StreamChunk` events across all stream styles, and kept untargeted `TuiEngineEvent::Error` / `apply_runner_error(None)` notice-only without mutating the active thread.
+
 ## [0.25.1] - 2026-12-28
 
 ### Fixed
