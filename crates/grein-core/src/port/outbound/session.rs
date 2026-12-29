@@ -6,10 +6,14 @@ use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
 use crate::error::Result;
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeHeader, NodeId, RaceId, SnapshotId, Thread, ThreadId,
-    ThreadKind, ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeHeader, NodeId, RaceId, ReviewItemId, SnapshotId,
+    Thread, ThreadId, ThreadKind, ThreadStatus,
 };
 use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
+use crate::review_inbox::{
+    ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, UpdateReviewItemInput,
+    UpsertReviewItemInput,
+};
 
 /// Narrow outbound persistence port for conversation DAG nodes.
 pub trait NodeRepository: Send + Sync {
@@ -167,6 +171,15 @@ pub trait SnapshotRepository: Send + Sync {
         thread_id: &ThreadId,
         max_snapshots: usize,
     ) -> Result<Vec<WorkspaceSnapshot>>;
+}
+
+/// Narrow outbound persistence port for Control Tower review inbox items.
+pub trait ReviewInboxRepository: Send + Sync {
+    fn upsert_review_item(&self, input: &UpsertReviewItemInput) -> Result<ReviewItem>;
+    fn get_review_item(&self, id: &ReviewItemId) -> Result<Option<ReviewItem>>;
+    fn update_review_item(&self, input: &UpdateReviewItemInput) -> Result<ReviewItem>;
+    fn resolve_review_item(&self, input: &ResolveReviewItemInput) -> Result<ReviewItem>;
+    fn list_review_items(&self, filter: &ReviewInboxFilter) -> Result<Vec<ReviewItem>>;
 }
 
 /// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
@@ -351,6 +364,32 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         thread_id: &ThreadId,
         max_snapshots: usize,
     ) -> Result<Vec<WorkspaceSnapshot>>;
+
+    fn upsert_review_item(&self, _input: &UpsertReviewItemInput) -> Result<ReviewItem> {
+        Err(crate::error::CoreError::Storage(
+            "review inbox not supported".to_string(),
+        ))
+    }
+
+    fn get_review_item(&self, _id: &ReviewItemId) -> Result<Option<ReviewItem>> {
+        Ok(None)
+    }
+
+    fn update_review_item(&self, _input: &UpdateReviewItemInput) -> Result<ReviewItem> {
+        Err(crate::error::CoreError::Storage(
+            "review inbox not supported".to_string(),
+        ))
+    }
+
+    fn resolve_review_item(&self, _input: &ResolveReviewItemInput) -> Result<ReviewItem> {
+        Err(crate::error::CoreError::Storage(
+            "review inbox not supported".to_string(),
+        ))
+    }
+
+    fn list_review_items(&self, _filter: &ReviewInboxFilter) -> Result<Vec<ReviewItem>> {
+        Ok(Vec::new())
+    }
 }
 
 impl<T: SessionRepository + ?Sized> NodeRepository for T {
@@ -691,5 +730,27 @@ impl<T: SessionRepository + ?Sized> SnapshotRepository for T {
         max_snapshots: usize,
     ) -> Result<Vec<WorkspaceSnapshot>> {
         SessionRepository::prune_snapshots_for_thread(self, thread_id, max_snapshots)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> ReviewInboxRepository for T {
+    fn upsert_review_item(&self, input: &UpsertReviewItemInput) -> Result<ReviewItem> {
+        SessionRepository::upsert_review_item(self, input)
+    }
+
+    fn get_review_item(&self, id: &ReviewItemId) -> Result<Option<ReviewItem>> {
+        SessionRepository::get_review_item(self, id)
+    }
+
+    fn update_review_item(&self, input: &UpdateReviewItemInput) -> Result<ReviewItem> {
+        SessionRepository::update_review_item(self, input)
+    }
+
+    fn resolve_review_item(&self, input: &ResolveReviewItemInput) -> Result<ReviewItem> {
+        SessionRepository::resolve_review_item(self, input)
+    }
+
+    fn list_review_items(&self, filter: &ReviewInboxFilter) -> Result<Vec<ReviewItem>> {
+        SessionRepository::list_review_items(self, filter)
     }
 }

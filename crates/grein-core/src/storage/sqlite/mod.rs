@@ -2,12 +2,15 @@ mod migrate;
 mod nodes;
 mod profile_root_migrate;
 mod races;
+mod review_items;
 mod snapshots;
 mod spans;
 #[cfg(test)]
 mod tests_perf;
 #[cfg(test)]
 mod tests_races;
+#[cfg(test)]
+mod tests_review_items;
 #[cfg(test)]
 mod tests_snapshots;
 #[cfg(test)]
@@ -26,11 +29,15 @@ use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 pub use crate::model::NodeHeader;
 use crate::model::{
-    Anchor, AnchorId, ConversationNode, NodeId, RaceId, SnapshotId, Thread, ThreadId, ThreadKind,
-    ThreadStatus,
+    Anchor, AnchorId, ConversationNode, NodeId, RaceId, ReviewItemId, SnapshotId, Thread, ThreadId,
+    ThreadKind, ThreadStatus,
 };
 use crate::port::dto::{ExecutionSpan, RaceSnapshot, WorkspaceSnapshot};
 use crate::port::outbound::SessionRepository;
+use crate::review_inbox::{
+    ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, UpdateReviewItemInput,
+    UpsertReviewItemInput,
+};
 
 pub struct SqliteStorage {
     conn: Mutex<Connection>,
@@ -303,7 +310,35 @@ impl SqliteStorage {
             );
             CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_thread_created ON workspace_snapshots(thread_id, created_at_ms DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_workspace_created ON workspace_snapshots(workspace_root, created_at_ms DESC, id DESC);
-            CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_node ON workspace_snapshots(node_id);",
+            CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_node ON workspace_snapshots(node_id);
+
+            CREATE TABLE IF NOT EXISTS review_items (
+                id TEXT PRIMARY KEY NOT NULL,
+                kind TEXT NOT NULL,
+                status TEXT NOT NULL,
+                priority TEXT NOT NULL,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                target TEXT,
+                dedupe_key TEXT,
+                workspace_root TEXT,
+                thread_id TEXT,
+                source_agent TEXT,
+                resolution_note TEXT,
+                created_at_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                resolved_at_ms INTEGER,
+                FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE SET NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_review_items_dedupe_scope
+                ON review_items(COALESCE(workspace_root, ''), dedupe_key)
+                WHERE dedupe_key IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_review_items_status_updated
+                ON review_items(status, updated_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_review_items_workspace_status_updated
+                ON review_items(workspace_root, status, updated_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_review_items_thread
+                ON review_items(thread_id);",
         )?;
 
         let existing_columns = {
@@ -675,6 +710,26 @@ impl SessionRepository for SqliteStorage {
         max_snapshots: usize,
     ) -> Result<Vec<WorkspaceSnapshot>> {
         SqliteStorage::prune_snapshots_for_thread(self, thread_id, max_snapshots)
+    }
+
+    fn upsert_review_item(&self, input: &UpsertReviewItemInput) -> Result<ReviewItem> {
+        SqliteStorage::upsert_review_item(self, input)
+    }
+
+    fn get_review_item(&self, id: &ReviewItemId) -> Result<Option<ReviewItem>> {
+        SqliteStorage::get_review_item(self, id)
+    }
+
+    fn update_review_item(&self, input: &UpdateReviewItemInput) -> Result<ReviewItem> {
+        SqliteStorage::update_review_item(self, input)
+    }
+
+    fn resolve_review_item(&self, input: &ResolveReviewItemInput) -> Result<ReviewItem> {
+        SqliteStorage::resolve_review_item(self, input)
+    }
+
+    fn list_review_items(&self, filter: &ReviewInboxFilter) -> Result<Vec<ReviewItem>> {
+        SqliteStorage::list_review_items(self, filter)
     }
 }
 

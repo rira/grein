@@ -9,8 +9,15 @@ pub mod span;
 #[cfg(test)]
 mod tests;
 
-pub use crate::model::{ThreadKind, ThreadStatus};
+pub use crate::model::{ReviewItemId, ThreadKind, ThreadStatus};
 pub use crate::profiles::ProfileSummary;
+pub use crate::review_inbox::{
+    ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, ReviewItemKind, ReviewItemPriority,
+    ReviewItemStatus, UpdateReviewItemInput, UpsertReviewItemInput, DEFAULT_REVIEW_INBOX_LIMIT,
+    MAX_REVIEW_DEDUPE_KEY_CHARS, MAX_REVIEW_INBOX_LIMIT, MAX_REVIEW_RESOLUTION_NOTE_CHARS,
+    MAX_REVIEW_SOURCE_AGENT_CHARS, MAX_REVIEW_SUMMARY_CHARS, MAX_REVIEW_TARGET_CHARS,
+    MAX_REVIEW_TITLE_CHARS, MAX_REVIEW_WORKSPACE_ROOT_CHARS,
+};
 
 pub use agent::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,

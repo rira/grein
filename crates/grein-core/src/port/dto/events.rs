@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::SnapshotId;
+use crate::model::{ReviewItemId, SnapshotId};
+use crate::review_inbox::ReviewItem;
 
 use super::agent::{
     AgentConfigOption, AgentSlashCommand, ContextUsage, PermissionOption, PlanEntry,
@@ -258,6 +259,12 @@ pub enum EngineStreamEvent {
     SnapshotPruned {
         thread_id: String,
         snapshot_ids: Vec<SnapshotId>,
+    },
+    ReviewItemUpdated {
+        item: Box<ReviewItem>,
+    },
+    ReviewItemRemoved {
+        item_id: ReviewItemId,
     },
     ToolActivityUpdated {
         thread_id: String,
