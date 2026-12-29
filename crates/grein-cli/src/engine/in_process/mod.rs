@@ -64,6 +64,7 @@ mod quota_service;
 mod race_coordinator;
 mod race_service;
 mod registries;
+mod review_inbox_service;
 mod session_replay;
 mod shell_service;
 mod side_question_service;
@@ -144,6 +145,7 @@ use registries::{
     DriverRegistry, InFlightTurnRegistry, StartupCancelGuard, StartupCancelRegistry,
     ThreadLockRegistry,
 };
+use review_inbox_service::ReviewInboxService;
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
 use snapshot_service::SnapshotService;
@@ -555,6 +557,7 @@ pub struct InProcessEngine {
     quota_service: QuotaService,
     race_service: RaceService,
     snapshot_service: SnapshotService,
+    review_inbox_service: ReviewInboxService,
 }
 
 impl Drop for InProcessEngine {
@@ -771,6 +774,7 @@ impl InProcessEngine {
             agent_turn_service.clone(),
         );
         let snapshot_service = SnapshotService::new(Arc::clone(&runtime));
+        let review_inbox_service = ReviewInboxService::new(Arc::clone(&runtime));
         runtime.start_subagent_sweep();
 
         Ok(Self {
@@ -786,6 +790,7 @@ impl InProcessEngine {
             quota_service,
             race_service,
             snapshot_service,
+            review_inbox_service,
         })
     }
 

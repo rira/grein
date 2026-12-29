@@ -7,15 +7,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
-use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
     EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
     PtyScreenSnapshot, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
-    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
-    RewindAndForkResult, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
-    SnapshotDiffSummary, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot,
-    ThreadMeta, ThreadQueueSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
+    ResolveRaceWinnerResult, ResolveReviewItemInput, RestoreSnapshotRequest, RestoreSnapshotResult,
+    ReviewInboxFilter, ReviewItem, RewindAndForkRequest, RewindAndForkResult, ServerInfo,
+    SideQuestionContextMode, SideQuestionDispatchResult, SnapshotDiffSummary, StartRaceRequest,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    UpdateReviewItemInput, UpsertReviewItemInput, WorkspaceSnapshot, WorktreeDiffStat,
+    WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use grein_workspace::{WorkspaceSnapshotPort, WorktreePatchPort};
@@ -679,11 +681,52 @@ pub trait SnapshotUseCasePort: Send + Sync {
     }
 }
 
+#[async_trait]
+pub trait ReviewInboxPort: Send + Sync {
+    async fn upsert_review_item(
+        &self,
+        _input: UpsertReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        Err(EngineError::Protocol(
+            "upsert_review_item not supported".to_string(),
+        ))
+    }
+
+    async fn get_review_item(&self, _id: &ReviewItemId) -> Result<Option<ReviewItem>, EngineError> {
+        Ok(None)
+    }
+
+    async fn update_review_item(
+        &self,
+        _input: UpdateReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        Err(EngineError::Protocol(
+            "update_review_item not supported".to_string(),
+        ))
+    }
+
+    async fn resolve_review_item(
+        &self,
+        _input: ResolveReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        Err(EngineError::Protocol(
+            "resolve_review_item not supported".to_string(),
+        ))
+    }
+
+    async fn list_review_items(
+        &self,
+        _filter: ReviewInboxFilter,
+    ) -> Result<Vec<ReviewItem>, EngineError> {
+        Ok(Vec::new())
+    }
+}
+
 pub trait UtcClockPort: Send + Sync {
     fn now_rfc3339(&self) -> String;
 }
 
-/// Composed inbound engine port combining all 12 segregated use-case ports.
+/// Composed inbound engine port combining all 13 segregated use-case ports.
 pub trait GreinEngine:
     ThreadUseCasePort
     + ProfileUseCasePort
@@ -697,6 +740,7 @@ pub trait GreinEngine:
     + EngineEventPort
     + RaceUseCasePort
     + SnapshotUseCasePort
+    + ReviewInboxPort
     + Send
     + Sync
 {
@@ -715,6 +759,7 @@ impl<T> GreinEngine for T where
         + EngineEventPort
         + RaceUseCasePort
         + SnapshotUseCasePort
+        + ReviewInboxPort
         + Send
         + Sync
         + ?Sized

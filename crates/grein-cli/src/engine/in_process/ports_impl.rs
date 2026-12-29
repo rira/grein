@@ -2,22 +2,24 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use async_trait::async_trait;
-use grein_core::model::{RaceId, SnapshotId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
     EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
     PtyScreenSnapshot, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
-    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
-    RewindAndForkResult, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
-    SnapshotDiffSummary, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot,
-    ThreadMeta, ThreadQueueSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
+    ResolveRaceWinnerResult, ResolveReviewItemInput, RestoreSnapshotRequest, RestoreSnapshotResult,
+    ReviewInboxFilter, ReviewItem, RewindAndForkRequest, RewindAndForkResult, ServerInfo,
+    SideQuestionContextMode, SideQuestionDispatchResult, SnapshotDiffSummary, StartRaceRequest,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    UpdateReviewItemInput, UpsertReviewItemInput, WorkspaceSnapshot, WorktreeDiffStat,
+    WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
 use super::super::ports::{
     AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
-    RaceUseCasePort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort, TerminalPtyUseCasePort,
-    ThreadUseCasePort, WorktreeUseCasePort,
+    RaceUseCasePort, ReviewInboxPort, ServerInfoPort, ShellUseCasePort, SnapshotUseCasePort,
+    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::super::types::{
     AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
@@ -679,5 +681,40 @@ impl SnapshotUseCasePort for InProcessEngine {
         self.snapshot_service
             .set_snapshot_pinned(snapshot_id, pinned)
             .await
+    }
+}
+
+#[async_trait]
+impl ReviewInboxPort for InProcessEngine {
+    async fn upsert_review_item(
+        &self,
+        input: UpsertReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        self.review_inbox_service.upsert_review_item(input).await
+    }
+
+    async fn get_review_item(&self, id: &ReviewItemId) -> Result<Option<ReviewItem>, EngineError> {
+        self.review_inbox_service.get_review_item(id).await
+    }
+
+    async fn update_review_item(
+        &self,
+        input: UpdateReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        self.review_inbox_service.update_review_item(input).await
+    }
+
+    async fn resolve_review_item(
+        &self,
+        input: ResolveReviewItemInput,
+    ) -> Result<ReviewItem, EngineError> {
+        self.review_inbox_service.resolve_review_item(input).await
+    }
+
+    async fn list_review_items(
+        &self,
+        filter: ReviewInboxFilter,
+    ) -> Result<Vec<ReviewItem>, EngineError> {
+        self.review_inbox_service.list_review_items(filter).await
     }
 }

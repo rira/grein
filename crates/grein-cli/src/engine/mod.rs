@@ -6,6 +6,7 @@ mod rpc;
 mod socket_client;
 mod socket_client_ports;
 mod socket_client_race;
+mod socket_client_review;
 mod socket_client_snapshot;
 mod types;
 
@@ -20,9 +21,9 @@ pub use in_process::{EngineDependencies, InProcessEngine};
 pub use ports::{
     AgentIsolationPort, AgentSessionPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine,
     EngineEventPort, GreinEngine, IsolationBackendKey, PolicyResolverPort, PreparedSpawn,
-    ProfileUseCasePort, ProviderQuotaPort, RaceUseCasePort, ServerInfoPort, ShellUseCasePort,
-    SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorkspaceRoutingFactory,
-    WorktreeUseCasePort,
+    ProfileUseCasePort, ProviderQuotaPort, RaceUseCasePort, ReviewInboxPort, ServerInfoPort,
+    ShellUseCasePort, SnapshotUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    WorkspaceRoutingFactory, WorktreeUseCasePort,
 };
 pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;
