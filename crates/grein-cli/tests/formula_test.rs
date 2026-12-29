@@ -26,17 +26,30 @@ fn read_repo_file(relative_path: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("Failed to read {}: {}", relative_path, e))
 }
 
-fn extract_desc(content: &str) -> String {
-    content
-        .lines()
-        .find_map(|line| {
-            let trimmed = line.trim();
-            trimmed
-                .strip_prefix("desc \"")
-                .and_then(|rest| rest.strip_suffix('"'))
-                .map(str::to_owned)
-        })
-        .expect("Expected a desc \"...\" declaration")
+fn extract_package_description(cargo_toml: &str) -> String {
+    let mut in_package = false;
+    for raw_line in cargo_toml.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package {
+            if let Some(rest) = line.strip_prefix("description") {
+                let rest = rest.trim();
+                if let Some(value) = rest.strip_prefix('=') {
+                    let value = value.trim();
+                    if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                        return inner.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    panic!("Expected explicit description = \"...\" under [package]");
 }
 
 #[test]
@@ -50,15 +63,13 @@ fn test_duplicate_in_repo_formula_is_absent() {
     );
 }
 
-fn assert_workflow_hygiene(workflow_name: &str, content: &str) {
-    assert!(
-        content.contains("shell: \"bash -euo pipefail {0}\""),
-        "{workflow_name} must enforce bash -euo pipefail via defaults.run.shell"
-    );
-
+fn assert_uses_pinned_to_sha(workflow_name: &str, content: &str) {
     for line in content.lines() {
         let trimmed = line.trim();
-        if let Some(uses_val) = trimmed.strip_prefix("uses:") {
+        let uses_val = trimmed
+            .strip_prefix("- uses:")
+            .or_else(|| trimmed.strip_prefix("uses:"));
+        if let Some(uses_val) = uses_val {
             let action_ref = uses_val.trim().split('#').next().unwrap_or("").trim();
             let (_repo, rev) = action_ref.split_once('@').unwrap_or_else(|| {
                 panic!("{workflow_name}: uses reference must be pinned with @SHA: {action_ref}")
@@ -69,6 +80,14 @@ fn assert_workflow_hygiene(workflow_name: &str, content: &str) {
             );
         }
     }
+}
+
+fn assert_workflow_hygiene(workflow_name: &str, content: &str) {
+    assert!(
+        content.contains("shell: \"bash -euo pipefail {0}\""),
+        "{workflow_name} must enforce bash -euo pipefail via defaults.run.shell"
+    );
+    assert_uses_pinned_to_sha(workflow_name, content);
 }
 
 #[test]
@@ -113,220 +132,105 @@ fn test_ci_workflow_hygiene() {
 
 #[test]
 fn test_release_workflow_hardening_and_tap_formula() {
-    let content = read_repo_file(".github/workflows/release.yml");
-    assert_workflow_hygiene("release.yml", &content);
-
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let formula_path = manifest_dir.join("../..").join("Formula/grein.rb");
     assert!(
-        content.contains("Verify tag matches Cargo.toml version"),
-        "release.yml must verify tag matches Cargo.toml version"
-    );
-    assert!(
-        content.contains("import tomllib") && content.contains("[workspace.package]"),
-        "release.yml tag check must use tomllib with [workspace.package] fallback"
+        !formula_path.exists(),
+        "Duplicate in-repo Formula/grein.rb must remain absent: {:?}",
+        formula_path
     );
 
+    let dist_cfg = read_repo_file("dist-workspace.toml");
     assert!(
-        !content.contains("pkg-config") && !content.contains("libsqlite3-dev"),
-        "release.yml must not install redundant pkg-config or libsqlite3-dev"
-    );
-
-    assert!(
-        content.contains("Run Linux workspace test suite"),
-        "release.yml must run Linux workspace test suite before packaging"
-    );
-    let linux_test_start = content
-        .find("Run Linux workspace test suite")
-        .expect("release.yml must have Run Linux workspace test suite step");
-    let linux_test_end = content[linux_test_start..]
-        .find("Run macOS workspace test suite")
-        .map(|offset| linux_test_start + offset)
-        .unwrap_or(content.len());
-    let linux_test_step = &content[linux_test_start..linux_test_end];
-    assert!(
-        linux_test_step.contains("matrix.target == 'x86_64-unknown-linux-gnu'")
-            && linux_test_step.contains("cargo test --workspace --locked"),
-        "Linux workspace test suite step must target x86_64-unknown-linux-gnu and run cargo test --workspace --locked, got:\n{linux_test_step}"
-    );
-
-    assert!(
-        content.contains("Run macOS workspace test suite"),
-        "release.yml must run macOS workspace test suite before packaging"
-    );
-    let mac_test_start = content
-        .find("Run macOS workspace test suite")
-        .expect("release.yml must have Run macOS workspace test suite step");
-    let mac_test_end = content[mac_test_start..]
-        .find("Build release binary")
-        .map(|offset| mac_test_start + offset)
-        .unwrap_or(content.len());
-    let mac_test_step = &content[mac_test_start..mac_test_end];
-    assert!(
-        mac_test_step.contains("matrix.target == 'x86_64-apple-darwin'")
-            && mac_test_step.contains("RUST_TEST_THREADS: \"2\"")
-            && mac_test_step.contains("cargo test --workspace --locked"),
-        "macOS test step must execute full workspace test suite on x86_64-apple-darwin with RUST_TEST_THREADS=2, got:\n{mac_test_step}"
+        dist_cfg.contains("packages = [\"grein-cli\"]"),
+        "dist-workspace.toml must declare packages = [\"grein-cli\"]"
     );
     assert!(
-        content.contains("Smoke-test native binary version"),
-        "release.yml must smoke-test native binary --version"
-    );
-    let smoke_start = content
-        .find("Smoke-test native binary version")
-        .expect("release.yml must have Smoke-test native binary version step");
-    let smoke_end = content[smoke_start..]
-        .find("Package release archive and checksum")
-        .map(|offset| smoke_start + offset)
-        .unwrap_or(content.len());
-    let smoke_step = &content[smoke_start..smoke_end];
-    assert!(
-        smoke_step.contains("if: matrix.cross != true"),
-        "Smoke-test native binary version must run on all non-cross native targets, got:\n{smoke_step}"
-    );
-
-    assert!(
-        content.contains("codesign --force --sign - \"$BIN_PATH\"")
-            && content.contains("codesign --verify --strict \"$BIN_PATH\"")
-            && content.contains("lipo -archs \"$BIN_PATH\"")
-            && content.contains("otool -l \"$BIN_PATH\""),
-        "release.yml must ad-hoc codesign, verify signature, check arch, and check minos on macOS binaries after strip -x"
-    );
-
-    assert!(
-        content.contains("Require HOMEBREW_TAP_TOKEN secret"),
-        "release.yml must fail when HOMEBREW_TAP_TOKEN is unset"
+        dist_cfg.contains("tap = \"rira/homebrew-tap\""),
+        "dist-workspace.toml must target tap = \"rira/homebrew-tap\""
     );
     assert!(
-        !content.contains("Skip tap update"),
-        "release.yml must not silently skip tap updates"
+        dist_cfg.contains("formula = \"grein\""),
+        "dist-workspace.toml must declare formula = \"grein\""
     );
-    assert_eq!(
-        content.matches("name: Resolve release tag").count(),
-        4,
-        "release.yml must validate TAG consistently across build, demo, release, and update-homebrew-tap"
-    );
-
     assert!(
-        content.contains("sed 's/^          //'"),
-        "release.yml must strip leading YAML indentation when generating tap/Formula/grein.rb"
+        dist_cfg.contains("installers = [\"homebrew\"]")
+            && dist_cfg.contains("publish-jobs = [\"homebrew\"]"),
+        "dist-workspace.toml must enable homebrew in installers and publish-jobs"
     );
-
-    let heredoc_start = content
-        .find("tap/Formula/grein.rb <<EOF")
-        .expect("Expected tap/Formula/grein.rb heredoc");
-    let heredoc_body = &content[heredoc_start..];
-    let mut lines = heredoc_body.lines().skip(1);
-    let mut formula_lines = Vec::new();
-    for line in &mut lines {
-        if line.trim() == "EOF" {
-            break;
-        }
-        formula_lines.push(line);
+    for target in [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu",
+    ] {
+        assert!(
+            dist_cfg.contains(&format!("\"{target}\"")),
+            "dist-workspace.toml must include target {target}"
+        );
     }
     assert!(
-        !formula_lines.is_empty(),
-        "Expected non-empty tap/Formula/grein.rb heredoc"
+        dist_cfg.contains("unix-archive = \".tar.gz\""),
+        "dist-workspace.toml must configure unix-archive = \".tar.gz\""
     );
-    assert_eq!(
-        formula_lines[0].strip_prefix("          "),
-        Some("class Grein < Formula"),
-        "Generated tap formula class line must begin at column 0 after sed strip"
-    );
-    for line in &formula_lines {
-        if !line.is_empty() {
-            assert!(
-                line.starts_with("          "),
-                "Every non-empty line in tap formula heredoc must have >=10 leading spaces: {:?}",
-                line
-            );
-        }
-    }
-
-    let tap_formula = formula_lines.join("\n");
-    let tap_desc = extract_desc(&tap_formula);
-    assert!(!tap_desc.is_empty(), "Tap formula desc must not be empty");
     assert!(
-        tap_desc.chars().count() <= 80,
-        "Tap formula desc exceeds 80-character Homebrew limit ({} chars): {}",
-        tap_desc.chars().count(),
-        tap_desc
+        dist_cfg.contains("github-build-setup = \"../build-setup.yml\""),
+        "dist-workspace.toml must point github-build-setup to ../build-setup.yml (relative to .github/workflows/)"
+    );
+    assert!(
+        dist_cfg.contains("[dist.github-action-commits]"),
+        "dist-workspace.toml must pin actions via [dist.github-action-commits]"
     );
 
+    let cli_cargo = read_repo_file("crates/grein-cli/Cargo.toml");
+    let cli_desc = extract_package_description(&cli_cargo);
     assert!(
-        !content.contains("uses_from_macos \"sqlite\""),
-        "release.yml tap formula must not declare uses_from_macos \"sqlite\""
+        !cli_desc.is_empty(),
+        "crates/grein-cli/Cargo.toml description must not be empty"
     );
     assert!(
-        content.contains("ruby -c tap/Formula/grein.rb"),
-        "release.yml must syntax-check generated tap/Formula/grein.rb with ruby -c"
+        cli_desc.chars().count() <= 80,
+        "crates/grein-cli/Cargo.toml description exceeds 80-character Homebrew limit ({} chars): {}",
+        cli_desc.chars().count(),
+        cli_desc
     );
 
-    assert_eq!(
-        content.matches("Swatinem/rust-cache@").count(),
-        1,
-        "release.yml must use Swatinem/rust-cache in the build job"
-    );
-    let cache_start = content
-        .find("Cache Rust build artifacts")
-        .expect("release.yml must have Cache Rust build artifacts step");
-    let cache_end = content[cache_start..]
-        .find("Run Linux workspace test suite")
-        .map(|o| cache_start + o)
-        .unwrap_or(content.len());
-    let cache_step = &content[cache_start..cache_end];
+    let root_cargo_path = manifest_dir.join("../..").join("Cargo.toml");
+    let root_cargo = fs::read_to_string(&root_cargo_path)
+        .unwrap_or_else(|e| panic!("Failed to read {:?}: {}", root_cargo_path, e));
     assert!(
-        cache_step.contains("Swatinem/rust-cache@")
-            && cache_step.contains(
-                "shared-key: \"release-${{ matrix.target }}-${{ matrix.deployment_target || 'default' }}\""
-            )
-            && cache_step.contains("cache-on-failure: true"),
-        "release.yml rust-cache must include deployment_target in shared-key and enable cache-on-failure, got:\n{cache_step}"
+        root_cargo.contains("[profile.dist]"),
+        "root Cargo.toml must define [profile.dist]"
     );
-    assert_eq!(
-        content.matches("runner: macos-").count(),
-        2,
-        "release.yml must split macOS builds into two parallel macOS runner jobs"
+
+    let release_yml = read_repo_file(".github/workflows/release.yml");
+    assert!(
+        release_yml.contains("autogenerated by dist"),
+        "release.yml must be generated by cargo-dist"
     );
-    assert_eq!(
-        content.matches("runner: macos-15-intel").count(),
-        2,
-        "release.yml must run both macOS targets on macos-15-intel"
+    assert_uses_pinned_to_sha("release.yml", &release_yml);
+    assert!(
+        release_yml.contains("HOMEBREW_TAP_TOKEN"),
+        "release.yml must reference HOMEBREW_TAP_TOKEN"
     );
     assert!(
-        !content.contains("extra_target"),
-        "release.yml must not bundle aarch64-apple-darwin via extra_target"
+        !release_yml.contains("vhs-action"),
+        "release.yml must not reference vhs-action (demo recording lives in demo.yml)"
     );
-    let matrix_entry = |target: &str| {
-        let needle = format!("- target: {target}");
-        let start = content
-            .find(&needle)
-            .unwrap_or_else(|| panic!("release.yml must define {target} matrix entry"));
-        let rest = &content[start + needle.len()..];
-        let next_entry = rest.find("\n          - target:");
-        let steps_start = rest.find("\n    steps:");
-        let end = match (next_entry, steps_start) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => rest.len(),
-        };
-        &content[start..start + needle.len() + end]
-    };
-    let x86_macos_entry = matrix_entry("x86_64-apple-darwin");
-    let arm_macos_entry = matrix_entry("aarch64-apple-darwin");
+
+    let demo_yml = read_repo_file(".github/workflows/demo.yml");
+    assert_workflow_hygiene("demo.yml", &demo_yml);
     assert!(
-        x86_macos_entry.contains("runner: macos-15-intel")
-            && x86_macos_entry.contains("deployment_target: \"13.0\"")
-            && !x86_macos_entry.contains("cross: true"),
-        "x86_64-apple-darwin matrix entry must build natively on macos-15-intel, got:\n{x86_macos_entry}"
+        demo_yml.contains("release:")
+            && demo_yml.contains("published")
+            && demo_yml.contains("workflow_dispatch"),
+        "demo.yml must trigger on release (published) and workflow_dispatch"
     );
+
+    let build_setup = read_repo_file(".github/build-setup.yml");
     assert!(
-        arm_macos_entry.contains("runner: macos-15-intel")
-            && arm_macos_entry.contains("deployment_target: \"13.0\"")
-            && arm_macos_entry.contains("cross: true"),
-        "aarch64-apple-darwin matrix entry must cross-compile on macos-15-intel with deployment_target 13.0, got:\n{arm_macos_entry}"
-    );
-    assert!(
-        content.contains("name: dist-${{ matrix.target }}"),
-        "release.yml must upload each target artifact under dist-${{{{ matrix.target }}}}"
+        build_setup.contains("runner.os == 'macOS'")
+            && build_setup.contains("MACOSX_DEPLOYMENT_TARGET=13.0"),
+        ".github/build-setup.yml must set MACOSX_DEPLOYMENT_TARGET=13.0 on macOS"
     );
 }

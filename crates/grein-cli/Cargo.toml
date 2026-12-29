@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description.workspace = true
+description = "Terminal-native DAG workspace for parallel AI coding agents and shells"
 homepage.workspace = true
 repository.workspace = true
 

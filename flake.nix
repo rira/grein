@@ -28,8 +28,11 @@
                 ./crates
                 ./flake.nix
                 ./SPECIFICATION.md
+                ./dist-workspace.toml
+                ./.github/build-setup.yml
                 ./.github/workflows/ci.yml
                 ./.github/workflows/release.yml
+                ./.github/workflows/demo.yml
               ];
             };
             cargoLock = {

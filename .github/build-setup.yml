@@ -1,0 +1,3 @@
+- name: Set macOS deployment target
+  if: runner.os == 'macOS'
+  run: echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
