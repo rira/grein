@@ -325,3 +325,106 @@ fn podman_teardown_scope_serializes_with_prepare_spawn_via_scope_lock() {
     spawn_handle.join().unwrap().expect("prepare_spawn");
     assert!(rt.ensure_called.load(Ordering::SeqCst));
 }
+
+#[test]
+fn podman_adopts_preexisting_pod_and_cleans_up_on_teardown() {
+    use grein_core::profiles::{IsolationConfig, PodmanProfileConfig};
+    use grein_workspace::{
+        sanitize_pod_name, ContainerError, ContainerExecSpec, ContainerRuntimeStatus, PodInfo,
+    };
+
+    struct PreexistingPodRuntime {
+        existing_pod: String,
+        removed: Mutex<Vec<String>>,
+    }
+
+    impl ContainerRuntimePort for PreexistingPodRuntime {
+        fn runtime_name(&self) -> &str {
+            "podman-stub"
+        }
+        fn check_availability(&self) -> ContainerRuntimeStatus {
+            unreachable!()
+        }
+        fn ensure_pod(&self, spec: &PodSpec) -> Result<String, ContainerError> {
+            Ok(spec.name.clone())
+        }
+        fn start_sidecar(&self, spec: &ContainerRunSpec) -> Result<String, ContainerError> {
+            Ok(spec
+                .container_name
+                .clone()
+                .unwrap_or_else(|| "sidecar-0".into()))
+        }
+        fn build_stdio_command(
+            &self,
+            spec: &ContainerRunSpec,
+        ) -> Result<(String, Vec<String>), ContainerError> {
+            Ok(("podman".into(), spec.command.clone()))
+        }
+        fn build_exec_command(
+            &self,
+            _spec: &ContainerExecSpec,
+        ) -> Result<(String, Vec<String>), ContainerError> {
+            unreachable!()
+        }
+        fn remove_pod(&self, pod_name: &str, _force: bool) -> Result<(), ContainerError> {
+            self.removed.lock().unwrap().push(pod_name.to_string());
+            Ok(())
+        }
+        fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> {
+            Ok(vec![PodInfo {
+                id: "pod-id-1".into(),
+                name: self.existing_pod.clone(),
+                status: "Running".into(),
+            }])
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pod_name = sanitize_pod_name("adopt-pod", "scope-1");
+    let rt = Arc::new(PreexistingPodRuntime {
+        existing_pod: pod_name.clone(),
+        removed: Mutex::new(Vec::new()),
+    });
+    let provider =
+        PodmanPodIsolationProvider::new(Arc::clone(&rt) as Arc<dyn ContainerRuntimePort>);
+
+    let mut prof = ProfileConfig::builtin_default();
+    prof.name = "adopt-pod".to_string();
+    prof.isolation = IsolationConfig {
+        backend: grein_core::profiles::IsolationBackend::Podman,
+        isolate_host_config: true,
+        podman: Some(PodmanProfileConfig {
+            image: "ghcr.io/grein/dev:1".into(),
+            network: "none".into(),
+            workspace_mount: WorkspaceMountMode::ReadOnly,
+            encapsulate_shell: false,
+            auth_mounts: Vec::new(),
+            extra_args: Vec::new(),
+        }),
+    };
+
+    let state_dir = temp.path().join("state");
+    let prepared = provider
+        .prepare_spawn(
+            &prof,
+            "scope-1",
+            temp.path(),
+            AcpSpawnConfig::new("claude", Vec::<String>::new()),
+            &state_dir,
+        )
+        .expect("prepare_spawn should adopt pre-existing pod");
+    assert_eq!(prepared.pod_name.as_deref(), Some(pod_name.as_str()));
+
+    let mcp_json = state_dir.join("pods").join(&pod_name).join("mcp.json");
+    assert!(mcp_json.exists(), "mcp.json should exist before teardown");
+
+    provider
+        .teardown_scope("scope-1")
+        .expect("teardown_scope should succeed");
+    assert_eq!(
+        *rt.removed.lock().unwrap(),
+        vec![pod_name],
+        "teardown_scope must remove adopted pre-existing pod"
+    );
+    assert!(!mcp_json.exists(), "teardown_scope must remove mcp.json");
+}

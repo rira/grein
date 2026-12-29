@@ -11,7 +11,47 @@ use super::super::types::{
     truncate_chars_with_ellipsis, EngineError, ThreadSummary, INTERNAL_ROOT_CONTENT,
 };
 use super::thread_service::ThreadService;
-use super::SessionListenerCmd;
+use super::{EngineRuntime, SessionListenerCmd};
+
+impl EngineRuntime {
+    pub(super) async fn prepare_solicited_with_timeout(&self, thread_id: &str) {
+        let target_cmd_tx = self.lock().ok().and_then(|state| {
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .map(|s| s.cmd_tx.clone())
+        });
+        let Some(cmd_tx) = target_cmd_tx else {
+            return;
+        };
+        let (reply_tx, reply_rx) = oneshot::channel();
+        if cmd_tx
+            .send(SessionListenerCmd::PrepareSolicited { reply_tx })
+            .is_err()
+        {
+            return;
+        }
+        if tokio::time::timeout(super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT, reply_rx)
+            .await
+            .is_err()
+        {
+            if let Some((sid, dgen)) = self.lock().ok().and_then(|state| {
+                state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .map(|s| (s.session_id.clone(), s.driver_gen))
+            }) {
+                tracing::warn!(
+                    thread_id,
+                    session_id = %sid,
+                    timeout_ms = super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT.as_millis() as u64,
+                    "PrepareSolicited reply timed out; invalidating wedged session"
+                );
+                self.invalidate_wedged_session(thread_id, &sid, dgen).await;
+            }
+        }
+    }
+}
 
 fn expand_tilde_against_home(raw: &str) -> Result<PathBuf, EngineError> {
     if raw == "~" {
@@ -35,6 +75,8 @@ impl ThreadService {
     pub(super) async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let initial = self
             .runtime
             .storage
@@ -48,8 +90,7 @@ impl ThreadService {
             )));
         }
 
-        let canonical_id = tid.0.to_string();
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
+        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let thread = self
             .runtime
             .storage
@@ -195,6 +236,8 @@ impl ThreadService {
 
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let initial = self
             .runtime
             .storage
@@ -400,22 +443,9 @@ impl ThreadService {
             .runtime
             .acquire_thread_turn_lock(&target_id_str)
             .await?;
-        let target_cmd_tx = {
-            let state = self.runtime.lock()?;
-            state
-                .active_acp_sessions
-                .get(&target_id_str)
-                .map(|s| s.cmd_tx.clone())
-        };
-        if let Some(cmd_tx) = target_cmd_tx {
-            let (reply_tx, reply_rx) = oneshot::channel();
-            if cmd_tx
-                .send(SessionListenerCmd::PrepareSolicited { reply_tx })
-                .is_ok()
-            {
-                let _ = reply_rx.await;
-            }
-        }
+        self.runtime
+            .prepare_solicited_with_timeout(&target_id_str)
+            .await;
         let source_path = source
             .cwd
             .as_deref()

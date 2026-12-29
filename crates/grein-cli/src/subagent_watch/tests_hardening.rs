@@ -155,6 +155,33 @@ fn extract_created_subagent_handles_escaped_quotes_nested_braces_and_unbalanced(
 }
 
 #[test]
+fn extract_created_subagent_rejects_traversal_conversation_ids() {
+    for bad in [
+        "../evil",
+        "../../etc/passwd",
+        "a/b",
+        r"a\b",
+        ".",
+        "..",
+        "/abs/path",
+    ] {
+        let payload = format!(
+            r#"Created the following subagent: {{"conversationId":"{}"}}"#,
+            bad.replace('\\', "\\\\")
+        );
+        assert!(
+            extract_created_subagent(&payload).is_none(),
+            "must reject traversal conversationId `{bad}`"
+        );
+        assert!(
+            super::parser::child_transcript_path(Path::new("/brain"), bad).is_none(),
+            "child_transcript_path must reject traversal conversationId `{bad}`"
+        );
+    }
+    assert!(super::parser::child_transcript_path(Path::new("/brain"), "valid-id-123").is_some());
+}
+
+#[test]
 fn find_matching_unlinked_key_fallback_tiers() {
     let mut entries = HashMap::new();
     entries.insert(

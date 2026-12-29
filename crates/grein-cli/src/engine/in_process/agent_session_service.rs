@@ -132,8 +132,30 @@ impl AgentSessionService {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-        match driver.list_sessions(cwd_path.as_deref()).await {
-            Ok(sessions) => Ok(AgentSessionListResult {
+        let list_res = tokio::time::timeout(
+            super::providers::ACP_SESSION_RPC_TIMEOUT,
+            driver.list_sessions(cwd_path.as_deref()),
+        )
+        .await;
+        match list_res {
+            Err(_elapsed) => {
+                let invalidated = provider
+                    .force_invalidate_driver(
+                        &driver_scope_key,
+                        &driver,
+                        driver_gen,
+                        &self.runtime.state,
+                    )
+                    .await;
+                for tid in invalidated {
+                    self.runtime.reconcile_parent_idle(&tid, true);
+                }
+                Err(EngineError::Transport(format!(
+                    "ACP list_sessions timed out after {}ms",
+                    super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                )))
+            }
+            Ok(Ok(sessions)) => Ok(AgentSessionListResult {
                 supported: true,
                 provider_id: Some(provider.id.clone()),
                 sessions: sessions
@@ -146,7 +168,7 @@ impl AgentSessionService {
                     })
                     .collect(),
             }),
-            Err(err)
+            Ok(Err(err))
                 if matches!(err, AgentDriverError::Unsupported(_))
                     || is_unsupported_method_error(&err) =>
             {
@@ -156,7 +178,7 @@ impl AgentSessionService {
                     sessions: Vec::new(),
                 })
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 let msg = format_driver_failure("ACP list_sessions failed", &err, driver.as_ref());
                 let invalidated = provider
                     .invalidate_driver_if_dead(

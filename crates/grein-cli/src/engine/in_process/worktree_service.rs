@@ -115,6 +115,8 @@ impl WorktreeService {
     ) -> Result<String, EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let initial = self
             .runtime
             .storage
@@ -287,6 +289,8 @@ impl WorktreeService {
 
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let initial = self
             .runtime
             .storage

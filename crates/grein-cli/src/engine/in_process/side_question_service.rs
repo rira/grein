@@ -46,6 +46,9 @@ impl SideQuestionTurnCancel {
 }
 
 struct SideQuestionSession {
+    provider: Arc<AcpProviderRuntime>,
+    driver_scope_key: String,
+    driver_gen: u64,
     driver: Arc<dyn AgentDriver>,
     mode: SideQuestionContextMode,
     active_turn: Option<Arc<SideQuestionTurnCancel>>,
@@ -55,7 +58,22 @@ struct SideQuestionSession {
 struct SideQuestionStore {
     sessions: HashMap<String, SideQuestionSession>,
     sessions_by_qid: HashMap<String, String>,
+    in_flight_qids: HashSet<String>,
     cancelled_qids: HashSet<String>,
+}
+
+struct InFlightQidGuard {
+    store: Arc<Mutex<SideQuestionStore>>,
+    qid: String,
+}
+
+impl Drop for InFlightQidGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.store.lock() {
+            guard.in_flight_qids.remove(&self.qid);
+            guard.cancelled_qids.remove(&self.qid);
+        }
+    }
 }
 
 pub(super) struct SideQuestionService {
@@ -76,6 +94,41 @@ impl SideQuestionService {
     fn clear_cancelled_qid(&self, qid: &str) {
         if let Ok(mut guard) = self.store.lock() {
             guard.cancelled_qids.remove(qid);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cancelled_qids_len(&self) -> usize {
+        self.store
+            .lock()
+            .map(|g| g.cancelled_qids.len())
+            .unwrap_or(0)
+    }
+
+    async fn invalidate_on_rpc_error(
+        &self,
+        provider: &AcpProviderRuntime,
+        driver_scope_key: &str,
+        driver: &Arc<dyn AgentDriver>,
+        driver_gen: u64,
+        timed_out: bool,
+    ) {
+        let invalidated = if timed_out {
+            provider
+                .force_invalidate_driver(driver_scope_key, driver, driver_gen, &self.runtime.state)
+                .await
+        } else {
+            provider
+                .invalidate_driver_if_dead(
+                    driver_scope_key,
+                    driver,
+                    driver_gen,
+                    &self.runtime.state,
+                )
+                .await
+        };
+        for tid in invalidated {
+            self.runtime.reconcile_parent_idle(&tid, true);
         }
     }
 
@@ -115,13 +168,25 @@ impl SideQuestionService {
                 .await;
         }
 
+        {
+            let mut guard = self
+                .store
+                .lock()
+                .map_err(|_| EngineError::Storage("side question state poisoned".to_string()))?;
+            guard.in_flight_qids.insert(resolved_qid.clone());
+        }
+        let _in_flight_guard = InFlightQidGuard {
+            store: Arc::clone(&self.store),
+            qid: resolved_qid.clone(),
+        };
+
         let setup_res = async {
             let thread_opt = self.resolve_optional_thread(thread_id, mode)?;
             let (provider, cfg) = self.resolve_provider_and_config(thread_opt.as_ref())?;
             let (driver_scope_key, spawn_config, session_cwd) = self
                 .prepare_spawn_and_cwd(thread_opt.as_ref(), &cfg)
                 .await?;
-            let (driver, _driver_gen, caps) = provider
+            let (driver, driver_gen, caps) = provider
                 .ensure_driver_with_caps(
                     &driver_scope_key,
                     &spawn_config,
@@ -134,6 +199,7 @@ impl SideQuestionService {
                         &provider,
                         &driver,
                         &driver_scope_key,
+                        driver_gen,
                         caps.session_capabilities.fork,
                         thread_opt.as_ref(),
                         &session_cwd,
@@ -141,25 +207,52 @@ impl SideQuestionService {
                     .await?
                 }
                 SideQuestionContextMode::Ask => {
-                    match driver.new_session_with_mcp(&session_cwd, None, &[]).await {
-                        Ok(info) => info.session_id,
-                        Err(err) => {
+                    match tokio::time::timeout(
+                        super::providers::ACP_SESSION_RPC_TIMEOUT,
+                        driver.new_session_with_mcp(&session_cwd, None, &[]),
+                    )
+                    .await
+                    {
+                        Ok(Ok(info)) => info.session_id,
+                        Ok(Err(err)) => {
                             let msg = format_driver_failure(
                                 "ACP new_session failed",
                                 &err,
                                 driver.as_ref(),
                             );
+                            self.invalidate_on_rpc_error(
+                                &provider,
+                                &driver_scope_key,
+                                &driver,
+                                driver_gen,
+                                false,
+                            )
+                            .await;
                             return Err(EngineError::Transport(msg));
+                        }
+                        Err(_elapsed) => {
+                            self.invalidate_on_rpc_error(
+                                &provider,
+                                &driver_scope_key,
+                                &driver,
+                                driver_gen,
+                                true,
+                            )
+                            .await;
+                            return Err(EngineError::Transport(format!(
+                                "ACP new_session timed out after {}ms",
+                                super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                            )));
                         }
                     }
                 }
             };
-            Ok((driver, session_id))
+            Ok((provider, driver_scope_key, driver_gen, driver, session_id))
         }
         .await;
 
-        let (driver, session_id) = match setup_res {
-            Ok(pair) => pair,
+        let (provider, driver_scope_key, driver_gen, driver, session_id) = match setup_res {
+            Ok(tuple) => tuple,
             Err(err) => {
                 self.clear_cancelled_qid(&resolved_qid);
                 return Err(err);
@@ -178,6 +271,9 @@ impl SideQuestionService {
                 guard.sessions.insert(
                     session_id.clone(),
                     SideQuestionSession {
+                        provider: Arc::clone(&provider),
+                        driver_scope_key: driver_scope_key.clone(),
+                        driver_gen,
                         driver: Arc::clone(&driver),
                         mode,
                         active_turn: Some(Arc::clone(&turn_cancel)),
@@ -198,16 +294,48 @@ impl SideQuestionService {
             });
         }
 
-        let rx = match driver.send_prompt(&session_id, trimmed_prompt).await {
-            Ok(rx) => rx,
-            Err(err) => {
+        let rx = match tokio::time::timeout(
+            super::providers::ACP_SESSION_RPC_TIMEOUT,
+            driver.send_prompt(&session_id, trimmed_prompt),
+        )
+        .await
+        {
+            Ok(Ok(rx)) => rx,
+            Ok(Err(err)) => {
                 if let Ok(mut guard) = self.store.lock() {
                     guard.sessions.remove(&session_id);
                     guard.sessions_by_qid.remove(&resolved_qid);
                     guard.cancelled_qids.remove(&resolved_qid);
                 }
+                self.invalidate_on_rpc_error(
+                    &provider,
+                    &driver_scope_key,
+                    &driver,
+                    driver_gen,
+                    false,
+                )
+                .await;
                 Self::cancel_and_close_driver_session(driver.as_ref(), &session_id).await;
                 return Err(driver_err_to_engine(err));
+            }
+            Err(_elapsed) => {
+                if let Ok(mut guard) = self.store.lock() {
+                    guard.sessions.remove(&session_id);
+                    guard.sessions_by_qid.remove(&resolved_qid);
+                    guard.cancelled_qids.remove(&resolved_qid);
+                }
+                self.invalidate_on_rpc_error(
+                    &provider,
+                    &driver_scope_key,
+                    &driver,
+                    driver_gen,
+                    true,
+                )
+                .await;
+                return Err(EngineError::Transport(format!(
+                    "ACP send_prompt timed out after {}ms",
+                    super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                )));
             }
         };
 
@@ -273,7 +401,7 @@ impl SideQuestionService {
             let removed = guard.sessions.remove(&resolved_sid);
             if removed.is_some() {
                 guard.sessions_by_qid.retain(|_, v| v != &resolved_sid);
-            } else {
+            } else if guard.in_flight_qids.contains(sid) {
                 guard.cancelled_qids.insert(sid.to_string());
             }
             (resolved_sid, removed)
@@ -297,6 +425,9 @@ impl SideQuestionService {
         enum FollowupPrep {
             CancelledSession(Arc<dyn AgentDriver>),
             Ready {
+                provider: Arc<AcpProviderRuntime>,
+                driver_scope_key: String,
+                driver_gen: u64,
                 driver: Arc<dyn AgentDriver>,
                 mode: SideQuestionContextMode,
             },
@@ -325,7 +456,7 @@ impl SideQuestionService {
                     }
                 }
             } else {
-                let (driver, mode) = {
+                let (provider, driver_scope_key, driver_gen, driver, mode) = {
                     let session = guard.sessions.get_mut(existing_sid).ok_or_else(|| {
                         EngineError::NotFound(format!("side-question session {existing_sid}"))
                     })?;
@@ -341,16 +472,28 @@ impl SideQuestionService {
                         ));
                     }
                     session.active_turn = Some(Arc::clone(&turn_cancel));
-                    (Arc::clone(&session.driver), session.mode)
+                    (
+                        Arc::clone(&session.provider),
+                        session.driver_scope_key.clone(),
+                        session.driver_gen,
+                        Arc::clone(&session.driver),
+                        session.mode,
+                    )
                 };
                 guard
                     .sessions_by_qid
                     .insert(question_id.to_string(), existing_sid.to_string());
-                FollowupPrep::Ready { driver, mode }
+                FollowupPrep::Ready {
+                    provider,
+                    driver_scope_key,
+                    driver_gen,
+                    driver,
+                    mode,
+                }
             }
         };
 
-        let (driver, mode) = match prep {
+        let (provider, driver_scope_key, driver_gen, driver, mode) = match prep {
             FollowupPrep::CancelledSession(driver) => {
                 Self::cancel_and_close_driver_session(driver.as_ref(), existing_sid).await;
                 return Ok(SideQuestionDispatchResult {
@@ -358,12 +501,23 @@ impl SideQuestionService {
                     acp_session_id: existing_sid.to_string(),
                 });
             }
-            FollowupPrep::Ready { driver, mode } => (driver, mode),
+            FollowupPrep::Ready {
+                provider,
+                driver_scope_key,
+                driver_gen,
+                driver,
+                mode,
+            } => (provider, driver_scope_key, driver_gen, driver, mode),
         };
 
-        let rx = match driver.send_prompt(existing_sid, prompt).await {
-            Ok(rx) => rx,
-            Err(err) => {
+        let rx = match tokio::time::timeout(
+            super::providers::ACP_SESSION_RPC_TIMEOUT,
+            driver.send_prompt(existing_sid, prompt),
+        )
+        .await
+        {
+            Ok(Ok(rx)) => rx,
+            Ok(Err(err)) => {
                 if let Ok(mut guard) = self.store.lock() {
                     if let Some(session) = guard.sessions.get_mut(existing_sid) {
                         if session
@@ -377,7 +531,34 @@ impl SideQuestionService {
                     guard.sessions_by_qid.remove(question_id);
                     guard.cancelled_qids.remove(question_id);
                 }
+                self.invalidate_on_rpc_error(
+                    &provider,
+                    &driver_scope_key,
+                    &driver,
+                    driver_gen,
+                    false,
+                )
+                .await;
                 return Err(driver_err_to_engine(err));
+            }
+            Err(_elapsed) => {
+                if let Ok(mut guard) = self.store.lock() {
+                    guard.sessions.remove(existing_sid);
+                    guard.sessions_by_qid.retain(|_, sid| sid != existing_sid);
+                    guard.cancelled_qids.remove(question_id);
+                }
+                self.invalidate_on_rpc_error(
+                    &provider,
+                    &driver_scope_key,
+                    &driver,
+                    driver_gen,
+                    true,
+                )
+                .await;
+                return Err(EngineError::Transport(format!(
+                    "ACP send_prompt timed out after {}ms",
+                    super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                )));
             }
         };
 
@@ -500,11 +681,13 @@ impl SideQuestionService {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn open_btw_session(
         &self,
         provider: &Arc<AcpProviderRuntime>,
         driver: &Arc<dyn AgentDriver>,
         driver_scope_key: &str,
+        driver_gen: u64,
         supports_fork: bool,
         thread_opt: Option<&Thread>,
         session_cwd: &Path,
@@ -525,15 +708,28 @@ impl SideQuestionService {
                         .map(|s| s.session_id.clone())
                 };
                 if let Some(parent_sid) = active_parent_sid {
-                    match driver.fork_session(&parent_sid, session_cwd, &[]).await {
-                        Ok(info) => return Ok(info.session_id),
-                        Err(err) => {
+                    match tokio::time::timeout(
+                        super::providers::ACP_SESSION_RPC_TIMEOUT,
+                        driver.fork_session(&parent_sid, session_cwd, &[]),
+                    )
+                    .await
+                    {
+                        Ok(Ok(info)) => return Ok(info.session_id),
+                        Ok(Err(err)) => {
                             if !driver.is_running() {
                                 let msg = format_driver_failure(
                                     "ACP fork_session failed",
                                     &err,
                                     driver.as_ref(),
                                 );
+                                self.invalidate_on_rpc_error(
+                                    provider,
+                                    driver_scope_key,
+                                    driver,
+                                    driver_gen,
+                                    false,
+                                )
+                                .await;
                                 return Err(EngineError::Transport(msg));
                             }
                             tracing::debug!(
@@ -542,6 +738,20 @@ impl SideQuestionService {
                                 error = %err,
                                 "ACP fork_session failed on live driver; falling back to ContextCompiler new_session"
                             );
+                        }
+                        Err(_elapsed) => {
+                            self.invalidate_on_rpc_error(
+                                provider,
+                                driver_scope_key,
+                                driver,
+                                driver_gen,
+                                true,
+                            )
+                            .await;
+                            return Err(EngineError::Transport(format!(
+                                "ACP fork_session timed out after {}ms",
+                                super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                            )));
                         }
                     }
                 }
@@ -560,17 +770,28 @@ impl SideQuestionService {
             None => String::new(),
         };
         let append_opt = (!append.trim().is_empty()).then_some(append.as_str());
-        let info = driver
-            .new_session_with_mcp(session_cwd, append_opt, &[])
-            .await
-            .map_err(|err| {
-                EngineError::Transport(format_driver_failure(
-                    "ACP new_session failed",
-                    &err,
-                    driver.as_ref(),
-                ))
-            })?;
-        Ok(info.session_id)
+        match tokio::time::timeout(
+            super::providers::ACP_SESSION_RPC_TIMEOUT,
+            driver.new_session_with_mcp(session_cwd, append_opt, &[]),
+        )
+        .await
+        {
+            Ok(Ok(info)) => Ok(info.session_id),
+            Ok(Err(err)) => {
+                let msg = format_driver_failure("ACP new_session failed", &err, driver.as_ref());
+                self.invalidate_on_rpc_error(provider, driver_scope_key, driver, driver_gen, false)
+                    .await;
+                Err(EngineError::Transport(msg))
+            }
+            Err(_elapsed) => {
+                self.invalidate_on_rpc_error(provider, driver_scope_key, driver, driver_gen, true)
+                    .await;
+                Err(EngineError::Transport(format!(
+                    "ACP new_session timed out after {}ms",
+                    super::providers::ACP_SESSION_RPC_TIMEOUT.as_millis()
+                )))
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -639,7 +860,11 @@ impl SideQuestionService {
                                     });
                                 }
                                 DriverEvent::PermissionRequested { request_id, .. } => {
-                                    let _ = driver.respond_permission(request_id, None).await;
+                                    let _ = tokio::time::timeout(
+                                        super::listener_meta::PERMISSION_CANCEL_TIMEOUT,
+                                        driver.respond_permission(request_id, None),
+                                    )
+                                    .await;
                                 }
                                 DriverEvent::PromptCompleted { .. } => {
                                     finished = true;

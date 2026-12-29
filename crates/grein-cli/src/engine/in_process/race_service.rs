@@ -10,7 +10,7 @@ use grein_core::port::dto::{
     ResolveRaceWinnerResult, StartRaceRequest,
 };
 use grein_workspace::port::{AllocatedWorktree, ApplyPreflightStatus, WorktreeDeltaStats};
-use tokio::sync::{oneshot, Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};
 use super::agent_turn_service::AgentTurnService;
@@ -829,29 +829,23 @@ impl RaceService {
             .acquire_thread_turn_lock(&parent_id_str)
             .await?;
 
-        let target_cmd_tx = {
-            let state = self.runtime.lock()?;
-            state
-                .active_acp_sessions
-                .get(&parent_id_str)
-                .map(|s| s.cmd_tx.clone())
-        };
-        if let Some(cmd_tx) = target_cmd_tx {
-            let (reply_tx, reply_rx) = oneshot::channel();
-            if cmd_tx
-                .send(SessionListenerCmd::PrepareSolicited { reply_tx })
-                .is_ok()
-            {
-                let _ = reply_rx.await;
-            }
-        }
+        self.runtime
+            .prepare_solicited_with_timeout(&parent_id_str)
+            .await;
 
-        let fresh_parent = self
+        let Some(fresh_parent) = self
             .runtime
             .storage
             .get_thread(&parent_tid)
             .map_err(storage_err)?
-            .ok_or_else(|| EngineError::NotFound(format!("parent thread {parent_id_str}")))?;
+        else {
+            tracing::warn!(
+                parent_thread_id = %parent_id_str,
+                winner_thread_id = %winner_tid,
+                "skipping race decision landmark because parent thread no longer exists"
+            );
+            return Ok(());
+        };
         let landmark = DecisionLandmark::new(winner_tid, topic, summary);
         let landmark_node = landmark
             .to_conversation_node_with_diff_stats(Some(fresh_parent.active_leaf_id), diff_stats);

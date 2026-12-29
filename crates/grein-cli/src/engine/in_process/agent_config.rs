@@ -39,6 +39,8 @@ impl AgentTurnService {
     ) -> Result<AgentOptionsSnapshot, EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let thread = self
             .runtime
             .storage
@@ -268,6 +270,8 @@ impl AgentTurnService {
 
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let thread = self
             .runtime
             .storage
@@ -281,7 +285,7 @@ impl AgentTurnService {
             )));
         }
 
-        let _ = self.runtime.options_preempts.trigger(&tid.0.to_string());
+        let _ = self.runtime.options_preempts.trigger(thread_id);
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let thread = self
             .runtime
@@ -475,6 +479,8 @@ impl AgentTurnService {
     ) -> Result<String, EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let initial_thread = self
             .runtime
             .storage
@@ -492,7 +498,7 @@ impl AgentTurnService {
             .runtime
             .driver_registry
             .require_available_provider(provider)?;
-        let _ = self.runtime.options_preempts.trigger(&tid.0.to_string());
+        let _ = self.runtime.options_preempts.trigger(thread_id);
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let fresh_thread = self
             .runtime

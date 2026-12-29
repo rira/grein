@@ -182,14 +182,14 @@ impl WatcherShared {
                 .filter_map(|(k, e)| {
                     (e.snapshot.status == SubagentStatus::Running)
                         .then(|| {
-                            e.child_conversation_id.as_ref().map(|cid| {
-                                let c_path = child_transcript_path(&self.brain_root, cid);
+                            e.child_conversation_id.as_ref().and_then(|cid| {
+                                let c_path = child_transcript_path(&self.brain_root, cid)?;
                                 let prev = guard
                                     .child_cursors
                                     .get(&c_path)
                                     .map(|c| c.offset)
                                     .unwrap_or(0);
-                                (k.clone(), cid.clone(), prev)
+                                Some((k.clone(), cid.clone(), prev))
                             })
                         })
                         .flatten()
@@ -220,9 +220,10 @@ impl WatcherShared {
             scan_brain_dir_candidates(&self.brain_root, cutoff, MAX_BRAIN_DIR_ENTRIES);
         for sid in bound_sessions {
             if !candidate_transcripts.iter().any(|(cid, _)| cid == &sid) {
-                let t_path = child_transcript_path(&self.brain_root, &sid);
-                if t_path.is_file() {
-                    candidate_transcripts.push((sid, t_path));
+                if let Some(t_path) = child_transcript_path(&self.brain_root, &sid) {
+                    if t_path.is_file() {
+                        candidate_transcripts.push((sid, t_path));
+                    }
                 }
             }
         }
@@ -361,11 +362,8 @@ impl WatcherShared {
                                 cursor.owner_thread_id = Some(entry.thread_id.clone());
                             }
                         }
-                        let c_path = child_transcript_path(&self.brain_root, &cid);
-                        let prev = guard
-                            .child_cursors
-                            .get(&c_path)
-                            .map(|c| c.offset)
+                        let prev = child_transcript_path(&self.brain_root, &cid)
+                            .and_then(|c_path| guard.child_cursors.get(&c_path).map(|c| c.offset))
                             .unwrap_or(0);
                         newly_linked.push((matched_key, cid, prev));
                     } else {
@@ -439,7 +437,9 @@ impl WatcherShared {
             if guard.shut_down {
                 return;
             }
-            let c_path = child_transcript_path(&self.brain_root, cid);
+            let Some(c_path) = child_transcript_path(&self.brain_root, cid) else {
+                return;
+            };
             guard
                 .child_cursors
                 .get(&c_path)
@@ -483,8 +483,9 @@ pub(super) fn remove_watcher_entry_locked(
     let entry = guard.entries.remove(key)?;
     if let Some(cid) = entry.child_conversation_id {
         guard.child_to_subagent.remove(&cid);
-        let c_path = child_transcript_path(brain_root, &cid);
-        guard.child_cursors.remove(&c_path);
+        if let Some(c_path) = child_transcript_path(brain_root, &cid) {
+            guard.child_cursors.remove(&c_path);
+        }
     }
     Some((entry.thread_id, entry.snapshot.id))
 }

@@ -511,7 +511,7 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             armed: true,
         };
 
-        if created_by_us {
+        if !already_managed {
             if let Ok(mut pods) = self.managed_pods.lock() {
                 pods.insert(
                     scope_key.to_string(),

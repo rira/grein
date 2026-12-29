@@ -429,6 +429,10 @@ impl PtyTerminalService {
         thread_id: &str,
         bytes: Vec<u8>,
     ) -> Result<(), EngineError> {
+        let tid: ThreadId = parse_typed_id(thread_id)
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let existing = {
             self.runtime
                 .active_pty_sessions
@@ -480,7 +484,9 @@ impl PtyTerminalService {
         rows: u16,
         cols: u16,
     ) -> Result<(), EngineError> {
-        let _ = self.runtime.require_terminal_thread(thread_id)?;
+        let (tid, _) = self.runtime.require_terminal_thread(thread_id)?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         if rows == 0 || cols == 0 {
             return Ok(());
         }
@@ -520,7 +526,9 @@ impl PtyTerminalService {
         rows: u16,
         cols: u16,
     ) -> Result<PtyScreenSnapshot, EngineError> {
-        let (_, thread) = self.runtime.require_terminal_thread(thread_id)?;
+        let (tid, thread) = self.runtime.require_terminal_thread(thread_id)?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let (session, used_pending) = self
             .runtime
             .ensure_pty_session(thread_id, &thread, rows, cols)
@@ -561,7 +569,9 @@ impl PtyTerminalService {
         thread_id: &str,
         delta: isize,
     ) -> Result<PtyScreenSnapshot, EngineError> {
-        let (_, thread) = self.runtime.require_terminal_thread(thread_id)?;
+        let (tid, thread) = self.runtime.require_terminal_thread(thread_id)?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let (session, _) = self
             .runtime
             .ensure_pty_session(thread_id, &thread, 24, 80)
@@ -582,6 +592,8 @@ impl PtyTerminalService {
         cols: u16,
     ) -> Result<PtyScreenSnapshot, EngineError> {
         let (tid, _) = self.runtime.require_terminal_thread(thread_id)?;
+        let canonical_id = tid.0.to_string();
+        let thread_id = canonical_id.as_str();
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let (_, thread) = self.runtime.require_terminal_thread(thread_id)?;
 

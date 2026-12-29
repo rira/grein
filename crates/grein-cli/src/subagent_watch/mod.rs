@@ -328,7 +328,9 @@ impl SubagentWatcher {
             let cid = discovered.conversation_id;
             guard.seen_child_ids.insert(cid.clone());
             guard.child_to_subagent.insert(cid.clone(), key.clone());
-            let c_path = child_transcript_path(&self.shared.brain_root, &cid);
+            let Some(c_path) = child_transcript_path(&self.shared.brain_root, &cid) else {
+                return;
+            };
             let prev_offset = guard
                 .child_cursors
                 .get(&c_path)
@@ -410,7 +412,10 @@ impl SubagentWatcher {
             };
             (child_id.clone(), entry.last_activity_at)
         };
-        let transcript_path = child_transcript_path(&self.shared.brain_root, &child_id);
+        let Some(transcript_path) = child_transcript_path(&self.shared.brain_root, &child_id)
+        else {
+            return false;
+        };
         let mem_fresh = last_activity_at.elapsed().unwrap_or(Duration::ZERO) < threshold;
         let check_disk = || {
             let Ok(meta) = std::fs::metadata(&transcript_path) else {
@@ -583,10 +588,15 @@ impl SubagentWatcher {
                         .unwrap_or(Duration::ZERO);
                     let last_update = if elapsed_mem >= threshold {
                         if let Some(cid) = cid_opt.as_deref() {
-                            let c_path = child_transcript_path(&self.shared.brain_root, cid);
-                            std::fs::metadata(&c_path)
-                                .and_then(|m| m.modified())
-                                .unwrap_or(last_activity_at)
+                            if let Some(c_path) =
+                                child_transcript_path(&self.shared.brain_root, cid)
+                            {
+                                std::fs::metadata(&c_path)
+                                    .and_then(|m| m.modified())
+                                    .unwrap_or(last_activity_at)
+                            } else {
+                                last_activity_at
+                            }
                         } else {
                             last_activity_at
                         }

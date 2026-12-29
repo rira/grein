@@ -124,7 +124,9 @@ pub(super) fn read_subagent_transcript_blocking(
     else {
         return synthesize_transcript_snapshot(thread_id, snapshot);
     };
-    let path = child_transcript_path(brain_root, cid);
+    let Some(path) = child_transcript_path(brain_root, cid) else {
+        return synthesize_transcript_snapshot(thread_id, snapshot);
+    };
     if !path.is_file() {
         return synthesize_transcript_snapshot(thread_id, snapshot);
     }

@@ -600,6 +600,24 @@ async fn cleanup_stale_socket_async(socket_path: &Path) -> bool {
     }
 }
 
+async fn remove_pid_if_matches(socket_path: &Path, pid_path: &Path, expected_pid: u32) -> bool {
+    let sock = socket_path.to_path_buf();
+    let pid_file = pid_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let Ok(_guard) = crate::daemon_spawn::acquire_spawn_lock_for_direct_start(&sock) else {
+            return false;
+        };
+        if read_pid_file(&pid_file) == Some(expected_pid) {
+            let _ = std::fs::remove_file(&pid_file);
+            true
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
 pub async fn stop_daemon(
     socket_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -774,13 +792,18 @@ pub async fn stop_daemon(
         tokio::time::sleep(STOP_POLL_INTERVAL).await;
     }
 
-    if path_exists_or_symlink_async(&pid_path).await {
-        let _ = tokio::fs::remove_file(&pid_path).await;
+    if path_exists_or_symlink_async(&pid_path).await
+        && remove_pid_if_matches(socket_path, &pid_path, pid).await
+    {
+        let _ = cleanup_stale_socket_async(socket_path).await;
     }
-    let _ = cleanup_stale_socket_async(socket_path).await;
     println!("Stopped grein daemon (pid {pid}).");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "daemon_ctl_tests.rs"]
+mod tests_bugscan;
 
 #[cfg(test)]
 mod tests {

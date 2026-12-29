@@ -55,7 +55,9 @@ pub(super) fn scan_brain_dir_candidates(
         else {
             continue;
         };
-        let t_path = child_transcript_path(brain_root, &conv_id);
+        let Some(t_path) = child_transcript_path(brain_root, &conv_id) else {
+            continue;
+        };
         let Ok(meta) = fs::metadata(&t_path) else {
             continue;
         };
@@ -75,7 +77,9 @@ pub(super) fn read_child_deltas(
 ) -> Vec<ChildTranscriptDelta> {
     let mut deltas = Vec::new();
     for (sub_key, child_id, prev_offset) in linked {
-        let child_path = child_transcript_path(brain_root, child_id);
+        let Some(child_path) = child_transcript_path(brain_root, child_id) else {
+            continue;
+        };
         if !child_path.is_file() {
             continue;
         }
@@ -96,12 +100,26 @@ pub(super) fn subagent_key(thread_id: &str, subagent_id: &str) -> String {
     format!("{thread_id}::{subagent_id}")
 }
 
-pub(super) fn child_transcript_path(brain_root: &Path, conversation_id: &str) -> PathBuf {
-    brain_root
-        .join(conversation_id)
-        .join(".system_generated")
-        .join("logs")
-        .join("transcript.jsonl")
+pub(super) fn is_safe_conversation_id(id: &str) -> bool {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains('\0') {
+        return false;
+    }
+    let mut components = Path::new(id).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+pub(super) fn child_transcript_path(brain_root: &Path, conversation_id: &str) -> Option<PathBuf> {
+    if !is_safe_conversation_id(conversation_id) {
+        return None;
+    }
+    Some(
+        brain_root
+            .join(conversation_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
 }
 
 pub(super) fn has_truncated_fields(val: &Value) -> bool {
@@ -240,7 +258,7 @@ pub fn extract_created_subagent(text: &str) -> Option<DiscoveredSubagent> {
         .or_else(|| val.get("id"))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())?
+        .filter(|s| is_safe_conversation_id(s))?
         .to_string();
     let role = val
         .get("role")

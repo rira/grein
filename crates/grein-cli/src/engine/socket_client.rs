@@ -97,8 +97,8 @@ impl UnixSocketEngineClient {
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let payload = format!("{request}\n");
         let mut io_guard = self.io.lock().await;
-        let io = io_guard
-            .as_mut()
+        let mut io = io_guard
+            .take()
             .ok_or_else(|| EngineError::Transport("daemon socket is not connected".into()))?;
         let mut line = String::new();
         let read_res = tokio::time::timeout(timeout, async {
@@ -107,21 +107,15 @@ impl UnixSocketEngineClient {
         })
         .await;
         match read_res {
-            Ok(Ok(0)) => {
-                *io_guard = None;
-                Err(EngineError::Transport("daemon closed connection".into()))
+            Ok(Ok(0)) => Err(EngineError::Transport("daemon closed connection".into())),
+            Ok(Ok(_)) => {
+                *io_guard = Some(io);
+                Self::parse_rpc_response(method, id, &line)
             }
-            Ok(Ok(_)) => Self::parse_rpc_response(method, &line),
-            Ok(Err(err)) => {
-                *io_guard = None;
-                Err(EngineError::Transport(err.to_string()))
-            }
-            Err(_) => {
-                *io_guard = None;
-                Err(EngineError::Transport(format!(
-                    "daemon RPC `{method}` timed out"
-                )))
-            }
+            Ok(Err(err)) => Err(EngineError::Transport(err.to_string())),
+            Err(_) => Err(EngineError::Transport(format!(
+                "daemon RPC `{method}` timed out"
+            ))),
         }
     }
 
@@ -156,9 +150,19 @@ impl UnixSocketEngineClient {
         )
     }
 
-    fn parse_rpc_response(method: &str, line: &str) -> Result<Value, EngineError> {
+    fn parse_rpc_response(
+        method: &str,
+        expected_id: u64,
+        line: &str,
+    ) -> Result<Value, EngineError> {
         let response: Value =
             serde_json::from_str(line.trim()).map_err(|e| EngineError::Protocol(e.to_string()))?;
+        if response.get("id") != Some(&json!(expected_id)) {
+            return Err(EngineError::Protocol(format!(
+                "RPC `{method}` response id mismatch: expected {expected_id}, got {:?}",
+                response.get("id")
+            )));
+        }
         if let Some(error) = response.get("error") {
             let code = error.get("code").and_then(Value::as_i64);
             let message = error
@@ -186,27 +190,20 @@ impl UnixSocketEngineClient {
             .ok_or_else(|| EngineError::Protocol("response missing result".into()))
     }
 
-    async fn send_on_locked_io<'a>(
+    async fn send_taking_io(
         &self,
-        io_guard: &'a mut Option<SocketIo>,
+        existing: Option<SocketIo>,
         payload: &[u8],
-    ) -> Result<&'a mut SocketIo, EngineError> {
-        if io_guard.is_none() {
+    ) -> Result<SocketIo, EngineError> {
+        let Some(mut io) = existing else {
             let mut fresh = SocketIo::connect(&self.socket_path).await?;
             fresh
                 .write_request(payload)
                 .await
                 .map_err(|e| EngineError::Transport(e.to_string()))?;
-            return Ok(io_guard.insert(fresh));
-        }
-        let write_err = {
-            let io = io_guard
-                .as_mut()
-                .ok_or_else(|| EngineError::Transport("socket io unexpectedly missing".into()))?;
-            io.write_request(payload).await.err()
+            return Ok(fresh);
         };
-        if let Some(err) = write_err {
-            *io_guard = None;
+        if let Err(err) = io.write_request(payload).await {
             if !reconnect::is_stale_socket_io_error(&err) {
                 return Err(EngineError::Transport(err.to_string()));
             }
@@ -215,11 +212,9 @@ impl UnixSocketEngineClient {
                 .write_request(payload)
                 .await
                 .map_err(|e| EngineError::Transport(e.to_string()))?;
-            return Ok(io_guard.insert(fresh));
+            return Ok(fresh);
         }
-        io_guard
-            .as_mut()
-            .ok_or_else(|| EngineError::Transport("socket io unexpectedly missing".into()))
+        Ok(io)
     }
 
     pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value, EngineError> {
@@ -228,29 +223,27 @@ impl UnixSocketEngineClient {
         let payload = format!("{request}\n");
         let mut io_guard = self.io.lock().await;
 
+        let mut io = self
+            .send_taking_io(io_guard.take(), payload.as_bytes())
+            .await?;
         let mut line = String::new();
-        let read_res = {
-            let io = self
-                .send_on_locked_io(&mut io_guard, payload.as_bytes())
-                .await?;
-            io.read_line(&mut line).await
-        };
-        match read_res {
+        match io.read_line(&mut line).await {
             Ok(0) => {
-                *io_guard = None;
                 if !reconnect::is_idempotent_rpc(method) {
                     return Err(EngineError::Transport("daemon closed connection".into()));
                 }
             }
             Err(err) => {
-                *io_guard = None;
                 if !reconnect::is_idempotent_rpc(method)
                     || !reconnect::is_stale_socket_io_error(&err)
                 {
                     return Err(EngineError::Transport(err.to_string()));
                 }
             }
-            Ok(_) => return Self::parse_rpc_response(method, &line),
+            Ok(_) => {
+                *io_guard = Some(io);
+                return Self::parse_rpc_response(method, id, &line);
+            }
         }
 
         // Single retry for idempotent RPCs when an idle shared connection closed or reset.
@@ -267,7 +260,7 @@ impl UnixSocketEngineClient {
         };
         let _ = retry_bytes;
         *io_guard = Some(fresh);
-        Self::parse_rpc_response(method, &line)
+        Self::parse_rpc_response(method, id, &line)
     }
 
     pub(super) async fn call_dedicated(
@@ -299,7 +292,7 @@ impl UnixSocketEngineClient {
         if read_bytes == 0 {
             return Err(EngineError::Transport("daemon closed connection".into()));
         }
-        Self::parse_rpc_response(method, &line)
+        Self::parse_rpc_response(method, id, &line)
     }
 
     pub(super) async fn call_typed<T: DeserializeOwned>(
@@ -353,17 +346,15 @@ impl UnixSocketEngineClient {
         let mut io_guard = self.pty_write_io.lock().await;
         let mut line = String::new();
 
-        if let Some(existing) = io_guard.as_mut() {
-            match Self::send_pty_write_once(existing, payload.as_bytes(), &mut line).await {
+        if let Some(mut existing) = io_guard.take() {
+            match Self::send_pty_write_once(&mut existing, payload.as_bytes(), &mut line).await {
                 Ok(()) => {
-                    Self::parse_rpc_response("session.pty_write", &line)?;
+                    *io_guard = Some(existing);
+                    Self::parse_rpc_response("session.pty_write", id, &line)?;
                     return Ok(());
                 }
-                Err(err) if reconnect::is_stale_socket_io_error(&err) => {
-                    *io_guard = None;
-                }
+                Err(err) if reconnect::is_stale_socket_io_error(&err) => {}
                 Err(err) => {
-                    *io_guard = None;
                     return Err(EngineError::Transport(err.to_string()));
                 }
             }
@@ -380,7 +371,7 @@ impl UnixSocketEngineClient {
             return Err(EngineError::Transport(err.to_string()));
         }
         *io_guard = Some(fresh);
-        Self::parse_rpc_response("session.pty_write", &line)?;
+        Self::parse_rpc_response("session.pty_write", id, &line)?;
         Ok(())
     }
 
@@ -458,7 +449,7 @@ mod tests {
             let line = format!(
                 r#"{{"jsonrpc":"2.0","id":1,"error":{{"code":-32601,"message":"method not found: {method}"}}}}"#
             );
-            let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
+            let err = UnixSocketEngineClient::parse_rpc_response(method, 1, &line)
                 .expect_err("missing v0.10.x RPC must error");
             assert!(
                 err.to_string().contains(
@@ -478,7 +469,7 @@ mod tests {
             let line = format!(
                 r#"{{"jsonrpc":"2.0","id":1,"error":{{"code":-32601,"message":"method not found: {method}"}}}}"#
             );
-            let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
+            let err = UnixSocketEngineClient::parse_rpc_response(method, 1, &line)
                 .expect_err("missing resume RPC must error");
             let msg = err.to_string();
             assert!(
@@ -594,23 +585,37 @@ mod tests {
     fn parse_rpc_response_maps_error_codes_to_typed_engine_errors() {
         let invalid_line =
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad param"}}"#;
-        let err_invalid = UnixSocketEngineClient::parse_rpc_response("session.ping", invalid_line)
-            .expect_err("must error");
+        let err_invalid =
+            UnixSocketEngineClient::parse_rpc_response("session.ping", 1, invalid_line)
+                .expect_err("must error");
         assert!(matches!(err_invalid, EngineError::InvalidParams(ref m) if m == "bad param"));
 
         let not_found_line =
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"missing thread"}}"#;
         let err_not_found =
-            UnixSocketEngineClient::parse_rpc_response("session.ping", not_found_line)
+            UnixSocketEngineClient::parse_rpc_response("session.ping", 1, not_found_line)
                 .expect_err("must error");
         assert!(matches!(err_not_found, EngineError::NotFound(ref m) if m == "missing thread"));
 
         let transport_line =
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"backend failed"}}"#;
         let err_transport =
-            UnixSocketEngineClient::parse_rpc_response("session.ping", transport_line)
+            UnixSocketEngineClient::parse_rpc_response("session.ping", 1, transport_line)
                 .expect_err("must error");
         assert!(matches!(err_transport, EngineError::Transport(ref m) if m == "backend failed"));
+    }
+
+    #[test]
+    fn parse_rpc_response_rejects_mismatched_or_missing_id() {
+        let wrong_id = r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#;
+        let err = UnixSocketEngineClient::parse_rpc_response("session.ping", 1, wrong_id)
+            .expect_err("mismatched id must error");
+        assert!(matches!(err, EngineError::Protocol(ref m) if m.contains("id mismatch")));
+
+        let missing_id = r#"{"jsonrpc":"2.0","result":{"ok":true}}"#;
+        let err2 = UnixSocketEngineClient::parse_rpc_response("session.ping", 1, missing_id)
+            .expect_err("missing id must error");
+        assert!(matches!(err2, EngineError::Protocol(ref m) if m.contains("id mismatch")));
     }
 
     #[tokio::test]
@@ -621,5 +626,126 @@ mod tests {
             .await
             .expect_err("frame over max length must fail");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn call_once_with_timeout_drops_socket_on_cancel_preventing_desync() {
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("cancel_once.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let first_received = Arc::new(tokio::sync::Notify::new());
+        let first_received_srv = Arc::clone(&first_received);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            if let Ok(Some(line)) = lines.next_line().await {
+                let req: Value = serde_json::from_str(&line).expect("json");
+                let id = req.get("id").cloned().unwrap_or(Value::Null);
+                first_received_srv.notify_one();
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                let resp = json!({"jsonrpc": "2.0", "id": id, "result": {"stale": true}});
+                let _ = write.write_all(format!("{resp}\n").as_bytes()).await;
+                let _ = write.flush().await;
+            }
+            if let Ok(Some(line)) = lines.next_line().await {
+                let req: Value = serde_json::from_str(&line).expect("json");
+                let id = req.get("id").cloned().unwrap_or(Value::Null);
+                let resp = json!({"jsonrpc": "2.0", "id": id, "result": {"fresh": true}});
+                let _ = write.write_all(format!("{resp}\n").as_bytes()).await;
+                let _ = write.flush().await;
+            }
+        });
+
+        let client = UnixSocketEngineClient::connect(&sock)
+            .await
+            .expect("connect");
+        let res = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let first = Box::pin(client.call_once_with_timeout(
+                "session.ping",
+                json!({}),
+                std::time::Duration::from_secs(5),
+            ));
+            tokio::select! {
+                _ = first => panic!("first call should have been cancelled before completing"),
+                _ = first_received.notified() => {}
+            }
+            client
+                .call_once_with_timeout(
+                    "session.ping",
+                    json!({}),
+                    std::time::Duration::from_secs(2),
+                )
+                .await
+        })
+        .await
+        .expect("outer timeout");
+        server.abort();
+        assert!(
+            res.is_err(),
+            "socket must be dropped when future is cancelled mid-read, got {res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn call_drops_socket_on_cancel_preventing_desync() {
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("cancel_call.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let first_received = Arc::new(tokio::sync::Notify::new());
+        let first_received_srv = Arc::clone(&first_received);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let first_notify = Arc::clone(&first_received_srv);
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut lines = BufReader::new(read).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let req: Value = serde_json::from_str(&line).expect("json");
+                        let id = req.get("id").cloned().unwrap_or(Value::Null);
+                        let tag = req["params"]["tag"].as_str().unwrap_or("").to_string();
+                        if tag == "first" {
+                            first_notify.notify_one();
+                            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                        }
+                        let resp = json!({"jsonrpc": "2.0", "id": id, "result": {"tag": tag}});
+                        if write
+                            .write_all(format!("{resp}\n").as_bytes())
+                            .await
+                            .is_err()
+                            || write.flush().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = UnixSocketEngineClient::connect(&sock)
+            .await
+            .expect("connect");
+        let val = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let first = Box::pin(client.call("session.ping", json!({"tag": "first"})));
+            tokio::select! {
+                _ = first => panic!("first call should have been cancelled before completing"),
+                _ = first_received.notified() => {}
+            }
+            client
+                .call("session.ping", json!({"tag": "second"}))
+                .await
+                .expect("second call must succeed on fresh socket")
+        })
+        .await
+        .expect("outer timeout");
+        server.abort();
+        assert_eq!(val["tag"], "second");
     }
 }

@@ -66,6 +66,7 @@ pub(super) struct ReplaySessionSeed {
 
 struct PartialSessionGuard {
     runtime: Arc<EngineRuntime>,
+    driver: Option<Arc<dyn AgentDriver>>,
     thread_id: String,
     session_id: String,
     driver_gen: u64,
@@ -97,6 +98,20 @@ impl Drop for PartialSessionGuard {
                     Some(&self.thread_id),
                     Some(&self.session_id),
                 );
+            }
+        }
+        if let Some(driver) = self.driver.take() {
+            if driver.is_running() {
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let sid = self.session_id.clone();
+                    handle.spawn(async move {
+                        let _ = tokio::time::timeout(
+                            super::super::types::CLOSE_SESSION_TIMEOUT,
+                            driver.close_session(&sid),
+                        )
+                        .await;
+                    });
+                }
             }
         }
     }
@@ -408,6 +423,7 @@ impl EngineRuntime {
 
         let mut partial_guard = PartialSessionGuard {
             runtime: Arc::clone(self),
+            driver: Some(Arc::clone(&driver)),
             thread_id: thread_id.to_string(),
             session_id: info.session_id.clone(),
             driver_gen,

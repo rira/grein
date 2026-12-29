@@ -75,6 +75,8 @@ mod task_tracker;
 #[cfg(test)]
 mod tests_acp_resume_timeout;
 #[cfg(test)]
+mod tests_bugscan_cli;
+#[cfg(test)]
 mod tests_crash_recovery;
 #[cfg(test)]
 mod tests_hang_hardening;
