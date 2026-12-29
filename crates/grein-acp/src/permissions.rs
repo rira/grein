@@ -67,6 +67,31 @@ const COMMAND_PARAM_KEYS: &[&str] = &[
     "code",
 ];
 
+const WRITE_SINGLE_PATH_KEYS: &[&str] = &[
+    "path",
+    "file_path",
+    "filepath",
+    "targetfile",
+    "target_file",
+    "notebook_path",
+    "notebookpath",
+    "destination",
+    "dest",
+    "target",
+    "file",
+    "filename",
+];
+
+const WRITE_MULTI_TARGET_KEYS: &[&str] = &[
+    "patch",
+    "edits",
+    "changes",
+    "files",
+    "paths",
+    "targets",
+    "operations",
+];
+
 fn matches_any_ci(value: &str, candidates: &[&str]) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && candidates.iter().any(|c| trimmed.eq_ignore_ascii_case(c))
@@ -260,5 +285,36 @@ impl ToolInvocationRequest {
             .or_else(|| self.parameters.get("file_path"))
             .or_else(|| self.parameters.get("filePath"))
             .and_then(Value::as_str)
+    }
+
+    pub(crate) fn unique_write_target(&self) -> Option<&str> {
+        let map = self.parameters.as_object()?;
+        let mut target: Option<&str> = None;
+        for (key, val) in map {
+            if WRITE_MULTI_TARGET_KEYS
+                .iter()
+                .any(|k| key.eq_ignore_ascii_case(k))
+            {
+                if !val.is_null() {
+                    return None;
+                }
+                continue;
+            }
+            if WRITE_SINGLE_PATH_KEYS
+                .iter()
+                .any(|k| key.eq_ignore_ascii_case(k))
+            {
+                if val.is_null() {
+                    continue;
+                }
+                let s = val.as_str()?;
+                match target {
+                    Some(existing) if existing != s => return None,
+                    None => target = Some(s),
+                    _ => {}
+                }
+            }
+        }
+        target
     }
 }

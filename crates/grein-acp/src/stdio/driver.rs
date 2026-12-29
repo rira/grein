@@ -37,6 +37,7 @@ pub struct AcpStdioDriver {
     mcp_capabilities: Mutex<Option<AcpMcpCapabilities>>,
     pump_handle: Mutex<Option<JoinHandle<()>>>,
     background_tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    shutdown_lock: tokio::sync::Mutex<()>,
 }
 
 impl AcpStdioDriver {
@@ -67,6 +68,7 @@ impl AcpStdioDriver {
             mcp_capabilities: Mutex::new(None),
             pump_handle: Mutex::new(Some(pump_handle)),
             background_tasks,
+            shutdown_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -574,6 +576,7 @@ impl AcpStdioDriver {
         self.rpc.clear_sender();
         self.router.clear();
         self.rpc.fail_pending_rpcs("driver is shut down");
+        let _guard = self.shutdown_lock.lock().await;
         let res = match self.rpc.transport().terminate(SHUTDOWN_GRACE).await {
             Ok(()) => Ok(()),
             Err(StdioRunnerError::ProcessTerminated(_)) => Ok(()),

@@ -27,6 +27,8 @@ const NOTIFICATION_CAPACITY: usize = 256;
 const STDERR_BUFFER_LINES: usize = 256;
 const POST_EXIT_STDOUT_DRAIN: Duration = Duration::from_millis(50);
 const POST_EXIT_STDERR_DRAIN: Duration = Duration::from_millis(80);
+const INTO_CHANNELS_WRITER_GRACE: Duration = Duration::from_millis(150);
+const INTO_CHANNELS_CLOSE_POLL: Duration = Duration::from_millis(10);
 
 impl From<StdioRunnerError> for AgentDriverError {
     fn from(err: StdioRunnerError) -> Self {
@@ -578,7 +580,10 @@ impl StdioProcessRunner {
         timeout_dur: Duration,
     ) -> Result<std::process::ExitStatus, StdioRunnerError> {
         if self.terminated_claimed.swap(true, Ordering::SeqCst) {
-            self.abort_tasks();
+            let mut exit_rx = self.child_exit_rx.clone();
+            if exit_rx.borrow().is_none() {
+                let _ = tokio::time::timeout(timeout_dur, exit_rx.wait_for(|v| v.is_some())).await;
+            }
             return Err(StdioRunnerError::ProcessTerminated(
                 "Subprocess already terminated or claimed".into(),
             ));
@@ -628,9 +633,9 @@ impl StdioProcessRunner {
         self.terminated_claimed.store(true, Ordering::SeqCst);
         let handles: Vec<JoinHandle<()>> = lock(&self.task_handles).drain(..).collect();
         let exit_monitor_handle = lock(&self.exit_monitor_handle).take();
-        let stdin_tx = lock(&self.stdin_tx)
-            .take()
-            .unwrap_or_else(|| mpsc::channel(1).0);
+        let raw_stdin_tx = lock(&self.stdin_tx).take();
+        let stdin_weak = raw_stdin_tx.as_ref().map(mpsc::Sender::downgrade);
+        let stdin_tx = raw_stdin_tx.unwrap_or_else(|| mpsc::channel(1).0);
         let stdout_rx = lock(&self.stdout_rx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).1);
@@ -639,18 +644,46 @@ impl StdioProcessRunner {
         let kill_notify = Arc::clone(&self.kill_notify);
 
         let mut iter = handles.into_iter();
-        let writer_handle = iter.next();
+        let mut writer_handle = iter.next();
         let reader_handle = iter.next();
         let stderr_handle = iter.next();
         let splitter_handle = iter.next();
         let remaining: Vec<_> = iter.collect();
         tokio::spawn(async move {
             let channels_closed = async {
-                if let Some(h) = writer_handle {
-                    let _ = h.await;
-                }
                 if let Some(h) = splitter_handle {
                     let _ = h.await;
+                }
+                if let Some(mut wh) = writer_handle.take() {
+                    let stdin_already_closed =
+                        stdin_weak.as_ref().is_none_or(|w| w.strong_count() == 0);
+                    let wait_for_stdin_drop = async {
+                        if let Some(weak) = &stdin_weak {
+                            while weak.strong_count() > 0 {
+                                tokio::time::sleep(INTO_CHANNELS_CLOSE_POLL).await;
+                            }
+                        }
+                    };
+                    if stdin_already_closed {
+                        if tokio::time::timeout(INTO_CHANNELS_WRITER_GRACE, &mut wh)
+                            .await
+                            .is_err()
+                        {
+                            writer_handle = Some(wh);
+                        }
+                    } else {
+                        tokio::select! {
+                            _ = &mut wh => {}
+                            _ = wait_for_stdin_drop => {
+                                if tokio::time::timeout(INTO_CHANNELS_WRITER_GRACE, &mut wh)
+                                    .await
+                                    .is_err()
+                                {
+                                    writer_handle = Some(wh);
+                                }
+                            }
+                        }
+                    }
                 }
             };
             let child_done = async {
@@ -664,7 +697,11 @@ impl StdioProcessRunner {
                     if let Some(h) = exit_monitor_handle {
                         let _ = h.await;
                     }
-                    for h in [reader_handle, stderr_handle].into_iter().flatten().chain(remaining) {
+                    for h in [writer_handle, reader_handle, stderr_handle]
+                        .into_iter()
+                        .flatten()
+                        .chain(remaining)
+                    {
                         h.abort();
                     }
                 }

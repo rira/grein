@@ -213,19 +213,114 @@ fn parse_short_env_bundle(tok: &str) -> Option<ShortEnvAction<'_>> {
     Some(ShortEnvAction::FlagOnly)
 }
 
-fn truncate_env_split_comment(s: &str) -> Option<&str> {
-    let mut pos = 0usize;
-    loop {
-        let word_start = skip_ws(s, pos);
-        if s[word_start..].starts_with('#') {
-            return Some(&s[..word_start]);
+fn preprocess_env_split_payload(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut at_word_start = true;
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\\' {
+                return None;
+            }
+            if ch == '\'' {
+                in_single = false;
+            }
+            out.push(ch);
+            at_word_start = false;
+            continue;
         }
-        match next_shell_word_span(s, word_start) {
-            ShellWordSpan::Word(_, next_pos) => pos = next_pos,
-            ShellWordSpan::Eof => return Some(s),
-            ShellWordSpan::Unclosed => return None,
+        if in_double {
+            if ch == '\\' {
+                let next = chars.next()?;
+                match next {
+                    '"' | '\\' | '$' | '#' => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    '_' => out.push(' '),
+                    't' => out.push('\t'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    'f' => out.push('\x0c'),
+                    'v' => out.push('\x0b'),
+                    _ => return None,
+                }
+                at_word_start = false;
+                continue;
+            }
+            if ch == '"' {
+                in_double = false;
+            }
+            out.push(ch);
+            at_word_start = false;
+            continue;
+        }
+        if ch == '#' && at_word_start {
+            break;
+        }
+        match ch {
+            '\\' => {
+                let next = chars.next()?;
+                match next {
+                    'c' => return Some(out),
+                    '_' => {
+                        out.push(' ');
+                        at_word_start = true;
+                    }
+                    '\\' | '"' | '\'' | '$' | '#' => {
+                        out.push('\\');
+                        out.push(next);
+                        at_word_start = false;
+                    }
+                    't' => {
+                        out.push('\t');
+                        at_word_start = true;
+                    }
+                    'n' => {
+                        out.push('\n');
+                        at_word_start = true;
+                    }
+                    'r' => {
+                        out.push('\r');
+                        at_word_start = true;
+                    }
+                    'f' => {
+                        out.push('\x0c');
+                        at_word_start = true;
+                    }
+                    'v' => {
+                        out.push('\x0b');
+                        at_word_start = true;
+                    }
+                    _ => return None,
+                }
+            }
+            '\'' => {
+                in_single = true;
+                out.push(ch);
+                at_word_start = false;
+            }
+            '"' => {
+                in_double = true;
+                out.push(ch);
+                at_word_start = false;
+            }
+            c if c.is_whitespace() => {
+                out.push(c);
+                at_word_start = true;
+            }
+            _ => {
+                out.push(ch);
+                at_word_start = false;
+            }
         }
     }
+    if in_single || in_double {
+        return None;
+    }
+    Some(out)
 }
 
 fn join_split_segments(first: &str, second: &str) -> String {
@@ -266,14 +361,14 @@ fn strip_nested_split_next_arg(
 ) -> Option<String> {
     match next_shell_word_span(input, after_flag_pos) {
         ShellWordSpan::Word(payload, after_val) => {
-            let clean_inner = truncate_env_split_comment(&payload)?;
-            let combined = join_split_segments(clean_inner, &input[after_val..]);
+            let clean_inner = preprocess_env_split_payload(&payload)?;
+            let combined = join_split_segments(&clean_inner, &input[after_val..]);
             strip_env_split_options(&combined, tail, depth + 1, true)
         }
         ShellWordSpan::Eof => match tail.split_first() {
             Some((payload, rest_tail)) => {
-                let clean_inner = truncate_env_split_comment(payload)?;
-                strip_env_split_options(clean_inner, rest_tail, depth + 1, true)
+                let clean_inner = preprocess_env_split_payload(payload)?;
+                strip_env_split_options(&clean_inner, rest_tail, depth + 1, true)
             }
             None => Some(String::new()),
         },
@@ -306,8 +401,8 @@ fn strip_env_split_options(
             return strip_nested_split_next_arg(input, next_pos, tail, depth);
         }
         if let Some(payload) = tok.strip_prefix("--split-string=") {
-            let clean_inner = truncate_env_split_comment(payload)?;
-            let combined = join_split_segments(clean_inner, &input[next_pos..]);
+            let clean_inner = preprocess_env_split_payload(payload)?;
+            let combined = join_split_segments(&clean_inner, &input[next_pos..]);
             return strip_env_split_options(&combined, tail, depth + 1, true);
         }
         if matches!(tok.as_str(), "--unset" | "--chdir" | "--argv0") {
@@ -335,8 +430,8 @@ fn strip_env_split_options(
                     break;
                 }
                 ShortEnvAction::SplitInline(payload) => {
-                    let clean_inner = truncate_env_split_comment(payload)?;
-                    let combined = join_split_segments(clean_inner, &input[next_pos..]);
+                    let clean_inner = preprocess_env_split_payload(payload)?;
+                    let combined = join_split_segments(&clean_inner, &input[next_pos..]);
                     return strip_env_split_options(&combined, tail, depth + 1, true);
                 }
                 ShortEnvAction::SplitNextArg => {
@@ -359,7 +454,10 @@ fn strip_env_split_options(
 }
 
 fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
-    match strip_env_split_options(payload, tail, 0, true) {
+    let Some(clean) = preprocess_env_split_payload(payload) else {
+        return WrapperUnwrap::FailClosed;
+    };
+    match strip_env_split_options(&clean, tail, 0, true) {
         Some(stripped) => WrapperUnwrap::Reparse(stripped),
         None => WrapperUnwrap::FailClosed,
     }
@@ -533,7 +631,7 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 cur += 1;
                 continue;
             }
-            if is_fish && matches!(tok, "-C" | "--init-command" | "--command") {
+            if is_fish && matches!(tok, "-c" | "-C" | "--init-command" | "--command") {
                 if let Some(payload) = words.get(cur + 1) {
                     init_commands.push(payload.clone());
                 } else {
@@ -597,9 +695,7 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 let mut chars = flags.chars();
                 let mut consumed_next = false;
                 while let Some(ch) = chars.next() {
-                    if is_dash && ch == 'c' {
-                        saw_dash_c = true;
-                    } else if is_fish && is_dash && ch == 'C' {
+                    if is_fish && is_dash && matches!(ch, 'c' | 'C') {
                         let rest = chars.as_str();
                         if rest.is_empty() {
                             if let Some(payload) = words.get(cur + 1) {
@@ -612,6 +708,8 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                             init_commands.push(rest.to_string());
                         }
                         break;
+                    } else if is_dash && ch == 'c' {
+                        saw_dash_c = true;
                     } else if (is_fish && is_dash && matches!(ch, 'p' | 'd' | 'f'))
                         || matches!(ch, 'o' | 'O')
                     {
@@ -772,6 +870,7 @@ static STDBUF_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
 static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
     &EnvAssignmentUnwrapper,
     &NegationUnwrapper,
+    &super::wrappers_extra::ShellKeywordUnwrapper,
     &EnvCommandUnwrapper,
     &SudoUnwrapper,
     &super::wrappers_extra::DOAS_UNWRAPPER,

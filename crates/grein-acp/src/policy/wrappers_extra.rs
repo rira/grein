@@ -10,6 +10,18 @@ fn wrap_reparse_many(mut payloads: Vec<String>) -> Option<WrapperUnwrap> {
     }
 }
 
+pub(super) struct ShellKeywordUnwrapper;
+
+impl WrapperUnwrapper for ShellKeywordUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        matches!(
+            words[idx].as_str(),
+            "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "coproc"
+        )
+        .then_some(WrapperUnwrap::Advance(idx + 1))
+    }
+}
+
 pub(super) struct SuUnwrapper;
 
 impl WrapperUnwrapper for SuUnwrapper {
@@ -169,49 +181,24 @@ impl WrapperUnwrapper for TasksetUnwrapper {
             return None;
         }
         let mut cur = idx + 1;
-        let mut has_cpu_list = false;
         while cur < words.len() {
             let tok = words[cur].as_str();
             if tok == "--" {
                 cur += 1;
                 break;
             }
-            if matches!(tok, "-p" | "--pid") {
+            if matches!(tok, "-p" | "--pid")
+                || (tok.starts_with('-') && !tok.starts_with("--") && tok[1..].contains('p'))
+            {
                 return None;
             }
-            if matches!(tok, "-c" | "--cpu-list") {
-                has_cpu_list = true;
-                cur += 2;
-                continue;
-            }
-            if tok.starts_with("--cpu-list=") {
-                has_cpu_list = true;
-                cur += 1;
-                continue;
-            }
-            if tok.starts_with('-') && !tok.starts_with("--") {
-                if let Some(c_pos) = tok[1..].find('c') {
-                    has_cpu_list = true;
-                    cur += if tok[1 + c_pos + 1..].is_empty() {
-                        2
-                    } else {
-                        1
-                    };
-                } else {
-                    cur += 1;
-                }
-                continue;
-            }
-            if tok.starts_with('-') {
+            if tok.starts_with('-') && tok != "-" {
                 cur += 1;
                 continue;
             }
             break;
         }
-        if !has_cpu_list {
-            cur = cur.saturating_add(1);
-        }
-        Some(WrapperUnwrap::Advance(cur))
+        Some(WrapperUnwrap::Advance(cur.saturating_add(1)))
     }
 }
 

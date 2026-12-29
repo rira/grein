@@ -264,13 +264,29 @@ impl CommandSafetyRule for RgSafetyRule {
     }
 }
 
+fn words_match_prefix(words: &[String], expected: &[&str]) -> bool {
+    let Some((first_exp, rest_exp)) = expected.split_first() else {
+        return false;
+    };
+    let Some((first_word, rest_words)) = words.split_first() else {
+        return false;
+    };
+    let first_base = first_word.rsplit('/').next().unwrap_or(first_word);
+    first_base == *first_exp
+        && rest_words.len() >= rest_exp.len()
+        && rest_words
+            .iter()
+            .zip(rest_exp.iter())
+            .all(|(actual, exp)| actual == exp)
+}
+
 struct GitDiffShowSafetyRule;
 
 impl CommandSafetyRule for GitDiffShowSafetyRule {
-    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
-        let is_git_read = command_matches("git diff", seg)
-            || command_matches("git show", seg)
-            || command_matches("git log", seg);
+    fn is_unsafe(&self, pattern: &str, _seg: &str, words: &[String]) -> bool {
+        let is_git_read = words_match_prefix(words, &["git", "diff"])
+            || words_match_prefix(words, &["git", "show"])
+            || words_match_prefix(words, &["git", "log"]);
         if !is_git_read {
             return false;
         }
@@ -291,16 +307,18 @@ impl CommandSafetyRule for GitDiffShowSafetyRule {
 struct GitBranchSafetyRule;
 
 impl CommandSafetyRule for GitBranchSafetyRule {
-    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
-        command_matches("git branch", seg) && is_unsafe_git_branch(pattern, words)
+    fn is_unsafe(&self, pattern: &str, _seg: &str, words: &[String]) -> bool {
+        words_match_prefix(words, &["git", "branch"]) && is_unsafe_git_branch(pattern, words)
     }
 }
 
 struct CargoSafetyRule;
 
 impl CommandSafetyRule for CargoSafetyRule {
-    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
-        if !(command_matches("cargo check", seg) || command_matches("cargo test", seg)) {
+    fn is_unsafe(&self, pattern: &str, _seg: &str, words: &[String]) -> bool {
+        if !(words_match_prefix(words, &["cargo", "check"])
+            || words_match_prefix(words, &["cargo", "test"]))
+        {
             return false;
         }
         let cargo_args = match words.iter().position(|t| t == "--") {
@@ -370,8 +388,8 @@ fn is_safe_local_flake_ref(tok: &str) -> bool {
 struct NixFlakeSafetyRule;
 
 impl CommandSafetyRule for NixFlakeSafetyRule {
-    fn is_unsafe(&self, _pattern: &str, seg: &str, words: &[String]) -> bool {
-        if !command_matches("nix flake check", seg) {
+    fn is_unsafe(&self, _pattern: &str, _seg: &str, words: &[String]) -> bool {
+        if !words_match_prefix(words, &["nix", "flake", "check"]) {
             return false;
         }
         let mut after_double_dash = false;
@@ -412,6 +430,11 @@ fn is_unsafe_command_for_pattern(pattern: &str, seg: &str) -> bool {
     COMMAND_SAFETY_RULES
         .iter()
         .any(|rule| rule.is_unsafe(pattern, seg, &words))
+}
+
+#[cfg(test)]
+pub(super) fn is_unsafe_command_for_pattern_for_test(pattern: &str, seg: &str) -> bool {
+    is_unsafe_command_for_pattern(pattern, seg)
 }
 
 fn is_unsafe_find_for_pattern(pattern: &str, seg: &str, words: &[String]) -> bool {
@@ -459,7 +482,7 @@ fn is_readonly_git_branch_flag(tok: &str) -> bool {
 }
 
 fn is_unsafe_git_branch(pattern: &str, words: &[String]) -> bool {
-    if pattern.trim() != "git branch" {
+    if !pattern.split_whitespace().eq(["git", "branch"]) {
         return false;
     }
     let rest = words.get(2..).unwrap_or(&[]);

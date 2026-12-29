@@ -10,6 +10,8 @@ mod session_router;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_bugscan;
+#[cfg(test)]
 mod tests_claude_acp;
 #[cfg(test)]
 mod tests_driver;

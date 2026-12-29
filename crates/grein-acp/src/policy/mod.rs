@@ -1,7 +1,10 @@
 mod command;
+mod redir;
 mod shell;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_bugscan;
 #[cfg(test)]
 mod tests_security;
 mod toml;
@@ -600,12 +603,12 @@ fn is_sensitive_worktree_target(path: &Path, canon_root: &Path) -> bool {
 }
 
 fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bool {
-    let trimmed = target.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('\0')
-        || trimmed == "~"
-        || trimmed.starts_with("~/")
-        || trimmed.starts_with("~\\")
+    if target.is_empty()
+        || target != target.trim()
+        || target.contains('\0')
+        || target == "~"
+        || target.starts_with("~/")
+        || target.starts_with("~\\")
     {
         return false;
     }
@@ -615,7 +618,7 @@ fn resolve_target_path_strictly_inside(target: &str, worktree_root: &Path) -> bo
     if !canon_root.is_dir() {
         return false;
     }
-    let target_path = Path::new(trimmed);
+    let target_path = Path::new(target);
     let joined = if target_path.is_absolute() {
         target_path.to_path_buf()
     } else {
@@ -682,7 +685,7 @@ impl PolicyRule for WorktreeWriteRule {
             return None;
         }
         let root = request.worktree_root()?;
-        let target = request.path()?;
+        let target = request.unique_write_target()?;
         resolve_target_path_strictly_inside(target, root).then_some(PolicyDecision::Allow)
     }
 }

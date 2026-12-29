@@ -500,13 +500,13 @@ fn extract_backtick(s: &str, start_after_tick: usize) -> Option<(&str, usize)> {
     None
 }
 
-enum SubParse {
+pub(super) enum SubParse {
     None,
     Consumed(usize),
     Invalid,
 }
 
-fn try_collect_command_substitution(
+pub(super) fn try_collect_command_substitution(
     input: &str,
     idx: usize,
     out: &mut Vec<String>,
@@ -536,128 +536,6 @@ fn try_collect_command_substitution(
     SubParse::None
 }
 
-enum RedirParse {
-    NotRedir,
-    Consumed(usize),
-    Invalid,
-}
-
-fn redirection_operator_len(rest: &str) -> Option<usize> {
-    ["<<<", "<<-", "<<", ">>", "<>", ">&", "<&", ">|", ">", "<"]
-        .into_iter()
-        .find(|op| rest.starts_with(op))
-        .map(str::len)
-}
-
-fn consume_leading_redirection(
-    input: &str,
-    start: usize,
-    out: &mut Vec<String>,
-    depth: usize,
-) -> RedirParse {
-    let rest = &input[start..];
-    let mut pos = start;
-
-    if rest.starts_with("&>") {
-        pos += 1;
-    } else {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let after_digits = &rest[digits..];
-        if !after_digits.starts_with('>') && !after_digits.starts_with('<') {
-            return RedirParse::NotRedir;
-        }
-        pos += digits;
-    }
-
-    let Some(op_len) = redirection_operator_len(&input[pos..]) else {
-        return RedirParse::NotRedir;
-    };
-    pos += op_len;
-
-    while let Some(ch) = input[pos..].chars().next() {
-        if ch == ' ' || ch == '\t' {
-            pos += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut consumed_target = false;
-
-    while let Some(ch) = input[pos..].chars().next() {
-        let ch_len = ch.len_utf8();
-        if escaped {
-            escaped = false;
-            consumed_target = true;
-            pos += ch_len;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            }
-            consumed_target = true;
-            pos += ch_len;
-            continue;
-        }
-        match try_collect_command_substitution(input, pos, out, depth, in_double) {
-            SubParse::Consumed(next_idx) => {
-                consumed_target = true;
-                pos = next_idx;
-                continue;
-            }
-            SubParse::Invalid => return RedirParse::Invalid,
-            SubParse::None => {}
-        }
-        if in_double {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_double = false;
-            }
-            consumed_target = true;
-            pos += ch_len;
-            continue;
-        }
-        if input[pos..].starts_with("$'") {
-            return RedirParse::Invalid;
-        }
-
-        match ch {
-            '\\' => {
-                escaped = true;
-                consumed_target = true;
-                pos += ch_len;
-            }
-            '\'' => {
-                in_single = true;
-                consumed_target = true;
-                pos += ch_len;
-            }
-            '"' => {
-                in_double = true;
-                consumed_target = true;
-                pos += ch_len;
-            }
-            c if c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>') => {
-                break;
-            }
-            _ => {
-                consumed_target = true;
-                pos += ch_len;
-            }
-        }
-    }
-
-    if in_single || in_double || escaped || !consumed_target {
-        return RedirParse::Invalid;
-    }
-    RedirParse::Consumed(pos)
-}
-
 pub(super) fn collect_subcommands(input: &str, out: &mut Vec<String>) -> Option<()> {
     collect_subcommands_inner(input, out, 0)
 }
@@ -675,6 +553,7 @@ pub(super) fn collect_subcommands_inner(
     let mut escaped = false;
     let mut in_comment = false;
     let mut current = String::new();
+    let mut pending_heredocs: Vec<super::redir::PendingHeredoc> = Vec::new();
     let mut idx = 0usize;
 
     while idx < input.len() {
@@ -690,6 +569,17 @@ pub(super) fn collect_subcommands_inner(
                     out.push(trimmed.to_string());
                 }
                 current.clear();
+                idx += ch_len;
+                if !pending_heredocs.is_empty() {
+                    idx = super::redir::consume_pending_heredocs(
+                        input,
+                        idx,
+                        &mut pending_heredocs,
+                        out,
+                        depth,
+                    )?;
+                }
+                continue;
             }
             idx += ch_len;
             continue;
@@ -747,15 +637,26 @@ pub(super) fn collect_subcommands_inner(
                 idx += ch_len;
                 continue;
             }
-            match consume_leading_redirection(input, idx, out, depth) {
-                RedirParse::Consumed(next_idx) => {
-                    current.clear();
-                    idx = next_idx;
-                    continue;
+        }
+
+        let at_word_start = current.chars().last().is_none_or(char::is_whitespace);
+        match super::redir::consume_redirection(
+            input,
+            idx,
+            at_word_start,
+            out,
+            depth,
+            &mut pending_heredocs,
+        ) {
+            super::redir::RedirParse::Consumed(next_idx) => {
+                if !current.is_empty() && !current.ends_with(char::is_whitespace) {
+                    current.push(' ');
                 }
-                RedirParse::Invalid => return None,
-                RedirParse::NotRedir => {}
+                idx = next_idx;
+                continue;
             }
+            super::redir::RedirParse::Invalid => return None,
+            super::redir::RedirParse::NotRedir => {}
         }
 
         match try_collect_command_substitution(input, idx, out, depth, false) {
@@ -804,7 +705,41 @@ pub(super) fn collect_subcommands_inner(
                     1
                 };
             }
-            ';' | '\n' | '\r' | '(' | ')' => {
+            '\n' => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+                current.clear();
+                idx += ch_len;
+                if !pending_heredocs.is_empty() {
+                    idx = super::redir::consume_pending_heredocs(
+                        input,
+                        idx,
+                        &mut pending_heredocs,
+                        out,
+                        depth,
+                    )?;
+                }
+            }
+            '\r' => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+                current.clear();
+                idx += if rest.starts_with("\r\n") { 2 } else { 1 };
+                if !pending_heredocs.is_empty() {
+                    idx = super::redir::consume_pending_heredocs(
+                        input,
+                        idx,
+                        &mut pending_heredocs,
+                        out,
+                        depth,
+                    )?;
+                }
+            }
+            ';' | '(' | ')' => {
                 let trimmed = current.trim();
                 if !trimmed.is_empty() {
                     out.push(trimmed.to_string());
@@ -819,7 +754,7 @@ pub(super) fn collect_subcommands_inner(
         }
     }
 
-    if in_single || in_double || escaped {
+    if in_single || in_double || escaped || !pending_heredocs.is_empty() {
         return None;
     }
     let tail = current.trim();
