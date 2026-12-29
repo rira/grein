@@ -718,6 +718,16 @@ impl EngineRuntime {
                             error = %err,
                             "ACP resume_session failed on live driver; falling back to new_session"
                         );
+                        if let Err(clear_err) =
+                            self.storage.update_thread_acp_session_id(&tid, None)
+                        {
+                            tracing::warn!(
+                                thread_id,
+                                session_id = prev_sid,
+                                error = %clear_err,
+                                "failed to clear stale acp_session_id after resume failure"
+                            );
+                        }
                         None
                     }
                     Err(_elapsed) => {
@@ -727,6 +737,16 @@ impl EngineRuntime {
                             timeout_ms = self.session_rpc_timeout.as_millis() as u64,
                             "ACP resume_session timed out; force-invalidating wedged driver and falling back to new_session"
                         );
+                        if let Err(clear_err) =
+                            self.storage.update_thread_acp_session_id(&tid, None)
+                        {
+                            tracing::warn!(
+                                thread_id,
+                                session_id = prev_sid,
+                                error = %clear_err,
+                                "failed to clear stale acp_session_id after resume timeout"
+                            );
+                        }
                         let invalidated = provider
                             .force_invalidate_driver(
                                 driver_scope_key,
@@ -802,10 +822,6 @@ impl EngineRuntime {
             }
         };
 
-        self.storage
-            .update_thread_acp_session_id(&tid, Some(&info.session_id))
-            .map_err(storage_err)?;
-
         let handle = self
             .activate_session_for_thread(
                 provider,
@@ -822,6 +838,9 @@ impl EngineRuntime {
                 emit_initial_meta,
             )
             .await?;
+        self.storage
+            .update_thread_acp_session_id(&tid, Some(&handle.session_id))
+            .map_err(storage_err)?;
         provider.subagent_observer.bind_thread_session(
             thread_id,
             &handle.session_id,
@@ -887,7 +906,7 @@ impl EngineRuntime {
         self.storage
             .update_thread_acp_session_id(&tid, None)
             .map_err(storage_err)?;
-        let old_session = {
+        let (old_session, drained_perms) = {
             let mut state = self.lock()?;
             let removed = state.active_acp_sessions.remove(thread_id).map(|s| {
                 (
@@ -898,12 +917,27 @@ impl EngineRuntime {
                 )
             });
             let removed_sid = removed.as_ref().map(|(sid, _, _, _)| sid.as_str());
-            Self::prune_pending_permissions_locked(&mut state, Some(thread_id), removed_sid);
-            removed
+            let drained = super::listener_meta::drain_pending_permissions_for_thread(
+                &mut state,
+                thread_id,
+                removed_sid,
+            );
+            (removed, drained)
         };
+        if let Some(task) =
+            super::listener_meta::cancel_drained_permissions(self, thread_id, drained_perms)
+        {
+            if let Err(err) = task.await {
+                tracing::warn!(
+                    thread_id,
+                    error = %err,
+                    "permission cancel task failed during reset_thread_acp_session"
+                );
+            }
+        }
         if let Some((session_id, driver_gen, provider_id, driver_scope_key)) = old_session {
             if let Some(provider) = self.driver_registry.get(&provider_id) {
-                provider
+                let _ = provider
                     .close_session_if_running(&driver_scope_key, &session_id, driver_gen)
                     .await;
             }

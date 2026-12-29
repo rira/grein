@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -226,6 +226,11 @@ impl ThreadLockRegistry {
 }
 
 const DEFAULT_CANCEL_GRACE_TIMEOUT: Duration = Duration::from_millis(2500);
+const DEFAULT_POST_SUBMIT_DONE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) const DISPATCH_PRE: u8 = 0;
+pub(super) const DISPATCH_SENT: u8 = 1;
+pub(super) const DISPATCH_CANCELLED_PRE: u8 = 2;
 
 #[derive(Clone)]
 pub(super) struct InFlightTurnHandle {
@@ -234,12 +239,27 @@ pub(super) struct InFlightTurnHandle {
     pub(super) done_watch: watch::Receiver<bool>,
     pub(super) started_at_ms: u64,
     pub(super) last_activity_at_ms: Arc<AtomicU64>,
+    pub(super) dispatch_state: Arc<AtomicU8>,
+}
+
+impl InFlightTurnHandle {
+    pub(super) fn try_cancel_before_dispatch(&self) -> bool {
+        self.dispatch_state
+            .compare_exchange(
+                DISPATCH_PRE,
+                DISPATCH_CANCELLED_PRE,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
 }
 
 pub(super) struct InFlightTurnRegistry {
     turns: Mutex<HashMap<String, InFlightTurnHandle>>,
     next_seq: AtomicU64,
     grace_timeout: Mutex<Duration>,
+    post_submit_done_timeout: Mutex<Duration>,
 }
 
 impl Default for InFlightTurnRegistry {
@@ -248,6 +268,7 @@ impl Default for InFlightTurnRegistry {
             turns: Mutex::new(HashMap::new()),
             next_seq: AtomicU64::new(1),
             grace_timeout: Mutex::new(DEFAULT_CANCEL_GRACE_TIMEOUT),
+            post_submit_done_timeout: Mutex::new(DEFAULT_POST_SUBMIT_DONE_TIMEOUT),
         }
     }
 }
@@ -262,6 +283,22 @@ impl InFlightTurnRegistry {
         *self.grace_timeout.lock().unwrap_or_else(|p| p.into_inner()) = dur;
     }
 
+    pub(super) fn post_submit_done_timeout(&self) -> Duration {
+        *self
+            .post_submit_done_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_post_submit_done_timeout(&self, dur: Duration) {
+        *self
+            .post_submit_done_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = dur;
+    }
+
+    #[cfg(test)]
     pub(super) fn register(
         &self,
         thread_id: &str,
@@ -271,6 +308,23 @@ impl InFlightTurnRegistry {
         self.register_at(thread_id, force_abort_tx, done_watch, now_epoch_ms())
     }
 
+    pub(super) fn register_with_dispatch(
+        &self,
+        thread_id: &str,
+        force_abort_tx: watch::Sender<bool>,
+        done_watch: watch::Receiver<bool>,
+        dispatch_state: Arc<AtomicU8>,
+    ) -> (u64, Arc<AtomicU64>) {
+        self.register_at_with_dispatch(
+            thread_id,
+            force_abort_tx,
+            done_watch,
+            now_epoch_ms(),
+            dispatch_state,
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn register_at(
         &self,
         thread_id: &str,
@@ -278,7 +332,26 @@ impl InFlightTurnRegistry {
         done_watch: watch::Receiver<bool>,
         now_ms: u64,
     ) -> u64 {
+        self.register_at_with_dispatch(
+            thread_id,
+            force_abort_tx,
+            done_watch,
+            now_ms,
+            Arc::new(AtomicU8::new(DISPATCH_PRE)),
+        )
+        .0
+    }
+
+    pub(super) fn register_at_with_dispatch(
+        &self,
+        thread_id: &str,
+        force_abort_tx: watch::Sender<bool>,
+        done_watch: watch::Receiver<bool>,
+        now_ms: u64,
+        dispatch_state: Arc<AtomicU8>,
+    ) -> (u64, Arc<AtomicU64>) {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        let last_activity_at_ms = Arc::new(AtomicU64::new(now_ms));
         if let Ok(mut guard) = self.turns.lock() {
             guard.insert(
                 thread_id.to_string(),
@@ -287,11 +360,12 @@ impl InFlightTurnRegistry {
                     force_abort_tx,
                     done_watch,
                     started_at_ms: now_ms,
-                    last_activity_at_ms: Arc::new(AtomicU64::new(now_ms)),
+                    last_activity_at_ms: Arc::clone(&last_activity_at_ms),
+                    dispatch_state,
                 },
             );
         }
-        seq
+        (seq, last_activity_at_ms)
     }
 
     pub(super) fn touch_activity(&self, thread_id: &str) {

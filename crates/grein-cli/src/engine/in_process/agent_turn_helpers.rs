@@ -90,13 +90,123 @@ pub(super) fn save_attachments_to_state_dir(
 }
 
 impl AgentTurnService {
-    pub(super) async fn abort_hung_turn(
+    pub(super) async fn await_abort_solicited(
+        &self,
+        thread_id: &str,
+        session_handle: &ActiveSessionHandle,
+        abort_ack_rx: oneshot::Receiver<bool>,
+    ) -> bool {
+        match tokio::time::timeout(
+            super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT,
+            abort_ack_rx,
+        )
+        .await
+        {
+            Ok(Ok(already_emitted)) => already_emitted,
+            Ok(Err(_)) => false,
+            Err(_) => {
+                tracing::warn!(
+                    thread_id,
+                    session_id = %session_handle.session_id,
+                    timeout_ms = super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT.as_millis() as u64,
+                    "AbortSolicited ack timed out; invalidating wedged session"
+                );
+                self.runtime
+                    .invalidate_wedged_session(
+                        thread_id,
+                        &session_handle.session_id,
+                        session_handle.driver_gen,
+                    )
+                    .await;
+                false
+            }
+        }
+    }
+
+    pub(super) async fn cancel_before_send_turn(
         &self,
         tid: ThreadId,
         thread_id: &str,
         user_node_id: NodeId,
         session_handle: &ActiveSessionHandle,
-        submit_handle: &mut tokio::task::JoinHandle<Result<(), grein_acp::AgentDriverError>>,
+        done_rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>,
+    ) -> Result<TurnDispatchResult, EngineError> {
+        if let Ok(Ok(leaf_id)) = done_rx.try_recv() {
+            return Ok(TurnDispatchResult {
+                node_id: leaf_id.0.to_string(),
+            });
+        }
+        let drained_perms = self
+            .runtime
+            .lock()
+            .map(|mut state| {
+                super::listener_meta::drain_pending_permissions_for_thread(
+                    &mut state,
+                    thread_id,
+                    Some(&session_handle.session_id),
+                )
+            })
+            .unwrap_or_default();
+        if let Some(task) = super::listener_meta::cancel_drained_permissions(
+            &self.runtime,
+            thread_id,
+            drained_perms,
+        ) {
+            if let Err(err) = task.await {
+                tracing::warn!(error = %err, "permission cancel task failed during cancel_before_send_turn");
+            }
+        }
+        let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+        let ack_result = if session_handle
+            .cmd_tx
+            .send(SessionListenerCmd::CancelSolicited {
+                ack_tx: abort_ack_tx,
+            })
+            .is_ok()
+        {
+            tokio::time::timeout(
+                super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT,
+                abort_ack_rx,
+            )
+            .await
+        } else {
+            Ok(Ok(false))
+        };
+        if let Ok(Ok(leaf_id)) = done_rx.try_recv() {
+            return Ok(TurnDispatchResult {
+                node_id: leaf_id.0.to_string(),
+            });
+        }
+        match ack_result {
+            Ok(Ok(true)) => {
+                self.runtime.reconcile_parent_idle(thread_id, true);
+                Ok(TurnDispatchResult {
+                    node_id: user_node_id.0.to_string(),
+                })
+            }
+            Ok(Ok(false)) | Ok(Err(_)) => {
+                Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id))
+            }
+            Err(_) => {
+                self.runtime
+                    .invalidate_wedged_session(
+                        thread_id,
+                        &session_handle.session_id,
+                        session_handle.driver_gen,
+                    )
+                    .await;
+                Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id))
+            }
+        }
+    }
+
+    pub(super) async fn abort_hung_turn<T>(
+        &self,
+        tid: ThreadId,
+        thread_id: &str,
+        user_node_id: NodeId,
+        session_handle: &ActiveSessionHandle,
+        submit_handle: &mut tokio::task::JoinHandle<T>,
         done_rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>,
     ) -> Result<TurnDispatchResult, EngineError> {
         let try_recv_done =
@@ -317,20 +427,21 @@ impl AgentTurnService {
             let session_info = state.active_acp_sessions.get(thread_id).map(|s| {
                 (
                     s.session_id.clone(),
+                    s.driver_gen,
                     s.provider_id.clone(),
                     s.driver_scope_key.clone(),
                     s.cmd_tx.clone(),
                 )
             });
-            let sid_opt = session_info.as_ref().map(|(sid, _, _, _)| sid.clone());
-            let cmd_tx = session_info.as_ref().map(|(_, _, _, tx)| tx.clone());
+            let sid_opt = session_info.as_ref().map(|(sid, _, _, _, _)| sid.clone());
+            let cmd_tx = session_info.as_ref().map(|(_, _, _, _, tx)| tx.clone());
             let drained = super::listener_meta::drain_pending_permissions_for_thread(
                 &mut state,
                 thread_id,
                 sid_opt.as_deref(),
             );
             (
-                session_info.map(|(sid, pid, scope, _)| (sid, pid, scope)),
+                session_info.map(|(sid, dgen, pid, scope, _)| (sid, dgen, pid, scope)),
                 drained,
                 cmd_tx,
             )
@@ -386,31 +497,57 @@ impl AgentTurnService {
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
         let grace = self.runtime.in_flight_turns.grace_timeout();
-        let captured_session_id = session_info.as_ref().map(|(sid, _, _)| sid.clone());
+        let captured_session_id = session_info.as_ref().map(|(sid, _, _, _)| sid.clone());
+        let cancelled_before_dispatch = in_flight
+            .as_ref()
+            .is_some_and(|h| h.try_cancel_before_dispatch());
         let mut cancel_err: Option<EngineError> = None;
-        if let Some((sid, provider_id, driver_scope_key)) = session_info {
-            if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
-                match tokio::time::timeout(grace, provider.cancel_session(&driver_scope_key, &sid))
+        let mut cancel_failed_or_timed_out = false;
+        if !cancelled_before_dispatch {
+            if let Some((sid, driver_gen, provider_id, driver_scope_key)) = session_info {
+                if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
+                    match tokio::time::timeout(
+                        grace,
+                        provider.cancel_session(&driver_scope_key, &sid, driver_gen),
+                    )
                     .await
-                {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => cancel_err = Some(err),
-                    Err(_) => {}
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            cancel_err = Some(err);
+                            cancel_failed_or_timed_out = true;
+                        }
+                        Err(_) => {
+                            cancel_failed_or_timed_out = true;
+                        }
+                    }
                 }
             }
         }
         if let Some(mut handle) = in_flight {
-            if !*handle.done_watch.borrow()
-                && tokio::time::timeout(grace, handle.done_watch.wait_for(|done| *done))
-                    .await
-                    .is_err()
-            {
-                let _ = handle.force_abort_tx.send(true);
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(1),
-                    handle.done_watch.wait_for(|done| *done),
-                )
-                .await;
+            let post_abort_wait = super::listener_meta::PERMISSION_CANCEL_TIMEOUT
+                + super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT
+                + Duration::from_secs(1);
+            if !*handle.done_watch.borrow() {
+                let need_force_abort = cancelled_before_dispatch
+                    || cancel_failed_or_timed_out
+                    || tokio::time::timeout(grace, handle.done_watch.wait_for(|done| *done))
+                        .await
+                        .is_err();
+                if need_force_abort {
+                    let _ = handle.force_abort_tx.send(true);
+                    let waited_done = matches!(
+                        tokio::time::timeout(
+                            post_abort_wait,
+                            handle.done_watch.wait_for(|done| *done),
+                        )
+                        .await,
+                        Ok(Ok(_))
+                    );
+                    if waited_done || *handle.done_watch.borrow() {
+                        cancel_err = None;
+                    }
+                }
             }
         } else if let Some(tx) = listener_cmd_tx {
             let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();

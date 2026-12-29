@@ -15,6 +15,22 @@ use super::turn_queue::{
 };
 use super::{EngineRuntime, StartupCancelGuard};
 
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+
+impl AbortOnDrop {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
 fn spawn_queue_worker_with_handle(
     handle: &tokio::runtime::Handle,
     runtime: Arc<EngineRuntime>,
@@ -25,74 +41,95 @@ fn spawn_queue_worker_with_handle(
 ) {
     let tid_for_reg = thread_id.clone();
     let runtime_for_reg = Arc::clone(&runtime);
+    let inner_rt = Arc::clone(&runtime);
+    let inner_tid = thread_id.clone();
     let join_handle = handle.spawn(async move {
-        let service = AgentTurnService::new(Arc::clone(&runtime), profile_service);
-        let mut running_guard = WorkerRunningGuard {
+        let running_guard = WorkerRunningGuard {
             runtime: Arc::clone(&runtime),
             thread_id: thread_id.clone(),
             worker_gen,
-            active: true,
         };
-
-        if let Some((item, cancel_guard)) = initial_item {
-            if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
-                if !runtime.turn_queues.is_worker_active(&thread_id, worker_gen) {
-                    return;
-                }
-                if service
-                    .execute_queued_turn_with_guard(&thread_id, item, guard, Some(cancel_guard))
-                    .await
-                    .is_err()
-                {
-                    if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
-                        runtime.emit_tui(ev);
+        let inner = tokio::spawn(async move {
+            let service = AgentTurnService::new(Arc::clone(&inner_rt), profile_service);
+            if let Some((item, cancel_guard)) = initial_item {
+                if let Ok(guard) = inner_rt.acquire_thread_turn_lock(&inner_tid).await {
+                    if !inner_rt
+                        .turn_queues
+                        .is_worker_active(&inner_tid, worker_gen)
+                    {
+                        return;
                     }
-                }
-            }
-        }
-
-        loop {
-            let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await else {
-                break;
-            };
-            match runtime
-                .turn_queues
-                .pop_next_runnable(&thread_id, worker_gen)
-            {
-                PopOutcome::WaitSteer(mut rx) => {
-                    drop(guard);
-                    if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
-                        break;
-                    }
-                }
-                PopOutcome::Run { item, event } => {
-                    let startup_cancel = StartupCancelGuard::new(Arc::clone(&runtime), &thread_id);
-                    runtime.emit_tui(event);
                     if service
-                        .execute_queued_turn_with_guard(
-                            &thread_id,
-                            item,
-                            guard,
-                            Some(startup_cancel),
-                        )
+                        .execute_queued_turn_with_guard(&inner_tid, item, guard, Some(cancel_guard))
                         .await
                         .is_err()
                     {
-                        if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
-                            runtime.emit_tui(ev);
+                        if let Some(ev) = inner_rt.turn_queues.pause_on_turn_error(&inner_tid) {
+                            inner_rt.emit_tui(ev);
                         }
                     }
                 }
-                PopOutcome::Stop { event } => {
-                    if let Some(ev) = event {
-                        runtime.emit_tui(ev);
-                    }
-                    running_guard.disarm();
-                    drop(guard);
+            }
+
+            loop {
+                let Ok(guard) = inner_rt.acquire_thread_turn_lock(&inner_tid).await else {
                     break;
+                };
+                match inner_rt
+                    .turn_queues
+                    .pop_next_runnable(&inner_tid, worker_gen)
+                {
+                    PopOutcome::WaitSteer(mut rx) => {
+                        drop(guard);
+                        if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
+                            break;
+                        }
+                    }
+                    PopOutcome::Run { item, event } => {
+                        let startup_cancel =
+                            StartupCancelGuard::new(Arc::clone(&inner_rt), &inner_tid);
+                        inner_rt.emit_tui(event);
+                        if service
+                            .execute_queued_turn_with_guard(
+                                &inner_tid,
+                                item,
+                                guard,
+                                Some(startup_cancel),
+                            )
+                            .await
+                            .is_err()
+                        {
+                            if let Some(ev) = inner_rt.turn_queues.pause_on_turn_error(&inner_tid) {
+                                inner_rt.emit_tui(ev);
+                            }
+                        }
+                    }
+                    PopOutcome::Stop { event } => {
+                        if let Some(ev) = event {
+                            inner_rt.emit_tui(ev);
+                        }
+                        break;
+                    }
                 }
             }
+        });
+        let mut abort_guard = AbortOnDrop(Some(inner.abort_handle()));
+        let res = inner.await;
+        abort_guard.disarm();
+        if let Err(join_err) = res {
+            if join_err.is_panic() {
+                let msg = format!("queue worker panicked: {join_err}");
+                tracing::error!(thread_id = %thread_id, error = %msg, "turn queue worker panicked");
+                if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
+                    runtime.emit_tui(ev);
+                }
+                if let Some(tid) = parse_typed_id::<ThreadId>(&thread_id) {
+                    runtime.mark_thread_error(tid, &thread_id, &msg);
+                }
+                runtime.reconcile_parent_idle(&thread_id, true);
+            }
         }
+        drop(running_guard);
     });
     runtime_for_reg.turn_queues.register_worker_abort(
         &tid_for_reg,

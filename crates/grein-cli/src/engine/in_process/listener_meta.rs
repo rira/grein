@@ -269,6 +269,80 @@ impl ListenerContext {
 pub(super) const PERMISSION_CANCEL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(super) const LISTENER_CANCEL_ACK_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(2500);
+pub(super) const MAX_EVENT_DRAIN_SLICE: std::time::Duration = std::time::Duration::from_millis(50);
+
+pub(super) fn is_turn_starting_cmd(cmd: &SessionListenerCmd) -> bool {
+    matches!(
+        cmd,
+        SessionListenerCmd::PrepareSolicited { .. } | SessionListenerCmd::StartSolicited { .. }
+    )
+}
+
+pub(super) enum DrainCmdsOutcome {
+    Continue,
+    CmdDisconnected,
+}
+
+pub(super) fn drain_ready_cmds(
+    ctx: &mut ListenerContext,
+    cmd_rx: &mut tokio::sync::mpsc::UnboundedReceiver<SessionListenerCmd>,
+    pending_cmds: &mut std::collections::VecDeque<SessionListenerCmd>,
+    consecutive_events: &mut usize,
+    deferred_event_drain_count: &mut usize,
+    event_slice_started: &mut Option<tokio::time::Instant>,
+) -> DrainCmdsOutcome {
+    loop {
+        match cmd_rx.try_recv() {
+            Ok(
+                cmd @ (SessionListenerCmd::AbortSolicited { .. }
+                | SessionListenerCmd::CancelSolicited { .. }),
+            ) => {
+                let had_deferred = pending_cmds.iter().any(is_turn_starting_cmd);
+                pending_cmds.retain(|c| !is_turn_starting_cmd(c));
+                if ctx.phase.is_solicited() || !had_deferred {
+                    ctx.handle_cmd(cmd);
+                } else {
+                    match cmd {
+                        SessionListenerCmd::AbortSolicited { ack_tx }
+                        | SessionListenerCmd::CancelSolicited { ack_tx } => {
+                            let _ = ack_tx.send(false);
+                        }
+                        _ => {}
+                    }
+                }
+                if !pending_cmds.iter().any(is_turn_starting_cmd) {
+                    while let Some(rem) = pending_cmds.pop_front() {
+                        ctx.handle_cmd(rem);
+                    }
+                    *deferred_event_drain_count = 0;
+                    *consecutive_events = 0;
+                    *event_slice_started = None;
+                }
+            }
+            Ok(cmd)
+                if is_turn_starting_cmd(&cmd) || matches!(cmd, SessionListenerCmd::SyncLeaf(_)) =>
+            {
+                if matches!(cmd, SessionListenerCmd::SyncLeaf(_))
+                    && !pending_cmds.iter().any(is_turn_starting_cmd)
+                {
+                    ctx.handle_cmd(cmd);
+                } else {
+                    pending_cmds.push_back(cmd);
+                }
+            }
+            Ok(immediate_cmd) => {
+                ctx.handle_cmd(immediate_cmd);
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                pending_cmds.clear();
+                return DrainCmdsOutcome::CmdDisconnected;
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                return DrainCmdsOutcome::Continue;
+            }
+        }
+    }
+}
 
 pub(super) fn drain_pending_permissions_for_thread(
     state: &mut super::EngineState,

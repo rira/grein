@@ -41,6 +41,15 @@ pub(super) fn prune_evicted_sessions_locked(
     removed_pairs.into_iter().map(|(tid, _)| tid).collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseSessionOutcome {
+    Closed,
+    RpcError,
+    TimedOut,
+    DriverDead,
+    MissingOrStaleGen,
+}
+
 pub(super) struct AcpProviderRuntime {
     pub(super) id: String,
     pub(super) plugin_id: String,
@@ -330,17 +339,31 @@ impl AcpProviderRuntime {
         scope_key: &str,
         session_id: &str,
         driver_gen: u64,
-    ) {
+    ) -> (CloseSessionOutcome, Option<Arc<dyn AgentDriver>>) {
         let driver_opt = {
             let guard = self.acp_drivers.lock().await;
             guard
                 .get(scope_key)
-                .filter(|s| s.generation == driver_gen && s.driver.is_running())
+                .filter(|s| s.generation == driver_gen)
                 .map(|s| Arc::clone(&s.driver))
         };
-        if let Some(driver) = driver_opt {
-            let _ =
-                tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.close_session(session_id)).await;
+        let Some(driver) = driver_opt else {
+            return (CloseSessionOutcome::MissingOrStaleGen, None);
+        };
+        if !driver.is_running() {
+            return (CloseSessionOutcome::DriverDead, Some(driver));
+        }
+        match tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.close_session(session_id)).await {
+            Ok(Ok(())) => (CloseSessionOutcome::Closed, Some(driver)),
+            Ok(Err(_)) => {
+                let outcome = if !driver.is_running() {
+                    CloseSessionOutcome::DriverDead
+                } else {
+                    CloseSessionOutcome::RpcError
+                };
+                (outcome, Some(driver))
+            }
+            Err(_) => (CloseSessionOutcome::TimedOut, Some(driver)),
         }
     }
 
@@ -348,10 +371,14 @@ impl AcpProviderRuntime {
         &self,
         scope_key: &str,
         session_id: &str,
+        driver_gen: u64,
     ) -> Result<(), EngineError> {
         let driver = {
             let guard = self.acp_drivers.lock().await;
-            guard.get(scope_key).map(|s| Arc::clone(&s.driver))
+            guard
+                .get(scope_key)
+                .filter(|s| s.generation == driver_gen && s.driver.is_running())
+                .map(|s| Arc::clone(&s.driver))
         };
         if let Some(driver) = driver {
             driver

@@ -463,7 +463,7 @@ async fn agent_options_falls_back_on_session_init_error_and_releases_turn_guard(
     .await
     .expect("subsequent send_turn must not be blocked")
     .expect("send_turn ok");
-    assert_eq!(driver3.resume_called.load(Ordering::SeqCst), 1);
+    assert_eq!(driver3.resume_called.load(Ordering::SeqCst), 0);
     assert_eq!(driver3.submit_called.load(Ordering::SeqCst), 1);
 
     engine.shutdown().await;

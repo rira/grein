@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use grein_acp::AcpImageAttachment;
@@ -10,11 +11,17 @@ use super::super::types::{
 };
 use super::agent_turn_helpers::{is_llm_inline_image_mime, save_attachments_to_state_dir};
 use super::profile_service::ProfileService;
-use super::registries::InFlightTurnGuard;
+use super::registries::{InFlightTurnGuard, DISPATCH_CANCELLED_PRE, DISPATCH_PRE, DISPATCH_SENT};
 use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd, StartupCancelGuard};
+
+enum SubmitTaskResult {
+    Finished(Result<(), String>),
+    CancelledBeforeSend,
+}
 
 enum SubmitOutcome {
     SubmitFinished(Result<(), String>),
+    CancelledBeforeSend,
     TurnFinished(Result<NodeId, EngineError>),
     StreamClosed,
     ForceAborted,
@@ -172,7 +179,7 @@ impl AgentTurnService {
                 .send(SessionListenerCmd::PrepareSolicited { reply_tx })
                 .is_ok()
             {
-                tokio::select! {
+                let timed_out = tokio::select! {
                     biased;
                     _ = startup_cancel.cancelled() => {
                         return Ok(self.finish_startup_cancelled(
@@ -181,7 +188,31 @@ impl AgentTurnService {
                             existing_thread.active_leaf_id,
                         ));
                     }
-                    _ = reply_rx => {}
+                    res = tokio::time::timeout(
+                        super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT,
+                        reply_rx,
+                    ) => res.is_err(),
+                };
+                if timed_out {
+                    if let Some((sid, dgen)) = self.runtime.lock().ok().and_then(|state| {
+                        state
+                            .active_acp_sessions
+                            .get(thread_id)
+                            .map(|s| (s.session_id.clone(), s.driver_gen))
+                    }) {
+                        tracing::warn!(
+                            thread_id,
+                            session_id = %sid,
+                            timeout_ms = super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT.as_millis() as u64,
+                            "PrepareSolicited reply timed out; invalidating wedged session"
+                        );
+                        self.runtime
+                            .invalidate_wedged_session(thread_id, &sid, dgen)
+                            .await;
+                    }
+                    let msg = "ACP session listener timed out preparing turn".to_string();
+                    self.runtime.mark_thread_error(tid, thread_id, &msg);
+                    return Err(EngineError::Transport(msg));
                 }
             }
         }
@@ -431,12 +462,6 @@ impl AgentTurnService {
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
 
-        self.runtime
-            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                thread_id: thread_id.to_string(),
-                status: "waiting".to_string(),
-            });
-
         let (done_tx, mut done_rx) = oneshot::channel();
         let (ack_tx, ack_rx) = oneshot::channel();
         if session_handle
@@ -463,11 +488,40 @@ impl AgentTurnService {
                     })
                     .is_ok()
                 {
-                    let _ = abort_ack_rx.await;
+                    let _ = self
+                        .await_abort_solicited(thread_id, &session_handle, abort_ack_rx)
+                        .await;
                 }
                 return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
             }
-            res = ack_rx => res,
+            res = tokio::time::timeout(
+                super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT,
+                ack_rx,
+            ) => res,
+        };
+        let ack_res = match ack_res {
+            Ok(inner) => inner,
+            Err(_elapsed) => {
+                tracing::warn!(
+                    thread_id,
+                    session_id = %session_handle.session_id,
+                    timeout_ms = super::listener_meta::LISTENER_CANCEL_ACK_TIMEOUT.as_millis() as u64,
+                    "StartSolicited ack timed out; invalidating wedged session"
+                );
+                self.runtime
+                    .invalidate_wedged_session(
+                        thread_id,
+                        &session_handle.session_id,
+                        session_handle.driver_gen,
+                    )
+                    .await;
+                if startup_cancel.is_cancelled() {
+                    return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+                }
+                let msg = "ACP session listener timed out before prompt dispatch".to_string();
+                self.runtime.mark_thread_error(tid, thread_id, &msg);
+                return Err(EngineError::Transport(msg));
+            }
         };
         if ack_res.is_err() {
             if startup_cancel.is_cancelled() {
@@ -479,10 +533,14 @@ impl AgentTurnService {
         }
         let (force_abort_tx, mut force_abort_rx) = watch::channel(false);
         let (done_watch_tx, done_watch_rx) = watch::channel(false);
-        let in_flight_seq =
-            self.runtime
-                .in_flight_turns
-                .register(thread_id, force_abort_tx, done_watch_rx);
+        let dispatch_state = Arc::new(AtomicU8::new(DISPATCH_PRE));
+        let (in_flight_seq, last_activity_at_ms) =
+            self.runtime.in_flight_turns.register_with_dispatch(
+                thread_id,
+                force_abort_tx,
+                done_watch_rx,
+                Arc::clone(&dispatch_state),
+            );
         let _in_flight_guard = InFlightTurnGuard {
             runtime: Arc::clone(&self.runtime),
             thread_id: thread_id.to_string(),
@@ -500,18 +558,37 @@ impl AgentTurnService {
                 })
                 .is_ok()
             {
-                let _ = abort_ack_rx.await;
+                let _ = self
+                    .await_abort_solicited(thread_id, &session_handle, abort_ack_rx)
+                    .await;
             }
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
+
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: thread_id.to_string(),
+                status: "waiting".to_string(),
+            });
 
         let driver_for_submit = Arc::clone(&driver);
         let session_id_for_submit = session_handle.session_id.clone();
         let prompt_for_submit = outgoing_prompt;
         let images_for_submit = acp_images;
-        // Detach via tokio::spawn so dropping the JoinHandle in select! never cancels submit_prompt mid-RPC.
+        let dispatch_for_submit = Arc::clone(&dispatch_state);
         let mut submit_handle = tokio::spawn(async move {
-            if images_for_submit.is_empty() {
+            if dispatch_for_submit
+                .compare_exchange(
+                    DISPATCH_PRE,
+                    DISPATCH_SENT,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
+                return SubmitTaskResult::CancelledBeforeSend;
+            }
+            let res = if images_for_submit.is_empty() {
                 driver_for_submit
                     .submit_prompt(&session_id_for_submit, &prompt_for_submit)
                     .await
@@ -523,15 +600,16 @@ impl AgentTurnService {
                         &images_for_submit,
                     )
                     .await
-            }
+            };
+            SubmitTaskResult::Finished(res.map_err(|err| err.to_string()))
         });
 
         let submit_res = match tokio::select! {
-            res = &mut submit_handle => SubmitOutcome::SubmitFinished(match res {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(err)) => Err(err.to_string()),
-                Err(join_err) => Err(format!("ACP submit task failed: {join_err}")),
-            }),
+            res = &mut submit_handle => match res {
+                Ok(SubmitTaskResult::Finished(inner)) => SubmitOutcome::SubmitFinished(inner),
+                Ok(SubmitTaskResult::CancelledBeforeSend) => SubmitOutcome::CancelledBeforeSend,
+                Err(join_err) => SubmitOutcome::SubmitFinished(Err(format!("ACP submit task failed: {join_err}"))),
+            },
             done = &mut done_rx => match done {
                 Ok(res) => SubmitOutcome::TurnFinished(res),
                 Err(_) => SubmitOutcome::StreamClosed,
@@ -539,6 +617,17 @@ impl AgentTurnService {
             _ = wait_force_abort(&mut force_abort_rx) => SubmitOutcome::ForceAborted,
         } {
             SubmitOutcome::SubmitFinished(res) => res,
+            SubmitOutcome::CancelledBeforeSend => {
+                return self
+                    .cancel_before_send_turn(
+                        tid,
+                        thread_id,
+                        user_node_id,
+                        &session_handle,
+                        &mut done_rx,
+                    )
+                    .await;
+            }
             SubmitOutcome::TurnFinished(Ok(leaf_id)) => {
                 return Ok(TurnDispatchResult {
                     node_id: leaf_id.0.to_string(),
@@ -551,6 +640,18 @@ impl AgentTurnService {
                 return Err(EngineError::Transport(msg));
             }
             SubmitOutcome::ForceAborted => {
+                if dispatch_state.load(Ordering::Acquire) == DISPATCH_CANCELLED_PRE {
+                    submit_handle.abort();
+                    return self
+                        .cancel_before_send_turn(
+                            tid,
+                            thread_id,
+                            user_node_id,
+                            &session_handle,
+                            &mut done_rx,
+                        )
+                        .await;
+                }
                 return self
                     .abort_hung_turn(
                         tid,
@@ -596,7 +697,8 @@ impl AgentTurnService {
                 })
                 .is_ok()
             {
-                abort_ack_rx.await.unwrap_or(false)
+                self.await_abort_solicited(thread_id, &session_handle, abort_ack_rx)
+                    .await
             } else {
                 false
             };
@@ -607,39 +709,83 @@ impl AgentTurnService {
             return Err(EngineError::Transport(msg));
         }
 
-        tokio::select! {
-            done = &mut done_rx => match done {
-                Ok(Ok(leaf_id)) => Ok(TurnDispatchResult {
-                    node_id: leaf_id.0.to_string(),
-                }),
-                Ok(Err(err)) => Err(err),
-                Err(_) => {
-                    let invalidated = provider
-                        .invalidate_driver_if_dead(
-                            &driver_scope_key,
-                            &driver,
-                            session_handle.driver_gen,
-                            &self.runtime.state,
+        let base_timeout = self.runtime.in_flight_turns.post_submit_done_timeout();
+        let max_timeout = base_timeout.saturating_mul(3);
+        let phase2_start = tokio::time::Instant::now();
+        let mut last_seen_activity = last_activity_at_ms.load(Ordering::Relaxed);
+        let mut deadline = phase2_start + base_timeout;
+        let max_deadline = phase2_start + max_timeout;
+
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut done_rx => match done {
+                    Ok(Ok(leaf_id)) => {
+                        return Ok(TurnDispatchResult {
+                            node_id: leaf_id.0.to_string(),
+                        });
+                    }
+                    Ok(Err(err)) => return Err(err),
+                    Err(_) => {
+                        let invalidated = provider
+                            .invalidate_driver_if_dead(
+                                &driver_scope_key,
+                                &driver,
+                                session_handle.driver_gen,
+                                &self.runtime.state,
+                            )
+                            .await;
+                        for tid in invalidated {
+                            self.runtime.reconcile_parent_idle(&tid, true);
+                        }
+                        let msg = "ACP stream closed before PromptCompleted".to_string();
+                        self.runtime.mark_thread_error(tid, thread_id, &msg);
+                        return Err(EngineError::Transport(msg));
+                    }
+                },
+                _ = wait_force_abort(&mut force_abort_rx) => {
+                    return self
+                        .abort_hung_turn(
+                            tid,
+                            thread_id,
+                            user_node_id,
+                            &session_handle,
+                            &mut submit_handle,
+                            &mut done_rx,
                         )
                         .await;
-                    for tid in invalidated {
-                        self.runtime.reconcile_parent_idle(&tid, true);
-                    }
-                    let msg = "ACP stream closed before PromptCompleted".to_string();
-                    self.runtime.mark_thread_error(tid, thread_id, &msg);
-                    Err(EngineError::Transport(msg))
                 }
-            },
-            _ = wait_force_abort(&mut force_abort_rx) => {
-                self.abort_hung_turn(
-                    tid,
-                    thread_id,
-                    user_node_id,
-                    &session_handle,
-                    &mut submit_handle,
-                    &mut done_rx,
-                )
-                .await
+                _ = tokio::time::sleep_until(deadline) => {
+                    let now = tokio::time::Instant::now();
+                    let cur_activity = last_activity_at_ms.load(Ordering::Relaxed);
+                    let activity_advanced = cur_activity > last_seen_activity;
+                    if activity_advanced {
+                        last_seen_activity = cur_activity;
+                    }
+                    let has_pending_perm = self.runtime.has_pending_permission_for(thread_id);
+                    if (activity_advanced || has_pending_perm) && now < max_deadline {
+                        deadline = (now + base_timeout).min(max_deadline);
+                        continue;
+                    }
+                    tracing::warn!(
+                        thread_id,
+                        session_id = %session_handle.session_id,
+                        timeout_ms = base_timeout.as_millis() as u64,
+                        max_timeout_ms = max_timeout.as_millis() as u64,
+                        "ACP turn did not emit PromptCompleted after submit_prompt returned Ok"
+                    );
+                    self.runtime
+                        .invalidate_wedged_session(
+                            thread_id,
+                            &session_handle.session_id,
+                            session_handle.driver_gen,
+                        )
+                        .await;
+                    let msg = "ACP agent did not emit PromptCompleted after submit_prompt returned"
+                        .to_string();
+                    self.runtime.mark_thread_error(tid, thread_id, &msg);
+                    return Err(EngineError::Transport(msg));
+                }
             }
         }
     }

@@ -372,10 +372,11 @@ async fn steer_cancel_gate_prevents_cancelling_steered_turn_and_rolls_back_on_er
     assert_eq!(state.lock().unwrap().cancelled_at_prompt_count, vec![1]);
 
     let (hold_tx2, hold_rx2) = tokio::sync::watch::channel(false);
+    let (cancel_entered_tx2, mut cancel_entered_rx2) = tokio::sync::watch::channel(false);
     {
         let mut g = state.lock().unwrap();
         g.hold_prompt = Some(hold_rx2);
-        g.cancel_entered = None;
+        g.cancel_entered = Some(cancel_entered_tx2);
         g.cancel_release = None;
         g.cancel_fail = true;
     }
@@ -384,18 +385,17 @@ async fn steer_cancel_gate_prevents_cancelling_steered_turn_and_rolls_back_on_er
         .await
         .unwrap();
     wait_for_event(&mut rx, |e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content.contains("start:HOLD turn 2"))).await;
-    let err = engine
-        .steer_thread_turn(&tid, "failed steer", &[])
+    let steered = engine
+        .steer_thread_turn(&tid, "force-aborted steer", &[])
         .await
-        .expect_err("steer must propagate cancel error");
-    assert!(err.to_string().contains("cancel failed"));
-    assert!(engine
-        .list_turn_queues()
+        .expect("steer must succeed when force-abort unwinds after cancel_session error");
+    assert!(!steered.started);
+    timeout(Duration::from_secs(2), cancel_entered_rx2.wait_for(|v| *v))
         .await
         .unwrap()
-        .iter()
-        .all(|q| q.queued_turns.is_empty()));
+        .unwrap();
     let _ = hold_tx2.send(true);
+    wait_for_event(&mut rx, |e| matches!(e, TuiEngineEvent::UserTurnStarted { content, .. } if content == "force-aborted steer")).await;
     wait_for_event(
         &mut rx,
         |e| matches!(e, TuiEngineEvent::ThreadStatusChanged { status, .. } if status == "idle"),
@@ -456,8 +456,11 @@ async fn reset_thread_session_clears_queue_and_resume_preserves_live_queue() {
         .await
         .unwrap();
 
-    engine.cancel_turn(&tid).await.unwrap();
+    let eng_cancel = Arc::clone(&engine);
+    let tid_cancel = tid.clone();
+    let cancel_task = tokio::spawn(async move { eng_cancel.cancel_turn(&tid_cancel).await });
     let _ = hold_tx.send(true);
+    cancel_task.await.unwrap().unwrap();
     wait_for_event(
         &mut rx,
         |e| matches!(e, TuiEngineEvent::ThreadStatusChanged { status, .. } if status == "idle"),

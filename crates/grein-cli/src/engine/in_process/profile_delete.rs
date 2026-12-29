@@ -27,20 +27,21 @@ impl ThreadService {
                     let session_info = state.active_acp_sessions.get(&thread_id).map(|s| {
                         (
                             s.session_id.clone(),
+                            s.driver_gen,
                             s.provider_id.clone(),
                             s.driver_scope_key.clone(),
                             s.cmd_tx.clone(),
                         )
                     });
-                    let sid_opt = session_info.as_ref().map(|(sid, _, _, _)| sid.clone());
-                    let cmd_tx = session_info.as_ref().map(|(_, _, _, tx)| tx.clone());
+                    let sid_opt = session_info.as_ref().map(|(sid, _, _, _, _)| sid.clone());
+                    let cmd_tx = session_info.as_ref().map(|(_, _, _, _, tx)| tx.clone());
                     let drained = super::listener_meta::drain_pending_permissions_for_thread(
                         &mut state,
                         &thread_id,
                         sid_opt.as_deref(),
                     );
                     (
-                        session_info.map(|(sid, pid, scope, _)| (sid, pid, scope)),
+                        session_info.map(|(sid, dgen, pid, scope, _)| (sid, dgen, pid, scope)),
                         drained,
                         cmd_tx,
                     )
@@ -62,11 +63,11 @@ impl ThreadService {
                     return;
                 }
                 let grace = runtime.in_flight_turns.grace_timeout();
-                if let Some((sid, provider_id, driver_scope_key)) = session_info {
+                if let Some((sid, dgen, provider_id, driver_scope_key)) = session_info {
                     if let Some(provider) = runtime.driver_registry.get(&provider_id) {
                         let _ = tokio::time::timeout(
                             grace,
-                            provider.cancel_session(&driver_scope_key, &sid),
+                            provider.cancel_session(&driver_scope_key, &sid, dgen),
                         )
                         .await;
                     }

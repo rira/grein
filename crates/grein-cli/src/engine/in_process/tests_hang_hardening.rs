@@ -622,7 +622,7 @@ async fn ensure_driver_with_caps_does_not_starve_other_scopes_when_one_scope_han
 
     timeout(
         Duration::from_millis(250),
-        runtime.cancel_session("scope-fast", "s1"),
+        runtime.cancel_session("scope-fast", "s1", gen1),
     )
     .await
     .expect("cancel_session must not be starved by slow scope handshake")

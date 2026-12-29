@@ -83,11 +83,17 @@ mod tests_hang_hardening_part2;
 #[cfg(test)]
 mod tests_hang_remediation;
 #[cfg(test)]
+mod tests_hang_remediation_part2;
+#[cfg(test)]
+mod tests_hang_remediation_part3;
+#[cfg(test)]
 mod tests_listener;
 #[cfg(test)]
 mod tests_listener_ctx_policy;
 #[cfg(test)]
 mod tests_listener_part2;
+#[cfg(test)]
+mod tests_listener_part3;
 #[cfg(test)]
 mod tests_permission_and_listener_fixes;
 #[cfg(test)]
@@ -461,10 +467,69 @@ impl EngineRuntime {
             None
         };
         if let Some((sid, dgen, provider_id, scope_key)) = removed {
+            if let Some(tid) = parse_typed_id::<ThreadId>(thread_id) {
+                if self
+                    .storage
+                    .get_thread(&tid)
+                    .ok()
+                    .flatten()
+                    .and_then(|t| t.acp_session_id)
+                    .as_deref()
+                    == Some(sid.as_str())
+                {
+                    if let Err(err) = self.storage.update_thread_acp_session_id(&tid, None) {
+                        tracing::warn!(
+                            thread_id,
+                            session_id = %sid,
+                            error = %err,
+                            "failed to clear stale acp_session_id for wedged session"
+                        );
+                    }
+                }
+            }
             if let Some(provider) = self.driver_registry.get(&provider_id) {
-                provider
+                let (outcome, driver_opt) = provider
                     .close_session_if_running(&scope_key, &sid, dgen)
                     .await;
+                match (outcome, driver_opt) {
+                    (providers::CloseSessionOutcome::DriverDead, Some(driver)) => {
+                        let evicted = provider
+                            .invalidate_driver_if_dead(&scope_key, &driver, dgen, &self.state)
+                            .await;
+                        for ev_tid in evicted {
+                            self.reconcile_parent_idle(&ev_tid, true);
+                        }
+                    }
+                    (providers::CloseSessionOutcome::TimedOut, Some(driver)) => {
+                        let has_siblings = self
+                            .lock()
+                            .map(|state| {
+                                state.active_acp_sessions.values().any(|s| {
+                                    s.provider_id == provider_id
+                                        && s.driver_scope_key == scope_key
+                                        && s.driver_gen == dgen
+                                })
+                            })
+                            .unwrap_or(true);
+                        if !has_siblings {
+                            let evicted = provider
+                                .force_invalidate_driver(&scope_key, &driver, dgen, &self.state)
+                                .await;
+                            for ev_tid in evicted {
+                                self.reconcile_parent_idle(&ev_tid, true);
+                            }
+                        } else {
+                            tracing::warn!(
+                                thread_id,
+                                session_id = %sid,
+                                provider_id = %provider_id,
+                                driver_gen = dgen,
+                                "close_session timed out for wedged session; keeping shared driver alive for sibling sessions"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         self.reconcile_parent_idle(thread_id, true);
@@ -805,6 +870,13 @@ impl InProcessEngine {
     #[cfg(test)]
     pub(crate) fn set_test_cancel_grace_timeout(&self, dur: Duration) {
         self.runtime.in_flight_turns.set_grace_timeout(dur);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_post_submit_done_timeout(&self, dur: Duration) {
+        self.runtime
+            .in_flight_turns
+            .set_post_submit_done_timeout(dur);
     }
 
     #[doc(hidden)]

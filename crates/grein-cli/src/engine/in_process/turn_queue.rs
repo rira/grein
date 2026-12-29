@@ -188,22 +188,13 @@ pub(super) struct WorkerRunningGuard {
     pub(super) runtime: Arc<EngineRuntime>,
     pub(super) thread_id: String,
     pub(super) worker_gen: u64,
-    pub(super) active: bool,
-}
-
-impl WorkerRunningGuard {
-    pub(super) fn disarm(&mut self) {
-        self.active = false;
-    }
 }
 
 impl Drop for WorkerRunningGuard {
     fn drop(&mut self) {
-        if self.active {
-            self.runtime
-                .turn_queues
-                .clear_worker_running(&self.thread_id, self.worker_gen);
-        }
+        self.runtime
+            .turn_queues
+            .clear_worker_running(&self.thread_id, self.worker_gen);
     }
 }
 
