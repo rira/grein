@@ -126,7 +126,7 @@ pub struct McpArgs {
         short,
         long,
         value_name = "SOCKET",
-        help = "Unix domain socket path override for connecting to grein daemon"
+        help = "Unix domain socket path override for connecting to grein daemon (overrides GREIN_DAEMON_SOCKET)"
     )]
     pub socket: Option<PathBuf>,
     #[arg(

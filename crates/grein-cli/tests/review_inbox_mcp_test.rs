@@ -4,12 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grein_cli::daemon::run_daemon_with_engine;
-use grein_cli::engine::{EngineEventPort, GreinEngine, ReviewInboxPort, UnixSocketEngineClient};
+use grein_cli::engine::{
+    EngineEventPort, GreinEngine, ReviewInboxPort, ThreadUseCasePort, UnixSocketEngineClient,
+};
+use grein_core::blackboard::{BlackboardEntry, BlackboardEntryKind};
 use grein_core::port::dto::EngineStreamEvent;
 use grein_core::review_inbox::{
     ResolveReviewItemInput, ReviewInboxFilter, ReviewItemKind, ReviewItemPriority,
     ReviewItemStatus, UpdateReviewItemInput, UpsertReviewItemInput,
 };
+use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::{json, Value};
 
 #[tokio::test]
@@ -409,5 +413,138 @@ async fn grein_mcp_binary_over_daemon_socket_broadcasts_review_events() {
         EngineStreamEvent::ReviewItemUpdated { ref item } if item.id.to_string() == item_id && item.title == "Approve release train"
     ));
 
+    server.abort();
+}
+
+#[tokio::test]
+async fn grein_mcp_honors_daemon_socket_thread_and_workspace_env_vars_and_reads_blackboard_via_rpc()
+{
+    let temp = tempfile::tempdir().expect("tempdir");
+    let socket_path = temp.path().join("env_mcp_daemon.sock");
+    let db_path = temp.path().join("daemon_owned.db");
+
+    let storage = SqliteStorage::open(&db_path).expect("open daemon db");
+    storage
+        .insert_blackboard_entry(&BlackboardEntry::new(
+            "protocol",
+            "All MCP resources flow through GreinEngine RPC",
+            BlackboardEntryKind::Invariant,
+        ))
+        .expect("seed blackboard");
+    drop(storage);
+
+    let engine = Arc::new(
+        grein_cli::bootstrap::open_engine_with_config(&db_path, temp.path().to_path_buf(), None)
+            .expect("open engine"),
+    );
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
+    let sock_for_srv = socket_path.clone();
+    let server =
+        tokio::spawn(async move { run_daemon_with_engine(sock_for_srv, dyn_engine).await });
+
+    for _ in 0..100 {
+        if socket_path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let sock_for_cli = socket_path.clone();
+    let temp_root = temp.path().to_path_buf();
+    let main_thread_id = main.thread_id.clone();
+    let cli_task = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(assert_cmd::cargo::cargo_bin!("grein"))
+            .args(["mcp"])
+            .env("GREIN_DAEMON_SOCKET", &sock_for_cli)
+            .env("GREIN_THREAD_ID", &main_thread_id)
+            .env("GREIN_WORKSPACE_ROOT", "/repo/injected")
+            .env("GREIN_DATA_DIR", temp_root.join("data"))
+            .env("GREIN_STATE_DIR", temp_root.join("state"))
+            .env("GREIN_CACHE_DIR", temp_root.join("cache"))
+            .env("GREIN_RUNTIME_DIR", temp_root.join("runtime"))
+            .env("GREIN_CONFIG_DIR", temp_root.join("config"))
+            .env("GREIN_ACP_BIN", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn grein mcp with env vars");
+
+        let mut stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let mut reader = BufReader::new(stdout);
+
+        let send = |stdin: &mut std::process::ChildStdin,
+                    reader: &mut BufReader<std::process::ChildStdout>,
+                    req: Value|
+         -> Value {
+            writeln!(stdin, "{req}").expect("write");
+            stdin.flush().expect("flush");
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read");
+            serde_json::from_str(line.trim()).expect("parse resp")
+        };
+
+        let upsert = send(
+            &mut stdin,
+            &mut reader,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "tower_upsert_review",
+                    "arguments": {
+                        "kind": "pr",
+                        "title": "Env injected review"
+                    }
+                }
+            }),
+        );
+        assert_eq!(upsert["result"]["isError"], false);
+        assert_eq!(
+            upsert["result"]["structuredContent"]["thread_id"],
+            main_thread_id
+        );
+        assert_eq!(
+            upsert["result"]["structuredContent"]["workspace_root"],
+            "/repo/injected"
+        );
+
+        let bb = send(
+            &mut stdin,
+            &mut reader,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": { "uri": "grein://workspace/blackboard" }
+            }),
+        );
+        let bb_body: Value = serde_json::from_str(
+            bb["result"]["contents"][0]["text"]
+                .as_str()
+                .expect("bb text"),
+        )
+        .expect("parse bb");
+        assert_eq!(bb_body["workspace_root"], "/repo/injected");
+        assert_eq!(bb_body["entries"][0]["key"], "protocol");
+        assert!(bb_body["markdown"]
+            .as_str()
+            .expect("markdown")
+            .contains("All MCP resources flow through GreinEngine RPC"));
+        assert_eq!(bb_body["open_review_count"], 1);
+
+        drop(stdin);
+        let output = child.wait_with_output().expect("wait");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    });
+
+    cli_task.await.expect("cli task join");
     server.abort();
 }

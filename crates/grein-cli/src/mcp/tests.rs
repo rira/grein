@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grein_core::blackboard::{BlackboardEntry, BlackboardEntryKind};
@@ -8,7 +9,7 @@ use super::resources::{
     URI_TOWER_FLEET, URI_TOWER_INBOX, URI_TOWER_INBOX_TEMPLATE, URI_WORKSPACE_BLACKBOARD,
 };
 use super::tools::ALLOWED_TOOLS;
-use super::{McpServer, MAX_MCP_FRAME_BYTES};
+use super::{resolve_mcp_socket_override, McpDefaultContext, McpServer, MAX_MCP_FRAME_BYTES};
 use crate::engine::{GreinEngine, InProcessEngine, ThreadUseCasePort};
 
 async fn send_rpc(server: &McpServer, request: Value) -> Value {
@@ -19,10 +20,24 @@ async fn send_rpc(server: &McpServer, request: Value) -> Value {
     serde_json::from_str(&raw).expect("valid JSON-RPC response")
 }
 
+#[test]
+fn socket_override_precedence_prefers_cli_flag_over_env_over_none() {
+    assert_eq!(
+        resolve_mcp_socket_override(Some(Path::new("/cli.sock")), Some("/env.sock")),
+        Some(PathBuf::from("/cli.sock"))
+    );
+    assert_eq!(
+        resolve_mcp_socket_override(None, Some("  /env.sock  ")),
+        Some(PathBuf::from("/env.sock"))
+    );
+    assert_eq!(resolve_mcp_socket_override(None, Some("   ")), None);
+    assert_eq!(resolve_mcp_socket_override(None, None), None);
+}
+
 #[tokio::test]
-async fn mcp_lifecycle_initialize_notification_and_ping() {
+async fn mcp_lifecycle_initialize_notification_malformed_objects_and_ping() {
     let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
-    let server = McpServer::new(engine as Arc<dyn GreinEngine>, None);
+    let server = McpServer::new(engine as Arc<dyn GreinEngine>, McpDefaultContext::default());
 
     let init = send_rpc(
         &server,
@@ -50,8 +65,23 @@ async fn mcp_lifecycle_initialize_notification_and_ping() {
         .await;
     assert!(
         notification_resp.is_none(),
-        "notifications without id must produce zero stdout output"
+        "valid JSON-RPC 2.0 notifications without id must produce zero stdout output"
     );
+
+    for malformed in [
+        "{}",
+        r#"{"foo":1}"#,
+        r#"{"jsonrpc":"1.0","method":"ping"}"#,
+        r#"{"jsonrpc":"2.0"}"#,
+    ] {
+        let raw = server
+            .dispatch_line(malformed)
+            .await
+            .expect("malformed JSON-RPC object must return -32600 even without id");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid JSON-RPC error");
+        assert_eq!(parsed["id"], Value::Null, "malformed `{malformed}`");
+        assert_eq!(parsed["error"]["code"], -32600, "malformed `{malformed}`");
+    }
 
     let ping = send_rpc(
         &server,
@@ -63,10 +93,86 @@ async fn mcp_lifecycle_initialize_notification_and_ping() {
 }
 
 #[tokio::test]
-async fn mcp_tools_list_exposes_exact_five_allowed_tools_and_all_work() {
+async fn mcp_default_context_injects_thread_and_workspace_defaults_unless_overridden() {
     let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
     let main = engine.ensure_main_thread().await.expect("ensure main");
-    let server = McpServer::new(engine as Arc<dyn GreinEngine>, None);
+    let ctx = McpDefaultContext::from_raw(Some(&main.thread_id), Some("/repo/default"));
+    let server = McpServer::new(engine as Arc<dyn GreinEngine>, ctx);
+
+    let defaulted = send_rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "tower_upsert_review",
+                "arguments": {
+                    "kind": "artifact",
+                    "title": "Inherited context"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(defaulted["result"]["isError"], false);
+    assert_eq!(
+        defaulted["result"]["structuredContent"]["thread_id"],
+        main.thread_id
+    );
+    assert_eq!(
+        defaulted["result"]["structuredContent"]["workspace_root"],
+        "/repo/default"
+    );
+
+    let overridden = send_rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "tower_upsert_review",
+                "arguments": {
+                    "kind": "artifact",
+                    "title": "Explicit workspace",
+                    "workspace_root": "/repo/explicit"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(overridden["result"]["isError"], false);
+    assert_eq!(
+        overridden["result"]["structuredContent"]["workspace_root"],
+        "/repo/explicit"
+    );
+
+    let bb = send_rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/read",
+            "params": { "uri": URI_WORKSPACE_BLACKBOARD }
+        }),
+    )
+    .await;
+    let bb_body: Value = serde_json::from_str(
+        bb["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("blackboard text"),
+    )
+    .expect("parse blackboard");
+    assert_eq!(bb_body["workspace_root"], "/repo/default");
+    assert_eq!(bb_body["open_review_count"], 1);
+}
+
+#[tokio::test]
+async fn mcp_tools_list_exposes_exact_five_allowed_tools_and_denies_unknown_fields() {
+    let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let server = McpServer::new(engine as Arc<dyn GreinEngine>, McpDefaultContext::default());
 
     let tools_resp = send_rpc(
         &server,
@@ -80,6 +186,25 @@ async fn mcp_tools_list_exposes_exact_five_allowed_tools_and_all_work() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert_eq!(listed_names, ALLOWED_TOOLS);
+
+    let unknown_field = send_rpc(
+        &server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "tools/call",
+            "params": {
+                "name": "tower_upsert_review",
+                "arguments": {
+                    "kind": "pr",
+                    "title": "Valid title",
+                    "unexpected_extra": true
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(unknown_field["result"]["isError"], true);
 
     let upsert = send_rpc(
         &server,
@@ -234,7 +359,7 @@ async fn mcp_resources_list_templates_and_read_all_four_resources() {
             .expect("open engine"),
     );
     engine.ensure_main_thread().await.expect("ensure main");
-    let server = McpServer::new(engine as Arc<dyn GreinEngine>, Some(db_path));
+    let server = McpServer::new(engine as Arc<dyn GreinEngine>, McpDefaultContext::default());
 
     let res_list = send_rpc(
         &server,
@@ -366,7 +491,7 @@ async fn mcp_resources_list_templates_and_read_all_four_resources() {
 #[tokio::test]
 async fn mcp_rejects_forbidden_methods_forbidden_tools_and_oversized_frames() {
     let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
-    let server = McpServer::new(engine as Arc<dyn GreinEngine>, None);
+    let server = McpServer::new(engine as Arc<dyn GreinEngine>, McpDefaultContext::default());
 
     for forbidden_method in [
         "permissions.resolve",

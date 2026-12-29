@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use grein_core::blackboard::BlackboardEntry;
 use grein_core::model::ReviewItemId;
 use grein_core::review_inbox::{
     ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, UpdateReviewItemInput,
@@ -51,5 +52,10 @@ impl ReviewInboxPort for UnixSocketEngineClient {
         let params = serde_json::to_value(&filter)
             .map_err(|e| EngineError::Protocol(format!("serialize review.list: {e}")))?;
         self.call_dedicated_typed("review.list", params).await
+    }
+
+    async fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>, EngineError> {
+        self.call_dedicated_typed("workspace.blackboard", json!({}))
+            .await
     }
 }

@@ -282,3 +282,102 @@ fn upsert_rejects_unknown_thread_id() {
         .expect_err("unknown thread must fail");
     assert!(matches!(err, CoreError::ThreadNotFound(_)));
 }
+
+#[test]
+fn dedupe_upsert_preserves_optional_fields_when_omitted_on_subsequent_upsert() {
+    let storage = SqliteStorage::in_memory().expect("in-memory storage");
+    let tid = seed_thread(&storage);
+    let repo: &dyn ReviewInboxRepository = &storage;
+
+    let first = repo
+        .upsert_review_item(&UpsertReviewItemInput {
+            kind: ReviewItemKind::Pr,
+            title: "PR #77".to_string(),
+            summary: "Initial".to_string(),
+            priority: ReviewItemPriority::Normal,
+            target: Some("https://github.com/rira/grein/pull/77".to_string()),
+            dedupe_key: Some("pr:77".to_string()),
+            workspace_root: Some("/repo/grein".to_string()),
+            thread_id: Some(tid),
+            source_agent: Some("claude".to_string()),
+        })
+        .expect("first upsert");
+
+    let second = repo
+        .upsert_review_item(&UpsertReviewItemInput {
+            kind: ReviewItemKind::Pr,
+            title: "PR #77 updated".to_string(),
+            summary: "Follow-up".to_string(),
+            priority: ReviewItemPriority::High,
+            target: None,
+            dedupe_key: Some("pr:77".to_string()),
+            workspace_root: Some("/repo/grein".to_string()),
+            thread_id: None,
+            source_agent: None,
+        })
+        .expect("second upsert");
+
+    assert_eq!(second.id, first.id);
+    assert_eq!(
+        second.target.as_deref(),
+        Some("https://github.com/rira/grein/pull/77")
+    );
+    assert_eq!(second.thread_id, Some(tid));
+    assert_eq!(second.source_agent.as_deref(), Some("claude"));
+}
+
+#[test]
+fn list_sorts_open_items_ahead_of_more_than_200_resolved_items() {
+    let storage = SqliteStorage::in_memory().expect("in-memory storage");
+    let repo: &dyn ReviewInboxRepository = &storage;
+
+    let open_low = repo
+        .upsert_review_item(&UpsertReviewItemInput {
+            kind: ReviewItemKind::Artifact,
+            title: "Still pending low priority".to_string(),
+            summary: String::new(),
+            priority: ReviewItemPriority::Low,
+            target: None,
+            dedupe_key: None,
+            workspace_root: Some("/ws/heavy".to_string()),
+            thread_id: None,
+            source_agent: None,
+        })
+        .expect("open item");
+
+    for idx in 0..205 {
+        let item = repo
+            .upsert_review_item(&UpsertReviewItemInput {
+                kind: ReviewItemKind::Blocker,
+                title: format!("Resolved critical #{idx}"),
+                summary: String::new(),
+                priority: ReviewItemPriority::Critical,
+                target: None,
+                dedupe_key: None,
+                workspace_root: Some("/ws/heavy".to_string()),
+                thread_id: None,
+                source_agent: None,
+            })
+            .expect("resolved seed");
+        repo.resolve_review_item(&ResolveReviewItemInput {
+            id: item.id,
+            status: ReviewItemStatus::Approved,
+            resolution_note: Some("done".to_string()),
+        })
+        .expect("resolve");
+    }
+
+    let items = repo
+        .list_review_items(&ReviewInboxFilter {
+            workspace_root: Some("/ws/heavy".to_string()),
+            include_resolved: true,
+            limit: Some(200),
+            ..Default::default()
+        })
+        .expect("list include_resolved");
+
+    assert_eq!(items.len(), 200);
+    assert_eq!(items[0].id, open_low.id);
+    assert_eq!(items[0].status, ReviewItemStatus::Pending);
+    assert_eq!(items[1].status, ReviewItemStatus::Approved);
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
+use grein_core::blackboard::BlackboardEntry;
 use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
@@ -718,6 +719,10 @@ pub trait ReviewInboxPort: Send + Sync {
         &self,
         _filter: ReviewInboxFilter,
     ) -> Result<Vec<ReviewItem>, EngineError> {
+        Ok(Vec::new())
+    }
+
+    async fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>, EngineError> {
         Ok(Vec::new())
     }
 }
