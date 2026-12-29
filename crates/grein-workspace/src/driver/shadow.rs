@@ -3,8 +3,15 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+
+const SHADOW_SNAPSHOT_MAX_FILES: usize = 10_000;
+const SHADOW_SNAPSHOT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const SHADOW_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 
 use super::git::EnvLookup;
 #[path = "shadow_helpers.rs"]
@@ -21,7 +28,8 @@ use crate::port::{
     WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 use crate::shadow::{
-    build_diff_exclude_paths_with_cache_base, detect_git_environment, ShadowSnapshot,
+    build_diff_exclude_paths_with_cache_base, detect_git_environment, ShadowCopyOptions,
+    ShadowSnapshot,
 };
 use crate::worktrees::{path_basename, truncate_diff_preview, DiscoveredWorktree};
 
@@ -553,6 +561,20 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
         worktree_dir: &Path,
         snapshot_id: &str,
     ) -> Result<CapturedSnapshot, WorkspaceError> {
+        self.capture_snapshot_cancellable(
+            worktree_dir,
+            snapshot_id,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+    }
+
+    async fn capture_snapshot_cancellable(
+        &self,
+        worktree_dir: &Path,
+        snapshot_id: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<CapturedSnapshot, WorkspaceError> {
         let dir = worktree_dir.to_path_buf();
         let id = snapshot_id.to_string();
         let isolator = self.clone();
@@ -570,13 +592,27 @@ impl WorkspaceSnapshotPort for ShadowCopyIsolator {
                 .unwrap_or_else(|| worktree_canon.clone());
             let snapshots_dir = isolator.snapshots_dir_for_workspace(&primary_root);
             let cache_base = isolator.resolve_cache_base_dir();
-            let snap = ShadowSnapshot::create_in_base_with_meta_root_and_cache_base(
+            let options = ShadowCopyOptions {
+                max_files: Some(SHADOW_SNAPSHOT_MAX_FILES),
+                max_bytes: Some(SHADOW_SNAPSHOT_MAX_BYTES),
+                deadline: Some(Instant::now() + SHADOW_SNAPSHOT_TIMEOUT),
+                cancel: Some(Arc::clone(&cancel)),
+            };
+            let snap = ShadowSnapshot::create_in_base_with_options(
                 &worktree_canon,
                 &primary_root,
                 &snapshots_dir,
                 snapshot_id,
                 &cache_base,
+                &options,
             )?;
+            if cancel.load(Ordering::SeqCst) {
+                let _ = snap.cleanup();
+                return Err(WorkspaceError::Io(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "shadow snapshot cancelled",
+                )));
+            }
             let snap_path = fs::canonicalize(snap.shadow_path())
                 .unwrap_or_else(|_| snap.shadow_path().to_path_buf());
             let (files_changed, insertions, deletions) = if worktree_canon != primary_root {

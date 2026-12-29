@@ -393,6 +393,7 @@ impl AgentTurnService {
     }
 
     pub(super) async fn cancel_acp_session_only(&self, thread_id: &str) -> Result<(), EngineError> {
+        let _ = self.runtime.options_preempts.trigger(thread_id);
         if self.runtime.startup_cancels.trigger(thread_id) {
             let drained_perms = self
                 .runtime

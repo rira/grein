@@ -1,6 +1,9 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
 
 use crate::git::run_git_readonly;
 
@@ -8,6 +11,109 @@ pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
 pub(crate) const SHADOW_STAGING_PREFIX: &str = ".grein-staging-";
 const MAX_META_FILE_BYTES: u64 = 64 * 1024;
 const COPY_CHUNK_SIZE: usize = 65_536;
+
+const SKIPPED_SHADOW_DIR_NAMES: &[&str] = &[
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".direnv",
+    ".gradle",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".parcel-cache",
+    ".turbo",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".zig-cache",
+    "zig-out",
+];
+
+#[derive(Default, Clone)]
+pub(crate) struct ShadowCopyOptions {
+    pub(crate) max_files: Option<usize>,
+    pub(crate) max_bytes: Option<u64>,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) cancel: Option<Arc<AtomicBool>>,
+}
+
+struct ShadowCopyBudget<'a> {
+    options: &'a ShadowCopyOptions,
+    files_copied: usize,
+    bytes_copied: u64,
+}
+
+impl<'a> ShadowCopyBudget<'a> {
+    fn new(options: &'a ShadowCopyOptions) -> Self {
+        Self {
+            options,
+            files_copied: 0,
+            bytes_copied: 0,
+        }
+    }
+
+    fn check_control(&self) -> io::Result<()> {
+        if self
+            .options
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "shadow snapshot cancelled",
+            ));
+        }
+        if self
+            .options
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "shadow snapshot deadline exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    fn reserve_file(&mut self, file_len: u64) -> io::Result<()> {
+        self.check_control()?;
+        let next_files = self.files_copied.saturating_add(1);
+        if let Some(max_files) = self.options.max_files {
+            if next_files > max_files {
+                return Err(io::Error::other(format!(
+                    "shadow snapshot exceeded max_files limit ({max_files})"
+                )));
+            }
+        }
+        let next_bytes = self.bytes_copied.saturating_add(file_len);
+        if let Some(max_bytes) = self.options.max_bytes {
+            if next_bytes > max_bytes {
+                return Err(io::Error::other(format!(
+                    "shadow snapshot exceeded max_bytes limit ({max_bytes})"
+                )));
+            }
+        }
+        self.files_copied = next_files;
+        self.bytes_copied = next_bytes;
+        Ok(())
+    }
+}
+
+pub(crate) fn is_skipped_shadow_dir(path: &Path, name: &std::ffi::OsStr) -> bool {
+    if name
+        .to_str()
+        .is_some_and(|s| SKIPPED_SHADOW_DIR_NAMES.contains(&s))
+    {
+        return true;
+    }
+    fs::symlink_metadata(path.join(".git")).is_ok()
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ShadowWorkspaceMeta {
@@ -150,7 +256,27 @@ impl ShadowSnapshot {
         entry_id: &str,
         cache_base: &Path,
     ) -> std::io::Result<Self> {
+        Self::create_in_base_with_options(
+            source_dir,
+            meta_primary_root,
+            shadow_base,
+            entry_id,
+            cache_base,
+            &ShadowCopyOptions::default(),
+        )
+    }
+
+    pub(crate) fn create_in_base_with_options(
+        source_dir: impl AsRef<Path>,
+        meta_primary_root: impl AsRef<Path>,
+        shadow_base: impl AsRef<Path>,
+        entry_id: &str,
+        cache_base: &Path,
+        options: &ShadowCopyOptions,
+    ) -> std::io::Result<Self> {
         validate_thread_id(entry_id)?;
+        let mut budget = ShadowCopyBudget::new(options);
+        budget.check_control()?;
         let source_path = source_dir.as_ref().to_path_buf();
         let source_canon = fs::canonicalize(&source_path).unwrap_or_else(|_| source_path.clone());
         let meta_primary = meta_primary_root.as_ref();
@@ -179,7 +305,14 @@ impl ShadowSnapshot {
         );
         push_exclude_path(&mut exclude_paths, staging_dir.path());
         let same_fs = is_same_filesystem(&source_canon, &shadow_base);
-        copy_directory_recursive(&source_canon, staging_dir.path(), &exclude_paths, same_fs)?;
+        copy_directory_recursive(
+            &source_canon,
+            staging_dir.path(),
+            &exclude_paths,
+            same_fs,
+            &mut budget,
+        )?;
+        budget.check_control()?;
 
         remove_path_if_present(&shadow_path)?;
         let staging_path = staging_dir.keep();
@@ -230,7 +363,9 @@ impl ShadowSnapshot {
         let shadow_canon =
             fs::canonicalize(&self.shadow_path).unwrap_or_else(|_| self.shadow_path.clone());
         let same_fs = is_same_filesystem(&shadow_canon, &primary_canon);
-        copy_directory_recursive(&shadow_canon, &primary_canon, &[], same_fs)?;
+        let default_options = ShadowCopyOptions::default();
+        let mut budget = ShadowCopyBudget::new(&default_options);
+        copy_directory_recursive(&shadow_canon, &primary_canon, &[], same_fs, &mut budget)?;
 
         let mut effective_excludes = delete_excludes.to_vec();
         if effective_excludes.is_empty() {
@@ -406,6 +541,9 @@ fn remove_deleted_entries(
         let file_type = entry.file_type()?;
 
         if file_type.is_dir() {
+            if is_skipped_shadow_dir(&path, &entry.file_name()) {
+                continue;
+            }
             let removed = remove_deleted_entries(primary_root, shadow_root, &path, exclude_paths)?;
             if removed {
                 removed_any = true;
@@ -466,7 +604,7 @@ fn try_ficlone(_src: &Path, _dst: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-fn copy_file_nofollow(src: &Path, dst: &Path) -> io::Result<()> {
+fn copy_file_nofollow(src: &Path, dst: &Path, budget: &ShadowCopyBudget<'_>) -> io::Result<()> {
     let mut src_file = open_nofollow_read(src)?;
     let src_meta = src_file.metadata()?;
     if !src_meta.file_type().is_file() {
@@ -476,6 +614,7 @@ fn copy_file_nofollow(src: &Path, dst: &Path) -> io::Result<()> {
     let copy_res = (|| -> io::Result<()> {
         let mut buf = vec![0u8; COPY_CHUNK_SIZE];
         loop {
+            budget.check_control()?;
             let n = match src_file.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
@@ -484,6 +623,7 @@ fn copy_file_nofollow(src: &Path, dst: &Path) -> io::Result<()> {
             };
             let mut written = 0usize;
             while written < n {
+                budget.check_control()?;
                 match dst_file.write(&buf[written..n]) {
                     Ok(0) => {
                         return Err(io::Error::new(
@@ -509,7 +649,15 @@ fn copy_file_nofollow(src: &Path, dst: &Path) -> io::Result<()> {
 
 /// Copies a single file, attempting a copy-on-write reflink clone on Linux when
 /// `same_fs` is true and falling back to an `O_NOFOLLOW` copy. Never creates hard links.
-fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
+fn copy_file_cow(
+    src: &Path,
+    dst: &Path,
+    same_fs: bool,
+    budget: &mut ShadowCopyBudget<'_>,
+) -> std::io::Result<()> {
+    let file_len = fs::symlink_metadata(src)?.len();
+    budget.reserve_file(file_len)?;
+
     match fs::symlink_metadata(dst) {
         Ok(meta) => {
             // Remove first so existing links/targets or replaced directories are never written through.
@@ -527,7 +675,7 @@ fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
         return Ok(());
     }
 
-    copy_file_nofollow(src, dst)
+    copy_file_nofollow(src, dst, budget)
 }
 
 fn copy_directory_recursive(
@@ -535,7 +683,9 @@ fn copy_directory_recursive(
     dst: &Path,
     exclude_paths: &[PathBuf],
     same_fs: bool,
+    budget: &mut ShadowCopyBudget<'_>,
 ) -> std::io::Result<()> {
+    budget.check_control()?;
     match fs::symlink_metadata(src) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Ok(_) => return Ok(()),
@@ -555,6 +705,7 @@ fn copy_directory_recursive(
     }
 
     for entry in fs::read_dir(src)? {
+        budget.check_control()?;
         let entry = entry?;
         let name = entry.file_name();
 
@@ -571,14 +722,21 @@ fn copy_directory_recursive(
         let file_type = entry.file_type()?;
 
         if file_type.is_dir() {
-            copy_directory_recursive(&src_path, &dst_path, exclude_paths, same_fs)?;
+            if is_skipped_shadow_dir(&src_path, &name) {
+                continue;
+            }
+            copy_directory_recursive(&src_path, &dst_path, exclude_paths, same_fs, budget)?;
         } else if file_type.is_file() {
-            copy_file_cow(&src_path, &dst_path, same_fs)?;
+            copy_file_cow(&src_path, &dst_path, same_fs, budget)?;
         }
     }
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "shadow_tests.rs"]
+mod shadow_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,15 @@ pub trait WorkspaceSnapshotPort: Send + Sync {
         worktree_dir: &Path,
         snapshot_id: &str,
     ) -> Result<CapturedSnapshot, WorkspaceError>;
+
+    async fn capture_snapshot_cancellable(
+        &self,
+        worktree_dir: &Path,
+        snapshot_id: &str,
+        _cancel: Arc<AtomicBool>,
+    ) -> Result<CapturedSnapshot, WorkspaceError> {
+        self.capture_snapshot(worktree_dir, snapshot_id).await
+    }
 
     async fn restore_snapshot_in_place(
         &self,

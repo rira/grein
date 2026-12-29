@@ -533,20 +533,49 @@ impl StartupCancelRegistry {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CancelRegistryKind {
+    Startup,
+    OptionsPreempt,
+}
+
+impl CancelRegistryKind {
+    fn registry(self, runtime: &super::EngineRuntime) -> &StartupCancelRegistry {
+        match self {
+            Self::Startup => &runtime.startup_cancels,
+            Self::OptionsPreempt => &runtime.options_preempts,
+        }
+    }
+}
+
 pub(super) struct StartupCancelGuard {
     runtime: Arc<super::EngineRuntime>,
     thread_id: String,
     token: Arc<StartupCancelToken>,
+    kind: CancelRegistryKind,
     active: bool,
 }
 
 impl StartupCancelGuard {
     pub(super) fn new(runtime: Arc<super::EngineRuntime>, thread_id: &str) -> Self {
-        let token = runtime.startup_cancels.register(thread_id);
+        Self::register_with_kind(runtime, thread_id, CancelRegistryKind::Startup)
+    }
+
+    pub(super) fn new_options_preempt(runtime: Arc<super::EngineRuntime>, thread_id: &str) -> Self {
+        Self::register_with_kind(runtime, thread_id, CancelRegistryKind::OptionsPreempt)
+    }
+
+    fn register_with_kind(
+        runtime: Arc<super::EngineRuntime>,
+        thread_id: &str,
+        kind: CancelRegistryKind,
+    ) -> Self {
+        let token = kind.registry(&runtime).register(thread_id);
         Self {
             runtime,
             thread_id: thread_id.to_string(),
             token,
+            kind,
             active: true,
         }
     }
@@ -562,8 +591,8 @@ impl StartupCancelGuard {
     pub(super) fn clear_and_check_cancelled(&mut self) -> bool {
         if self.active {
             self.active = false;
-            self.runtime
-                .startup_cancels
+            self.kind
+                .registry(&self.runtime)
                 .remove_if_same(&self.thread_id, &self.token);
         }
         self.token.is_cancelled()
@@ -573,8 +602,8 @@ impl StartupCancelGuard {
 impl Drop for StartupCancelGuard {
     fn drop(&mut self) {
         if self.active {
-            self.runtime
-                .startup_cancels
+            self.kind
+                .registry(&self.runtime)
                 .remove_if_same(&self.thread_id, &self.token);
         }
     }

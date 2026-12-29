@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use grein_acp::AcpImageAttachment;
@@ -25,6 +25,29 @@ enum SubmitOutcome {
     TurnFinished(Result<NodeId, EngineError>),
     StreamClosed,
     ForceAborted,
+}
+
+struct CancelOnDrop {
+    flag: Arc<AtomicBool>,
+    armed: bool,
+}
+
+impl CancelOnDrop {
+    fn new(flag: Arc<AtomicBool>) -> Self {
+        Self { flag, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.flag.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 async fn wait_force_abort(rx: &mut watch::Receiver<bool>) {
@@ -127,6 +150,7 @@ impl AgentTurnService {
         }
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
         let _direct_guard = self.begin_direct_turn_guard(&canonical_id);
+        let _ = self.runtime.options_preempts.trigger(&canonical_id);
         let turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
         self.send_turn_inner_with_guard(&canonical_id, prompt, attachments, None, turn_guard, None)
             .await
@@ -268,13 +292,27 @@ impl AgentTurnService {
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
         self.runtime
-            .capture_pre_turn_snapshot(&thread, user_node_id, thread.active_leaf_id)
-            .await;
-        self.runtime
             .emit_tui(EngineStreamEvent::ThreadStatusChanged {
                 thread_id: thread_id.to_string(),
                 status: "connecting".to_string(),
             });
+        let snapshot_cancel = Arc::new(AtomicBool::new(false));
+        let mut cancel_guard = CancelOnDrop::new(Arc::clone(&snapshot_cancel));
+        tokio::select! {
+            biased;
+            _ = startup_cancel.cancelled() => {
+                drop(cancel_guard);
+                return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+            }
+            _ = self.runtime.capture_pre_turn_snapshot(
+                &thread,
+                user_node_id,
+                thread.active_leaf_id,
+                snapshot_cancel,
+            ) => {
+                cancel_guard.disarm();
+            }
+        }
 
         let provider_opt = match self
             .runtime

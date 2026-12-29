@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -361,6 +362,23 @@ impl WorkspaceSnapshotPort for RoutingWorkspaceIsolator {
         } else {
             self.shadow_snapshot
                 .capture_snapshot(worktree_dir, snapshot_id)
+                .await
+        }
+    }
+
+    async fn capture_snapshot_cancellable(
+        &self,
+        worktree_dir: &Path,
+        snapshot_id: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<CapturedSnapshot, WorkspaceError> {
+        if Self::is_git_workspace_async(worktree_dir).await? {
+            self.git_snapshot
+                .capture_snapshot_cancellable(worktree_dir, snapshot_id, cancel)
+                .await
+        } else {
+            self.shadow_snapshot
+                .capture_snapshot_cancellable(worktree_dir, snapshot_id, cancel)
                 .await
         }
     }

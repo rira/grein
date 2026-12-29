@@ -78,6 +78,12 @@ fn collect_all_relative_files(
                     return false;
                 }
             }
+            if entry.depth() > 0
+                && entry.file_type().is_dir()
+                && crate::shadow::is_skipped_shadow_dir(entry.path(), entry.file_name())
+            {
+                return false;
+            }
             active_excludes.is_empty()
                 || !crate::shadow::is_excluded(entry.path(), &active_excludes)
         });

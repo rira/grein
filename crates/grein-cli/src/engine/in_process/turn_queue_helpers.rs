@@ -52,14 +52,26 @@ fn spawn_queue_worker_with_handle(
         let inner = tokio::spawn(async move {
             let service = AgentTurnService::new(Arc::clone(&inner_rt), profile_service);
             if let Some((item, cancel_guard)) = initial_item {
-                if let Ok(guard) = inner_rt.acquire_thread_turn_lock(&inner_tid).await {
+                let _ = inner_rt.options_preempts.trigger(&inner_tid);
+                let guard_opt = tokio::select! {
+                    biased;
+                    _ = cancel_guard.cancelled() => None,
+                    res = inner_rt.acquire_thread_turn_lock(&inner_tid) => res.ok(),
+                };
+                if let Some(guard) = guard_opt {
                     if !inner_rt
                         .turn_queues
                         .is_worker_active(&inner_tid, worker_gen)
                     {
                         return;
                     }
-                    if service
+                    if cancel_guard.is_cancelled() {
+                        drop(guard);
+                        if let Some(tid) = parse_typed_id::<ThreadId>(&inner_tid) {
+                            let _ =
+                                service.finish_startup_cancelled(tid, &inner_tid, NodeId::new());
+                        }
+                    } else if service
                         .execute_queued_turn_with_guard(&inner_tid, item, guard, Some(cancel_guard))
                         .await
                         .is_err()
@@ -68,6 +80,18 @@ fn spawn_queue_worker_with_handle(
                             inner_rt.emit_tui(ev);
                         }
                     }
+                } else if cancel_guard.is_cancelled() {
+                    if !inner_rt
+                        .turn_queues
+                        .is_worker_active(&inner_tid, worker_gen)
+                    {
+                        return;
+                    }
+                    if let Some(tid) = parse_typed_id::<ThreadId>(&inner_tid) {
+                        let _ = service.finish_startup_cancelled(tid, &inner_tid, NodeId::new());
+                    }
+                } else {
+                    return;
                 }
             }
 

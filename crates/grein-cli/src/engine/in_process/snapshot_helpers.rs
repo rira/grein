@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use grein_acp::permissions::ToolInvocationRequest;
 use grein_core::model::{NodeId, SnapshotId, Thread, ThreadId, ThreadKind, ThreadStatus};
@@ -33,8 +35,9 @@ impl EngineRuntime {
         thread: &Thread,
         user_node_id: NodeId,
         parent_leaf: NodeId,
+        cancel: Arc<AtomicBool>,
     ) {
-        if thread.kind == ThreadKind::Group {
+        if thread.kind == ThreadKind::Group || cancel.load(Ordering::SeqCst) {
             return;
         }
         let cwd = self.effective_thread_dir(thread).await;
@@ -42,11 +45,14 @@ impl EngineRuntime {
         let snapshot_id = SnapshotId::new_v7();
         let captured = match self
             .worktree_snapshot
-            .capture_snapshot(&cwd, &snapshot_id.0.to_string())
+            .capture_snapshot_cancellable(&cwd, &snapshot_id.0.to_string(), Arc::clone(&cancel))
             .await
         {
             Ok(captured) => captured,
             Err(err) => {
+                if cancel.load(Ordering::SeqCst) {
+                    return;
+                }
                 tracing::warn!(
                     error = %err,
                     thread_id = %thread.id,
@@ -55,6 +61,9 @@ impl EngineRuntime {
                 return;
             }
         };
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
 
         let snap = build_workspace_snapshot(
             snapshot_id,

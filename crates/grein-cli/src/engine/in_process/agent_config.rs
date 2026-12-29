@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent,
@@ -9,7 +12,7 @@ use super::super::types::{
 };
 use super::acp_session::{AppliedConfigUpdate, ConfigApplyError};
 use super::agent_turn_service::AgentTurnService;
-use super::ConfigTarget;
+use super::{ConfigTarget, StartupCancelGuard};
 
 impl AgentTurnService {
     pub(super) async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {
@@ -94,84 +97,114 @@ impl AgentTurnService {
             }
         }
 
-        let Some(_turn_guard) = self.runtime.thread_locks.try_acquire(thread_id)? else {
-            // If a concurrent turn just initialized the session, retry briefly for
-            // active_acp_sessions and available_commands without blocking on the turn.
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
-            let mut found_session = false;
-            loop {
-                let has_session = {
-                    let state = self.runtime.lock()?;
-                    state
-                        .active_acp_sessions
-                        .get(thread_id)
-                        .is_some_and(|s| !s.cmd_tx.is_closed())
-                };
-                if has_session {
-                    found_session = true;
-                    self.wait_for_available_commands(thread_id, deadline)
-                        .await?;
-                    break;
-                }
-                if tokio::time::Instant::now() >= deadline {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            if found_session {
-                return self.runtime.agent_options_snapshot(thread_id);
-            }
+        let Some(turn_guard) = self.runtime.thread_locks.try_acquire(thread_id)? else {
             return self
-                .runtime
-                .agent_options_snapshot_with_discovery(thread_id, provider_hint, thread_cwd)
+                .fallback_agent_options_while_busy(thread_id, provider_hint, thread_cwd)
                 .await;
         };
-        let fresh_thread = self
-            .runtime
-            .storage
-            .get_thread(&tid)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let Some((fresh_provider, fresh_cfg)) = self
-            .runtime
-            .driver_registry
-            .resolve_runtime_for_thread(&fresh_thread, self.runtime.prefs.as_ref())?
-            .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
-        else {
-            let fresh_cwd = Some(self.runtime.resolve_thread_cwd(&fresh_thread));
-            let hint = fresh_thread
-                .agent_provider
-                .clone()
-                .filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("default"));
-            return self
+        let setup_outcome = {
+            let _turn_guard = turn_guard;
+            let preempt =
+                StartupCancelGuard::new_options_preempt(Arc::clone(&self.runtime), thread_id);
+            let fresh_thread = self
                 .runtime
-                .agent_options_snapshot_with_discovery(thread_id, hint, fresh_cwd)
-                .await;
+                .storage
+                .get_thread(&tid)
+                .map_err(storage_err)?
+                .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+            let resolved_provider = self
+                .runtime
+                .driver_registry
+                .resolve_runtime_for_thread(&fresh_thread, self.runtime.prefs.as_ref())?
+                .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)));
+            let Some((fresh_provider, fresh_cfg)) = resolved_provider else {
+                let fresh_cwd = Some(self.runtime.resolve_thread_cwd(&fresh_thread));
+                let hint = fresh_thread
+                    .agent_provider
+                    .clone()
+                    .filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("default"));
+                drop(preempt);
+                drop(_turn_guard);
+                return self
+                    .runtime
+                    .agent_options_snapshot_with_discovery(thread_id, hint, fresh_cwd)
+                    .await;
+            };
+            let prepared_opt = tokio::select! {
+                biased;
+                _ = preempt.cancelled() => None,
+                res = self.runtime.prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg) => Some(res?),
+            };
+            match prepared_opt {
+                None => true,
+                Some((fresh_scope_key, prepared)) => {
+                    tokio::select! {
+                        biased;
+                        _ = preempt.cancelled() => true,
+                        res = self.runtime.ensure_acp_session_for_thread(
+                            &fresh_provider,
+                            &fresh_cfg,
+                            &fresh_scope_key,
+                            &prepared,
+                            tid,
+                            thread_id,
+                            fresh_thread.active_leaf_id,
+                            None,
+                            true,
+                        ) => {
+                            res?;
+                            false
+                        }
+                    }
+                }
+            }
         };
-        let (fresh_scope_key, prepared) = self
-            .runtime
-            .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
-            .await?;
-
-        self.runtime
-            .ensure_acp_session_for_thread(
-                &fresh_provider,
-                &fresh_cfg,
-                &fresh_scope_key,
-                &prepared,
-                tid,
-                thread_id,
-                fresh_thread.active_leaf_id,
-                None,
-                true,
-            )
-            .await?;
+        if setup_outcome {
+            return self
+                .fallback_agent_options_while_busy(thread_id, provider_hint, thread_cwd)
+                .await;
+        }
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(1000);
         self.wait_for_available_commands(thread_id, deadline)
             .await?;
 
         self.runtime.agent_options_snapshot(thread_id)
+    }
+
+    async fn fallback_agent_options_while_busy(
+        &self,
+        thread_id: &str,
+        provider_hint: Option<String>,
+        thread_cwd: Option<PathBuf>,
+    ) -> Result<AgentOptionsSnapshot, EngineError> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
+        let mut found_session = false;
+        loop {
+            let has_session = {
+                let state = self.runtime.lock()?;
+                state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .is_some_and(|s| !s.cmd_tx.is_closed())
+            };
+            if has_session {
+                found_session = true;
+                self.wait_for_available_commands(thread_id, deadline)
+                    .await?;
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        if found_session {
+            return self.runtime.agent_options_snapshot(thread_id);
+        }
+        self.runtime
+            .agent_options_snapshot_with_discovery(thread_id, provider_hint, thread_cwd)
+            .await
     }
 
     async fn wait_for_available_commands(
@@ -248,6 +281,7 @@ impl AgentTurnService {
             )));
         }
 
+        let _ = self.runtime.options_preempts.trigger(&tid.0.to_string());
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let thread = self
             .runtime
@@ -458,6 +492,7 @@ impl AgentTurnService {
             .runtime
             .driver_registry
             .require_available_provider(provider)?;
+        let _ = self.runtime.options_preempts.trigger(&tid.0.to_string());
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let fresh_thread = self
             .runtime
