@@ -281,3 +281,140 @@ fn status_bar_search_cursor_aligns_with_rendered_query_across_pills_and_reconnec
     shell_app.daemon_disconnected = Some("down".to_string());
     render_and_check(&shell_app, "WRITE SHELL + disconnected badge");
 }
+
+#[test]
+fn single_pane_preview_plan_strip_uses_display_thread_id_not_active_thread_id() {
+    use crate::engine_port::{PlanEntry, PlanEntryStatus, SubagentSnapshot, SubagentStatus};
+
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "active-1".to_string(),
+            threads: vec![
+                ThreadItem {
+                    id: "active-1".to_string(),
+                    title: "Active Thread".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "preview-2".to_string(),
+                    title: "Preview Thread".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.ui_prefs.chrome_visibility.show_subagents = true;
+    app.thread_store.thread_plans.insert(
+        "active-1".to_string(),
+        vec![PlanEntry {
+            content: "ACTIVE_ONLY_STEP".to_string(),
+            status: PlanEntryStatus::InProgress,
+            priority: None,
+        }],
+    );
+    app.thread_store.thread_plans.insert(
+        "preview-2".to_string(),
+        vec![PlanEntry {
+            content: "PREVIEW_ONLY_STEP".to_string(),
+            status: PlanEntryStatus::InProgress,
+            priority: None,
+        }],
+    );
+    app.thread_store.thread_subagents.insert(
+        "active-1".to_string(),
+        vec![SubagentSnapshot {
+            id: "sa-active".to_string(),
+            role: "ACTIVE_SUBAGENT_ROLE".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: None,
+            status: SubagentStatus::Running,
+            started_at_ms: 100,
+            completed_at_ms: None,
+        }],
+    );
+    app.thread_store.thread_subagents.insert(
+        "preview-2".to_string(),
+        vec![SubagentSnapshot {
+            id: "sa-preview".to_string(),
+            role: "PREVIEW_SUBAGENT_ROLE".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: None,
+            status: SubagentStatus::Running,
+            started_at_ms: 100,
+            completed_at_ms: None,
+        }],
+    );
+    app.sync_anchors();
+    app.interaction.focused_pane = FocusedPane::Tree;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
+    let preview_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == "preview-2"))
+        .expect("preview-2 node in tree");
+    app.thread_store.tree.select_index(preview_idx);
+    assert_eq!(app.stage_override_preview_id(), Some("preview-2"));
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).unwrap();
+    let mut out = None;
+    terminal
+        .draw(|f| {
+            out = Some(render_frame_with_color_support(f, &app, true, false, None));
+        })
+        .unwrap();
+    let frame_out = out.unwrap();
+    assert!(frame_out.display_is_preview);
+    assert_eq!(frame_out.thread_id, "preview-2");
+
+    let buf = terminal.backend().buffer();
+    let area = ratatui::layout::Rect::new(0, 0, 110, 28);
+    let sub_h = crate::layout::subagent_strip_height(1);
+    let layout = super::layout::compute_app_layout_for_display_thread(
+        &app,
+        area,
+        sub_h,
+        false,
+        app.cached_home_dir(),
+        "preview-2",
+    );
+    let rect_text = |rect: ratatui::layout::Rect| -> String {
+        (rect.y..rect.y + rect.height)
+            .map(|y| {
+                (rect.x..rect.x + rect.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let plan_area = layout.plan_strip_area.expect("preview plan strip area");
+    let plan_text = rect_text(plan_area);
+    assert!(
+        plan_text.contains("PREVIEW_ONLY_STEP"),
+        "preview plan strip must render display thread plan:\n{plan_text}"
+    );
+    assert!(
+        !plan_text.contains("ACTIVE_ONLY_STEP"),
+        "preview plan strip must not leak active thread plan:\n{plan_text}"
+    );
+    let sub_area = layout
+        .subagent_strip_area
+        .expect("preview subagent strip area");
+    let sub_text = rect_text(sub_area);
+    assert!(
+        sub_text.contains("PREVIEW_SUBAGENT_ROLE"),
+        "preview subagent strip must render display thread subagents:\n{sub_text}"
+    );
+    assert!(
+        !sub_text.contains("ACTIVE_SUBAGENT_ROLE"),
+        "preview subagent strip must not leak active thread subagents:\n{sub_text}"
+    );
+}

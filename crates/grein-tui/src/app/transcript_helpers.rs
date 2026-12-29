@@ -120,6 +120,9 @@ pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
 }
 
 pub(crate) fn apply_stream_chunk_immediate(app: &mut App, thread_id: String, content: String) {
+    if content.is_empty() {
+        return;
+    }
     app.thread_store.thread_thoughts.remove(&thread_id);
     let now_ms = now_epoch_ms();
     if !app

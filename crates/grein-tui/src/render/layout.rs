@@ -576,7 +576,29 @@ pub(super) fn compute_app_layout_with_home(
     composer_hidden: bool,
     home_dir: Option<&str>,
 ) -> ChromeLayout {
-    let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
+    compute_app_layout_for_display_thread(
+        state,
+        area,
+        subagent_rows,
+        composer_hidden,
+        home_dir,
+        state.active_thread_id(),
+    )
+}
+
+pub(super) fn compute_app_layout_for_display_thread(
+    state: &AppState,
+    area: Rect,
+    subagent_rows: u16,
+    composer_hidden: bool,
+    home_dir: Option<&str>,
+    display_thread_id: &str,
+) -> ChromeLayout {
+    let plan_rows = crate::render::checklist::plan_strip_height_for_thread(
+        state,
+        display_thread_id,
+        composer_hidden,
+    );
     let queued_rows = crate::render::queued_strip::queued_strip_height(state, composer_hidden);
     let composer_extra_rows =
         u16::from(!composer_hidden && !state.composer.pending_attachments.is_empty());

@@ -19,7 +19,7 @@ use crate::stage_views::StageViewId;
 use crate::terminal::ScreenLinkRun;
 use crate::theme::ThemePalette;
 
-use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
+use super::checklist::{plan_strip_height_for_thread, render_plan_strip_for_thread_with_theme};
 use super::chrome::render_subagent_strip;
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
@@ -486,7 +486,8 @@ pub(super) fn render_split_workspace(
             let avail_below = slot.rect.height.saturating_sub(min_transcript);
             let comp_h = desired_comp_h.min(avail_below);
             let plan_rows = if !is_preview && tid == active_id {
-                plan_strip_height(state, false).min(avail_below.saturating_sub(comp_h))
+                plan_strip_height_for_thread(state, tid, false)
+                    .min(avail_below.saturating_sub(comp_h))
             } else {
                 0
             };
@@ -592,7 +593,7 @@ pub(super) fn render_split_workspace(
         }
 
         if let Some(p_area) = plan_area {
-            render_plan_strip_with_theme(f, p_area, state, theme);
+            render_plan_strip_for_thread_with_theme(f, p_area, state, tid, theme);
         }
 
         if let Some(q_area) = queued_area {

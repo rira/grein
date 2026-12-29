@@ -81,7 +81,7 @@ pub(super) fn apply_user_turn_started(
             app.thread_store
                 .thread_statuses
                 .entry(thread_id)
-                .or_insert_with(|| "streaming".to_string());
+                .or_insert_with(|| "connecting".to_string());
             return;
         }
     }
@@ -141,7 +141,7 @@ pub(super) fn apply_user_turn_started(
     app.touch_thread_activity(&thread_id);
     app.thread_store
         .thread_statuses
-        .insert(thread_id.clone(), "streaming".to_string());
+        .insert(thread_id.clone(), "connecting".to_string());
 
     if thread_id == app.thread_store.active_thread_id {
         app.sync_anchors();
@@ -240,6 +240,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
             app.touch_thread_activity(&thread_id);
+            if content.is_empty() {
+                return;
+            }
             if app.ui_prefs.stream_style == crate::app::StreamStyle::Instant {
                 apply_stream_chunk_immediate(app, thread_id, content);
             } else {
@@ -781,10 +784,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 | TuiEngineEvent::TurnCancelled { thread_id, .. }
                 | TuiEngineEvent::ThreadError { thread_id, .. } => {
                     flush_thread_stream_reveal(app, thread_id);
-                }
-                TuiEngineEvent::Error { .. } => {
-                    let active = app.thread_store.active_thread_id.clone();
-                    flush_thread_stream_reveal(app, &active);
                 }
                 _ => {}
             }

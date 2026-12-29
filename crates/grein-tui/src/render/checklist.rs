@@ -81,24 +81,31 @@ fn is_high_priority_phase(phase: &LiveThreadPhase) -> bool {
 }
 
 pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
+    plan_strip_height_for_thread(state, state.active_thread_id(), composer_hidden)
+}
+
+pub fn plan_strip_height_for_thread(
+    state: &AppState,
+    thread_id: &str,
+    composer_hidden: bool,
+) -> u16 {
     if composer_hidden {
         return 0;
     }
-    let active_id = state.active_thread_id();
     let plan = state
         .thread_store
         .thread_plans
-        .get(active_id)
+        .get(thread_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
         .thread_store
         .thread_active_tools
-        .get(active_id)
+        .get(thread_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let has_active_thought = active_thought_line(state, active_id).is_some();
-    let phase = resolve_live_thread_phase(state, active_id);
+    let has_active_thought = active_thought_line(state, thread_id).is_some();
+    let phase = resolve_live_thread_phase(state, thread_id);
     if plan.is_empty() && tools.is_empty() && !has_active_thought && !phase.is_busy() {
         return 0;
     }
@@ -110,7 +117,7 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     let collapsed = state
         .thread_store
         .thread_plan_collapsed
-        .get(active_id)
+        .get(thread_id)
         .copied()
         .unwrap_or(false);
     let tree_rows = if collapsed {
@@ -531,24 +538,33 @@ pub(super) fn render_plan_strip_with_theme(
     state: &AppState,
     theme: &ThemePalette,
 ) {
+    render_plan_strip_for_thread_with_theme(frame, area, state, state.active_thread_id(), theme);
+}
+
+pub(super) fn render_plan_strip_for_thread_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    thread_id: &str,
+    theme: &ThemePalette,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let active_id = state.active_thread_id();
     let plan = state
         .thread_store
         .thread_plans
-        .get(active_id)
+        .get(thread_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
         .thread_store
         .thread_active_tools
-        .get(active_id)
+        .get(thread_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let active_thought = active_thought_line(state, active_id);
-    let phase = resolve_live_thread_phase(state, active_id);
+    let active_thought = active_thought_line(state, thread_id);
+    let phase = resolve_live_thread_phase(state, thread_id);
     if plan.is_empty() && tools.is_empty() && active_thought.is_none() && !phase.is_busy() {
         return;
     }
@@ -570,7 +586,7 @@ pub(super) fn render_plan_strip_with_theme(
     let turn_started_ms = state
         .thread_store
         .thread_turn_started_ms
-        .get(active_id)
+        .get(thread_id)
         .copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
@@ -609,7 +625,7 @@ pub(super) fn render_plan_strip_with_theme(
         let collapsed = state
             .thread_store
             .thread_plan_collapsed
-            .get(active_id)
+            .get(thread_id)
             .copied()
             .unwrap_or(false);
         lines.push(build_plan_summary_line(

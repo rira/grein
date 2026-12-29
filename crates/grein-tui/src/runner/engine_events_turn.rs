@@ -318,7 +318,10 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
                     blocks.clear_active_user_turns();
                 }
-            } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
+            } else if matches!(
+                status.as_str(),
+                "connecting" | "waiting" | "streaming" | "executing" | "thinking"
+            ) {
                 app.thread_store
                     .thread_turn_started_ms
                     .entry(thread_id.clone())
@@ -468,33 +471,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::Error { message } => {
-            let active = app.thread_store.active_thread_id.clone();
-            app.set_persistent_notice(format!("Error: {message}"));
-            app.thread_store.streaming_assistant_threads.remove(&active);
-            app.thread_store.thread_thoughts.remove(&active);
-            app.thread_store.thread_active_tool.remove(&active);
-            app.thread_store.thread_active_tools.remove(&active);
-            app.thread_store.thread_turn_started_ms.remove(&active);
-            app.thread_store.thread_last_acp_activity_ms.remove(&active);
-            app.thread_store.cancelling_threads.remove(&active);
-            app.dopamine.turn_metrics.clear_thread(&active);
-            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&active) {
-                blocks.clear_active_user_turns();
-            }
-            app.thread_store
-                .thread_statuses
-                .insert(active.clone(), "error".to_string());
-            with_thread_transcript_mut(app, &active, |buf| {
-                ensure_paragraph_break(buf);
-                buf.push_str(&format!("Error: {message}\n\n"));
-            });
-            app.thread_store
-                .thread_blocks
-                .entry(active.clone())
-                .or_default()
-                .push_error(message);
-            sync_thread_blocks_md(app, &active);
-            app.sync_anchors();
+            app.set_error_notice(format!("Error: {message}"));
         }
         _ => {}
     }

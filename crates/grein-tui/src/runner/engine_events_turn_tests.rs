@@ -572,3 +572,319 @@ fn turn_completed_while_cancelling_closes_unfinished_tools() {
     let plain = app.thread_store.thread_blocks["a1"].full_plain_text();
     assert!(plain.contains("⊘ read_file"), "{plain}");
 }
+
+#[test]
+fn untargeted_error_sets_error_notice_without_corrupting_active_thread() {
+    use crate::app::{ActiveToolActivity, StreamStyle};
+    use crate::runner::local_events::apply_runner_error;
+
+    let mut app = setup_active_app();
+    app.ui_prefs.stream_style = StreamStyle::Smooth;
+    app.thread_store
+        .thread_statuses
+        .insert("a1".to_string(), "thinking".to_string());
+    app.thread_store
+        .thread_thoughts
+        .insert("a1".to_string(), "deep thought".to_string());
+    app.thread_store
+        .thread_turn_started_ms
+        .insert("a1".to_string(), 1234);
+    app.thread_store
+        .thread_active_tool
+        .insert("a1".to_string(), Some("bash".to_string()));
+    app.thread_store.thread_active_tools.insert(
+        "a1".to_string(),
+        vec![ActiveToolActivity {
+            tool_call_id: Some("tc-1".to_string()),
+            tool_name: "bash".to_string(),
+            summary: Some("echo hi".to_string()),
+            started_at_ms: 1234,
+        }],
+    );
+    app.thread_store.active_transcript_md = "existing".to_string();
+    app.thread_store
+        .thread_transcripts
+        .insert("a1".to_string(), "existing".to_string());
+    app.ui_prefs.stream_reveal.push("a1", "buffered");
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::Error {
+            message: "global rpc failure".to_string(),
+        },
+    );
+    assert_eq!(
+        app.status_notice().map(|n| (n.kind, n.text)),
+        Some((
+            StatusNoticeKind::Error,
+            "Error: global rpc failure".to_string()
+        ))
+    );
+    assert_eq!(
+        app.thread_store
+            .thread_statuses
+            .get("a1")
+            .map(String::as_str),
+        Some("thinking")
+    );
+    assert_eq!(
+        app.thread_store
+            .thread_thoughts
+            .get("a1")
+            .map(String::as_str),
+        Some("deep thought")
+    );
+    assert_eq!(
+        app.thread_store.thread_turn_started_ms.get("a1").copied(),
+        Some(1234)
+    );
+    assert_eq!(
+        app.thread_store.thread_active_tools.get("a1").map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(app.thread_store.active_transcript_md, "existing");
+    assert!(!app.thread_store.thread_blocks.contains_key("a1"));
+
+    apply_runner_error(&mut app, None, "untargeted runner failure".to_string());
+    assert_eq!(
+        app.status_notice().map(|n| (n.kind, n.text)),
+        Some((
+            StatusNoticeKind::Error,
+            "Error: untargeted runner failure".to_string()
+        ))
+    );
+    assert_eq!(
+        app.thread_store
+            .thread_statuses
+            .get("a1")
+            .map(String::as_str),
+        Some("thinking")
+    );
+    assert_eq!(app.thread_store.active_transcript_md, "existing");
+
+    let mut empty_app = App::default();
+    empty_app.thread_store.active_thread_id.clear();
+    assert!(empty_app.thread_store.active_thread_id.is_empty());
+    apply_engine_event(
+        &mut empty_app,
+        TuiEngineEvent::Error {
+            message: "empty active".to_string(),
+        },
+    );
+    assert_eq!(
+        empty_app.status_notice().map(|n| (n.kind, n.text)),
+        Some((StatusNoticeKind::Error, "Error: empty active".to_string()))
+    );
+    assert!(!empty_app.thread_store.thread_statuses.contains_key(""));
+    assert!(!empty_app.thread_store.thread_blocks.contains_key(""));
+
+    apply_runner_error(&mut empty_app, None, "empty active runner".to_string());
+    assert_eq!(
+        empty_app.status_notice().map(|n| (n.kind, n.text)),
+        Some((
+            StatusNoticeKind::Error,
+            "Error: empty active runner".to_string()
+        ))
+    );
+    assert!(!empty_app.thread_store.thread_statuses.contains_key(""));
+    assert!(!empty_app.thread_store.thread_blocks.contains_key(""));
+}
+
+#[test]
+fn user_turn_started_enters_connecting_phase_without_waiting_flicker() {
+    use crate::render::live_phase::{resolve_live_thread_phase, LiveThreadPhase};
+
+    let mut app = setup_active_app();
+    app.thread_store.thread_statuses.remove("a1");
+
+    super::super::apply_user_turn_started(
+        &mut app,
+        "a1".to_string(),
+        None,
+        "u-main".to_string(),
+        "hello".to_string(),
+        0,
+        false,
+    );
+    assert_eq!(
+        app.thread_store
+            .thread_statuses
+            .get("a1")
+            .map(String::as_str),
+        Some("connecting")
+    );
+    assert!(matches!(
+        resolve_live_thread_phase(&app, "a1"),
+        LiveThreadPhase::Connecting { .. }
+    ));
+
+    let mut matched_app = setup_active_app();
+    matched_app.thread_store.thread_statuses.remove("a2");
+    matched_app
+        .thread_store
+        .thread_blocks
+        .entry("a2".to_string())
+        .or_default()
+        .push_user_with_status("local msg", None, UserTurnStatus::Active);
+    super::super::apply_user_turn_started(
+        &mut matched_app,
+        "a2".to_string(),
+        None,
+        "u-local".to_string(),
+        "local msg".to_string(),
+        0,
+        true,
+    );
+    assert_eq!(
+        matched_app
+            .thread_store
+            .thread_statuses
+            .get("a2")
+            .map(String::as_str),
+        Some("connecting")
+    );
+    assert!(matches!(
+        resolve_live_thread_phase(&matched_app, "a2"),
+        LiveThreadPhase::Connecting { .. }
+    ));
+}
+
+#[test]
+fn thread_status_changed_connecting_and_waiting_seed_turn_started_ms() {
+    let mut app = setup_active_app();
+    app.thread_store.thread_turn_started_ms.remove("a1");
+    app.thread_store.thread_turn_started_ms.remove("a2");
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "connecting".to_string(),
+        },
+    );
+    let seeded_connecting = app
+        .thread_store
+        .thread_turn_started_ms
+        .get("a1")
+        .copied()
+        .expect("connecting must seed thread_turn_started_ms");
+    assert!(seeded_connecting > 0);
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a2".to_string(),
+            status: "waiting".to_string(),
+        },
+    );
+    let seeded_waiting = app
+        .thread_store
+        .thread_turn_started_ms
+        .get("a2")
+        .copied()
+        .expect("waiting must seed thread_turn_started_ms");
+    assert!(seeded_waiting > 0);
+
+    app.thread_store
+        .thread_turn_started_ms
+        .insert("a1".to_string(), 42);
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "connecting".to_string(),
+        },
+    );
+    assert_eq!(
+        app.thread_store.thread_turn_started_ms.get("a1").copied(),
+        Some(42)
+    );
+}
+
+#[test]
+fn empty_stream_chunk_preserves_thoughts_and_phase_across_all_stream_styles() {
+    use crate::app::StreamStyle;
+
+    for style in [
+        StreamStyle::Instant,
+        StreamStyle::Smooth,
+        StreamStyle::Retro,
+    ] {
+        let mut app = setup_active_app();
+        app.ui_prefs.stream_style = style;
+        app.thread_store
+            .thread_statuses
+            .insert("a1".to_string(), "thinking".to_string());
+        app.thread_store
+            .thread_thoughts
+            .insert("a1".to_string(), "reasoning".to_string());
+
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::StreamChunk {
+                thread_id: "a1".to_string(),
+                content: String::new(),
+            },
+        );
+
+        assert_eq!(
+            app.thread_store
+                .thread_statuses
+                .get("a1")
+                .map(String::as_str),
+            Some("thinking"),
+            "style={style:?} must preserve thinking status"
+        );
+        assert_eq!(
+            app.thread_store
+                .thread_thoughts
+                .get("a1")
+                .map(String::as_str),
+            Some("reasoning"),
+            "style={style:?} must preserve thoughts"
+        );
+        assert!(
+            !app.thread_store.streaming_assistant_threads.contains("a1"),
+            "style={style:?} must not mark streaming assistant"
+        );
+        assert!(
+            app.thread_store.active_transcript_md.is_empty(),
+            "style={style:?} must not mutate transcript"
+        );
+        assert!(
+            !app.thread_store.thread_blocks.contains_key("a1"),
+            "style={style:?} must not create assistant block"
+        );
+    }
+
+    let mut direct_app = setup_active_app();
+    direct_app
+        .thread_store
+        .thread_statuses
+        .insert("a1".to_string(), "thinking".to_string());
+    direct_app
+        .thread_store
+        .thread_thoughts
+        .insert("a1".to_string(), "still thinking".to_string());
+    crate::app::apply_stream_chunk_immediate(&mut direct_app, "a1".to_string(), String::new());
+    assert_eq!(
+        direct_app
+            .thread_store
+            .thread_statuses
+            .get("a1")
+            .map(String::as_str),
+        Some("thinking")
+    );
+    assert_eq!(
+        direct_app
+            .thread_store
+            .thread_thoughts
+            .get("a1")
+            .map(String::as_str),
+        Some("still thinking")
+    );
+    assert!(!direct_app
+        .thread_store
+        .streaming_assistant_threads
+        .contains("a1"));
+}

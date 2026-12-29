@@ -95,10 +95,10 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use checklist::render_plan_strip_with_theme;
+use checklist::render_plan_strip_for_thread_with_theme;
 use chrome::{render_status_bar_with_theme, render_subagent_strip};
 use composer::render_composer_pane;
-use layout::compute_app_layout_with_home;
+use layout::{compute_app_layout_for_display_thread, compute_app_layout_with_home};
 use modal_dispatch::render_active_modal_overlay;
 use queued_strip::render_queued_strip_with_theme;
 use sidebar::{render_tree_view_inner_with_theme, selected_tree_thread, TreeRenderResult};
@@ -349,10 +349,10 @@ fn render_app_inner(
     let display_thread_id = preview.map(|(id, _)| id).unwrap_or(active_id);
     let display_is_terminal = state.is_terminal_thread(display_thread_id);
     let display_is_group = state.is_group_thread(display_thread_id);
-    let active_subagents: Vec<SubagentSnapshot> = state
+    let display_subagents: Vec<SubagentSnapshot> = state
         .thread_store
         .thread_subagents
-        .get(active_id)
+        .get(display_thread_id)
         .map(|list| {
             list.iter()
                 .filter(|s| s.status == SubagentStatus::Running)
@@ -507,12 +507,18 @@ fn render_app_inner(
     let strip_h = if state.ui_prefs.chrome_visibility.show_subagents
         && !overlay_flags.suppress_subagent_strip
     {
-        subagent_strip_height(active_subagents.len())
+        subagent_strip_height(display_subagents.len())
     } else {
         0
     };
-    let mut layout =
-        compute_app_layout_with_home(state, f.area(), strip_h, !show_composer, home_dir);
+    let mut layout = compute_app_layout_for_display_thread(
+        state,
+        f.area(),
+        strip_h,
+        !show_composer,
+        home_dir,
+        display_thread_id,
+    );
 
     let mut composer_inner_width = 0u16;
     let composer_layout = if show_composer && layout.composer_area.height > 0 {
@@ -596,7 +602,7 @@ fn render_app_inner(
     let link_runs = right_out.link_runs;
 
     if let Some(plan_area) = layout.plan_strip_area {
-        render_plan_strip_with_theme(f, plan_area, state, theme);
+        render_plan_strip_for_thread_with_theme(f, plan_area, state, display_thread_id, theme);
     }
 
     let queued_strip_hit_map = if let Some(queued_area) = layout.queued_strip_area {
@@ -632,13 +638,13 @@ fn render_app_inner(
     }
 
     if let Some(strip_area) = layout.subagent_strip_area {
-        render_subagent_strip(f, strip_area, &active_subagents, theme);
+        render_subagent_strip(f, strip_area, &display_subagents, theme);
     }
 
     let effective_search = updated_search
         .as_ref()
         .unwrap_or(&state.interaction.transcript_search);
-    let active_sa_count = active_subagents.len();
+    let active_sa_count = display_subagents.len();
     let cursor_pos = render_status_and_cursor(
         f,
         layout.status_bar_area,

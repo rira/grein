@@ -248,7 +248,10 @@ pub(super) fn process_streamed_engine_event(
 }
 
 pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, message: String) {
-    let target_thread = thread_id_opt.unwrap_or_else(|| app.thread_store.active_thread_id.clone());
+    let Some(target_thread) = thread_id_opt else {
+        app.set_error_notice(format!("Error: {message}"));
+        return;
+    };
     super::engine_events::flush_thread_stream_reveal(app, &target_thread);
     let removed_cancel = app.thread_store.cancelling_threads.remove(&target_thread);
     app.clear_cancelling_notice_for(&target_thread, removed_cancel.as_deref());
@@ -784,7 +787,9 @@ pub(super) fn process_runner_local_event(
                         .thread_store
                         .thread_statuses
                         .get(&thread_id)
-                        .is_some_and(|s| s == "streaming")
+                        .is_some_and(|s| {
+                            matches!(s.as_str(), "streaming" | "connecting" | "waiting")
+                        })
                 {
                     app.thread_store
                         .thread_statuses
