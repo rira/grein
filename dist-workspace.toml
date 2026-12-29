@@ -10,7 +10,7 @@ tap = "rira/homebrew-tap"
 formula = "grein"
 publish-jobs = ["homebrew"]
 unix-archive = ".tar.gz"
-pr-run-mode = "plan"
+pr-run-mode = "upload"
 github-build-setup = "../build-setup.yml"
 targets = [
   "aarch64-apple-darwin",

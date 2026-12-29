@@ -130,6 +130,10 @@ jobs:
       - name: "Set macOS deployment target"
         if: "runner.os == 'macOS'"
         run: "echo \"MACOSX_DEPLOYMENT_TARGET=13.0\" >> \"$GITHUB_ENV\""
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ join(matrix.targets, '-') }}
+          cache-provider: ${{ matrix.cache_provider }}
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
