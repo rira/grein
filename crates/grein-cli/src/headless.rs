@@ -94,7 +94,7 @@ pub(crate) fn read_threads_read_only(db_path: &Path) -> Result<Vec<ThreadOutput>
     Ok(threads.into_iter().map(thread_output_from_model).collect())
 }
 
-async fn connect_live_daemon(
+pub(crate) async fn connect_live_daemon(
     socket_path: &Path,
 ) -> Result<Option<UnixSocketEngineClient>, EngineError> {
     let meta = match tokio::fs::symlink_metadata(socket_path).await {
