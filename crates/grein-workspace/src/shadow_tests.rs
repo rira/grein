@@ -88,7 +88,10 @@ fn shadow_snapshot_skips_nested_git_repos_and_build_dirs_and_merge_back_preserve
     assert!(snap.shadow_path().join("keep.txt").is_file());
     for kept_dir in ["dist", "build", "vendor"] {
         assert!(
-            snap.shadow_path().join(kept_dir).join("asset.txt").is_file(),
+            snap.shadow_path()
+                .join(kept_dir)
+                .join("asset.txt")
+                .is_file(),
             "{kept_dir} must NOT be skipped"
         );
     }

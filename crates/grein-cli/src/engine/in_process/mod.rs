@@ -109,6 +109,8 @@ mod tests_span_collector;
 #[cfg(test)]
 mod tests_startup_cancel_fixes;
 #[cfg(test)]
+mod tests_startup_cancel_fixes_part2;
+#[cfg(test)]
 mod tests_subagent_guards;
 #[cfg(test)]
 mod tests_subagent_guards_part2;
