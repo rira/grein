@@ -17,9 +17,13 @@ use crate::profiles::{validate_profile_name, DEFAULT_PROFILE_NAME};
 use super::helpers::upsert_preference;
 
 fn validate_repo_root_pref_key(key: &str) -> Result<PathBuf> {
+    if key.contains(['\0', '\r', '\n']) {
+        return Err(CoreError::Validation(format!(
+            "repository root key in '{WORKSPACE_WORKTREE_ROOTS_NAMESPACE}' cannot contain NUL or newline characters"
+        )));
+    }
     let trimmed = key.trim();
     if trimmed.is_empty()
-        || trimmed.contains(['\0', '\r', '\n'])
         || trimmed.split(['/', '\\']).any(|seg| seg == "..")
         || Path::new(trimmed)
             .components()
@@ -87,12 +91,22 @@ pub(super) fn resolve_write(
         }
     }
     if namespace == WORKSPACE_NAMESPACE && key == WORKTREE_ROOT_KEY {
+        if value.contains(['\0', '\r', '\n']) {
+            return Err(CoreError::Validation(
+                "worktree root path cannot contain NUL or newline characters".to_string(),
+            ));
+        }
         let trimmed = value.trim();
         validate_worktree_root_dir(Path::new(trimmed))?;
         return Ok(PreferenceWriteAction::Upsert(trimmed.to_string()));
     }
     if namespace == WORKSPACE_WORKTREE_ROOTS_NAMESPACE {
         let repo_root = validate_repo_root_pref_key(key)?;
+        if value.contains(['\0', '\r', '\n']) {
+            return Err(CoreError::Validation(
+                "worktree root path cannot contain NUL or newline characters".to_string(),
+            ));
+        }
         let trimmed = value.trim();
         validate_worktree_root_for_repo(Path::new(trimmed), &repo_root)?;
         return Ok(PreferenceWriteAction::Upsert(trimmed.to_string()));

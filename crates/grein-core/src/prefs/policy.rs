@@ -64,12 +64,17 @@ impl PreferencePolicyRegistry {
                 "section name cannot be empty".to_string(),
             ));
         }
-        let key = key.trim();
-        if key.is_empty() {
+        let trimmed_key = key.trim();
+        if trimmed_key.is_empty() {
             return Err(CoreError::Validation(format!(
                 "key cannot be empty in section '{section}'"
             )));
         }
-        Ok((section, key))
+        if section == WORKSPACE_WORKTREE_ROOTS_NAMESPACE && key.contains(['\0', '\r', '\n']) {
+            return Err(CoreError::Validation(format!(
+                "repository root key in '{WORKSPACE_WORKTREE_ROOTS_NAMESPACE}' cannot contain NUL or newline characters"
+            )));
+        }
+        Ok((section, trimmed_key))
     }
 }

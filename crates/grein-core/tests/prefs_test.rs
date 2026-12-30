@@ -2250,3 +2250,58 @@ fn test_workspace_worktree_root_write_time_validation_blocks_set_and_imports() {
     assert_eq!(reset_report.reset_keys, 1);
     assert_eq!(store.worktree_root().expect("cleared global"), None);
 }
+
+#[test]
+fn test_workspace_worktree_root_rejects_leading_and_trailing_newlines_and_nul_before_trim() {
+    let temp = TempDirGuard::new();
+    let repo_dir = temp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let canon_repo = std::fs::canonicalize(&repo_dir).expect("canon repo");
+    let valid_wt = temp.path().join("valid-wt");
+
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+
+    for bad_val in [
+        format!("{}\n", valid_wt.display()),
+        format!("\n{}", valid_wt.display()),
+        format!("{}\r", valid_wt.display()),
+        format!("\r{}", valid_wt.display()),
+        format!("{}\0", valid_wt.display()),
+    ] {
+        let global_err = store
+            .set("workspace", "worktree_root", &bad_val)
+            .expect_err(&format!(
+                "must reject control chars in global value {bad_val:?}"
+            ));
+        assert!(matches!(global_err, CoreError::Validation(_)));
+
+        let per_repo_err = store
+            .set(
+                "workspace_worktree_roots",
+                &canon_repo.to_string_lossy(),
+                &bad_val,
+            )
+            .expect_err(&format!(
+                "must reject control chars in per-repo value {bad_val:?}"
+            ));
+        assert!(matches!(per_repo_err, CoreError::Validation(_)));
+    }
+
+    for bad_key in [
+        format!("{}\n", canon_repo.display()),
+        format!("\n{}", canon_repo.display()),
+        format!("{}\r", canon_repo.display()),
+        format!("{}\0", canon_repo.display()),
+    ] {
+        let key_err = store
+            .set(
+                "workspace_worktree_roots",
+                &bad_key,
+                &valid_wt.to_string_lossy(),
+            )
+            .expect_err(&format!(
+                "must reject control chars in repo key {bad_key:?}"
+            ));
+        assert!(matches!(key_err, CoreError::Validation(_)));
+    }
+}

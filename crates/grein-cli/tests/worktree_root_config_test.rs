@@ -287,3 +287,56 @@ fn settings_import_rejects_invalid_worktree_root_and_accepts_valid_toml() {
         Some(valid_wt)
     );
 }
+
+#[tokio::test]
+async fn invalid_grein_worktree_dir_fails_closed_even_when_valid_prefs_exist() {
+    let _lock = ENV_LOCK.lock().await;
+    let _guard = EnvGuard::capture(&["GREIN_WORKTREE_DIR", "GREIN_DATA_DIR"]);
+
+    let temp = TempDir::new().expect("tempdir");
+    let default_data = temp.path().join("default-data");
+    let global_wt = temp.path().join("valid-global-wt");
+    let per_repo_wt = temp.path().join("valid-per-repo-wt");
+    let repo = init_git_repo(temp.path(), "fail-closed-repo");
+
+    EnvGuard::set("GREIN_DATA_DIR", Some(&default_data));
+
+    let prefs: Arc<dyn PreferenceRepository> =
+        Arc::new(UserPrefsStore::in_memory().expect("in-memory prefs"));
+    prefs
+        .set_worktree_root(Some(&global_wt))
+        .expect("set valid global pref");
+    prefs
+        .set_repo_worktree_root(&repo, Some(&per_repo_wt))
+        .expect("set valid per-repo pref");
+
+    let config = make_config(&repo, temp.path(), None);
+    let registry = build_registry_with_prefs(&config, Arc::clone(&prefs)).expect("registry");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("storage"));
+    let deps =
+        build_engine_dependencies_with_prefs(storage, &config, &registry, Arc::clone(&prefs));
+
+    for bad_env in ["/etc", "relative/path"] {
+        EnvGuard::set("GREIN_WORKTREE_DIR", Some(Path::new(bad_env)));
+        let err = deps
+            .workspace
+            .open_thread_worktree(&repo, "t-fail-closed", None)
+            .expect_err(&format!(
+                "invalid GREIN_WORKTREE_DIR={bad_env:?} must fail closed"
+            ));
+        assert!(err.to_string().contains("invalid worktree root"));
+    }
+
+    assert!(
+        !global_wt.exists(),
+        "must not fall back to global pref when GREIN_WORKTREE_DIR is invalid"
+    );
+    assert!(
+        !per_repo_wt.exists(),
+        "must not fall back to per-repo pref when GREIN_WORKTREE_DIR is invalid"
+    );
+    assert!(
+        !default_data.exists(),
+        "must not fall back to default dir when GREIN_WORKTREE_DIR is invalid"
+    );
+}

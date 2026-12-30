@@ -296,3 +296,67 @@ fn env_lookup_honors_grein_worktree_dir_over_grein_data_dir() {
     assert!(wt.starts_with(&canon_wt_override));
     assert!(!data_dir.exists());
 }
+
+#[test]
+fn explicit_worktrees_base_override_and_sandbox_do_not_treat_host_default_worktrees_as_managed() {
+    let _lock = ENV_LOCK.lock().expect("env lock");
+    let _guard = EnvGuard::capture(&["GREIN_WORKTREE_DIR", "GREIN_DATA_DIR"]);
+
+    let temp = TempDir::new().expect("tempdir");
+    let host_data = temp.path().join("host-data");
+    let sandbox_wt_base = temp.path().join("sandbox-wt");
+    fs::create_dir_all(&host_data).expect("mkdir host data");
+    fs::create_dir_all(&sandbox_wt_base).expect("mkdir sandbox wt");
+
+    EnvGuard::set("GREIN_WORKTREE_DIR", None);
+    EnvGuard::set("GREIN_DATA_DIR", Some(&host_data));
+
+    let repo = init_git_repo(temp.path(), "sandbox-isolation-repo");
+    let host_driver = GitWorktreeDriver::new();
+    let host_wt = host_driver
+        .open_thread_worktree(&repo, "host-thread", None)
+        .expect("create host default worktree");
+
+    let sandbox_driver = GitWorktreeDriver::with_worktrees_base(&sandbox_wt_base);
+    let sandbox_wt = sandbox_driver
+        .open_thread_worktree(&repo, "sandbox-thread", None)
+        .expect("create sandbox worktree");
+
+    let sandbox_listed = sandbox_driver.list_worktrees(std::slice::from_ref(&repo), Some(&repo));
+    let host_in_sandbox = sandbox_listed
+        .iter()
+        .find(|w| w.path == host_wt)
+        .expect("host wt present in git list");
+    let sandbox_in_sandbox = sandbox_listed
+        .iter()
+        .find(|w| w.path == sandbox_wt)
+        .expect("sandbox wt present in git list");
+    assert!(
+        !host_in_sandbox.is_grein_managed,
+        "sandbox driver must never classify host default worktree as grein-managed"
+    );
+    assert!(sandbox_in_sandbox.is_grein_managed);
+
+    let explicit_repo_wt_dir =
+        grein_core::paths::worktrees_dir_for_repo_with_base(&sandbox_wt_base, &repo);
+    let direct_listed = grein_workspace::worktrees::list_repo_worktrees_with_base(
+        &repo,
+        Some(&explicit_repo_wt_dir),
+    );
+    let host_in_direct = direct_listed
+        .iter()
+        .find(|w| w.path == host_wt)
+        .expect("host wt in direct override list");
+    assert!(
+        !host_in_direct.is_grein_managed,
+        "explicit override in list_repo_worktrees_with_base must not leak host default dir"
+    );
+
+    let deleted_branch = sandbox_driver
+        .remove_worktree(&repo, &host_wt, false, true)
+        .expect("remove host wt without deleting its branch");
+    assert_eq!(
+        deleted_branch, None,
+        "sandbox driver must not delete branch of unmanaged host worktree"
+    );
+}

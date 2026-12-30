@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -127,142 +128,137 @@ fn contains_git_component(path: &Path) -> bool {
     })
 }
 
-fn lexical_normalize_absolute(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if normalized.parent().is_some() {
-                    normalized.pop();
-                }
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
+enum PathStep {
+    Root,
+    Prefix(OsString),
+    Cur,
+    Parent,
+    Normal(OsString),
 }
 
-fn split_existing_prefix(path: &Path) -> Result<(PathBuf, Vec<OsString>, fs::Metadata)> {
-    let mut cur = path;
-    let mut tail = Vec::new();
-    loop {
-        match fs::symlink_metadata(cur) {
-            Ok(meta) => return Ok((cur.to_path_buf(), tail, meta)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                let Some(name) = cur.file_name() else {
-                    return Err(CoreError::Validation(format!(
-                        "worktree root path has no existing ancestor: '{}'",
-                        path.display()
-                    )));
-                };
-                tail.push(name.to_os_string());
-                let Some(parent) = cur.parent() else {
-                    return Err(CoreError::Validation(format!(
-                        "worktree root path has no existing ancestor: '{}'",
-                        path.display()
-                    )));
-                };
-                cur = parent;
-            }
-            Err(err) => {
-                return Err(CoreError::Validation(format!(
-                    "worktree root path '{}' is not a valid directory path: {err}",
-                    path.display()
-                )));
-            }
-        }
+fn push_path_steps_front(pending: &mut VecDeque<PathStep>, path: &Path) {
+    let steps: Vec<PathStep> = path
+        .components()
+        .map(|component| match component {
+            Component::Prefix(prefix) => PathStep::Prefix(prefix.as_os_str().to_os_string()),
+            Component::RootDir => PathStep::Root,
+            Component::CurDir => PathStep::Cur,
+            Component::ParentDir => PathStep::Parent,
+            Component::Normal(seg) => PathStep::Normal(seg.to_os_string()),
+        })
+        .collect();
+    for step in steps.into_iter().rev() {
+        pending.push_front(step);
     }
 }
 
-enum SymlinkStep {
-    Resolved(PathBuf),
-    Continue(PathBuf),
-}
-
-fn resolve_symlink_step(
-    original: &Path,
-    existing: &Path,
-    tail: Vec<OsString>,
-) -> Result<SymlinkStep> {
-    if let Ok(mut canon) = fs::canonicalize(existing) {
-        let target_meta = fs::metadata(&canon).map_err(|err| {
-            CoreError::Validation(format!(
-                "worktree root symlink '{}' could not be inspected: {err}",
-                existing.display()
-            ))
-        })?;
-        if !target_meta.is_dir() {
-            return Err(CoreError::Validation(format!(
-                "worktree root '{}' resolves to a non-directory",
-                original.display()
-            )));
-        }
-        for seg in tail {
-            canon.push(seg);
-        }
-        return Ok(SymlinkStep::Resolved(canon));
+fn expand_symlink_into_pending(
+    candidate: &Path,
+    hops: &mut usize,
+    pending: &mut VecDeque<PathStep>,
+) -> Result<()> {
+    *hops += 1;
+    if *hops > MAX_SYMLINK_HOPS {
+        return Err(CoreError::Validation(format!(
+            "worktree root '{}' exceeded symlink resolution depth limit",
+            candidate.display()
+        )));
     }
-
-    let link_target = fs::read_link(existing).map_err(|err| {
+    let link_target = fs::read_link(candidate).map_err(|err| {
         CoreError::Validation(format!(
             "worktree root symlink '{}' could not be read: {err}",
-            existing.display()
+            candidate.display()
         ))
     })?;
-    let joined = if link_target.is_absolute() {
-        link_target
-    } else {
-        existing
-            .parent()
-            .unwrap_or_else(|| Path::new("/"))
-            .join(link_target)
-    };
-    let mut next = lexical_normalize_absolute(&joined);
-    for seg in tail {
-        next.push(seg);
+    push_path_steps_front(pending, &link_target);
+    Ok(())
+}
+
+fn step_normal_segment(
+    original: &Path,
+    seg: &std::ffi::OsStr,
+    resolved: &mut PathBuf,
+    missing_depth: &mut usize,
+    hops: &mut usize,
+    pending: &mut VecDeque<PathStep>,
+) -> Result<()> {
+    let candidate = resolved.join(seg);
+    if *missing_depth > 0 {
+        *resolved = candidate;
+        *missing_depth += 1;
+        return Ok(());
     }
-    Ok(SymlinkStep::Continue(next))
+    match fs::symlink_metadata(&candidate) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            expand_symlink_into_pending(&candidate, hops, pending)
+        }
+        Ok(meta) if meta.file_type().is_dir() => {
+            *resolved = candidate;
+            Ok(())
+        }
+        Ok(_) => Err(CoreError::Validation(format!(
+            "worktree root '{}' resolves to or traverses a non-directory",
+            original.display()
+        ))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            *resolved = candidate;
+            *missing_depth = 1;
+            Ok(())
+        }
+        Err(err) => Err(CoreError::Validation(format!(
+            "worktree root path '{}' is not a valid directory path: {err}",
+            original.display()
+        ))),
+    }
 }
 
 fn resolve_canonical_path(path: &Path) -> Result<PathBuf> {
-    let mut current = path.to_path_buf();
-    for _ in 0..MAX_SYMLINK_HOPS {
-        let (existing, mut tail, meta) = split_existing_prefix(&current)?;
-        tail.reverse();
+    let mut pending = VecDeque::new();
+    push_path_steps_front(&mut pending, path);
+    let mut resolved = PathBuf::new();
+    let mut missing_depth = 0usize;
+    let mut hops = 0usize;
 
-        if meta.file_type().is_symlink() {
-            match resolve_symlink_step(path, &existing, tail)? {
-                SymlinkStep::Resolved(resolved) => return Ok(resolved),
-                SymlinkStep::Continue(next) => {
-                    current = next;
-                    continue;
+    while let Some(step) = pending.pop_front() {
+        match step {
+            PathStep::Prefix(prefix) => {
+                resolved.clear();
+                resolved.push(prefix);
+                missing_depth = 0;
+            }
+            PathStep::Root => {
+                if !matches!(resolved.components().next(), Some(Component::Prefix(_))) {
+                    resolved.clear();
+                }
+                resolved.push(Path::new("/"));
+                missing_depth = 0;
+            }
+            PathStep::Cur => {}
+            PathStep::Parent => {
+                if missing_depth > 0 {
+                    return Err(CoreError::Validation(format!(
+                        "worktree root '{}' traverses '..' across a nonexistent directory",
+                        path.display()
+                    )));
+                }
+                if resolved.parent().is_some() {
+                    resolved.pop();
                 }
             }
+            PathStep::Normal(seg) => {
+                step_normal_segment(
+                    path,
+                    &seg,
+                    &mut resolved,
+                    &mut missing_depth,
+                    &mut hops,
+                    &mut pending,
+                )?;
+            }
         }
-
-        if !meta.file_type().is_dir() {
-            return Err(CoreError::Validation(format!(
-                "worktree root '{}' exists and is not a directory",
-                path.display()
-            )));
-        }
-        let mut canon = fs::canonicalize(&existing).map_err(|err| {
-            CoreError::Validation(format!(
-                "failed to canonicalize worktree root ancestor '{}': {err}",
-                existing.display()
-            ))
-        })?;
-        for seg in tail {
-            canon.push(seg);
-        }
-        return Ok(canon);
     }
 
-    Err(CoreError::Validation(format!(
-        "worktree root '{}' exceeded symlink resolution depth limit",
-        path.display()
-    )))
+    Ok(resolved)
 }
 
 fn check_forbidden_locations(path: &Path, home: Option<&Path>) -> Result<()> {
@@ -410,12 +406,7 @@ pub fn validate_worktree_root_for_repo_with_home(
 
     let repo_wt_dir = worktrees_dir_for_repo_with_base(&resolved_root, &canon_repo);
     let resolved_repo_wt_dir = resolve_canonical_path(&repo_wt_dir)?;
-    if contains_git_component(&resolved_repo_wt_dir) {
-        return Err(CoreError::Validation(format!(
-            "computed repository worktree directory '{}' cannot contain '.git'",
-            resolved_repo_wt_dir.display()
-        )));
-    }
+    check_forbidden_locations(&resolved_repo_wt_dir, home)?;
     if resolved_repo_wt_dir == canon_repo
         || resolved_repo_wt_dir.starts_with(&canon_repo)
         || canon_repo.starts_with(&resolved_repo_wt_dir)

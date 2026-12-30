@@ -729,3 +729,75 @@ fn validate_worktree_root_rejects_non_directories_and_symlink_bypasses() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn validate_worktree_root_for_repo_rejects_computed_repo_dir_symlink_to_forbidden_roots() {
+    let root = unique_temp_dir("wt-computed-escape");
+    let fake_home = root.join("alice-home");
+    let repo = root.join("my-repo");
+    fs::create_dir_all(&fake_home).expect("create fake home");
+    fs::create_dir_all(&repo).expect("create repo");
+
+    for (label, target) in [
+        ("etc", Path::new("/etc")),
+        ("tmp", Path::new("/tmp")),
+        ("root", Path::new("/")),
+        ("home", fake_home.as_path()),
+    ] {
+        let base = root.join(format!("escape-{label}"));
+        fs::create_dir_all(&base).expect("mkdir base");
+        let computed = worktrees_dir_for_repo_with_base(&base, &repo);
+        std::os::unix::fs::symlink(target, &computed).expect("symlink computed repo dir");
+        assert!(
+            validate_worktree_root_for_repo_with_home(&base, &repo, Some(&fake_home)).is_err(),
+            "computed repo worktree dir symlink to {label} must be rejected"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn validate_worktree_root_rejects_dangling_symlink_via_symlink_parent_traversal() {
+    let root = unique_temp_dir("wt-dangling-via");
+    let fake_home = root.join("alice-home");
+    let home_sub = fake_home.join("sub");
+    let git_objects = root.join("repo").join(".git").join("objects");
+    fs::create_dir_all(&home_sub).expect("create home sub");
+    fs::create_dir_all(&git_objects).expect("create .git/objects");
+
+    let via_home_sub = root.join("via-home");
+    std::os::unix::fs::symlink(&home_sub, &via_home_sub).expect("symlink via-home");
+    let escape_home = root.join("escape-home");
+    std::os::unix::fs::symlink(via_home_sub.join(".."), &escape_home).expect("symlink escape-home");
+    assert!(
+        validate_worktree_root_dir_with_home(&escape_home, Some(&fake_home)).is_err(),
+        "symlink via-home/.. resolving to bare HOME must be rejected"
+    );
+
+    let via_git = root.join("via-git");
+    std::os::unix::fs::symlink(&git_objects, &via_git).expect("symlink via-git");
+    let escape_git = root.join("escape-git");
+    std::os::unix::fs::symlink(via_git.join("..").join("grein-wt"), &escape_git)
+        .expect("dangling symlink via-git/../grein-wt");
+    assert!(
+        validate_worktree_root_dir_with_home(&escape_git, Some(&fake_home)).is_err(),
+        "dangling symlink via-git/../grein-wt resolving under .git must be rejected"
+    );
+
+    if Path::new("/etc/ssl").is_dir() {
+        let via_etc = root.join("via-etc");
+        std::os::unix::fs::symlink("/etc/ssl", &via_etc).expect("symlink via-etc");
+        let escape_etc = root.join("escape-etc");
+        std::os::unix::fs::symlink(via_etc.join("..").join("grein-wt"), &escape_etc)
+            .expect("dangling symlink via-etc/../grein-wt");
+        assert!(
+            validate_worktree_root_dir_with_home(&escape_etc, Some(&fake_home)).is_err(),
+            "dangling symlink via-etc/../grein-wt resolving to /etc/grein-wt must be rejected"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
