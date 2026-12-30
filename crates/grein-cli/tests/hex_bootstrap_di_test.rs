@@ -1610,6 +1610,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         shadow_base_dir: None,
         snapshots_base_dir: None,
         session_rpc_timeout: None,
+        grein_bin_override: None,
         command_discovery: None,
     };
 

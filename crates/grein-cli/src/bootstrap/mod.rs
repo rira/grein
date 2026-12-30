@@ -523,6 +523,7 @@ pub fn build_engine_dependencies_with_prefs(
         shadow_base_dir: config.shadow_base_dir.clone(),
         snapshots_base_dir: Some(snapshots_base_dir),
         session_rpc_timeout: None,
+        grein_bin_override: None,
         command_discovery: Some(Arc::new(
             crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
         )),

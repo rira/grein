@@ -123,16 +123,28 @@ impl EngineRuntime {
         let driver_scope_key = isolation.driver_scope_key(&cfg, &scope_key);
 
         let state_dir = self.state_dir();
+        let daemon_socket_path = self.daemon_socket_path();
+        let grein_bin_override = self.grein_bin_override.clone();
+        let thread_id_str = thread.id.0.to_string();
+        let workspace_root = self.resolve_thread_workspace_root(thread);
         let scope_for_task = scope_key.clone();
         self.driver_registry.track_pod_scope(scope_key);
         let prepared = tokio::task::spawn_blocking(move || {
-            isolation.prepare_spawn(
+            let mut prepared = isolation.prepare_spawn(
                 &cfg,
                 &scope_for_task,
                 &workspace_dir,
                 base_spawn,
                 &state_dir,
-            )
+            )?;
+            super::grein_mcp_inject::maybe_inject_grein_mcp_server_blocking(
+                &mut prepared,
+                daemon_socket_path.as_deref(),
+                grein_bin_override.as_deref(),
+                &thread_id_str,
+                &workspace_root,
+            );
+            Ok::<_, String>(prepared)
         })
         .await
         .map_err(|e| EngineError::Transport(format!("prepare_spawn task panicked: {e}")))?
