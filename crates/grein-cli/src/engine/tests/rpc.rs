@@ -682,18 +682,8 @@ async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
     server.abort();
 }
 
-#[tokio::test]
-async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rpc() {
-    use grein_core::model::ThreadKind;
-    use grein_core::remote_group::RemoteGroupTarget;
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let db_path = temp.path().join("remote_group.db");
-    let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
-    );
-
-    let target = RemoteGroupTarget::new("gpu-node.internal")
+fn sample_remote_target() -> grein_core::remote_group::RemoteGroupTarget {
+    grein_core::remote_group::RemoteGroupTarget::new("gpu-node.internal")
         .expect("host")
         .with_user("alice")
         .expect("user")
@@ -702,36 +692,66 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         .with_remote_socket("/run/user/1000/grein.sock")
         .expect("socket")
         .with_remote_workspace_root("/nonexistent/remote-only/workspace")
-        .expect("remote workspace root");
+        .expect("remote workspace root")
+}
+
+#[tokio::test]
+async fn create_remote_group_skips_local_fs_checks_and_persists_remote_target() {
+    use grein_core::model::ThreadKind;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("remote_group_local_skip.db");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
+    let target = sample_remote_target();
 
     let created = engine
         .create_remote_group("GPU Cluster".to_string(), None, target.clone())
         .await
         .expect("remote group must skip local is_dir/canonicalize checks");
+
     assert_eq!(created.kind, ThreadKind::Group);
     assert_eq!(created.custom_name.as_deref(), Some("GPU Cluster"));
     assert!(created.cwd.is_none());
     assert!(created.workspace_root.is_none());
     assert_eq!(created.remote_target.as_ref(), Some(&target));
+}
 
+#[tokio::test]
+async fn create_remote_group_rejects_nesting_under_terminal_thread() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("remote_group_nest.db");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
     let term = engine
         .create_terminal(None, Some("Local Term"), None, 24, 80)
         .await
         .expect("create terminal");
     let term_tid: grein_core::model::ThreadId =
         super::super::parse_typed_id(&term.thread_id).expect("term thread_id");
-    let nest_err = engine
-        .create_remote_group("Bad Nested".to_string(), Some(term_tid), target.clone())
+
+    let err = engine
+        .create_remote_group(
+            "Bad Nested".to_string(),
+            Some(term_tid),
+            sample_remote_target(),
+        )
         .await
         .expect_err("nesting remote group under terminal must fail");
-    assert!(matches!(
-        nest_err,
-        super::super::EngineError::InvalidParams(_)
-    ));
 
-    let invalid_rpc: Value = serde_json::from_str(
+    assert!(matches!(err, super::super::EngineError::InvalidParams(_)));
+}
+
+#[tokio::test]
+async fn create_remote_group_rpc_rejects_ssh_option_injection() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("remote_group_inject.db");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
+
+    let resp: Value = serde_json::from_str(
         &dispatch_json_rpc(
-            engine.as_ref(),
+            &engine,
             &json!({
                 "jsonrpc": "2.0",
                 "id": 10,
@@ -746,7 +766,24 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         .await,
     )
     .expect("json");
-    assert_eq!(invalid_rpc["error"]["code"], -32602);
+
+    assert_eq!(resp["error"]["code"], -32602);
+}
+
+#[tokio::test]
+async fn create_remote_group_roundtrips_over_unix_socket_daemon_and_thread_metadata() {
+    use grein_core::model::ThreadKind;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("remote_group_sock.db");
+    let engine = Arc::new(
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
+    );
+    let target = sample_remote_target();
+    let parent = engine
+        .create_remote_group("GPU Cluster".to_string(), None, target.clone())
+        .await
+        .expect("create parent remote group");
 
     let sock_path = temp.path().join("remote_group.sock");
     let sock_clone = sock_path.clone();
@@ -765,20 +802,16 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         .await
         .expect("connect");
     let nested = client
-        .create_remote_group(
-            "Nested Remote".to_string(),
-            Some(created.id),
-            target.clone(),
-        )
+        .create_remote_group("Nested Remote".to_string(), Some(parent.id), target.clone())
         .await
         .expect("socket create_remote_group");
+    let meta = client.thread_metadata().await.expect("thread_metadata");
+
     assert_eq!(nested.kind, ThreadKind::Group);
-    assert_eq!(nested.parent_thread_id, Some(created.id));
+    assert_eq!(nested.parent_thread_id, Some(parent.id));
     assert_eq!(nested.remote_target.as_ref(), Some(&target));
     assert!(nested.cwd.is_none());
-
-    let meta = client.thread_metadata().await.expect("thread_metadata");
-    for tid in [created.id.0.to_string(), nested.id.0.to_string()] {
+    for tid in [parent.id.0.to_string(), nested.id.0.to_string()] {
         let entry = meta
             .iter()
             .find(|m| m.thread_id == tid)
@@ -788,9 +821,19 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         assert!(entry.cwd.is_none());
     }
 
-    let via_create_group: Value = serde_json::from_str(
+    server.abort();
+}
+
+#[tokio::test]
+async fn create_group_rpc_accepts_remote_target() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("create_group_remote.db");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
+
+    let resp: Value = serde_json::from_str(
         &dispatch_json_rpc(
-            engine.as_ref(),
+            &engine,
             &json!({
                 "jsonrpc": "2.0",
                 "id": 11,
@@ -805,14 +848,20 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         .await,
     )
     .expect("json");
-    assert_eq!(
-        via_create_group["result"]["custom_name"],
-        "Via Create Group"
-    );
 
-    let conflict_rpc: Value = serde_json::from_str(
+    assert_eq!(resp["result"]["custom_name"], "Via Create Group");
+}
+
+#[tokio::test]
+async fn create_group_rpc_rejects_conflicting_cwd_and_remote_target() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("create_group_conflict.db");
+    let engine =
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open");
+
+    let resp: Value = serde_json::from_str(
         &dispatch_json_rpc(
-            engine.as_ref(),
+            &engine,
             &json!({
                 "jsonrpc": "2.0",
                 "id": 12,
@@ -828,7 +877,6 @@ async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rp
         .await,
     )
     .expect("json");
-    assert_eq!(conflict_rpc["error"]["code"], -32602);
 
-    server.abort();
+    assert_eq!(resp["error"]["code"], -32602);
 }

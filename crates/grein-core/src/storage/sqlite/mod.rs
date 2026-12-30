@@ -10,6 +10,8 @@ mod tests_perf;
 #[cfg(test)]
 mod tests_races;
 #[cfg(test)]
+mod tests_remote_threads;
+#[cfg(test)]
 mod tests_review_items;
 #[cfg(test)]
 mod tests_snapshots;

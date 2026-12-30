@@ -34,6 +34,19 @@ fn canonicalize_lossy(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+pub(super) struct NewThreadSpec {
+    pub(super) parent_node_id: NodeId,
+    pub(super) default_title: String,
+    pub(super) custom_name: Option<String>,
+    pub(super) parent_thread_id: Option<ThreadId>,
+    pub(super) kind: ThreadKind,
+    pub(super) cwd: Option<String>,
+    pub(super) agent_provider: Option<String>,
+    pub(super) workspace_root: Option<String>,
+    pub(super) profile_id: Option<String>,
+    pub(super) remote_target: Option<RemoteGroupTarget>,
+}
+
 impl EngineRuntime {
     pub(super) fn default_profile_name(&self) -> String {
         let startup = self
@@ -157,6 +170,53 @@ impl EngineRuntime {
         }
     }
 
+    pub(super) fn insert_thread_with_anchor(
+        &self,
+        spec: NewThreadSpec,
+    ) -> Result<Thread, EngineError> {
+        let anchor_title = spec.custom_name.as_deref().unwrap_or(&spec.default_title);
+        let anchor_id = AnchorId::new();
+        let anchor = Anchor {
+            level: 1,
+            title: anchor_title.to_string(),
+            slug: slugify_anchor(anchor_title),
+            line_number: 1,
+        };
+        self.storage
+            .insert_anchor(&anchor_id.0, &anchor)
+            .map_err(storage_err)?;
+
+        let mut thread = Thread::new(
+            ThreadId::new_v7(),
+            spec.parent_node_id,
+            anchor_id,
+            spec.parent_node_id,
+            ThreadStatus::Idle,
+        )
+        .with_kind(spec.kind)
+        .with_title(spec.default_title)
+        .with_custom_name(spec.custom_name);
+        thread.parent_thread_id = spec.parent_thread_id;
+        thread.agent_provider = spec.agent_provider;
+        if let Some(dir) = spec.cwd {
+            thread = thread.with_cwd(dir);
+        }
+        if let Some(ws_root) = spec.workspace_root {
+            thread = thread.with_workspace_root(ws_root);
+        }
+        if let Some(prof) = normalized_opt(spec.profile_id.as_deref()) {
+            thread = thread.with_profile_id(prof);
+        }
+        if let Some(target) = spec.remote_target {
+            thread = thread.with_remote_target(target);
+        }
+        self.storage.insert_thread(&thread).map_err(storage_err)?;
+        self.storage
+            .get_thread(&thread.id)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn insert_new_thread_with_anchor_and_profile(
         &self,
@@ -170,87 +230,18 @@ impl EngineRuntime {
         workspace_root: Option<String>,
         profile_id: Option<String>,
     ) -> Result<Thread, EngineError> {
-        let anchor_title = custom_name.as_deref().unwrap_or(&default_title);
-        let anchor_id = AnchorId::new();
-        let anchor = Anchor {
-            level: 1,
-            title: anchor_title.to_string(),
-            slug: slugify_anchor(anchor_title),
-            line_number: 1,
-        };
-        self.storage
-            .insert_anchor(&anchor_id.0, &anchor)
-            .map_err(storage_err)?;
-
-        let mut thread = Thread::new(
-            ThreadId::new_v7(),
+        self.insert_thread_with_anchor(NewThreadSpec {
             parent_node_id,
-            anchor_id,
-            parent_node_id,
-            ThreadStatus::Idle,
-        )
-        .with_kind(kind)
-        .with_title(default_title)
-        .with_custom_name(custom_name);
-        thread.parent_thread_id = parent_thread_id;
-        thread.agent_provider = agent_provider;
-        if let Some(dir) = cwd {
-            thread = thread.with_cwd(dir);
-        }
-        if let Some(ws_root) = workspace_root {
-            thread = thread.with_workspace_root(ws_root);
-        }
-        if let Some(prof) = normalized_opt(profile_id.as_deref()) {
-            thread = thread.with_profile_id(prof);
-        }
-        self.storage.insert_thread(&thread).map_err(storage_err)?;
-        self.storage
-            .get_thread(&thread.id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
-    }
-
-    pub(super) fn insert_remote_group_thread(
-        &self,
-        parent_node_id: NodeId,
-        default_title: String,
-        custom_name: Option<String>,
-        parent_thread_id: Option<ThreadId>,
-        profile_id: Option<String>,
-        remote_target: RemoteGroupTarget,
-    ) -> Result<Thread, EngineError> {
-        let anchor_title = custom_name.as_deref().unwrap_or(&default_title);
-        let anchor_id = AnchorId::new();
-        let anchor = Anchor {
-            level: 1,
-            title: anchor_title.to_string(),
-            slug: slugify_anchor(anchor_title),
-            line_number: 1,
-        };
-        self.storage
-            .insert_anchor(&anchor_id.0, &anchor)
-            .map_err(storage_err)?;
-
-        let mut thread = Thread::new(
-            ThreadId::new_v7(),
-            parent_node_id,
-            anchor_id,
-            parent_node_id,
-            ThreadStatus::Idle,
-        )
-        .with_kind(ThreadKind::Group)
-        .with_title(default_title)
-        .with_custom_name(custom_name)
-        .with_remote_target(remote_target);
-        thread.parent_thread_id = parent_thread_id;
-        if let Some(prof) = normalized_opt(profile_id.as_deref()) {
-            thread = thread.with_profile_id(prof);
-        }
-        self.storage.insert_thread(&thread).map_err(storage_err)?;
-        self.storage
-            .get_thread(&thread.id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
+            default_title,
+            custom_name,
+            parent_thread_id,
+            kind,
+            cwd,
+            agent_provider,
+            workspace_root,
+            profile_id,
+            remote_target: None,
+        })
     }
 
     pub(super) fn resolve_default_provider_for_profile(

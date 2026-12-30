@@ -12,9 +12,17 @@ use crate::remote_group::RemoteGroupTarget;
 use super::nodes::insert_node_with_conn;
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};
 
-fn serialize_remote_target(target: Option<&RemoteGroupTarget>) -> Result<Option<String>> {
+fn serialize_remote_target(
+    kind: ThreadKind,
+    target: Option<&RemoteGroupTarget>,
+) -> Result<Option<String>> {
     match target {
         Some(t) => {
+            if kind != ThreadKind::Group {
+                return Err(CoreError::Validation(format!(
+                    "remote_target is only permitted on group threads, found {kind}"
+                )));
+            }
             t.validate()?;
             Ok(Some(serde_json::to_string(t)?))
         }
@@ -22,9 +30,19 @@ fn serialize_remote_target(target: Option<&RemoteGroupTarget>) -> Result<Option<
     }
 }
 
-fn deserialize_remote_target(raw: Option<String>) -> Result<Option<RemoteGroupTarget>> {
+fn deserialize_remote_target(
+    kind: ThreadKind,
+    raw: Option<String>,
+) -> Result<Option<RemoteGroupTarget>> {
     match raw {
-        Some(json) => Ok(Some(RemoteGroupTarget::from_persisted_json(&json)?)),
+        Some(json) => {
+            if kind != ThreadKind::Group {
+                return Err(CoreError::Validation(format!(
+                    "remote_target_json is only permitted on group threads, found {kind}"
+                )));
+            }
+            Ok(Some(RemoteGroupTarget::from_persisted_json(&json)?))
+        }
         None => Ok(None),
     }
 }
@@ -40,7 +58,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
         _ => None,
     };
     let kind: ThreadKind = row.get::<_, String>(9)?.parse()?;
-    let remote_target = deserialize_remote_target(row.get::<_, Option<String>>(15)?)?;
+    let remote_target = deserialize_remote_target(kind, row.get::<_, Option<String>>(15)?)?;
 
     Ok(Thread {
         id: ThreadId(id),
@@ -79,7 +97,7 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
 
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
-    let remote_target_json = serialize_remote_target(thread.remote_target.as_ref())?;
+    let remote_target_json = serialize_remote_target(thread.kind, thread.remote_target.as_ref())?;
 
     conn.execute(
         "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id, remote_target_json)
@@ -156,8 +174,10 @@ impl SqliteStorage {
             let parent_thread_str = replacement_thread
                 .parent_thread_id
                 .map(|id| id.0.to_string());
-            let remote_target_json =
-                serialize_remote_target(replacement_thread.remote_target.as_ref())?;
+            let remote_target_json = serialize_remote_target(
+                replacement_thread.kind,
+                replacement_thread.remote_target.as_ref(),
+            )?;
             let updated = tx.execute(
                 "UPDATE threads
                  SET parent_node_id = ?1,
