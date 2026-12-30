@@ -2,6 +2,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[path = "paths_worktree.rs"]
+mod paths_worktree;
+pub(crate) use paths_worktree::repo_key_matches_canonical;
+pub use paths_worktree::{
+    canonical_repo_root_key, default_worktrees_base_dir, expand_tilde, expand_tilde_with_home,
+    resolve_default_worktrees_base_from_env, resolve_worktrees_base_from_env,
+    validate_worktree_root_dir, validate_worktree_root_dir_with_home,
+    validate_worktree_root_for_repo, validate_worktree_root_for_repo_with_home,
+};
+
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
 const MAX_SLUG_LEN: usize = 32;
@@ -528,7 +538,16 @@ pub fn legacy_workspaces_dir() -> PathBuf {
 }
 
 pub fn worktrees_base_dir() -> PathBuf {
-    data_base_dir().join("worktrees")
+    let grein_worktree = std::env::var("GREIN_WORKTREE_DIR").ok();
+    let grein_data = std::env::var("GREIN_DATA_DIR").ok();
+    let xdg_data = std::env::var("XDG_DATA_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    resolve_worktrees_base_from_env(
+        grein_worktree.as_deref(),
+        grein_data.as_deref(),
+        xdg_data.as_deref(),
+        home.as_deref(),
+    )
 }
 
 pub fn worktrees_dir_for_repo_with_base(

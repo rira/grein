@@ -12,7 +12,10 @@ use crate::port::outbound::SettingsCodec;
 
 pub use helpers::{normalize_tool_approval_policy_lossy, validate_tool_approval_policy};
 pub use json::JsonSettingsCodec;
-pub use policy::validate_theme_color_override;
+pub use policy::{
+    validate_theme_color_override, WORKSPACE_NAMESPACE, WORKSPACE_WORKTREE_ROOTS_NAMESPACE,
+    WORKTREE_ROOT_KEY,
+};
 pub use store::{default_prefs_db_path, resolve_prefs_db_path_from_env, UserPrefsStore};
 pub use toml::TomlSettingsCodec;
 
