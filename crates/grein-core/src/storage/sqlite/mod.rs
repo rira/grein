@@ -164,6 +164,7 @@ impl SqliteStorage {
                 agent_provider TEXT,
                 workspace_root TEXT,
                 profile_id TEXT,
+                remote_target_json TEXT,
                 FOREIGN KEY (parent_node_id) REFERENCES nodes(id) ON DELETE RESTRICT,
                 FOREIGN KEY (active_leaf_id) REFERENCES nodes(id) ON DELETE RESTRICT
             );
@@ -388,6 +389,10 @@ impl SqliteStorage {
             (
                 "profile_id",
                 "ALTER TABLE threads ADD COLUMN profile_id TEXT",
+            ),
+            (
+                "remote_target_json",
+                "ALTER TABLE threads ADD COLUMN remote_target_json TEXT",
             ),
         ];
         for (column_name, ddl) in thread_column_migrations {

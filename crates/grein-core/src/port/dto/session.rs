@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{ThreadKind, ThreadStatus};
 use crate::profiles::ProfileSummary;
+use crate::remote_group::RemoteGroupTarget;
 
 fn default_tool_approval_policy() -> String {
     "safe".to_string()
@@ -200,6 +201,8 @@ pub struct ThreadMeta {
     pub profile_badge_tone: Option<String>,
     #[serde(default)]
     pub profile_prompt_on_enter: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_target: Option<RemoteGroupTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_core::blackboard::BlackboardEntry;
-use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ReviewItemId, SnapshotId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
     EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
@@ -17,6 +17,7 @@ use grein_core::port::dto::{
     UpdateReviewItemInput, UpsertReviewItemInput, WorkspaceSnapshot, WorktreeDiffStat,
     WorktreeEntry,
 };
+use grein_core::remote_group::RemoteGroupTarget;
 use tokio::sync::mpsc;
 
 use super::in_process::InProcessEngine;
@@ -160,6 +161,16 @@ impl ThreadUseCasePort for EngineClient {
     ) -> Result<ThreadSummary, EngineError> {
         self.inner
             .create_group_in_cwd(title, parent_thread_id, cwd)
+            .await
+    }
+    async fn create_remote_group(
+        &self,
+        title: String,
+        parent_thread_id: Option<ThreadId>,
+        target: RemoteGroupTarget,
+    ) -> Result<Thread, EngineError> {
+        self.inner
+            .create_remote_group(title, parent_thread_id, target)
             .await
     }
     async fn rename_thread(

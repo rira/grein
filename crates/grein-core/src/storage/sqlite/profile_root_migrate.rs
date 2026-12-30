@@ -114,6 +114,7 @@ impl SqliteStorage {
                  FROM threads
                  WHERE (parent_thread_id IS NULL OR trim(parent_thread_id) = '')
                    AND lower(kind) = 'group'
+                   AND remote_target_json IS NULL
                  ORDER BY created_at ASC, rowid ASC",
             )?;
             let mapped = stmt.query_map([], |row| {

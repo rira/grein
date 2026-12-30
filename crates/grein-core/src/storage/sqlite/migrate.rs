@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
+use crate::remote_group::RemoteGroupTarget;
 
 use super::SqliteStorage;
 
@@ -47,6 +48,7 @@ struct LegacyThreadRow {
     agent_provider: Option<String>,
     workspace_root: Option<String>,
     profile_id: Option<String>,
+    remote_target_json: Option<String>,
 }
 
 impl LegacyThreadRow {
@@ -193,7 +195,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
     };
 
     let threads_sql = format!(
-        "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, created_at, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+        "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, created_at, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
          FROM threads ORDER BY created_at ASC, rowid ASC",
         col_or_default(&thread_cols, "title", "''"),
         col_or_default(&thread_cols, "acp_session_id", "NULL"),
@@ -205,6 +207,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
         col_or_default(&thread_cols, "agent_provider", "NULL"),
         col_or_default(&thread_cols, "workspace_root", "NULL"),
         col_or_default(&thread_cols, "profile_id", "NULL"),
+        col_or_default(&thread_cols, "remote_target_json", "NULL"),
     );
     let threads = {
         let mut threads_stmt = tx.prepare(&threads_sql)?;
@@ -229,6 +232,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
                     agent_provider: row.get(13)?,
                     workspace_root: row.get(14)?,
                     profile_id: row.get(15)?,
+                    remote_target_json: row.get(16)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -373,6 +377,9 @@ impl SqliteStorage {
         if let Some(anchor) = anchor_cwd {
             let basename = anchor_basename(anchor);
             for thread in &mut snapshot.threads {
+                if thread.remote_target_json.is_some() {
+                    continue;
+                }
                 if thread.is_root() {
                     if thread.cwd.is_none() {
                         thread.cwd = Some(anchor.to_string());
@@ -525,8 +532,8 @@ impl SqliteStorage {
                 "INSERT OR IGNORE INTO threads (
                     id, parent_node_id, anchor_id, active_leaf_id, status, created_at,
                     title, acp_session_id, merged, parent_thread_id, kind, cwd,
-                    custom_name, agent_provider, workspace_root, profile_id
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    custom_name, agent_provider, workspace_root, profile_id, remote_target_json
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             )?;
             for thread in &snapshot.threads {
                 if !valid_nodes.contains(&thread.parent_node_id)
@@ -540,6 +547,9 @@ impl SqliteStorage {
                         "skipping orphan legacy thread row"
                     );
                     continue;
+                }
+                if let Some(raw_remote) = thread.remote_target_json.as_deref() {
+                    RemoteGroupTarget::from_persisted_json(raw_remote)?;
                 }
                 inserted += stmt.execute(params![
                     thread.id,
@@ -558,6 +568,7 @@ impl SqliteStorage {
                     thread.agent_provider,
                     thread.workspace_root,
                     thread.profile_id,
+                    thread.remote_target_json,
                 ])?;
             }
         }

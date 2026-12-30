@@ -681,3 +681,154 @@ async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn create_remote_group_skips_local_fs_checks_and_roundtrips_over_daemon_rpc() {
+    use grein_core::model::ThreadKind;
+    use grein_core::remote_group::RemoteGroupTarget;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db_path = temp.path().join("remote_group.db");
+    let engine = Arc::new(
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None).expect("open"),
+    );
+
+    let target = RemoteGroupTarget::new("gpu-node.internal")
+        .expect("host")
+        .with_user("alice")
+        .expect("user")
+        .with_port(2222)
+        .expect("port")
+        .with_remote_socket("/run/user/1000/grein.sock")
+        .expect("socket")
+        .with_remote_workspace_root("/nonexistent/remote-only/workspace")
+        .expect("remote workspace root");
+
+    let created = engine
+        .create_remote_group("GPU Cluster".to_string(), None, target.clone())
+        .await
+        .expect("remote group must skip local is_dir/canonicalize checks");
+    assert_eq!(created.kind, ThreadKind::Group);
+    assert_eq!(created.custom_name.as_deref(), Some("GPU Cluster"));
+    assert!(created.cwd.is_none());
+    assert!(created.workspace_root.is_none());
+    assert_eq!(created.remote_target.as_ref(), Some(&target));
+
+    let term = engine
+        .create_terminal(None, Some("Local Term"), None, 24, 80)
+        .await
+        .expect("create terminal");
+    let term_tid: grein_core::model::ThreadId =
+        super::super::parse_typed_id(&term.thread_id).expect("term thread_id");
+    let nest_err = engine
+        .create_remote_group("Bad Nested".to_string(), Some(term_tid), target.clone())
+        .await
+        .expect_err("nesting remote group under terminal must fail");
+    assert!(matches!(
+        nest_err,
+        super::super::EngineError::InvalidParams(_)
+    ));
+
+    let invalid_rpc: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            engine.as_ref(),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "session.create_remote_group",
+                "params": {
+                    "title": "Injected",
+                    "remote_target": { "host": "-oProxyCommand=id" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(invalid_rpc["error"]["code"], -32602);
+
+    let sock_path = temp.path().join("remote_group.sock");
+    let sock_clone = sock_path.clone();
+    let engine_clone = Arc::clone(&engine);
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, engine_clone).await;
+    });
+    for _ in 0..50 {
+        if sock_path.exists() && UnixStream::connect(&sock_path).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let client = UnixSocketEngineClient::connect(&sock_path)
+        .await
+        .expect("connect");
+    let nested = client
+        .create_remote_group(
+            "Nested Remote".to_string(),
+            Some(created.id),
+            target.clone(),
+        )
+        .await
+        .expect("socket create_remote_group");
+    assert_eq!(nested.kind, ThreadKind::Group);
+    assert_eq!(nested.parent_thread_id, Some(created.id));
+    assert_eq!(nested.remote_target.as_ref(), Some(&target));
+    assert!(nested.cwd.is_none());
+
+    let meta = client.thread_metadata().await.expect("thread_metadata");
+    for tid in [created.id.0.to_string(), nested.id.0.to_string()] {
+        let entry = meta
+            .iter()
+            .find(|m| m.thread_id == tid)
+            .expect("remote group present in thread_metadata");
+        assert_eq!(entry.kind, ThreadKind::Group);
+        assert_eq!(entry.remote_target.as_ref(), Some(&target));
+        assert!(entry.cwd.is_none());
+    }
+
+    let via_create_group: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            engine.as_ref(),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "session.create_group",
+                "params": {
+                    "title": "Via Create Group",
+                    "remote_target": { "host": "build-box.internal", "port": 2222 }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(
+        via_create_group["result"]["custom_name"],
+        "Via Create Group"
+    );
+
+    let conflict_rpc: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            engine.as_ref(),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "session.create_group",
+                "params": {
+                    "title": "Ambiguous",
+                    "cwd": temp.path().to_string_lossy(),
+                    "remote_target": { "host": "build-box.internal" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(conflict_rpc["error"]["code"], -32602);
+
+    server.abort();
+}

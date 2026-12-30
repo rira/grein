@@ -597,3 +597,90 @@ async fn open_tunnel_with_explicit_remote_socket_skips_probe() {
 
     drop(handle);
 }
+
+#[test]
+fn ssh_provider_argv_places_port_before_double_dash_and_user_host_after() {
+    let group_target = grein_core::remote_group::RemoteGroupTarget::new("gpu.internal")
+        .expect("host")
+        .with_user("alice")
+        .expect("user")
+        .with_port(2222)
+        .expect("port")
+        .with_remote_socket("/run/user/1000/grein.sock")
+        .expect("socket");
+    let target = RemoteTarget::try_from(&group_target).expect("convert target");
+
+    let probe = SshSocketForwardProvider::build_probe_args(&target, Duration::from_secs(10));
+    let probe_sep = probe.iter().position(|a| a == "--").expect("probe --");
+    let probe_p = probe.iter().position(|a| a == "-p").expect("probe -p");
+    assert!(
+        probe_p + 1 < probe_sep,
+        "probe -p must precede --: {probe:?}"
+    );
+    assert_eq!(probe[probe_p + 1], "2222");
+    assert_eq!(probe[probe_sep + 1], "alice@gpu.internal");
+    assert!(probe.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+    assert!(probe
+        .windows(2)
+        .any(|w| w == ["-o", "ClearAllForwardings=yes"]));
+
+    let tunnel = SshSocketForwardProvider::build_tunnel_args(
+        &target,
+        Path::new("/tmp/gr-1/s.sock"),
+        Path::new("/run/user/1000/grein.sock"),
+        Duration::from_secs(10),
+    );
+    let tunnel_sep = tunnel.iter().position(|a| a == "--").expect("tunnel --");
+    let tunnel_p = tunnel.iter().position(|a| a == "-p").expect("tunnel -p");
+    assert!(
+        tunnel_p + 1 < tunnel_sep,
+        "tunnel -p must precede --: {tunnel:?}"
+    );
+    assert_eq!(tunnel[tunnel_p + 1], "2222");
+    assert_eq!(tunnel[tunnel_sep + 1], "alice@gpu.internal");
+    assert!(tunnel.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+}
+
+#[tokio::test]
+async fn open_tunnel_passes_port_and_user_host_in_both_probe_and_tunnel_calls() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ssh_script = temp.path().join("fake-ssh");
+    let log_path = temp.path().join("calls.jsonl");
+    let pid_path = temp.path().join("ssh.pid");
+    write_executable_script(
+        &ssh_script,
+        &fake_forwarding_ssh_script(&log_path, &pid_path, "/tmp/remote.sock"),
+    );
+
+    let group_target = grein_core::remote_group::RemoteGroupTarget::new("box.internal")
+        .expect("host")
+        .with_user("bob")
+        .expect("user")
+        .with_port(2202)
+        .expect("port");
+    let target = RemoteTarget::try_from(&group_target).expect("target");
+
+    let provider = SshSocketForwardProvider::with_config(
+        ssh_script,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let mut handle = provider.open_tunnel(&target).await.expect("open tunnel");
+    assert_eq!(handle.host(), "bob@box.internal");
+
+    let calls: Vec<Vec<String>> = std::fs::read_to_string(&log_path)
+        .expect("read call log")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("parse call args"))
+        .collect();
+    assert_eq!(calls.len(), 2, "expected probe then tunnel call");
+    for call in &calls {
+        let sep = call.iter().position(|a| a == "--").expect("--");
+        let port_idx = call.iter().position(|a| a == "-p").expect("-p");
+        assert!(port_idx + 1 < sep, "-p must precede -- in {call:?}");
+        assert_eq!(call[port_idx + 1], "2202");
+        assert_eq!(call[sep + 1], "bob@box.internal");
+    }
+
+    handle.shutdown().await;
+}

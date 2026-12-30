@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use grein_core::model::{Thread, ThreadId};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
     SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
+use grein_core::remote_group::RemoteGroupTarget;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -161,6 +163,22 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
             params.insert("cwd".to_string(), json!(cwd));
         }
         self.call_dedicated_typed("session.create_group", Value::Object(params))
+            .await
+    }
+
+    async fn create_remote_group(
+        &self,
+        title: String,
+        parent_thread_id: Option<ThreadId>,
+        target: RemoteGroupTarget,
+    ) -> Result<Thread, EngineError> {
+        let mut params = serde_json::Map::new();
+        params.insert("title".to_string(), json!(title));
+        if let Some(pid) = parent_thread_id {
+            params.insert("parent_thread_id".to_string(), json!(pid.0.to_string()));
+        }
+        params.insert("remote_target".to_string(), to_json(&target)?);
+        self.call_dedicated_typed("session.create_remote_group", Value::Object(params))
             .await
     }
 

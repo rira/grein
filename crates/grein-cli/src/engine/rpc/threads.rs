@@ -1,11 +1,12 @@
 use std::path::Path;
 
-use grein_core::model::ThreadKind;
+use grein_core::model::{ThreadId, ThreadKind};
+use grein_core::remote_group::RemoteGroupTarget;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::super::ports::GreinEngine;
-use super::super::types::EngineError;
+use super::super::types::{parse_typed_id, thread_to_summary, EngineError};
 use super::{parse_params, to_json};
 
 #[derive(Deserialize)]
@@ -69,6 +70,17 @@ struct CreateGroupParams {
     parent_thread_id: Option<String>,
     #[serde(default)]
     cwd: Option<String>,
+    #[serde(default)]
+    remote_target: Option<RemoteGroupTarget>,
+}
+
+#[derive(Deserialize)]
+struct CreateRemoteGroupParams {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    parent_thread_id: Option<String>,
+    remote_target: RemoteGroupTarget,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +239,63 @@ async fn create_root_route(engine: &dyn GreinEngine, params: &Value) -> Result<V
     }
 }
 
+fn parse_optional_parent_thread_id(raw: Option<&str>) -> Result<Option<ThreadId>, EngineError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) => parse_typed_id::<ThreadId>(value)
+            .map(Some)
+            .ok_or_else(|| EngineError::NotFound(format!("parent thread {value}"))),
+        None => Ok(None),
+    }
+}
+
+async fn create_group_route(
+    engine: &dyn GreinEngine,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    let args: CreateGroupParams = parse_params(params)?;
+    if let Some(remote_target) = args.remote_target {
+        if args.cwd.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+            return Err(EngineError::InvalidParams(
+                "cannot specify both `cwd` and `remote_target` for a group".to_string(),
+            ));
+        }
+        let parent_id = parse_optional_parent_thread_id(args.parent_thread_id.as_deref())?;
+        let created = engine
+            .create_remote_group(args.title.unwrap_or_default(), parent_id, remote_target)
+            .await?;
+        return to_json(&thread_to_summary(&created, false));
+    }
+    if args.cwd.is_some() {
+        to_json(
+            &engine
+                .create_group_in_cwd(
+                    args.title.as_deref(),
+                    args.parent_thread_id.as_deref(),
+                    args.cwd.as_deref(),
+                )
+                .await?,
+        )
+    } else {
+        to_json(
+            &engine
+                .create_group(args.title.as_deref(), args.parent_thread_id.as_deref())
+                .await?,
+        )
+    }
+}
+
+async fn create_remote_group_route(
+    engine: &dyn GreinEngine,
+    params: &Value,
+) -> Result<Value, EngineError> {
+    let args: CreateRemoteGroupParams = parse_params(params)?;
+    let parent_id = parse_optional_parent_thread_id(args.parent_thread_id.as_deref())?;
+    let created = engine
+        .create_remote_group(args.title, parent_id, args.remote_target)
+        .await?;
+    to_json(&created)
+}
+
 pub(super) async fn route(
     engine: &dyn GreinEngine,
     method: &str,
@@ -271,25 +340,9 @@ pub(super) async fn route(
             engine.set_default_profile(&name).await?;
             json!({"ok": true})
         }
-        "session.create_group" | "create_group" => {
-            let args: CreateGroupParams = parse_params(params)?;
-            if args.cwd.is_some() {
-                to_json(
-                    &engine
-                        .create_group_in_cwd(
-                            args.title.as_deref(),
-                            args.parent_thread_id.as_deref(),
-                            args.cwd.as_deref(),
-                        )
-                        .await?,
-                )?
-            } else {
-                to_json(
-                    &engine
-                        .create_group(args.title.as_deref(), args.parent_thread_id.as_deref())
-                        .await?,
-                )?
-            }
+        "session.create_group" | "create_group" => create_group_route(engine, params).await?,
+        "session.create_remote_group" | "create_remote_group" => {
+            create_remote_group_route(engine, params).await?
         }
         "session.rename_thread" => {
             let args: RenameThreadParams = parse_params(params)?;

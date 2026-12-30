@@ -7,37 +7,40 @@ use crate::error::{CoreError, Result};
 use crate::model::{
     AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
+use crate::remote_group::RemoteGroupTarget;
 
 use super::nodes::insert_node_with_conn;
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};
 
-fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
-    let id_str: String = row.get(0)?;
-    let parent_node_id_str: String = row.get(1)?;
-    let anchor_id_str: String = row.get(2)?;
-    let active_leaf_id_str: String = row.get(3)?;
-    let status_str: String = row.get(4)?;
-    let title: String = row.get(5)?;
-    let acp_session_id: Option<String> = row.get(6)?;
-    let merged_int: i64 = row.get(7)?;
-    let parent_thread_id_str: Option<String> = row.get(8)?;
-    let kind_str: String = row.get(9)?;
-    let cwd: Option<String> = row.get(10)?;
-    let custom_name: Option<String> = row.get(11)?;
-    let agent_provider: Option<String> = row.get(12)?;
-    let workspace_root: Option<String> = row.get(13)?;
-    let profile_id: Option<String> = row.get(14)?;
+fn serialize_remote_target(target: Option<&RemoteGroupTarget>) -> Result<Option<String>> {
+    match target {
+        Some(t) => {
+            t.validate()?;
+            Ok(Some(serde_json::to_string(t)?))
+        }
+        None => Ok(None),
+    }
+}
 
-    let id = parse_uuid(0, &id_str)?;
-    let parent_node_id = parse_uuid(1, &parent_node_id_str)?;
-    let anchor_id = parse_uuid(2, &anchor_id_str)?;
-    let active_leaf_id = parse_uuid(3, &active_leaf_id_str)?;
-    let status: ThreadStatus = status_str.parse()?;
-    let parent_thread_id = match parent_thread_id_str {
+fn deserialize_remote_target(raw: Option<String>) -> Result<Option<RemoteGroupTarget>> {
+    match raw {
+        Some(json) => Ok(Some(RemoteGroupTarget::from_persisted_json(&json)?)),
+        None => Ok(None),
+    }
+}
+
+fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
+    let id = parse_uuid(0, &row.get::<_, String>(0)?)?;
+    let parent_node_id = parse_uuid(1, &row.get::<_, String>(1)?)?;
+    let anchor_id = parse_uuid(2, &row.get::<_, String>(2)?)?;
+    let active_leaf_id = parse_uuid(3, &row.get::<_, String>(3)?)?;
+    let status: ThreadStatus = row.get::<_, String>(4)?.parse()?;
+    let parent_thread_id = match row.get::<_, Option<String>>(8)? {
         Some(s) if !s.trim().is_empty() => Some(ThreadId(parse_uuid(8, s.trim())?)),
         _ => None,
     };
-    let kind: ThreadKind = kind_str.parse()?;
+    let kind: ThreadKind = row.get::<_, String>(9)?.parse()?;
+    let remote_target = deserialize_remote_target(row.get::<_, Option<String>>(15)?)?;
 
     Ok(Thread {
         id: ThreadId(id),
@@ -48,16 +51,17 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
         leaf_node_id: NodeId(active_leaf_id),
         status,
         state: status,
-        title,
-        acp_session_id,
-        merged: merged_int != 0,
+        title: row.get(5)?,
+        acp_session_id: row.get(6)?,
+        merged: row.get::<_, i64>(7)? != 0,
         parent_thread_id,
         kind,
-        cwd,
-        custom_name,
-        agent_provider,
-        workspace_root,
-        profile_id,
+        cwd: row.get(10)?,
+        custom_name: row.get(11)?,
+        agent_provider: row.get(12)?,
+        workspace_root: row.get(13)?,
+        profile_id: row.get(14)?,
+        remote_target,
     })
 }
 
@@ -75,10 +79,11 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
 
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
+    let remote_target_json = serialize_remote_target(thread.remote_target.as_ref())?;
 
     conn.execute(
-        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id, remote_target_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             thread.id.to_string(),
             thread.parent_node_id.to_string(),
@@ -96,6 +101,7 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
             thread.agent_provider,
             thread.workspace_root,
             thread.profile_id,
+            remote_target_json,
         ],
     )?;
     Ok(())
@@ -150,6 +156,8 @@ impl SqliteStorage {
             let parent_thread_str = replacement_thread
                 .parent_thread_id
                 .map(|id| id.0.to_string());
+            let remote_target_json =
+                serialize_remote_target(replacement_thread.remote_target.as_ref())?;
             let updated = tx.execute(
                 "UPDATE threads
                  SET parent_node_id = ?1,
@@ -165,8 +173,9 @@ impl SqliteStorage {
                      custom_name = ?11,
                      agent_provider = ?12,
                      workspace_root = ?13,
-                     profile_id = ?14
-                 WHERE id = ?15",
+                     profile_id = ?14,
+                     remote_target_json = ?15
+                 WHERE id = ?16",
                 params![
                     replacement_thread.parent_node_id.to_string(),
                     replacement_thread.anchor_id.to_string(),
@@ -182,6 +191,7 @@ impl SqliteStorage {
                     replacement_thread.agent_provider,
                     replacement_thread.workspace_root,
                     replacement_thread.profile_id,
+                    remote_target_json,
                     old_id_str,
                 ],
             )?;
@@ -423,7 +433,7 @@ impl SqliteStorage {
         let t_ref = thread_id.borrow();
         let conn = self.lock()?;
         let mut stmt = conn.prepare_cached(
-            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
+            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id, remote_target_json
              FROM threads WHERE id = ?1",
         )?;
         let mut rows = stmt.query(params![t_ref.to_string()])?;
@@ -437,7 +447,7 @@ impl SqliteStorage {
     pub fn list_threads(&self) -> Result<Vec<Thread>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare_cached(
-            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
+            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id, remote_target_json
              FROM threads ORDER BY created_at ASC, rowid ASC",
         )?;
         let mut rows = stmt.query([])?;

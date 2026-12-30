@@ -205,6 +205,7 @@ impl EngineRuntime {
                 profile_badge: None,
                 profile_badge_tone: None,
                 profile_prompt_on_enter: false,
+                remote_target: thread.remote_target.clone(),
             });
         }
 
