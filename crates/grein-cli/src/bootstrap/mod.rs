@@ -8,6 +8,7 @@ pub mod profile_runtime;
 pub mod quota;
 pub mod registry;
 mod session_runner;
+pub mod worktree_root;
 
 pub use session_runner::{
     run_remote_session_with_transport, run_remote_session_with_transport_and_runner,
@@ -28,8 +29,11 @@ use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::driver::{
     GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+    WorktreesBaseResolver,
 };
-use grein_workspace::{RoutingWorkspaceIsolator, WorkspaceSnapshotPort, WorktreePatchPort};
+use grein_workspace::{
+    RoutingWorkspaceIsolator, WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
+};
 
 use crate::args::Cli;
 use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
@@ -113,15 +117,47 @@ impl BootstrapConfig {
     }
 }
 
+fn worktree_resolver_for_config(
+    config: &BootstrapConfig,
+    prefs: Option<Arc<dyn PreferenceRepository>>,
+) -> Option<WorktreesBaseResolver> {
+    if config.sandbox || config.worktrees_base_dir.is_some() {
+        return None;
+    }
+    Some(worktree_root::build_worktrees_base_resolver(prefs))
+}
+
 pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, RegistryError> {
+    let prefs: Option<Arc<dyn PreferenceRepository>> =
+        (!config.sandbox && config.worktrees_base_dir.is_none()).then(|| {
+            Arc::new(LazyPrefsRepository::for_path(config.prefs_db_path.clone()))
+                as Arc<dyn PreferenceRepository>
+        });
+    build_registry_with_optional_prefs(config, prefs)
+}
+
+pub fn build_registry_with_prefs(
+    config: &BootstrapConfig,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<FrozenPluginRegistry, RegistryError> {
+    build_registry_with_optional_prefs(config, Some(prefs))
+}
+
+fn build_registry_with_optional_prefs(
+    config: &BootstrapConfig,
+    prefs: Option<Arc<dyn PreferenceRepository>>,
+) -> Result<FrozenPluginRegistry, RegistryError> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_workspace_plugin(Arc::new(GitWorktreePlugin::with_bases(
+    let resolver = worktree_resolver_for_config(config, prefs);
+    builder.register_workspace_plugin(Arc::new(GitWorktreePlugin::with_bases_and_resolver(
         config.worktrees_base_dir.clone(),
         config.shadow_base_dir.clone(),
+        resolver.clone(),
     )))?;
-    builder.register_workspace_plugin(Arc::new(ShadowCopyPlugin::with_bases(
+    builder.register_workspace_plugin(Arc::new(ShadowCopyPlugin::with_bases_and_resolver(
         config.worktrees_base_dir.clone(),
         config.shadow_base_dir.clone(),
+        resolver,
     )))?;
 
     let disabled = config.acp_explicitly_disabled();
@@ -196,19 +232,16 @@ pub fn build_prefs_repository(
     )))
 }
 
-fn build_routing_patch_and_snapshot_with_snapshots_base(
+fn build_routing_isolator_with_resolver(
     worktrees_base_dir: Option<&PathBuf>,
     shadow_base_dir: Option<&PathBuf>,
     snapshots_base_dir: Option<&PathBuf>,
-) -> (
-    Arc<dyn WorktreePatchPort>,
-    Arc<dyn WorkspaceSnapshotPort>,
-    PathBuf,
-) {
-    let git_patch = match worktrees_base_dir {
-        Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base.clone())),
-        None => Arc::new(GitWorktreeDriver::new()),
-    };
+    worktrees_resolver: Option<WorktreesBaseResolver>,
+) -> (Arc<RoutingWorkspaceIsolator>, PathBuf) {
+    let git_patch = Arc::new(worktree_root::build_git_worktree_driver(
+        worktrees_base_dir.map(PathBuf::as_path),
+        worktrees_resolver,
+    ));
     let shadow_patch = match shadow_base_dir {
         Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
         None => Arc::new(ShadowCopyIsolator::new()),
@@ -221,29 +254,50 @@ fn build_routing_patch_and_snapshot_with_snapshots_base(
         RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
             .with_snapshots_base_dir(snapshots_base.clone()),
     );
-    (isolator.clone(), isolator, snapshots_base)
+    (isolator, snapshots_base)
 }
 
-fn build_routing_patch_and_snapshot(
+fn build_routing_patch_and_snapshot_with_snapshots_base(
     worktrees_base_dir: Option<&PathBuf>,
     shadow_base_dir: Option<&PathBuf>,
+    snapshots_base_dir: Option<&PathBuf>,
+    worktrees_resolver: Option<WorktreesBaseResolver>,
 ) -> (
     Arc<dyn WorktreePatchPort>,
     Arc<dyn WorkspaceSnapshotPort>,
     PathBuf,
 ) {
-    build_routing_patch_and_snapshot_with_snapshots_base(worktrees_base_dir, shadow_base_dir, None)
+    let (isolator, snapshots_base) = build_routing_isolator_with_resolver(
+        worktrees_base_dir,
+        shadow_base_dir,
+        snapshots_base_dir,
+        worktrees_resolver,
+    );
+    (isolator.clone(), isolator, snapshots_base)
+}
+
+fn workspace_routing_factory_with_prefs(
+    prefs: Option<Arc<dyn PreferenceRepository>>,
+) -> WorkspaceRoutingFactory {
+    Arc::new(
+        move |worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
+            let resolver = worktrees_base_dir
+                .is_none()
+                .then(|| worktree_root::build_worktrees_base_resolver(prefs.clone()));
+            let (patch, snapshot, _) = build_routing_patch_and_snapshot_with_snapshots_base(
+                worktrees_base_dir.as_ref(),
+                shadow_base_dir.as_ref(),
+                snapshots_base_dir.as_ref(),
+                resolver,
+            );
+            (patch, snapshot)
+        },
+    )
 }
 
 pub fn workspace_routing_factory() -> WorkspaceRoutingFactory {
-    Arc::new(|worktrees_base_dir, shadow_base_dir, snapshots_base_dir| {
-        let (patch, snapshot, _) = build_routing_patch_and_snapshot_with_snapshots_base(
-            worktrees_base_dir.as_ref(),
-            shadow_base_dir.as_ref(),
-            snapshots_base_dir.as_ref(),
-        );
-        (patch, snapshot)
-    })
+    let lazy_prefs: Arc<dyn PreferenceRepository> = Arc::new(LazyPrefsRepository::from_env());
+    workspace_routing_factory_with_prefs(Some(lazy_prefs))
 }
 
 pub fn engine_deps_for_storage(
@@ -317,9 +371,29 @@ pub fn build_engine_dependencies_with_prefs(
     prefs: Arc<dyn PreferenceRepository>,
 ) -> EngineDependencies {
     let ws_plugin = registry.select_workspace_plugin(&config.cwd);
-    let workspace = ws_plugin
-        .map(|p| p.workspace_isolator())
-        .unwrap_or_else(|| Arc::new(GitWorktreeDriver::new()));
+    let worktree_resolver = worktree_resolver_for_config(config, Some(Arc::clone(&prefs)));
+    let (routing_isolator, snapshots_base_dir) = build_routing_isolator_with_resolver(
+        config.worktrees_base_dir.as_ref(),
+        config.shadow_base_dir.as_ref(),
+        None,
+        worktree_resolver.clone(),
+    );
+    let workspace: Arc<dyn WorkspaceIsolationPort> = match ws_plugin {
+        Some(plugin)
+            if worktree_resolver.is_some()
+                && matches!(
+                    plugin.id(),
+                    "workspace.git_worktree" | "workspace.shadow_copy"
+                ) =>
+        {
+            Arc::clone(&routing_isolator) as Arc<dyn WorkspaceIsolationPort>
+        }
+        Some(plugin) => plugin.workspace_isolator(),
+        None if worktree_resolver.is_some() => {
+            Arc::clone(&routing_isolator) as Arc<dyn WorkspaceIsolationPort>
+        }
+        None => Arc::new(GitWorktreeDriver::new()),
+    };
     let git_inspector = ws_plugin
         .map(|p| p.git_inspector())
         .unwrap_or_else(|| Arc::new(GitCliInspector::new()));
@@ -404,10 +478,11 @@ pub fn build_engine_dependencies_with_prefs(
         )),
     );
 
-    let (worktree_patch, worktree_snapshot, snapshots_base_dir) = build_routing_patch_and_snapshot(
-        config.worktrees_base_dir.as_ref(),
-        config.shadow_base_dir.as_ref(),
-    );
+    let worktree_patch: Arc<dyn WorktreePatchPort> =
+        Arc::clone(&routing_isolator) as Arc<dyn WorktreePatchPort>;
+    let worktree_snapshot: Arc<dyn WorkspaceSnapshotPort> = routing_isolator;
+    let routing_factory =
+        workspace_routing_factory_with_prefs((!config.sandbox).then(|| Arc::clone(&prefs)));
 
     EngineDependencies {
         storage,
@@ -417,7 +492,7 @@ pub fn build_engine_dependencies_with_prefs(
         workspace,
         worktree_patch: Some(worktree_patch),
         worktree_snapshot: Some(worktree_snapshot),
-        workspace_routing_factory: Some(workspace_routing_factory()),
+        workspace_routing_factory: Some(routing_factory),
         git_inspector,
         shell: Arc::new(PtyShellExecutor::new()),
         subagent_observer,
@@ -755,7 +830,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
         build_prefs_repository(&config)?
     };
 
-    let registry = build_registry(&config)?;
+    let registry = build_registry_with_prefs(&config, Arc::clone(&prefs))?;
     registry.start_all().await?;
 
     let run_res = dispatch_cli(cli.command, &config, &registry, prefs).await;
