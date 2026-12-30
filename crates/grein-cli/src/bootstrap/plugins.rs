@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use grein_acp::{AgentDriverFactory, StdioAgentDriverFactory};
-use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, ShadowCopyIsolator};
+use grein_workspace::driver::{
+    GitCliInspector, GitWorktreeDriver, ShadowCopyIsolator, WorktreesBaseResolver,
+};
 use grein_workspace::environment::{EnvironmentDetector, WorkspaceEnvironment};
 use grein_workspace::port::{GitInspectorPort, WorkspaceIsolationPort};
 use grein_workspace::RoutingWorkspaceIsolator;
@@ -424,13 +426,15 @@ impl Default for GitWorktreePlugin {
 fn build_routing_isolator(
     worktrees_base: Option<PathBuf>,
     shadow_base: Option<PathBuf>,
+    worktrees_resolver: Option<WorktreesBaseResolver>,
 ) -> Arc<dyn WorkspaceIsolationPort> {
-    if worktrees_base.is_none() && shadow_base.is_none() {
+    if worktrees_base.is_none() && shadow_base.is_none() && worktrees_resolver.is_none() {
         return Arc::new(RoutingWorkspaceIsolator::new());
     }
-    let git = match worktrees_base {
-        Some(base) => GitWorktreeDriver::with_worktrees_base(base),
-        None => GitWorktreeDriver::new(),
+    let git = match (worktrees_base, worktrees_resolver) {
+        (Some(base), _) => GitWorktreeDriver::with_worktrees_base(base),
+        (None, Some(resolver)) => GitWorktreeDriver::with_worktrees_resolver(resolver),
+        (None, None) => GitWorktreeDriver::new(),
     };
     let shadow = match shadow_base {
         Some(base) => ShadowCopyIsolator::with_shadow_base(base),
@@ -448,9 +452,17 @@ impl GitWorktreePlugin {
     }
 
     pub fn with_bases(worktrees_base: Option<PathBuf>, shadow_base: Option<PathBuf>) -> Self {
+        Self::with_bases_and_resolver(worktrees_base, shadow_base, None)
+    }
+
+    pub fn with_bases_and_resolver(
+        worktrees_base: Option<PathBuf>,
+        shadow_base: Option<PathBuf>,
+        worktrees_resolver: Option<WorktreesBaseResolver>,
+    ) -> Self {
         Self {
             id: "workspace.git_worktree".to_string(),
-            isolator: build_routing_isolator(worktrees_base, shadow_base),
+            isolator: build_routing_isolator(worktrees_base, shadow_base, worktrees_resolver),
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
@@ -500,9 +512,17 @@ impl ShadowCopyPlugin {
     }
 
     pub fn with_bases(worktrees_base: Option<PathBuf>, shadow_base: Option<PathBuf>) -> Self {
+        Self::with_bases_and_resolver(worktrees_base, shadow_base, None)
+    }
+
+    pub fn with_bases_and_resolver(
+        worktrees_base: Option<PathBuf>,
+        shadow_base: Option<PathBuf>,
+        worktrees_resolver: Option<WorktreesBaseResolver>,
+    ) -> Self {
         Self {
             id: "workspace.shadow_copy".to_string(),
-            isolator: build_routing_isolator(worktrees_base, shadow_base),
+            isolator: build_routing_isolator(worktrees_base, shadow_base, worktrees_resolver),
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
