@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::app::tower_inbox::{is_http_or_https_url, TowerInboxRow, TowerRowKey};
+use crate::app::tower_inbox::{
+    is_http_or_https_url, sanitize_target_for_notice, TowerInboxRow, TowerRowKey,
+};
 use crate::app::tower_rows::{
     TowerFilter, TowerHitRow, TowerPermissionMode, TowerRow, TowerSnapshot,
 };
@@ -29,6 +32,23 @@ pub fn format_tower_permission_preview(description: &str, tool_name: Option<&str
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn filter_recent_rows(rows: &[TowerRow]) -> (Vec<TowerRow>, usize) {
+    let mut hidden_quiet_count = 0usize;
+    let visible = rows
+        .iter()
+        .filter(|r| {
+            if r.is_visible_in_recent() {
+                true
+            } else {
+                hidden_quiet_count += 1;
+                false
+            }
+        })
+        .cloned()
+        .collect();
+    (visible, hidden_quiet_count)
+}
+
 pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> TowerSnapshot {
     if filter == TowerFilter::Inbox {
         return TowerSnapshot {
@@ -43,44 +63,22 @@ pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> Tower
     } else {
         Vec::new()
     };
-    if filter == TowerFilter::All {
-        return TowerSnapshot {
-            inbox_rows,
-            hidden_quiet_count: 0,
-            ..base.clone()
-        };
-    }
-    if filter == TowerFilter::Recent {
-        let mut hidden_quiet_count = 0usize;
-        let rows = base
-            .rows
-            .iter()
-            .filter(|r| {
-                if r.is_visible_in_recent() {
-                    true
-                } else {
-                    hidden_quiet_count += 1;
-                    false
-                }
-            })
-            .cloned()
-            .collect();
-        return TowerSnapshot {
-            rows,
-            inbox_rows,
-            hidden_quiet_count,
-            ..base.clone()
-        };
-    }
+    let (rows, hidden_quiet_count) = match filter {
+        TowerFilter::All => (base.rows.clone(), 0),
+        TowerFilter::Recent => filter_recent_rows(&base.rows),
+        _ => (
+            base.rows
+                .iter()
+                .filter(|r| filter.matches(r.phase_tone))
+                .cloned()
+                .collect(),
+            0,
+        ),
+    };
     TowerSnapshot {
-        rows: base
-            .rows
-            .iter()
-            .filter(|r| filter.matches(r.phase_tone))
-            .cloned()
-            .collect(),
+        rows,
         inbox_rows,
-        hidden_quiet_count: 0,
+        hidden_quiet_count,
         ..base.clone()
     }
 }
@@ -199,8 +197,55 @@ pub fn current_selected_inbox_row<'a>(
     snapshot.inbox_row_at(state.selected_row)
 }
 
+pub fn resolve_feature_inbox_jump_thread(
+    row: &TowerInboxRow,
+    thread_cwds: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(tid) = row
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(tid.to_string());
+    }
+    let target_ws = row
+        .workspace_root
+        .as_deref()
+        .map(|p| p.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty())?;
+    let mut matches: Vec<&str> = thread_cwds
+        .iter()
+        .filter(|(_, cwd)| cwd.trim().trim_end_matches('/') == target_ws)
+        .map(|(tid, _)| tid.as_str())
+        .collect();
+    matches.sort_unstable();
+    matches.first().map(|tid| (*tid).to_string())
+}
+
+fn push_open_http_target_effects(raw: &str, effects: &mut Vec<HostEffect>) {
+    match prepare_link_target(raw) {
+        Ok(ValidatedLinkTarget::Url(url)) => {
+            effects.push(HostEffect::QueueAction(AppAction::OpenLink { url }));
+            effects.push(HostEffect::ShowNotice {
+                kind: NoticeKind::Info,
+                message: "Opening target link...".to_string(),
+                detail: None,
+            });
+        }
+        Ok(ValidatedLinkTarget::FilePath(_)) | Err(_) => {
+            effects.push(HostEffect::ShowNotice {
+                kind: NoticeKind::Warning,
+                message: format!("Invalid target URL: {raw}"),
+                detail: None,
+            });
+        }
+    }
+}
+
 pub fn finalize_feature_open_inbox_target(
     snapshot: &TowerSnapshot,
+    thread_cwds: &HashMap<String, String>,
     item_id: &str,
     effects: &mut Vec<HostEffect>,
 ) {
@@ -221,26 +266,16 @@ pub fn finalize_feature_open_inbox_target(
         return;
     };
     if is_http_or_https_url(raw) {
-        match prepare_link_target(raw) {
-            Ok(ValidatedLinkTarget::Url(url)) => {
-                effects.push(HostEffect::QueueAction(AppAction::OpenLink { url }));
-            }
-            Ok(ValidatedLinkTarget::FilePath(_)) | Err(_) => {
-                effects.push(HostEffect::ShowNotice {
-                    kind: NoticeKind::Warning,
-                    message: format!("Invalid target URL: {raw}"),
-                    detail: None,
-                });
-            }
-        }
+        push_open_http_target_effects(raw, effects);
         return;
     }
-    if let Some(ref tid) = row.thread_id {
-        effects.push(HostEffect::SwitchThread(tid.clone()));
+    let safe_target = sanitize_target_for_notice(raw);
+    if let Some(tid) = resolve_feature_inbox_jump_thread(row, thread_cwds) {
+        effects.push(HostEffect::SwitchThread(tid));
     }
     effects.push(HostEffect::ShowNotice {
         kind: NoticeKind::Info,
-        message: format!("Local target: {raw}"),
+        message: format!("Local target: {safe_target}"),
         detail: None,
     });
 }

@@ -190,6 +190,58 @@ fn skips_injection_when_user_already_configured_grein_mcp_server() {
 }
 
 #[test]
+fn skips_injection_when_user_configured_grein_case_insensitively() {
+    for configured_name in ["Grein", "GREIN", " grein "] {
+        let mut prepared = empty_prepared_spawn();
+        prepared.mcp_servers.push(AcpMcpServer::Stdio {
+            name: configured_name.to_string(),
+            command: "/custom/grein".to_string(),
+            args: vec!["mcp".to_string()],
+            env: Vec::new(),
+        });
+        let sock = PathBuf::from("/tmp/grein.sock");
+        let bin = PathBuf::from("/usr/local/bin/grein");
+        let ws = PathBuf::from("/work/repo");
+        let ctx = GreinMcpInjectContext {
+            daemon_socket_path: Some(&sock),
+            bin_override: Some(&bin),
+            thread_id: "thread-1",
+            workspace_root: &ws,
+            auto_inject_env: None,
+            current_exe: None,
+            path_env: None,
+        };
+
+        let injected = maybe_inject_grein_mcp_server_with(&mut prepared, &ctx, |_| None);
+
+        assert!(!injected, "expected dedupe for `{configured_name}`");
+        assert_eq!(prepared.mcp_servers.len(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn skips_non_executable_current_exe_and_falls_back_to_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let non_exec = temp.path().join("grein-non-exec");
+    std::fs::write(&non_exec, "#!/bin/sh\nexit 0\n").expect("write non-exec");
+    let mut perms = std::fs::metadata(&non_exec).expect("meta").permissions();
+    perms.set_mode(0o644);
+    std::fs::set_permissions(&non_exec, perms).expect("chmod 0644");
+
+    let path_dir = temp.path().join("bin");
+    std::fs::create_dir_all(&path_dir).expect("mkdir bin");
+    let path_bin = path_dir.join("grein");
+    create_fake_executable(&path_bin);
+
+    let resolved = resolve_grein_executable_with(None, Some(&non_exec), Some(path_dir.as_os_str()));
+
+    assert_eq!(resolved.as_deref(), Some(path_bin.as_path()));
+}
+
+#[test]
 fn skips_injection_when_daemon_socket_path_is_none() {
     let mut prepared = empty_prepared_spawn();
     let bin = PathBuf::from("/usr/local/bin/grein");
@@ -238,6 +290,7 @@ async fn prepare_profile_spawn_for_thread_injects_only_when_daemon_socket_config
     let temp = tempfile::tempdir().expect("tempdir");
     let ws = temp.path().join("workspace");
     std::fs::create_dir_all(&ws).expect("mkdir ws");
+    let expected_ws = std::fs::canonicalize(&ws).unwrap_or_else(|_| ws.clone());
     let fake_bin = temp.path().join("grein");
     create_fake_executable(&fake_bin);
     let socket_path = temp.path().join("daemon.sock");
@@ -297,7 +350,10 @@ async fn prepare_profile_spawn_for_thread_injects_only_when_daemon_socket_config
     assert!(env
         .iter()
         .any(|e| e.name == ENV_THREAD_ID && e.value == created.thread_id));
-    assert!(env
-        .iter()
-        .any(|e| e.name == ENV_WORKSPACE_ROOT && e.value == ws.to_string_lossy()));
+    assert!(
+        env.iter()
+            .any(|e| e.name == ENV_WORKSPACE_ROOT && e.value == expected_ws.to_string_lossy()),
+        "expected {ENV_WORKSPACE_ROOT}={} in {env:?}",
+        expected_ws.display()
+    );
 }

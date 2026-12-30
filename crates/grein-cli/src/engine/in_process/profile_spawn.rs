@@ -93,6 +93,17 @@ impl PolicyResolverPort for DefaultPolicyResolver {
     }
 }
 
+fn build_base_acp_spawn(workspace_dir: &Path, base_cfg: &AcpBackendConfig) -> AcpSpawnConfig {
+    let mut spawn = AcpSpawnConfig::new(&base_cfg.command, base_cfg.args.clone())
+        .with_cwd(workspace_dir)
+        .without_env("CLAUDECODE")
+        .without_env("CLAUDE_CODE_ENTRYPOINT");
+    if let Some(method) = base_cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
+        spawn = spawn.with_auth_method(method);
+    }
+    spawn
+}
+
 impl EngineRuntime {
     pub(super) fn driver_scope_key_for_thread(&self, thread: &Thread) -> String {
         let (root_id, profile_id) = self.resolve_thread_root_and_profile(thread);
@@ -110,18 +121,10 @@ impl EngineRuntime {
         let cfg = self.resolve_profile_config_or_default(&profile_id);
         let scope_key = root_id.0.to_string();
         let workspace_dir = self.resolve_thread_cwd(thread);
-
-        let mut base_spawn = AcpSpawnConfig::new(&base_cfg.command, base_cfg.args.clone())
-            .with_cwd(&workspace_dir)
-            .without_env("CLAUDECODE")
-            .without_env("CLAUDE_CODE_ENTRYPOINT");
-        if let Some(method) = base_cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
-            base_spawn = base_spawn.with_auth_method(method);
-        }
+        let base_spawn = build_base_acp_spawn(&workspace_dir, base_cfg);
 
         let isolation = self.driver_registry.isolation_for(cfg.isolation.backend);
         let driver_scope_key = isolation.driver_scope_key(&cfg, &scope_key);
-
         let state_dir = self.state_dir();
         let daemon_socket_path = self.daemon_socket_path();
         let grein_bin_override = self.grein_bin_override.clone();
@@ -137,12 +140,15 @@ impl EngineRuntime {
                 base_spawn,
                 &state_dir,
             )?;
+            let inject_input = super::grein_mcp_inject::GreinMcpBlockingInput {
+                daemon_socket_path: daemon_socket_path.as_deref(),
+                bin_override: grein_bin_override.as_deref(),
+                thread_id: &thread_id_str,
+                workspace_root: &workspace_root,
+            };
             super::grein_mcp_inject::maybe_inject_grein_mcp_server_blocking(
                 &mut prepared,
-                daemon_socket_path.as_deref(),
-                grein_bin_override.as_deref(),
-                &thread_id_str,
-                &workspace_root,
+                &inject_input,
             );
             Ok::<_, String>(prepared)
         })

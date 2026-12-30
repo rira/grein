@@ -541,10 +541,12 @@ impl App {
                 self.open_inbox_item_target(&item_id);
             }
             TowerControlIntent::AckInboxItem(item_id) => {
+                self.advance_tower_selection_after_inbox_action(&item_id);
                 self.pending_actions
                     .push_back(AppAction::AckInboxItem { id: item_id });
             }
             TowerControlIntent::DismissInboxItem(item_id) => {
+                self.advance_tower_selection_after_inbox_action(&item_id);
                 self.pending_actions
                     .push_back(AppAction::DismissInboxItem { id: item_id });
             }

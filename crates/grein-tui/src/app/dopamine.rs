@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{IsTerminal, Write};
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,7 @@ use super::types::{App, FocusedPane};
 
 pub const DEFAULT_COPY_FLASH_TTL: Duration = Duration::from_millis(150);
 pub const INBOX_NOTIFY_COOLDOWN: Duration = Duration::from_secs(5);
+pub const MAX_NOTIFIED_INBOX_IDS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnreadBadge {
@@ -108,6 +109,7 @@ pub struct DopamineState {
     pub desktop_notifications: bool,
     pub turn_metrics: TurnMetricsTracker,
     pub notified_inbox_ids: HashSet<String>,
+    pub notified_inbox_order: VecDeque<String>,
     pub last_inbox_notify_at: Option<Instant>,
 }
 
