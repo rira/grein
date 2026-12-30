@@ -144,6 +144,7 @@ fn build_tower_snapshot_sorts_by_urgency_and_tie_breakers() {
         active_thread_id: "t-idle-active",
         unread_attention_or_dirty: &unread,
         profile_overrides: &profile_overrides,
+        inbox_items: &[],
     };
 
     let snapshot = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::All);
@@ -234,6 +235,7 @@ fn filters_preserve_scoped_summary_counters() {
         active_thread_id: "t-idle",
         unread_attention_or_dirty: &unread,
         profile_overrides: &profile_overrides,
+        inbox_items: &[],
     };
 
     let attn = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::Attention);
@@ -263,12 +265,14 @@ fn tower_filter_default_cycle_and_labels() {
     assert_eq!(TowerFilter::Recent.label(), "recent");
     assert_eq!(TowerFilter::Attention.label(), "attention");
     assert_eq!(TowerFilter::Active.label(), "active");
+    assert_eq!(TowerFilter::Inbox.label(), "inbox");
     assert_eq!(TowerFilter::All.label(), "all");
 
     assert_eq!(TowerFilter::Recent.next(), TowerFilter::All);
     assert_eq!(TowerFilter::All.next(), TowerFilter::Attention);
     assert_eq!(TowerFilter::Attention.next(), TowerFilter::Active);
-    assert_eq!(TowerFilter::Active.next(), TowerFilter::Recent);
+    assert_eq!(TowerFilter::Active.next(), TowerFilter::Inbox);
+    assert_eq!(TowerFilter::Inbox.next(), TowerFilter::Recent);
 }
 
 #[test]
@@ -351,6 +355,7 @@ fn recent_filter_hides_stale_or_untouched_idle_threads_and_keeps_active_signals(
         active_thread_id: "t-stale-idle",
         unread_attention_or_dirty: &unread,
         profile_overrides: &profile_overrides,
+        inbox_items: &[],
     };
 
     let recent = build_tower_snapshot_with_recency(
@@ -454,6 +459,7 @@ fn stalled_ranks_between_permission_and_error_and_stays_in_attention_and_recent(
         active_thread_id: "t-idle",
         unread_attention_or_dirty: &unread,
         profile_overrides: &profiles,
+        inbox_items: &[],
     };
     let all = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::All);
     let ids: Vec<&str> = all.rows.iter().map(|r| r.thread_id.as_str()).collect();

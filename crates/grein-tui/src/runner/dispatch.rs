@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use crate::app::{normalize_custom_name, AppAction};
 use crate::engine_port::{PreferencesPort, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
+use super::dispatch_inbox::try_dispatch_inbox_action;
 use super::dispatch_prefs::try_dispatch_pref_action;
 use super::dispatch_race::try_dispatch_race_action;
 use super::dispatch_snapshots::try_dispatch_snapshot_action;
@@ -110,6 +111,10 @@ pub(super) fn dispatch_action(
         Err(rest) => rest,
     };
     let action = match try_dispatch_snapshot_action(&engine, action, &local_ev_tx) {
+        Ok(()) => return,
+        Err(rest) => rest,
+    };
+    let action = match try_dispatch_inbox_action(&engine, action, &local_ev_tx) {
         Ok(()) => return,
         Err(rest) => rest,
     };
@@ -849,6 +854,9 @@ pub(super) fn dispatch_action(
         | AppAction::RewindAndForkSnapshot { .. }
         | AppAction::RestoreSnapshot { .. }
         | AppAction::SetSnapshotPinned { .. }
+        | AppAction::FetchInboxItems
+        | AppAction::AckInboxItem { .. }
+        | AppAction::DismissInboxItem { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }

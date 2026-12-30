@@ -1,9 +1,12 @@
 use std::time::Instant;
 
+use crate::app::tower_inbox::{is_http_or_https_url, TowerInboxRow, TowerRowKey};
 use crate::app::tower_rows::{
     TowerFilter, TowerHitRow, TowerPermissionMode, TowerRow, TowerSnapshot,
 };
+use crate::app::AppAction;
 use crate::features::spi::{HostEffect, NoticeKind};
+use crate::link_opener::{prepare_link_target, ValidatedLinkTarget};
 
 use super::{
     ArmedProtectedApproval, ControlTowerState, TowerControlIntent, TowerDispatchResult,
@@ -27,8 +30,22 @@ pub fn format_tower_permission_preview(description: &str, tool_name: Option<&str
 }
 
 pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> TowerSnapshot {
+    if filter == TowerFilter::Inbox {
+        return TowerSnapshot {
+            rows: Vec::new(),
+            inbox_rows: base.inbox_rows.clone(),
+            hidden_quiet_count: 0,
+            ..base.clone()
+        };
+    }
+    let inbox_rows = if filter.shows_inbox() {
+        base.inbox_rows.clone()
+    } else {
+        Vec::new()
+    };
     if filter == TowerFilter::All {
         return TowerSnapshot {
+            inbox_rows,
             hidden_quiet_count: 0,
             ..base.clone()
         };
@@ -50,6 +67,7 @@ pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> Tower
             .collect();
         return TowerSnapshot {
             rows,
+            inbox_rows,
             hidden_quiet_count,
             ..base.clone()
         };
@@ -61,6 +79,7 @@ pub fn filter_tower_snapshot(base: &TowerSnapshot, filter: TowerFilter) -> Tower
             .filter(|r| filter.matches(r.phase_tone))
             .cloned()
             .collect(),
+        inbox_rows,
         hidden_quiet_count: 0,
         ..base.clone()
     }
@@ -87,31 +106,46 @@ pub fn apply_tower_layout(
 }
 
 pub fn sync_tower_selection(state: &mut ControlTowerState, snapshot: &TowerSnapshot) {
-    if snapshot.rows.is_empty() {
+    let total = snapshot.visible_len();
+    if total == 0 {
         state.selected_row = 0;
         state.selected_thread_id = None;
+        state.selected_row_key = None;
         state.armed_protected_approval = None;
         return;
     }
 
     let matched_idx = state
-        .selected_thread_id
-        .as_deref()
-        .and_then(|tid| snapshot.rows.iter().position(|r| r.thread_id == tid));
-    let new_idx = matched_idx.unwrap_or_else(|| state.selected_row.min(snapshot.rows.len() - 1));
-    let new_tid = snapshot.rows[new_idx].thread_id.clone();
-    let changed = state.selected_thread_id.as_deref() != Some(new_tid.as_str());
+        .selected_row_key
+        .as_ref()
+        .and_then(|key| snapshot.position_of_key(key))
+        .or_else(|| {
+            state
+                .selected_thread_id
+                .as_deref()
+                .and_then(|tid| snapshot.position_of_key(&TowerRowKey::Thread(tid.to_string())))
+        });
+    let new_idx = matched_idx.unwrap_or_else(|| state.selected_row.min(total - 1));
+    let Some(new_key) = snapshot.row_key_at(new_idx) else {
+        return;
+    };
+    let changed = state.selected_row_key.as_ref() != Some(&new_key);
 
     state.selected_row = new_idx;
-    state.selected_thread_id = Some(new_tid);
+    state.selected_thread_id = match &new_key {
+        TowerRowKey::Thread(tid) => Some(tid.clone()),
+        TowerRowKey::Inbox(_) => None,
+    };
+    state.selected_row_key = Some(new_key);
     if changed {
         state.selected_at = Instant::now();
         state.armed_protected_approval = None;
     } else if let Some(ref armed) = state.armed_protected_approval {
-        let still_matches = snapshot.rows[new_idx]
-            .pending_permission
-            .as_ref()
-            .is_some_and(|p| p.request_id == armed.request_id);
+        let still_matches = snapshot.thread_row_at(new_idx).is_some_and(|row| {
+            row.pending_permission
+                .as_ref()
+                .is_some_and(|p| p.request_id == armed.request_id)
+        });
         if !still_matches {
             state.armed_protected_approval = None;
         }
@@ -123,17 +157,25 @@ pub fn move_tower_selection(
     snapshot: &TowerSnapshot,
     target_idx: usize,
 ) {
-    if snapshot.rows.is_empty() {
+    let total = snapshot.visible_len();
+    if total == 0 {
         state.selected_row = 0;
         state.selected_thread_id = None;
+        state.selected_row_key = None;
         state.armed_protected_approval = None;
         return;
     }
-    let clamped = target_idx.min(snapshot.rows.len() - 1);
-    let new_tid = snapshot.rows[clamped].thread_id.clone();
-    let changed = state.selected_thread_id.as_deref() != Some(new_tid.as_str());
+    let clamped = target_idx.min(total - 1);
+    let Some(new_key) = snapshot.row_key_at(clamped) else {
+        return;
+    };
+    let changed = state.selected_row_key.as_ref() != Some(&new_key);
     state.selected_row = clamped;
-    state.selected_thread_id = Some(new_tid);
+    state.selected_thread_id = match &new_key {
+        TowerRowKey::Thread(tid) => Some(tid.clone()),
+        TowerRowKey::Inbox(_) => None,
+    };
+    state.selected_row_key = Some(new_key);
     state.ensure_selected_visible = true;
     if changed {
         state.selected_at = Instant::now();
@@ -146,7 +188,69 @@ pub fn current_selected_row<'a>(
     snapshot: &'a TowerSnapshot,
 ) -> Option<&'a TowerRow> {
     sync_tower_selection(state, snapshot);
-    snapshot.rows.get(state.selected_row)
+    snapshot.thread_row_at(state.selected_row)
+}
+
+pub fn current_selected_inbox_row<'a>(
+    state: &mut ControlTowerState,
+    snapshot: &'a TowerSnapshot,
+) -> Option<&'a TowerInboxRow> {
+    sync_tower_selection(state, snapshot);
+    snapshot.inbox_row_at(state.selected_row)
+}
+
+pub fn finalize_feature_open_inbox_target(
+    snapshot: &TowerSnapshot,
+    item_id: &str,
+    effects: &mut Vec<HostEffect>,
+) {
+    let Some(row) = snapshot.inbox_rows.iter().find(|r| r.item_id == item_id) else {
+        return;
+    };
+    let Some(raw) = row
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        effects.push(HostEffect::ShowNotice {
+            kind: NoticeKind::Info,
+            message: "Review item has no target URL or path".to_string(),
+            detail: None,
+        });
+        return;
+    };
+    if is_http_or_https_url(raw) {
+        match prepare_link_target(raw) {
+            Ok(ValidatedLinkTarget::Url(url)) => {
+                effects.push(HostEffect::QueueAction(AppAction::OpenLink { url }));
+            }
+            Ok(ValidatedLinkTarget::FilePath(_)) | Err(_) => {
+                effects.push(HostEffect::ShowNotice {
+                    kind: NoticeKind::Warning,
+                    message: format!("Invalid target URL: {raw}"),
+                    detail: None,
+                });
+            }
+        }
+        return;
+    }
+    if let Some(ref tid) = row.thread_id {
+        effects.push(HostEffect::SwitchThread(tid.clone()));
+    }
+    effects.push(HostEffect::ShowNotice {
+        kind: NoticeKind::Info,
+        message: format!("Local target: {raw}"),
+        detail: None,
+    });
+}
+
+pub fn remove_inbox_row_from_snapshot(snapshot: &mut TowerSnapshot, item_id: &str) {
+    let before = snapshot.inbox_rows.len();
+    snapshot.inbox_rows.retain(|r| r.item_id != item_id);
+    if snapshot.inbox_rows.len() < before {
+        snapshot.inbox_count = snapshot.inbox_count.saturating_sub(1);
+    }
 }
 
 pub fn handle_tower_permission_key(

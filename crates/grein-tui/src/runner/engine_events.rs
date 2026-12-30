@@ -760,6 +760,12 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             snapshots::on_snapshot_pruned(app, &thread_id, &snapshot_ids);
         }
+        TuiEngineEvent::ReviewItemUpdated { item } => {
+            super::engine_events_inbox::on_review_item_updated(app, *item);
+        }
+        TuiEngineEvent::ReviewItemRemoved { item_id } => {
+            super::engine_events_inbox::on_review_item_removed(app, item_id);
+        }
         TuiEngineEvent::SideQuestionChunk {
             question_id,
             text,

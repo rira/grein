@@ -49,11 +49,12 @@ pub(super) fn dispatch_hydrate_session(
         match engine.hydrate_session().await {
             Ok(session) => {
                 let active_tid = session.active_thread_id.clone();
-                let (meta_res, subagents_res, races_res, snaps_res) = tokio::join!(
+                let (meta_res, subagents_res, races_res, snaps_res, inbox_res) = tokio::join!(
                     engine.thread_metadata(),
                     engine.list_subagents(),
                     engine.list_races(),
                     engine.list_snapshots((!active_tid.is_empty()).then_some(active_tid.as_str())),
+                    engine.list_review_items(grein_core::ReviewInboxFilter::default()),
                 );
                 let meta = meta_res.unwrap_or_default();
                 let _ = local_ev_tx.send(RunnerLocalEvent::SessionHydrated { session, meta });
@@ -70,6 +71,12 @@ pub(super) fn dispatch_hydrate_session(
                             snapshots,
                         });
                     }
+                }
+                if let Ok(items) = inbox_res {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::InboxItemsLoaded {
+                        items,
+                        seed_silently: true,
+                    });
                 }
             }
             Err(err) => {

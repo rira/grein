@@ -397,16 +397,7 @@ fn command_keybind_and_mouse_double_click_integrate_cleanly() {
     app.apply_control_tower_layout(
         Some(0),
         0,
-        vec![
-            TowerHitRow {
-                screen_y: 4,
-                thread_id: "t1".to_string(),
-            },
-            TowerHitRow {
-                screen_y: 5,
-                thread_id: "t2".to_string(),
-            },
-        ],
+        vec![TowerHitRow::thread(4, "t1"), TowerHitRow::thread(5, "t2")],
     );
     assert!(app.handle_control_tower_press(Position::new(10, 5)));
     assert_eq!(
@@ -609,14 +600,7 @@ fn hidden_layout_preserves_state_and_tree_wheel_scroll_resets_tower() {
     crate::runner::rebuild_tree_nodes(&mut app);
 
     app.open_control_tower(TowerScope::Workspace);
-    app.apply_control_tower_layout(
-        Some(8),
-        5,
-        vec![TowerHitRow {
-            screen_y: 4,
-            thread_id: "t1".to_string(),
-        }],
-    );
+    app.apply_control_tower_layout(Some(8), 5, vec![TowerHitRow::thread(4, "t1")]);
 
     // Hidden frame (None max_scroll) must preserve scroll_y, max_scroll, and hit_map.
     app.apply_control_tower_layout(None, 0, Vec::new());
@@ -829,6 +813,11 @@ fn recent_filter_is_default_cycles_and_tracks_monotonic_activity() {
     assert_eq!(
         app.interaction.control_tower.as_ref().map(|t| t.filter),
         Some(TowerFilter::Active)
+    );
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction.control_tower.as_ref().map(|t| t.filter),
+        Some(TowerFilter::Inbox)
     );
 
     assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));

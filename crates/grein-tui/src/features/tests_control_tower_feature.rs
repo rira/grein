@@ -94,6 +94,8 @@ fn make_snapshot(rows: Vec<TowerRow>) -> TowerSnapshot {
     TowerSnapshot {
         total_threads: rows.len(),
         rows,
+        inbox_rows: Vec::new(),
+        inbox_count: 0,
         attention_count,
         active_count,
         idle_count,
@@ -439,16 +441,7 @@ fn esc_cascade_mouse_click_double_click_render_and_host_close() {
     feature.apply_layout(
         Some(4),
         0,
-        vec![
-            TowerHitRow {
-                screen_y: 6,
-                thread_id: "t2".to_string(),
-            },
-            TowerHitRow {
-                screen_y: 7,
-                thread_id: "t1".to_string(),
-            },
-        ],
+        vec![TowerHitRow::thread(6, "t2"), TowerHitRow::thread(7, "t1")],
     );
 
     let miss = feature.on_mouse(

@@ -1,5 +1,6 @@
 mod dispatch;
 mod dispatch_clipboard;
+mod dispatch_inbox;
 mod dispatch_loop;
 mod dispatch_prefs;
 mod dispatch_race;
@@ -7,6 +8,7 @@ mod dispatch_snapshots;
 mod dispatch_trace;
 mod dispatch_workspace;
 mod engine_events;
+mod engine_events_inbox;
 pub mod key_inspector;
 mod local_event_types;
 mod local_events;
@@ -501,6 +503,14 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
         Err(err) => {
             app.interaction.status_notice = Some(format!("Races sync failed: {err}"));
+        }
+    }
+    if let Ok(items) = engine
+        .list_review_items(grein_core::ReviewInboxFilter::default())
+        .await
+    {
+        if !items.is_empty() {
+            app.apply_inbox_items_snapshot(items, true);
         }
     }
     let active_tid = app.thread_store.active_thread_id.clone();

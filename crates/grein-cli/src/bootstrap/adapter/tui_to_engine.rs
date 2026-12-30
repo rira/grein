@@ -12,11 +12,11 @@ use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
     EnqueueTurnResult, HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot,
     PtyScreenSnapshot, RaceId, RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest,
-    ResolveRaceWinnerResult, RestoreSnapshotRequest, RestoreSnapshotResult, RewindAndForkRequest,
-    RewindAndForkResult, SideQuestionContextMode, SideQuestionDispatchResult, SnapshotDiffSummary,
-    SnapshotId, StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
-    TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat,
-    WorktreeEntry,
+    ResolveRaceWinnerResult, ResolveReviewItemInput, RestoreSnapshotRequest, RestoreSnapshotResult,
+    ReviewInboxFilter, ReviewItem, RewindAndForkRequest, RewindAndForkResult,
+    SideQuestionContextMode, SideQuestionDispatchResult, SnapshotDiffSummary, SnapshotId,
+    StartRaceRequest, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent,
+    TuiEnginePort, UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -737,6 +737,20 @@ where
         pinned: bool,
     ) -> Result<bool, String> {
         self.set_snapshot_pinned_impl(snapshot_id, pinned).await
+    }
+
+    async fn list_review_items(
+        &self,
+        filter: ReviewInboxFilter,
+    ) -> Result<Vec<ReviewItem>, String> {
+        self.list_review_items_impl(filter).await
+    }
+
+    async fn resolve_review_item(
+        &self,
+        input: ResolveReviewItemInput,
+    ) -> Result<ReviewItem, String> {
+        self.resolve_review_item_impl(input).await
     }
 }
 

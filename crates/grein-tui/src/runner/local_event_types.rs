@@ -201,6 +201,13 @@ pub(crate) enum RunnerLocalEvent {
         snapshot_id: grein_core::SnapshotId,
         pinned: bool,
     },
+    InboxItemsLoaded {
+        items: Vec<grein_core::ReviewItem>,
+        seed_silently: bool,
+    },
+    InboxItemResolved {
+        item: Box<grein_core::ReviewItem>,
+    },
     PastedImagePathResolved {
         target: crate::app::PasteTarget,
         image: Option<grein_core::ImageAttachment>,

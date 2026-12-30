@@ -47,6 +47,7 @@ mod tests_subagent_pane;
 mod tests_tower_pane;
 #[cfg(test)]
 mod tests_trace_pane;
+pub mod tower_inbox;
 pub mod tower_pane;
 pub(crate) mod trace_bars;
 pub(crate) mod trace_pane;

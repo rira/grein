@@ -5,6 +5,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::control_tower::{ArmedProtectedApproval, ControlTowerState};
+use crate::app::tower_inbox::TowerInboxRow;
 use crate::app::tower_rows::{
     format_compact_tokens, TowerFilter, TowerHitRow, TowerPermissionMode, TowerPhaseTone, TowerRow,
     TowerScope, TowerSnapshot,
@@ -58,13 +59,13 @@ pub(crate) struct TowerViewInput<'a> {
     pub slot_badge: Option<&'a str>,
 }
 
-struct ColumnLayout {
-    thread_w: usize,
-    phase_w: usize,
-    sub_w: Option<usize>,
-    diff_w: Option<usize>,
-    burn_w: Option<usize>,
-    action_w: Option<usize>,
+pub(super) struct ColumnLayout {
+    pub(super) thread_w: usize,
+    pub(super) phase_w: usize,
+    pub(super) sub_w: Option<usize>,
+    pub(super) diff_w: Option<usize>,
+    pub(super) burn_w: Option<usize>,
+    pub(super) action_w: Option<usize>,
 }
 
 impl ColumnLayout {
@@ -112,7 +113,7 @@ impl ColumnLayout {
     }
 }
 
-fn selection_row_style(theme: &ThemePalette) -> Style {
+pub(super) fn selection_row_style(theme: &ThemePalette) -> Style {
     let sel_bg = theme.selection_bg;
     if sel_bg == Color::Reset {
         return Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
@@ -149,10 +150,11 @@ fn filter_pill_label(filter: TowerFilter) -> &'static str {
         TowerFilter::All => "[Filter: All]",
         TowerFilter::Attention => "[Filter: Attention]",
         TowerFilter::Active => "[Filter: Active]",
+        TowerFilter::Inbox => "[Filter: Inbox]",
     }
 }
 
-fn pad_text(text: &str, width: usize) -> String {
+pub(super) fn pad_text(text: &str, width: usize) -> String {
     let clipped = truncate_single_line(text, width);
     let pad = width.saturating_sub(display_width(&clipped));
     if pad == 0 {
@@ -162,7 +164,7 @@ fn pad_text(text: &str, width: usize) -> String {
     }
 }
 
-fn push_padded_spans(
+pub(super) fn push_padded_spans(
     out: &mut Vec<Span<'static>>,
     spans: Vec<Span<'static>>,
     target_w: usize,
@@ -220,6 +222,7 @@ fn format_summary_line(
         Span::styled(" · ", muted),
         Span::styled(format!("{} idle", snapshot.idle_count), muted),
     ];
+    super::tower_inbox::push_inbox_summary_pill(&mut spans, snapshot.inbox_count, theme);
     if width >= 56 {
         let sub_style = if snapshot.subagent_count > 0 {
             Style::default().fg(theme.accent)
@@ -324,7 +327,7 @@ fn format_action_cell(row: &TowerRow, theme: &ThemePalette) -> (String, Style) {
     }
 }
 
-fn format_tower_row_line(
+pub(super) fn format_tower_row_line(
     row: &TowerRow,
     cols: &ColumnLayout,
     selected: bool,
@@ -561,11 +564,16 @@ fn format_header_title(
 fn render_bottom_strip(
     f: &mut Frame,
     area: Rect,
+    selected_inbox: Option<&TowerInboxRow>,
     selected_row: Option<&TowerRow>,
     armed: Option<&ArmedProtectedApproval>,
     theme: &ThemePalette,
 ) {
     if area.width == 0 || area.height == 0 {
+        return;
+    }
+    if let Some(inbox) = selected_inbox {
+        super::tower_inbox::render_inbox_bottom_strip(f, area, inbox, theme);
         return;
     }
     let width = area.width as usize;
@@ -708,13 +716,20 @@ pub fn render_control_tower_pane(
 ) -> TowerPaneRenderResult {
     let snapshot = state.build_current_tower_snapshot(&tower.scope, tower.filter);
     let selected_row = tower
-        .selected_thread_id
-        .as_deref()
-        .and_then(|tid| snapshot.rows.iter().position(|r| r.thread_id == tid))
+        .selected_row_key
+        .as_ref()
+        .and_then(|key| snapshot.position_of_key(key))
+        .or_else(|| {
+            tower.selected_thread_id.as_deref().and_then(|tid| {
+                snapshot.position_of_key(&crate::app::tower_inbox::TowerRowKey::Thread(
+                    tid.to_string(),
+                ))
+            })
+        })
         .unwrap_or_else(|| {
             tower
                 .selected_row
-                .min(snapshot.rows.len().saturating_sub(1))
+                .min(snapshot.visible_len().saturating_sub(1))
         });
     let scope_label = match &tower.scope {
         TowerScope::Workspace => "Workspace".to_string(),
@@ -803,15 +818,17 @@ pub(crate) fn render_control_tower_with_snapshot(
         };
     }
 
-    let selected_idx =
-        (!snapshot.rows.is_empty()).then(|| input.selected_row.min(snapshot.rows.len() - 1));
-    let selected_row = selected_idx.and_then(|idx| snapshot.rows.get(idx));
-    let has_pending_perm = selected_row.is_some_and(|r| r.pending_permission.is_some());
+    let total_rows = snapshot.visible_len();
+    let selected_idx = (total_rows > 0).then(|| input.selected_row.min(total_rows - 1));
+    let selected_inbox = selected_idx.and_then(|idx| snapshot.inbox_row_at(idx));
+    let selected_row = selected_idx.and_then(|idx| snapshot.thread_row_at(idx));
+    let has_two_line_bottom =
+        selected_inbox.is_some() || selected_row.is_some_and(|r| r.pending_permission.is_some());
 
     let show_summary = inner.height >= 4;
     let show_col_header = inner.height >= 6;
     let bottom_h: u16 = if inner.height >= 5 {
-        if has_pending_perm && inner.height >= 6 {
+        if has_two_line_bottom && inner.height >= 6 {
             2
         } else {
             1
@@ -834,7 +851,7 @@ pub(crate) fn render_control_tower_with_snapshot(
     let bottom_area = chunks[2];
 
     let viewport_h = table_area.height as usize;
-    let max_scroll = snapshot.rows.len().saturating_sub(viewport_h);
+    let max_scroll = total_rows.saturating_sub(viewport_h);
     let mut scroll_y = input.scroll_y.min(max_scroll);
     if input.ensure_selected_visible && viewport_h > 0 {
         if let Some(sel) = selected_idx {
@@ -880,41 +897,23 @@ pub(crate) fn render_control_tower_with_snapshot(
         f.render_widget(Paragraph::new(top_lines), top_area);
     }
 
-    let mut hit_map = Vec::new();
-    if snapshot.rows.is_empty() {
-        let empty_msg = match input.filter {
-            TowerFilter::Recent => "  No recent activity in the last 30m (press f for All).",
-            TowerFilter::All => "  No threads in current scope.",
-            TowerFilter::Attention => "  No threads require attention.",
-            TowerFilter::Active => "  No active threads running.",
-        };
-        f.render_widget(
-            Paragraph::new(vec![
-                Line::raw(""),
-                Line::from(Span::styled(empty_msg, Style::default().fg(theme.muted))),
-            ]),
-            table_area,
-        );
-    } else {
-        let start = scroll_y.min(snapshot.rows.len());
-        let end = start.saturating_add(viewport_h).min(snapshot.rows.len());
-        let mut table_lines = Vec::with_capacity(end.saturating_sub(start));
-        for (offset, row) in snapshot.rows[start..end].iter().enumerate() {
-            let abs_idx = start + offset;
-            let is_selected = selected_idx == Some(abs_idx);
-            table_lines.push(format_tower_row_line(row, &cols, is_selected, width, theme));
-            hit_map.push(TowerHitRow {
-                screen_y: table_area.y + offset as u16,
-                thread_id: row.thread_id.clone(),
-            });
-        }
-        f.render_widget(Paragraph::new(table_lines), table_area);
-    }
+    let hit_map = super::tower_inbox::render_tower_table(
+        f,
+        table_area,
+        snapshot,
+        input.filter,
+        &cols,
+        selected_idx,
+        scroll_y,
+        width,
+        theme,
+    );
 
     if bottom_area.height > 0 {
         render_bottom_strip(
             f,
             bottom_area,
+            selected_inbox,
             selected_row,
             input.armed_protected_approval,
             theme,
