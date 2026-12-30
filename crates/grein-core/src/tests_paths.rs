@@ -801,3 +801,82 @@ fn validate_worktree_root_rejects_dangling_symlink_via_symlink_parent_traversal(
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn validate_worktree_root_canonicalizes_deepest_existing_prefix_and_case_variants() {
+    let root = unique_temp_dir("wt-canon-prefix");
+    let fake_home = root.join("AliceHome");
+    let repo = root.join("MyRepo");
+    let custom_dir = root.join("CustomWt");
+    fs::create_dir_all(&fake_home).expect("create fake home");
+    fs::create_dir_all(&repo).expect("create repo");
+    fs::create_dir_all(&custom_dir).expect("create custom dir");
+
+    let canon_custom = fs::canonicalize(&custom_dir).expect("canon custom");
+    assert_eq!(
+        validate_worktree_root_dir_with_home(&custom_dir, Some(&fake_home))
+            .expect("existing dir canonicalized"),
+        canon_custom
+    );
+    assert_eq!(
+        validate_worktree_root_dir_with_home(
+            &custom_dir.join("new-sub").join("leaf"),
+            Some(&fake_home)
+        )
+        .expect("nonexistent tail preserves canonicalized existing prefix"),
+        canon_custom.join("new-sub").join("leaf")
+    );
+
+    if root.join("customwt").is_dir() {
+        assert_eq!(
+            validate_worktree_root_dir_with_home(&root.join("customwt"), Some(&fake_home))
+                .expect("case-varied existing dir canonicalized"),
+            canon_custom
+        );
+        assert_eq!(
+            validate_worktree_root_dir_with_home(
+                &root.join("customwt").join("nested"),
+                Some(&fake_home)
+            )
+            .expect("case-varied existing prefix canonicalized"),
+            canon_custom.join("nested")
+        );
+        assert!(
+            validate_worktree_root_dir_with_home(&root.join("alicehome"), Some(&fake_home))
+                .is_err(),
+            "case-varied bare HOME must be rejected on case-insensitive filesystems"
+        );
+        assert!(
+            validate_worktree_root_for_repo_with_home(
+                &root.join("myrepo").join("wt"),
+                &repo,
+                Some(&fake_home)
+            )
+            .is_err(),
+            "case-varied nested repo worktree root must be rejected on case-insensitive filesystems"
+        );
+        if Path::new("/Applications").is_dir() {
+            assert!(
+                validate_worktree_root_dir_with_home(
+                    Path::new("/applications/grein-wt"),
+                    Some(&fake_home)
+                )
+                .is_err(),
+                "case-varied /applications/grein-wt must be rejected"
+            );
+        }
+        if Path::new("/private/etc").is_dir() {
+            assert!(
+                validate_worktree_root_dir_with_home(
+                    Path::new("/private/ETC/grein-wt"),
+                    Some(&fake_home)
+                )
+                .is_err(),
+                "case-varied /private/ETC/grein-wt must be rejected"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -201,7 +201,13 @@ fn step_normal_segment(
             original.display()
         ))),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            *resolved = candidate;
+            let canon_prefix = fs::canonicalize(&*resolved).map_err(|canon_err| {
+                CoreError::Validation(format!(
+                    "failed to canonicalize worktree root ancestor '{}': {canon_err}",
+                    resolved.display()
+                ))
+            })?;
+            *resolved = canon_prefix.join(seg);
             *missing_depth = 1;
             Ok(())
         }
@@ -256,6 +262,15 @@ fn resolve_canonical_path(path: &Path) -> Result<PathBuf> {
                 )?;
             }
         }
+    }
+
+    if missing_depth == 0 && !resolved.as_os_str().is_empty() {
+        resolved = fs::canonicalize(&resolved).map_err(|err| {
+            CoreError::Validation(format!(
+                "failed to canonicalize worktree root '{}': {err}",
+                resolved.display()
+            ))
+        })?;
     }
 
     Ok(resolved)
