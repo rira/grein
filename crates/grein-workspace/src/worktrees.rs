@@ -112,19 +112,19 @@ pub fn sanitize_worktree_dir_slug(branch: &str) -> String {
 }
 
 fn grein_managed_dirs_for_repo(repo_root: &Path, configured_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(configured_dirs.len() + 2);
-    if configured_dirs.is_empty() {
-        let active = grein_core::paths::worktrees_dir_for_repo(repo_root);
-        dirs.push(fs::canonicalize(&active).unwrap_or(active));
-    } else {
+    if !configured_dirs.is_empty() {
+        let mut dirs = Vec::with_capacity(configured_dirs.len());
         for raw in configured_dirs {
             let canon = fs::canonicalize(raw).unwrap_or_else(|_| raw.clone());
             if !dirs.contains(&canon) {
                 dirs.push(canon);
             }
         }
+        return dirs;
     }
 
+    let active = grein_core::paths::worktrees_dir_for_repo(repo_root);
+    let mut dirs = vec![fs::canonicalize(&active).unwrap_or(active)];
     let legacy_default = grein_core::paths::worktrees_dir_for_repo_with_base(
         &grein_core::paths::default_worktrees_base_dir(),
         repo_root,

@@ -28,8 +28,7 @@ use grein_core::prefs::{
 use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::driver::{
-    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
-    WorktreesBaseResolver,
+    GitCliInspector, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner, WorktreesBaseResolver,
 };
 use grein_workspace::{
     RoutingWorkspaceIsolator, WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
@@ -364,6 +363,33 @@ pub fn build_engine_dependencies(
     ))
 }
 
+fn select_workspace_isolator(
+    ws_plugin: Option<&Arc<dyn registry::WorkspacePlugin>>,
+    config: &BootstrapConfig,
+    worktree_resolver: Option<&WorktreesBaseResolver>,
+    routing_isolator: &Arc<RoutingWorkspaceIsolator>,
+) -> Arc<dyn WorkspaceIsolationPort> {
+    match ws_plugin {
+        Some(plugin)
+            if worktree_resolver.is_some()
+                && matches!(
+                    plugin.id(),
+                    "workspace.git_worktree" | "workspace.shadow_copy"
+                ) =>
+        {
+            Arc::clone(routing_isolator) as Arc<dyn WorkspaceIsolationPort>
+        }
+        Some(plugin) => plugin.workspace_isolator(),
+        None if worktree_resolver.is_some() => {
+            Arc::clone(routing_isolator) as Arc<dyn WorkspaceIsolationPort>
+        }
+        None => Arc::new(worktree_root::build_git_worktree_driver(
+            config.worktrees_base_dir.as_deref(),
+            None,
+        )),
+    }
+}
+
 pub fn build_engine_dependencies_with_prefs(
     storage: Arc<dyn SessionRepository>,
     config: &BootstrapConfig,
@@ -378,22 +404,12 @@ pub fn build_engine_dependencies_with_prefs(
         None,
         worktree_resolver.clone(),
     );
-    let workspace: Arc<dyn WorkspaceIsolationPort> = match ws_plugin {
-        Some(plugin)
-            if worktree_resolver.is_some()
-                && matches!(
-                    plugin.id(),
-                    "workspace.git_worktree" | "workspace.shadow_copy"
-                ) =>
-        {
-            Arc::clone(&routing_isolator) as Arc<dyn WorkspaceIsolationPort>
-        }
-        Some(plugin) => plugin.workspace_isolator(),
-        None if worktree_resolver.is_some() => {
-            Arc::clone(&routing_isolator) as Arc<dyn WorkspaceIsolationPort>
-        }
-        None => Arc::new(GitWorktreeDriver::new()),
-    };
+    let workspace = select_workspace_isolator(
+        ws_plugin,
+        config,
+        worktree_resolver.as_ref(),
+        &routing_isolator,
+    );
     let git_inspector = ws_plugin
         .map(|p| p.git_inspector())
         .unwrap_or_else(|| Arc::new(GitCliInspector::new()));

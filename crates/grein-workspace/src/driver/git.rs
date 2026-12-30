@@ -135,6 +135,12 @@ impl GitWorktreeDriver {
     }
 
     fn managed_worktrees_dirs_for_repo(&self, primary_root: &Path) -> Vec<PathBuf> {
+        if let Some(base) = &self.worktrees_base {
+            return vec![grein_core::paths::worktrees_dir_for_repo_with_base(
+                base,
+                primary_root,
+            )];
+        }
         let mut dirs = Vec::with_capacity(2);
         if let Ok(validated_base) = self.resolve_validated_worktrees_base(primary_root) {
             dirs.push(grein_core::paths::worktrees_dir_for_repo_with_base(
