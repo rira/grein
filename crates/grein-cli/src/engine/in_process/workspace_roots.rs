@@ -223,6 +223,9 @@ impl EngineRuntime {
         canonical_cwd: &Path,
         target_root: &Path,
     ) -> bool {
+        if thread.remote_target.is_some() {
+            return false;
+        }
         let mut candidates = Vec::new();
         if let Some(ws) = non_empty_trimmed(thread.workspace_root.as_deref()) {
             candidates.push(PathBuf::from(ws));

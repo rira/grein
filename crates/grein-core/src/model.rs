@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::remote_group::{GroupTarget, RemoteGroupTarget};
+
 macro_rules! define_id {
     ($name:ident) => {
         #[derive(
@@ -303,6 +305,8 @@ pub struct Thread {
     pub workspace_root: Option<String>,
     #[serde(default)]
     pub profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_target: Option<RemoteGroupTarget>,
 }
 
 impl Thread {
@@ -334,6 +338,7 @@ impl Thread {
             agent_provider: None,
             workspace_root: None,
             profile_id: None,
+            remote_target: None,
         }
     }
 
@@ -376,6 +381,12 @@ impl Thread {
     #[must_use]
     pub fn with_profile_id(mut self, profile_id: impl Into<String>) -> Self {
         self.profile_id = Some(profile_id.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_remote_target(mut self, remote_target: RemoteGroupTarget) -> Self {
+        self.remote_target = Some(remote_target);
         self
     }
 
@@ -446,5 +457,16 @@ impl Thread {
 
     pub fn profile_id(&self) -> Option<&str> {
         self.profile_id.as_deref()
+    }
+
+    pub fn remote_target(&self) -> Option<&RemoteGroupTarget> {
+        self.remote_target.as_ref()
+    }
+
+    pub fn group_target(&self) -> GroupTarget {
+        match &self.remote_target {
+            Some(target) => GroupTarget::Remote(target.clone()),
+            None => GroupTarget::Local,
+        }
     }
 }

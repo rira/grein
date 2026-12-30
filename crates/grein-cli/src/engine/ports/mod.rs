@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
 use grein_core::blackboard::BlackboardEntry;
-use grein_core::model::{RaceId, ReviewItemId, SnapshotId, ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ReviewItemId, SnapshotId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, CreateSnapshotRequest,
     EngineStreamEvent, EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot,
@@ -21,6 +21,7 @@ use grein_core::port::dto::{
     WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
+use grein_core::remote_group::RemoteGroupTarget;
 use grein_workspace::{WorkspaceSnapshotPort, WorktreePatchPort};
 use tokio::sync::mpsc;
 
@@ -184,6 +185,16 @@ pub trait ThreadUseCasePort: Send + Sync {
         _cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         self.create_group(title, parent_thread_id).await
+    }
+    async fn create_remote_group(
+        &self,
+        _title: String,
+        _parent_thread_id: Option<ThreadId>,
+        _target: RemoteGroupTarget,
+    ) -> Result<Thread, EngineError> {
+        Err(EngineError::Protocol(
+            "create_remote_group not supported".to_string(),
+        ))
     }
     async fn rename_thread(
         &self,

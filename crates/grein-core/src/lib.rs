@@ -9,6 +9,7 @@ pub mod paths;
 pub mod port;
 pub mod prefs;
 pub mod profiles;
+pub mod remote_group;
 pub mod review_inbox;
 pub mod storage;
 pub mod sync;
@@ -45,6 +46,7 @@ pub use profiles::{
     BadgeTone, IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,
     PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
 };
+pub use remote_group::{GroupTarget, RemoteGroupTarget, RemoteTargetKey};
 pub use review_inbox::{
     ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, ReviewItemKind, ReviewItemPriority,
     ReviewItemStatus, UpdateReviewItemInput, UpsertReviewItemInput, DEFAULT_REVIEW_INBOX_LIMIT,

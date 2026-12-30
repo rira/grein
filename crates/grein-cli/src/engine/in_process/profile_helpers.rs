@@ -7,6 +7,7 @@ use grein_core::model::{
 };
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, ThreadMeta};
 use grein_core::profiles::{validate_profile_name, ProfileConfig, DEFAULT_PROFILE_NAME};
+use grein_core::remote_group::RemoteGroupTarget;
 
 use super::super::types::{
     parse_typed_id, slugify_anchor, storage_err, thread_to_summary, EngineError,
@@ -209,6 +210,49 @@ impl EngineRuntime {
             .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
     }
 
+    pub(super) fn insert_remote_group_thread(
+        &self,
+        parent_node_id: NodeId,
+        default_title: String,
+        custom_name: Option<String>,
+        parent_thread_id: Option<ThreadId>,
+        profile_id: Option<String>,
+        remote_target: RemoteGroupTarget,
+    ) -> Result<Thread, EngineError> {
+        let anchor_title = custom_name.as_deref().unwrap_or(&default_title);
+        let anchor_id = AnchorId::new();
+        let anchor = Anchor {
+            level: 1,
+            title: anchor_title.to_string(),
+            slug: slugify_anchor(anchor_title),
+            line_number: 1,
+        };
+        self.storage
+            .insert_anchor(&anchor_id.0, &anchor)
+            .map_err(storage_err)?;
+
+        let mut thread = Thread::new(
+            ThreadId::new_v7(),
+            parent_node_id,
+            anchor_id,
+            parent_node_id,
+            ThreadStatus::Idle,
+        )
+        .with_kind(ThreadKind::Group)
+        .with_title(default_title)
+        .with_custom_name(custom_name)
+        .with_remote_target(remote_target);
+        thread.parent_thread_id = parent_thread_id;
+        if let Some(prof) = normalized_opt(profile_id.as_deref()) {
+            thread = thread.with_profile_id(prof);
+        }
+        self.storage.insert_thread(&thread).map_err(storage_err)?;
+        self.storage
+            .get_thread(&thread.id)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
+    }
+
     pub(super) fn resolve_default_provider_for_profile(
         &self,
         profile: &ProfileConfig,
@@ -280,6 +324,7 @@ impl EngineRuntime {
         if let Some(existing) = threads.iter().find(|t| {
             t.parent_thread_id.is_none()
                 && t.kind == ThreadKind::Group
+                && t.remote_target.is_none()
                 && self.thread_matches_workspace_target(t, canonical_cwd, target_root)
                 && normalized_opt(t.profile_id.as_deref())
                     .unwrap_or_else(|| DEFAULT_PROFILE_NAME.to_string())

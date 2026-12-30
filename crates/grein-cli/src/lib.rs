@@ -48,7 +48,10 @@ pub use engine::{
 pub use headless::{handle_agents, handle_status, handle_threads, AgentOutput, StatusOutput};
 pub use profiles_cmd::{handle_profile, handle_profile_with, run_default_editor};
 pub use remote::ssh_provider::SshSocketForwardProvider;
-pub use remote::{RemoteError, RemoteTarget, RemoteTransportPort, RemoteTunnelHandle};
+pub use remote::{
+    RemoteDaemonPoolPort, RemoteError, RemoteTarget, RemoteTransportPort, RemoteTunnelHandle,
+    SshRemoteDaemonPool,
+};
 pub use settings_cmd::{export_theme_string, handle_settings, handle_theme};
 pub use standalone::{create_in_process_client, run_standalone, InProcessClient, StandaloneError};
 

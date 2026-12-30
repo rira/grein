@@ -11,6 +11,7 @@ mod tests;
 
 pub use crate::model::{ReviewItemId, ThreadKind, ThreadStatus};
 pub use crate::profiles::ProfileSummary;
+pub use crate::remote_group::{GroupTarget, RemoteGroupTarget, RemoteTargetKey};
 pub use crate::review_inbox::{
     ResolveReviewItemInput, ReviewInboxFilter, ReviewItem, ReviewItemKind, ReviewItemPriority,
     ReviewItemStatus, UpdateReviewItemInput, UpsertReviewItemInput, DEFAULT_REVIEW_INBOX_LIMIT,

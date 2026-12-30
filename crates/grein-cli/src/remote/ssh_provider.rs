@@ -63,31 +63,76 @@ impl SshSocketForwardProvider {
         format!("ConnectTimeout={secs}")
     }
 
-    async fn probe_remote_socket(&self, host: &str) -> Result<PathBuf, RemoteError> {
-        let connect_opt = Self::connect_timeout_opt(self.probe_timeout);
+    pub(crate) fn build_probe_args(target: &RemoteTarget, probe_timeout: Duration) -> Vec<String> {
+        let connect_opt = Self::connect_timeout_opt(probe_timeout);
+        let mut args = vec![
+            "-T".to_string(),
+            "-o".to_string(),
+            "BatchMode=yes".to_string(),
+            "-o".to_string(),
+            connect_opt,
+            "-o".to_string(),
+            "RequestTTY=no".to_string(),
+            "-o".to_string(),
+            "ClearAllForwardings=yes".to_string(),
+        ];
+        if let Some(port) = target.port() {
+            args.push("-p".to_string());
+            args.push(port.to_string());
+        }
+        args.push("--".to_string());
+        args.push(target.ssh_destination());
+        args.extend([
+            "grein".to_string(),
+            "daemon".to_string(),
+            "status".to_string(),
+            "--json".to_string(),
+        ]);
+        args
+    }
+
+    pub(crate) fn build_tunnel_args(
+        target: &RemoteTarget,
+        local_socket: &Path,
+        remote_socket: &Path,
+        connect_timeout: Duration,
+    ) -> Vec<String> {
+        let forward_spec = format!("{}:{}", local_socket.display(), remote_socket.display());
+        let connect_opt = Self::connect_timeout_opt(connect_timeout);
+        let mut args = vec![
+            "-N".to_string(),
+            "-o".to_string(),
+            "BatchMode=yes".to_string(),
+            "-o".to_string(),
+            connect_opt,
+            "-o".to_string(),
+            "ExitOnForwardFailure=yes".to_string(),
+            "-o".to_string(),
+            "ServerAliveInterval=10".to_string(),
+            "-o".to_string(),
+            "ServerAliveCountMax=3".to_string(),
+            "-L".to_string(),
+            forward_spec,
+        ];
+        if let Some(port) = target.port() {
+            args.push("-p".to_string());
+            args.push(port.to_string());
+        }
+        args.push("--".to_string());
+        args.push(target.ssh_destination());
+        args
+    }
+
+    async fn probe_remote_socket(&self, target: &RemoteTarget) -> Result<PathBuf, RemoteError> {
+        let destination = target.ssh_destination();
+        let probe_args = Self::build_probe_args(target, self.probe_timeout);
 
         let mut cmd = TokioCommand::new(&self.ssh_bin);
-        cmd.args([
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            &connect_opt,
-            "-o",
-            "RequestTTY=no",
-            "-o",
-            "ClearAllForwardings=yes",
-            "--",
-            host,
-            "grein",
-            "daemon",
-            "status",
-            "--json",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        cmd.args(&probe_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child = cmd.spawn().map_err(|err| {
             RemoteError::SshFailed(format!(
@@ -113,7 +158,7 @@ impl SshSocketForwardProvider {
             Err(_) => {
                 terminate_and_reap(&mut child).await;
                 return Err(RemoteError::TunnelTimeout(format!(
-                    "timed out probing remote daemon on {host} after {:.1}s",
+                    "timed out probing remote daemon on {destination} after {:.1}s",
                     self.probe_timeout.as_secs_f64()
                 )));
             }
@@ -125,7 +170,10 @@ impl SshSocketForwardProvider {
         );
 
         if status.code() == Some(255) {
-            return Err(RemoteError::SshFailed(format_ssh_255_error(host, &stderr)));
+            return Err(RemoteError::SshFailed(format_ssh_255_error(
+                &destination,
+                &stderr,
+            )));
         }
 
         let lower_stderr = stderr.to_ascii_lowercase();
@@ -138,7 +186,7 @@ impl SshSocketForwardProvider {
                 stderr
             };
             return Err(RemoteError::SshFailed(format!(
-                "'grein' not found on remote host {host}: {detail}"
+                "'grein' not found on remote host {destination}: {detail}"
             )));
         }
 
@@ -155,7 +203,7 @@ impl SshSocketForwardProvider {
                         Some(format!("probe exited with status {status}"))
                     };
                     return Err(RemoteError::DaemonNotRunning {
-                        host: host.to_string(),
+                        host: destination,
                         detail,
                     });
                 }
@@ -178,7 +226,7 @@ impl SshSocketForwardProvider {
                 }
 
                 Err(RemoteError::DaemonNotRunning {
-                    host: host.to_string(),
+                    host: destination,
                     detail: Some(format!("invalid status JSON: {parse_err}")),
                 })
             }
@@ -192,40 +240,25 @@ impl RemoteTransportPort for SshSocketForwardProvider {
         &self,
         target: &RemoteTarget,
     ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+        let destination = target.ssh_destination();
         let remote_socket = match target.remote_socket() {
             Some(path) => path.to_path_buf(),
-            None => self.probe_remote_socket(target.host()).await?,
+            None => self.probe_remote_socket(target).await?,
         };
 
         let (temp_dir, local_socket) = tokio::task::spawn_blocking(create_private_socket_dir)
             .await
             .map_err(|err| RemoteError::Io(std::io::Error::other(err)))??;
 
-        let forward_spec = format!("{}:{}", local_socket.display(), remote_socket.display());
-        let connect_opt = Self::connect_timeout_opt(self.connect_timeout);
+        let tunnel_args =
+            Self::build_tunnel_args(target, &local_socket, &remote_socket, self.connect_timeout);
 
         let mut cmd = TokioCommand::new(&self.ssh_bin);
-        cmd.args([
-            "-N",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            &connect_opt,
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ServerAliveInterval=10",
-            "-o",
-            "ServerAliveCountMax=3",
-            "-L",
-            &forward_spec,
-            "--",
-            target.host(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        cmd.args(&tunnel_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child = cmd.spawn().map_err(|err| {
             RemoteError::SshFailed(format!(
@@ -246,7 +279,7 @@ impl RemoteTransportPort for SshSocketForwardProvider {
                     let stderr =
                         await_bounded_output(stderr_task.take().and_then(AbortOnDrop::take)).await;
                     let detail = if status.code() == Some(255) {
-                        format_ssh_255_error(target.host(), &stderr)
+                        format_ssh_255_error(&destination, &stderr)
                     } else if stderr.is_empty() {
                         format!("ssh tunnel exited early with status {status}")
                     } else {
@@ -262,7 +295,7 @@ impl RemoteTransportPort for SshSocketForwardProvider {
 
             if is_socket_ready(&local_socket).await {
                 let handle = SshTunnelGuard {
-                    host: target.host().to_string(),
+                    host: destination,
                     local_socket,
                     state: Arc::new(Mutex::new(Some(TunnelInner {
                         child,

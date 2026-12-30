@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grein_core::error::CoreError;
-use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind};
+use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{EngineStreamEvent, HydratedTurn, ServerInfo};
+use grein_core::remote_group::RemoteGroupTarget;
 
 use super::super::types::{
     is_internal_root_node, node_to_transcript_entry, normalize_custom_name, parse_typed_id,
@@ -395,6 +396,78 @@ impl ThreadService {
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
             .await
+    }
+
+    fn resolve_remote_group_parent(
+        &self,
+        parent_thread_id: Option<ThreadId>,
+    ) -> Result<(Option<ThreadId>, String), EngineError> {
+        let Some(pid) = parent_thread_id else {
+            return Ok((None, self.runtime.default_profile_name()));
+        };
+        let parent = self
+            .runtime
+            .storage
+            .get_thread(&pid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("parent thread {pid}")))?;
+        if parent.kind != ThreadKind::Group {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot create a remote group under a {} thread",
+                parent.kind
+            )));
+        }
+        let profile_id = self.runtime.resolve_thread_profile_id(&parent);
+        Ok((Some(parent.id), profile_id))
+    }
+
+    fn next_group_default_title(existing_threads: &[Thread]) -> String {
+        let mut n = existing_threads
+            .iter()
+            .filter(|t| t.kind == ThreadKind::Group)
+            .count()
+            + 1;
+        while existing_threads
+            .iter()
+            .any(|t| t.title == format!("Group {n}"))
+        {
+            n += 1;
+        }
+        format!("Group {n}")
+    }
+
+    pub(super) async fn create_remote_group(
+        &self,
+        title: String,
+        parent_thread_id: Option<ThreadId>,
+        target: RemoteGroupTarget,
+    ) -> Result<Thread, EngineError> {
+        target
+            .validate()
+            .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+        let (parent_id, profile_id) = self.resolve_remote_group_parent(parent_thread_id)?;
+        let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        let default_title = Self::next_group_default_title(&existing_threads);
+        let explicit_custom = normalize_custom_name(Some(&title));
+
+        let root_node = ConversationNode::new_root(AuthorRole::System, "");
+        self.runtime
+            .storage
+            .insert_node(&root_node)
+            .map_err(storage_err)?;
+
+        let created = self.runtime.insert_remote_group_thread(
+            root_node.id,
+            default_title,
+            explicit_custom,
+            parent_id,
+            Some(profile_id),
+            target,
+        )?;
+        self.runtime
+            .emit_thread_created_with_turns(&created, false, Vec::new())
+            .await?;
+        Ok(created)
     }
 
     pub(super) async fn list_recent_user_prompts(
