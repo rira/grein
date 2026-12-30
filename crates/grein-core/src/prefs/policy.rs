@@ -10,6 +10,9 @@ pub(super) const BANG_SHELL_RC_KEY: &str = "bang_shell_rc";
 pub(super) const TOOL_APPROVAL_POLICY_KEY: &str = "tool_approval_policy";
 pub(super) const MOUSE_CAPTURE_KEY: &str = "mouse_capture";
 pub(super) const DEFAULT_PROFILE_KEY: &str = "default_profile";
+pub const WORKSPACE_NAMESPACE: &str = "workspace";
+pub const WORKTREE_ROOT_KEY: &str = "worktree_root";
+pub const WORKSPACE_WORKTREE_ROOTS_NAMESPACE: &str = "workspace_worktree_roots";
 
 pub fn validate_theme_color_override<'a>(
     token: &'a str,

@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
+use crate::paths::{canonical_repo_root_key, repo_key_matches_canonical};
 use crate::prefs::{
     ChromeVisibilityPrefs, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
+    WORKSPACE_NAMESPACE, WORKSPACE_WORKTREE_ROOTS_NAMESPACE, WORKTREE_ROOT_KEY,
 };
 use crate::profiles::{ProfileConfig, ProfileSummary};
 
@@ -134,6 +137,74 @@ pub trait PreferenceRepository: Send + Sync {
         Ok("safe".to_string())
     }
     fn set_tool_approval_policy(&self, policy: &str) -> Result<()>;
+
+    fn worktree_root(&self) -> Result<Option<PathBuf>> {
+        let raw = self.get(WORKSPACE_NAMESPACE, WORKTREE_ROOT_KEY)?;
+        Ok(raw
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from))
+    }
+
+    fn set_worktree_root(&self, root: Option<&Path>) -> Result<()> {
+        match root {
+            Some(path) => {
+                let raw = path.to_str().ok_or_else(|| {
+                    CoreError::Validation("worktree root path must be valid UTF-8".to_string())
+                })?;
+                self.set(WORKSPACE_NAMESPACE, WORKTREE_ROOT_KEY, raw)
+            }
+            None => {
+                let _ = self.delete(WORKSPACE_NAMESPACE, WORKTREE_ROOT_KEY)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn repo_worktree_root(&self, primary_repo_root: &Path) -> Result<Option<PathBuf>> {
+        let canon_key = canonical_repo_root_key(primary_repo_root)?;
+        if let Some(raw) = self.get(WORKSPACE_WORKTREE_ROOTS_NAMESPACE, &canon_key)? {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Ok(Some(PathBuf::from(trimmed)));
+            }
+        }
+        let canon_path = Path::new(&canon_key);
+        for (stored_key, value) in self.list_namespace(WORKSPACE_WORKTREE_ROOTS_NAMESPACE)? {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() && repo_key_matches_canonical(&stored_key, canon_path) {
+                return Ok(Some(PathBuf::from(trimmed)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn set_repo_worktree_root(&self, primary_repo_root: &Path, root: Option<&Path>) -> Result<()> {
+        let canon_key = canonical_repo_root_key(primary_repo_root)?;
+        match root {
+            Some(path) => {
+                let raw = path.to_str().ok_or_else(|| {
+                    CoreError::Validation("worktree root path must be valid UTF-8".to_string())
+                })?;
+                self.set(WORKSPACE_WORKTREE_ROOTS_NAMESPACE, &canon_key, raw)
+            }
+            None => {
+                let _ = self.delete(WORKSPACE_WORKTREE_ROOTS_NAMESPACE, &canon_key)?;
+                let canon_path = Path::new(&canon_key);
+                for (stored_key, _) in self.list_namespace(WORKSPACE_WORKTREE_ROOTS_NAMESPACE)? {
+                    if repo_key_matches_canonical(&stored_key, canon_path) {
+                        let _ = self.delete(WORKSPACE_WORKTREE_ROOTS_NAMESPACE, &stored_key)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn repo_worktree_roots(&self) -> Result<BTreeMap<String, String>> {
+        self.list_namespace(WORKSPACE_WORKTREE_ROOTS_NAMESPACE)
+    }
 
     fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
         Ok(vec![ProfileConfig::builtin_default()])

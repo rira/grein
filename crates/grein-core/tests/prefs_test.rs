@@ -2101,3 +2101,152 @@ colors = { fg = "#fff", bg = null }
         ])))
     );
 }
+
+#[test]
+fn test_workspace_worktree_root_global_and_per_repo_crud_and_canonical_lookup() {
+    let temp = TempDirGuard::new();
+    let repo_dir = temp.path().join("my-repo");
+    let global_root = temp.path().join("global-worktrees");
+    let repo_root = temp.path().join("repo-worktrees");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+    assert_eq!(store.worktree_root().expect("initial global"), None);
+    assert_eq!(
+        store.repo_worktree_root(&repo_dir).expect("initial repo"),
+        None
+    );
+
+    store
+        .set_worktree_root(Some(&global_root))
+        .expect("set global worktree root");
+    assert_eq!(
+        store.worktree_root().expect("read global"),
+        Some(global_root.clone())
+    );
+    assert_eq!(
+        store
+            .get(
+                grein_core::prefs::WORKSPACE_NAMESPACE,
+                grein_core::prefs::WORKTREE_ROOT_KEY,
+            )
+            .expect("raw get global"),
+        Some(global_root.to_string_lossy().into_owned())
+    );
+
+    store
+        .set_repo_worktree_root(&repo_dir, Some(&repo_root))
+        .expect("set per-repo worktree root");
+    assert_eq!(
+        store.repo_worktree_root(&repo_dir).expect("read per-repo"),
+        Some(repo_root.clone())
+    );
+
+    #[cfg(unix)]
+    {
+        let repo_alias = temp.path().join("repo-symlink");
+        std::os::unix::fs::symlink(&repo_dir, &repo_alias).expect("symlink repo");
+        assert_eq!(
+            store
+                .repo_worktree_root(&repo_alias)
+                .expect("read per-repo via symlink"),
+            Some(repo_root.clone())
+        );
+    }
+
+    assert_eq!(store.repo_worktree_roots().expect("list per-repo").len(), 1);
+
+    store
+        .set_repo_worktree_root(&repo_dir, None)
+        .expect("clear per-repo");
+    assert_eq!(
+        store.repo_worktree_root(&repo_dir).expect("after clear"),
+        None
+    );
+
+    store.set_worktree_root(None).expect("clear global");
+    assert_eq!(store.worktree_root().expect("after clear global"), None);
+}
+
+#[test]
+fn test_workspace_worktree_root_write_time_validation_blocks_set_and_imports() {
+    let temp = TempDirGuard::new();
+    let repo_dir = temp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let canon_repo = std::fs::canonicalize(&repo_dir).expect("canon repo");
+    let valid_wt = temp.path().join("valid-wt");
+
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+
+    for bad in [
+        "",
+        "   ",
+        "relative/wt",
+        "/tmp/a/../b",
+        "/etc",
+        "/etc/grein",
+        "/tmp",
+        "/",
+        "/tmp/foo/.git/wt",
+    ] {
+        let err = store
+            .set("workspace", "worktree_root", bad)
+            .expect_err(&format!("must reject invalid global root {bad:?}"));
+        assert!(matches!(err, CoreError::Validation(_)));
+    }
+
+    let nested_inside_repo = canon_repo.join("wt");
+    let nested_err = store
+        .set_repo_worktree_root(&canon_repo, Some(&nested_inside_repo))
+        .expect_err("must reject worktree root nested inside repo");
+    assert!(matches!(nested_err, CoreError::Validation(_)));
+
+    let invalid_toml = "[theme]\nname = \"nord\"\n[workspace]\nworktree_root = \"/etc/grein\"\n";
+    let toml_err = store
+        .import_str(invalid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect_err("invalid TOML import must fail");
+    assert!(matches!(toml_err, CoreError::Validation(_)));
+    assert_eq!(
+        store.theme().expect("rollback theme on failed import"),
+        None,
+        "failed import must roll back transaction atomically"
+    );
+
+    let invalid_json = format!(
+        r#"{{"version":1,"preferences":{{"workspace_worktree_roots":{{"{}":"{}"}}}}}}"#,
+        canon_repo.display(),
+        nested_inside_repo.display()
+    );
+    let json_err = store
+        .import_str(&invalid_json, Some(SettingsFormat::Json), None, false)
+        .expect_err("invalid JSON per-repo import must fail");
+    assert!(matches!(json_err, CoreError::Validation(_)));
+
+    let valid_toml = format!(
+        "[workspace]\nworktree_root = \"{}\"\n[workspace_worktree_roots]\n\"{}\" = \"{}\"\n",
+        valid_wt.display(),
+        canon_repo.display(),
+        temp.path().join("repo-custom-wt").display()
+    );
+    let report = store
+        .import_str(&valid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect("valid TOML import must succeed");
+    assert_eq!(report.updated, 2);
+    assert_eq!(
+        store.worktree_root().expect("imported global"),
+        Some(valid_wt)
+    );
+    assert_eq!(
+        store
+            .repo_worktree_root(&canon_repo)
+            .expect("imported per-repo"),
+        Some(temp.path().join("repo-custom-wt"))
+    );
+
+    let reset_json = r#"{"version":1,"preferences":{"workspace":{"worktree_root":null}}}"#;
+    let reset_report = store
+        .import_str(reset_json, Some(SettingsFormat::Json), None, false)
+        .expect("null reset must delete worktree_root");
+    assert_eq!(reset_report.reset_keys, 1);
+    assert_eq!(store.worktree_root().expect("cleared global"), None);
+}

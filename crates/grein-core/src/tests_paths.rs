@@ -437,3 +437,295 @@ fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn resolves_worktrees_base_env_precedence_and_tilde_expansion() {
+    assert_eq!(
+        resolve_worktrees_base_from_env(
+            Some(" /custom/wt "),
+            Some("/custom/data"),
+            Some("/xdg/data"),
+            Some("/home/alice"),
+        ),
+        PathBuf::from("/custom/wt")
+    );
+    assert_eq!(
+        resolve_worktrees_base_from_env(
+            Some("~/my-worktrees"),
+            Some("/custom/data"),
+            Some("/xdg/data"),
+            Some("/home/alice"),
+        ),
+        PathBuf::from("/home/alice/my-worktrees")
+    );
+    assert_eq!(
+        resolve_worktrees_base_from_env(
+            Some("   "),
+            Some("/custom/data"),
+            Some("/xdg/data"),
+            Some("/home/alice"),
+        ),
+        PathBuf::from("/custom/data/worktrees")
+    );
+    assert_eq!(
+        resolve_default_worktrees_base_from_env(None, Some("/xdg/data"), Some("/home/alice")),
+        PathBuf::from("/xdg/data/grein/worktrees")
+    );
+    assert_eq!(
+        expand_tilde_with_home("~//etc", Some("/home/alice")),
+        PathBuf::from("/home/alice/etc")
+    );
+    assert_eq!(
+        expand_tilde_with_home("~other/wt", Some("/home/alice")),
+        PathBuf::from("~other/wt")
+    );
+    assert_eq!(expand_tilde_with_home("~/wt", None), PathBuf::from("~/wt"));
+}
+
+#[test]
+fn validate_worktree_root_dir_rejects_malformed_relative_and_traversal_paths() {
+    let home = Path::new("/home/alice");
+    let invalid = [
+        "",
+        "   ",
+        "\t",
+        "/tmp/bad\0null",
+        "/tmp/bad\nline",
+        "/tmp/bad\rcarriage",
+        "worktrees",
+        "./worktrees",
+        "../worktrees",
+        "~other/worktrees",
+        "/tmp/a/../b",
+        "/tmp/..",
+        "/tmp/a/..//",
+        "~/../etc",
+        "/tmp/a/.",
+        "/tmp/a/.//",
+        "/tmp/.",
+        "/.",
+    ];
+
+    for raw in invalid {
+        let res = validate_worktree_root_dir_with_home(Path::new(raw), Some(home));
+        assert!(res.is_err(), "expected validation failure for {raw:?}");
+    }
+    assert!(validate_worktree_root_dir_with_home(Path::new("~/wt"), None).is_err());
+}
+
+#[test]
+fn validate_worktree_root_dir_rejects_bare_roots_home_and_system_trees() {
+    let root = unique_temp_dir("wt-roots");
+    let fake_home = root.join("alice-home");
+    fs::create_dir_all(&fake_home).expect("create fake home");
+
+    let bare_roots = [
+        "/",
+        "/tmp",
+        "/tmp/",
+        "/private/tmp",
+        "/var",
+        "/private/var",
+        "/var/tmp",
+        "/private/var/tmp",
+        "/home",
+        "/Users",
+        "~",
+        "~/",
+    ];
+    for raw in bare_roots {
+        assert!(
+            validate_worktree_root_dir_with_home(Path::new(raw), Some(&fake_home)).is_err(),
+            "bare root {raw:?} must be rejected"
+        );
+    }
+    assert!(
+        validate_worktree_root_dir_with_home(&fake_home, Some(&fake_home)).is_err(),
+        "bare HOME must be rejected"
+    );
+
+    let system_paths = [
+        "/bin",
+        "/bin/wt",
+        "/sbin",
+        "/sbin/wt",
+        "/usr",
+        "/usr/local/wt",
+        "/etc",
+        "/etc/grein-wt",
+        "/private/etc",
+        "/private/etc/grein-wt",
+        "/proc",
+        "/proc/self/wt",
+        "/sys",
+        "/sys/wt",
+        "/dev",
+        "/dev/shm/wt",
+        "/boot",
+        "/boot/wt",
+        "/lib",
+        "/lib/wt",
+        "/lib64",
+        "/lib64/wt",
+        "/run",
+        "/run/user/1000/wt",
+        "/System",
+        "/System/Volumes/wt",
+        "/Library",
+        "/Library/Grein",
+        "/Applications",
+        "/Applications/Grein",
+        "/nix/store",
+        "/nix/store/abc123-pkg/wt",
+    ];
+    for raw in system_paths {
+        assert!(
+            validate_worktree_root_dir_with_home(Path::new(raw), Some(&fake_home)).is_err(),
+            "system path {raw:?} must be rejected"
+        );
+    }
+
+    for git_path in [
+        root.join(".git"),
+        root.join(".git").join("wt"),
+        root.join("sub").join(".GIT").join("wt"),
+    ] {
+        assert!(
+            validate_worktree_root_dir_with_home(&git_path, Some(&fake_home)).is_err(),
+            ".git path {} must be rejected",
+            git_path.display()
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn validate_worktree_root_dir_allows_valid_temp_macos_and_home_subdirectories() {
+    let root = unique_temp_dir("wt-valid");
+    let fake_home = root.join("alice-home");
+    fs::create_dir_all(&fake_home).expect("create fake home");
+
+    let home_sub = validate_worktree_root_dir_with_home(Path::new("~/worktrees"), Some(&fake_home))
+        .expect("tilde home subdir must succeed");
+    assert_eq!(
+        home_sub,
+        fs::canonicalize(&fake_home)
+            .expect("canon home")
+            .join("worktrees")
+    );
+
+    let temp_sub = root.join("custom-worktrees");
+    let resolved_sub = validate_worktree_root_dir_with_home(&temp_sub, Some(&fake_home))
+        .expect("temp subdir must succeed");
+    assert_eq!(
+        resolved_sub,
+        fs::canonicalize(&root)
+            .expect("canon root")
+            .join("custom-worktrees")
+    );
+
+    for allowed in [
+        "/tmp/grein-allowed-wt-check",
+        "/private/tmp/grein-allowed-wt-check",
+        "/var/tmp/grein-allowed-wt-check",
+        "/var/folders/ab/cd/T/grein-allowed-wt-check",
+        "/private/var/folders/ab/cd/T/grein-allowed-wt-check",
+    ] {
+        assert!(
+            validate_worktree_root_dir_with_home(Path::new(allowed), Some(&fake_home)).is_ok(),
+            "expected valid path {allowed:?} to succeed"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn validate_worktree_root_rejects_non_directories_and_symlink_bypasses() {
+    let root = unique_temp_dir("wt-symlinks");
+    let fake_home = root.join("alice-home");
+    let repo = root.join("my-repo");
+    fs::create_dir_all(&fake_home).expect("create fake home");
+    fs::create_dir_all(repo.join(".git")).expect("create repo .git");
+    fs::create_dir_all(repo.join("sub")).expect("create repo sub");
+
+    let regular_file = root.join("file.txt");
+    fs::write(&regular_file, b"not a dir").expect("write file");
+    assert!(validate_worktree_root_dir_with_home(&regular_file, Some(&fake_home)).is_err());
+    assert!(
+        validate_worktree_root_dir_with_home(&regular_file.join("child"), Some(&fake_home))
+            .is_err()
+    );
+
+    let sym_to_file = root.join("sym-file");
+    std::os::unix::fs::symlink(&regular_file, &sym_to_file).expect("symlink file");
+    assert!(validate_worktree_root_dir_with_home(&sym_to_file, Some(&fake_home)).is_err());
+
+    let fifo_path = root.join("named-pipe");
+    let fifo_status = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status();
+    if fifo_status.is_ok_and(|s| s.success()) {
+        assert!(validate_worktree_root_dir_with_home(&fifo_path, Some(&fake_home)).is_err());
+    }
+
+    let sym_to_etc = root.join("sym-etc");
+    std::os::unix::fs::symlink("/etc", &sym_to_etc).expect("symlink etc");
+    assert!(validate_worktree_root_dir_with_home(&sym_to_etc, Some(&fake_home)).is_err());
+    assert!(
+        validate_worktree_root_dir_with_home(&sym_to_etc.join("grein-wt"), Some(&fake_home))
+            .is_err()
+    );
+
+    let dangling_etc = root.join("dangling-etc");
+    std::os::unix::fs::symlink("/etc/grein-nonexistent-subdir", &dangling_etc)
+        .expect("dangling symlink etc");
+    assert!(validate_worktree_root_dir_with_home(&dangling_etc, Some(&fake_home)).is_err());
+
+    let sym_to_home = root.join("sym-home");
+    std::os::unix::fs::symlink(&fake_home, &sym_to_home).expect("symlink home");
+    assert!(validate_worktree_root_dir_with_home(&sym_to_home, Some(&fake_home)).is_err());
+
+    let loop_a = root.join("loop-a");
+    let loop_b = root.join("loop-b");
+    std::os::unix::fs::symlink(&loop_b, &loop_a).expect("loop a");
+    std::os::unix::fs::symlink(&loop_a, &loop_b).expect("loop b");
+    assert!(validate_worktree_root_dir_with_home(&loop_a, Some(&fake_home)).is_err());
+
+    let sym_to_repo_git = root.join("sym-repo-git");
+    std::os::unix::fs::symlink(repo.join(".git"), &sym_to_repo_git).expect("symlink .git");
+    assert!(
+        validate_worktree_root_for_repo_with_home(&sym_to_repo_git, &repo, Some(&fake_home))
+            .is_err()
+    );
+
+    let sym_to_repo_sub = root.join("sym-repo-sub");
+    std::os::unix::fs::symlink(repo.join("sub"), &sym_to_repo_sub).expect("symlink repo sub");
+    assert!(
+        validate_worktree_root_for_repo_with_home(&sym_to_repo_sub, &repo, Some(&fake_home))
+            .is_err()
+    );
+
+    assert!(validate_worktree_root_for_repo_with_home(&repo, &repo, Some(&fake_home)).is_err());
+    assert!(
+        validate_worktree_root_for_repo_with_home(&repo.join("wt"), &repo, Some(&fake_home))
+            .is_err()
+    );
+
+    let overlap_base = root.join("overlap-base");
+    fs::create_dir_all(&overlap_base).expect("mkdir overlap");
+    let computed_repo_dir = worktrees_dir_for_repo_with_base(&overlap_base, &repo);
+    std::os::unix::fs::symlink(&repo, &computed_repo_dir).expect("symlink computed repo wt dir");
+    assert!(
+        validate_worktree_root_for_repo_with_home(&overlap_base, &repo, Some(&fake_home)).is_err()
+    );
+
+    let sibling_wt = root.join("sibling-worktrees");
+    assert!(
+        validate_worktree_root_for_repo_with_home(&sibling_wt, &repo, Some(&fake_home)).is_ok()
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

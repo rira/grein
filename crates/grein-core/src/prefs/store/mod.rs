@@ -3,6 +3,7 @@ mod policy_sql;
 mod profiles;
 mod trait_impl;
 mod transfer;
+mod workspace;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -1,16 +1,42 @@
+use std::path::{Component, Path, PathBuf};
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{CoreError, Result};
+use crate::paths::{expand_tilde, validate_worktree_root_dir, validate_worktree_root_for_repo};
 use crate::prefs::helpers::{
     validate_keymap_profile, validate_mouse_capture, validate_tool_approval_policy,
 };
 use crate::prefs::policy::{
     PreferenceWriteAction, DEFAULT_PROFILE_KEY, KEYMAP_PROFILE_KEY, MOUSE_CAPTURE_KEY,
-    TOOL_APPROVAL_POLICY_KEY, UI_NAMESPACE,
+    TOOL_APPROVAL_POLICY_KEY, UI_NAMESPACE, WORKSPACE_NAMESPACE,
+    WORKSPACE_WORKTREE_ROOTS_NAMESPACE, WORKTREE_ROOT_KEY,
 };
 use crate::profiles::{validate_profile_name, DEFAULT_PROFILE_NAME};
 
 use super::helpers::upsert_preference;
+
+fn validate_repo_root_pref_key(key: &str) -> Result<PathBuf> {
+    let trimmed = key.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(['\0', '\r', '\n'])
+        || trimmed.split(['/', '\\']).any(|seg| seg == "..")
+        || Path::new(trimmed)
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(CoreError::Validation(format!(
+            "invalid repository root key '{key}' in '{WORKSPACE_WORKTREE_ROOTS_NAMESPACE}'"
+        )));
+    }
+    let expanded = expand_tilde(trimmed);
+    if !expanded.is_absolute() {
+        return Err(CoreError::Validation(format!(
+            "repository root key '{key}' in '{WORKSPACE_WORKTREE_ROOTS_NAMESPACE}' must be an absolute path"
+        )));
+    }
+    Ok(expanded)
+}
 
 pub(super) fn validate_default_profile(conn: &Connection, value: &str) -> Result<String> {
     let normalized = validate_profile_name(value)?;
@@ -59,6 +85,17 @@ pub(super) fn resolve_write(
             }
             _ => {}
         }
+    }
+    if namespace == WORKSPACE_NAMESPACE && key == WORKTREE_ROOT_KEY {
+        let trimmed = value.trim();
+        validate_worktree_root_dir(Path::new(trimmed))?;
+        return Ok(PreferenceWriteAction::Upsert(trimmed.to_string()));
+    }
+    if namespace == WORKSPACE_WORKTREE_ROOTS_NAMESPACE {
+        let repo_root = validate_repo_root_pref_key(key)?;
+        let trimmed = value.trim();
+        validate_worktree_root_for_repo(Path::new(trimmed), &repo_root)?;
+        return Ok(PreferenceWriteAction::Upsert(trimmed.to_string()));
     }
     Ok(PreferenceWriteAction::Upsert(value.to_string()))
 }
