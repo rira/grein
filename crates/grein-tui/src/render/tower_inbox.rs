@@ -247,57 +247,69 @@ pub(super) fn render_inbox_bottom_strip(
     f.render_widget(Paragraph::new(lines), area);
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct TowerTableRenderCtx<'a> {
+    pub(super) snapshot: &'a TowerSnapshot,
+    pub(super) filter: TowerFilter,
+    pub(super) cols: &'a ColumnLayout,
+    pub(super) selected_idx: Option<usize>,
+    pub(super) scroll_y: usize,
+    pub(super) width: usize,
+    pub(super) theme: &'a ThemePalette,
+}
+
+const fn tower_empty_message(filter: TowerFilter) -> &'static str {
+    match filter {
+        TowerFilter::Recent => "  No recent activity in the last 30m (press f for All).",
+        TowerFilter::All => "  No threads or inbox items in current scope.",
+        TowerFilter::Attention => "  No threads or inbox items require attention.",
+        TowerFilter::Active => "  No active threads running.",
+        TowerFilter::Inbox => "  Review inbox is empty.",
+    }
+}
+
+fn build_tower_table_row(
+    ctx: &TowerTableRenderCtx<'_>,
+    abs_idx: usize,
+    screen_y: u16,
+) -> Option<(Line<'static>, TowerHitRow)> {
+    let is_selected = ctx.selected_idx == Some(abs_idx);
+    if let Some(inbox) = ctx.snapshot.inbox_row_at(abs_idx) {
+        let line = format_inbox_row_line(inbox, ctx.cols, is_selected, ctx.width, ctx.theme);
+        return Some((line, TowerHitRow::inbox(screen_y, inbox.item_id.clone())));
+    }
+    let row = ctx.snapshot.thread_row_at(abs_idx)?;
+    let line = format_tower_row_line(row, ctx.cols, is_selected, ctx.width, ctx.theme);
+    Some((line, TowerHitRow::thread(screen_y, row.thread_id.clone())))
+}
+
 pub(super) fn render_tower_table(
     f: &mut Frame,
     table_area: Rect,
-    snapshot: &TowerSnapshot,
-    filter: TowerFilter,
-    cols: &ColumnLayout,
-    selected_idx: Option<usize>,
-    scroll_y: usize,
-    width: usize,
-    theme: &ThemePalette,
+    ctx: &TowerTableRenderCtx<'_>,
 ) -> Vec<TowerHitRow> {
-    let mut hit_map = Vec::new();
-    let total = snapshot.visible_len();
+    let total = ctx.snapshot.visible_len();
     if total == 0 {
-        let empty_msg = match filter {
-            TowerFilter::Recent => "  No recent activity in the last 30m (press f for All).",
-            TowerFilter::All => "  No threads or inbox items in current scope.",
-            TowerFilter::Attention => "  No threads or inbox items require attention.",
-            TowerFilter::Active => "  No active threads running.",
-            TowerFilter::Inbox => "  Review inbox is empty.",
-        };
+        let msg = tower_empty_message(ctx.filter);
+        let style = Style::default().fg(ctx.theme.muted);
         f.render_widget(
-            Paragraph::new(vec![
-                Line::raw(""),
-                Line::from(Span::styled(empty_msg, Style::default().fg(theme.muted))),
-            ]),
+            Paragraph::new(vec![Line::raw(""), Line::from(Span::styled(msg, style))]),
             table_area,
         );
-        return hit_map;
+        return Vec::new();
     }
 
     let viewport_h = table_area.height as usize;
-    let start = scroll_y.min(total);
+    let start = ctx.scroll_y.min(total);
     let end = start.saturating_add(viewport_h).min(total);
     let mut table_lines = Vec::with_capacity(end.saturating_sub(start));
+    let mut hit_map = Vec::with_capacity(end.saturating_sub(start));
     for (offset, abs_idx) in (start..end).enumerate() {
-        let is_selected = selected_idx == Some(abs_idx);
-        let screen_y = table_area.y + offset as u16;
-        if let Some(inbox) = snapshot.inbox_row_at(abs_idx) {
-            table_lines.push(format_inbox_row_line(
-                inbox,
-                cols,
-                is_selected,
-                width,
-                theme,
-            ));
-            hit_map.push(TowerHitRow::inbox(screen_y, inbox.item_id.clone()));
-        } else if let Some(row) = snapshot.thread_row_at(abs_idx) {
-            table_lines.push(format_tower_row_line(row, cols, is_selected, width, theme));
-            hit_map.push(TowerHitRow::thread(screen_y, row.thread_id.clone()));
+        let screen_y = table_area
+            .y
+            .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
+        if let Some((line, hit)) = build_tower_table_row(ctx, abs_idx, screen_y) {
+            table_lines.push(line);
+            hit_map.push(hit);
         }
     }
     f.render_widget(Paragraph::new(table_lines), table_area);

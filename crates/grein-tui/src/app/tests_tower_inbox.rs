@@ -8,7 +8,7 @@ use ratatui::backend::TestBackend;
 use ratatui::widgets::Borders;
 use ratatui::Terminal;
 
-use super::dopamine::INBOX_NOTIFY_COOLDOWN;
+use super::dopamine::{INBOX_NOTIFY_COOLDOWN, MAX_NOTIFIED_INBOX_IDS};
 use super::permissions::PermissionUiMeta;
 use super::tower_inbox::{TowerInboxRow, TowerRowKey};
 use super::tower_rows::{TowerFilter, TowerHitRow, TowerScope, TowerSnapshot};
@@ -250,7 +250,6 @@ fn open_key_routes_http_target_to_open_link_action() {
 
 #[test]
 fn open_key_never_passes_local_or_file_target_to_link_opener() {
-    let tid_b = ThreadId::new();
     let local_item = make_review_item(
         ReviewItemKind::Artifact,
         ReviewItemPriority::Normal,
@@ -260,7 +259,6 @@ fn open_key_never_passes_local_or_file_target_to_link_opener() {
         Some("/work/beta"),
         2_000,
     );
-    let _ = tid_b;
     let (mut app, _, beta_id) = app_with_threads_and_inbox(vec![local_item]);
     app.execute_tower_command("inbox", false);
     app.pending_actions.clear();
@@ -281,17 +279,27 @@ fn open_key_never_passes_local_or_file_target_to_link_opener() {
 
 #[test]
 fn row_dispatched_a_and_x_handle_inbox_and_preserve_thread_actions() {
-    let item = make_review_item(
+    let item_1 = make_review_item(
         ReviewItemKind::Decision,
-        ReviewItemPriority::High,
+        ReviewItemPriority::Critical,
         "Ship v1",
         None,
         None,
         None,
         2_000,
     );
-    let item_id = item.id.to_string();
-    let (mut app, tid_a, _) = app_with_threads_and_inbox(vec![item]);
+    let item_2 = make_review_item(
+        ReviewItemKind::Artifact,
+        ReviewItemPriority::High,
+        "Check notes",
+        None,
+        None,
+        None,
+        1_000,
+    );
+    let item_1_id = item_1.id.to_string();
+    let item_2_id = item_2.id.to_string();
+    let (mut app, tid_a, _) = app_with_threads_and_inbox(vec![item_1, item_2]);
     let tid_a_str = tid_a.to_string();
     app.push_permission_with_meta(
         PendingPermission {
@@ -311,17 +319,23 @@ fn row_dispatched_a_and_x_handle_inbox_and_preserve_thread_actions() {
     assert!(app
         .pending_actions
         .iter()
-        .any(|a| matches!(a, AppAction::AckInboxItem { id } if id == &item_id)));
+        .any(|a| matches!(a, AppAction::AckInboxItem { id } if id == &item_1_id)));
+    assert_eq!(
+        app.interaction
+            .control_tower
+            .as_ref()
+            .and_then(|t| t.selected_row_key.as_ref()),
+        Some(&TowerRowKey::Inbox(item_2_id.clone()))
+    );
 
     app.pending_actions.clear();
     assert!(app.handle_key_control_tower(key(KeyCode::Char('x'))));
     assert!(app
         .pending_actions
         .iter()
-        .any(|a| matches!(a, AppAction::DismissInboxItem { id } if id == &item_id)));
+        .any(|a| matches!(a, AppAction::DismissInboxItem { id } if id == &item_2_id)));
 
     app.pending_actions.clear();
-    assert!(app.handle_key_control_tower(key(KeyCode::Down)));
     app.expire_tower_selection_grace_for_test();
     assert!(app.handle_key_control_tower(key(KeyCode::Char('a'))));
     assert!(app
@@ -591,7 +605,7 @@ fn renders_inbox_summary_pill_badges_and_contextual_bottom_strip() {
     };
 
     let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    let mut term = Terminal::new(TestBackend::new(112, 14)).unwrap();
+    let mut term = Terminal::new(TestBackend::new(112, 14)).expect("create test terminal");
     let mut res = TowerPaneRenderResult {
         scroll_y: 0,
         max_scroll: 0,
@@ -601,7 +615,7 @@ fn renders_inbox_summary_pill_badges_and_contextual_bottom_strip() {
     term.draw(|f| {
         res = render_control_tower_with_snapshot(f, f.area(), &snap, &input, &theme);
     })
-    .unwrap();
+    .expect("draw tower snapshot");
     let buf = term.backend().buffer();
     let mut out = String::new();
     for y in 0..buf.area.height {
@@ -623,4 +637,192 @@ fn renders_inbox_summary_pill_badges_and_contextual_bottom_strip() {
     );
     assert_eq!(res.hit_map.len(), 2);
     assert_eq!(res.hit_map[0].key, TowerRowKey::Inbox(blk_id));
+}
+
+#[test]
+fn open_key_surfaces_sanitized_local_target_when_thread_and_workspace_absent() {
+    let local_item = make_review_item(
+        ReviewItemKind::Artifact,
+        ReviewItemPriority::Normal,
+        "Unlinked artifact",
+        Some("docs/\x1b[31mplan\nreport.md"),
+        None,
+        None,
+        2_000,
+    );
+    let (mut app, _, _) = app_with_threads_and_inbox(vec![local_item]);
+    app.execute_tower_command("inbox", false);
+    app.pending_actions.clear();
+
+    assert!(app.handle_key_control_tower(key(KeyCode::Char('o'))));
+
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
+    let notice = app
+        .interaction
+        .status_notice
+        .as_deref()
+        .expect("typed notice for local target");
+    assert!(notice.contains("Local target:"), "{notice}");
+    assert!(notice.contains("report.md"), "{notice}");
+    assert!(!notice.contains('\x1b'), "{notice}");
+    assert!(!notice.contains('\n'), "{notice}");
+}
+
+#[test]
+fn notified_inbox_ids_prunes_on_snapshot_and_caps_at_limit() {
+    let (mut app, _, _) = app_with_threads_and_inbox(Vec::new());
+    app.dopamine.desktop_notifications = false;
+    let now = Instant::now();
+    for idx in 0..(MAX_NOTIFIED_INBOX_IDS + 25) {
+        let item = make_review_item(
+            ReviewItemKind::Pr,
+            ReviewItemPriority::Normal,
+            &format!("Item {idx}"),
+            None,
+            None,
+            None,
+            1_000 + idx as i64,
+        );
+        let _ = app.maybe_notify_inbox_item_at(&item, now);
+    }
+    assert!(app.dopamine.notified_inbox_ids.len() <= MAX_NOTIFIED_INBOX_IDS);
+
+    let active_only = make_review_item(
+        ReviewItemKind::Blocker,
+        ReviewItemPriority::Critical,
+        "Current open item",
+        None,
+        None,
+        None,
+        9_000,
+    );
+    let active_id = active_only.id.to_string();
+    app.apply_inbox_items_snapshot(vec![active_only], true);
+
+    assert_eq!(app.dopamine.notified_inbox_ids.len(), 1);
+    assert!(app.dopamine.notified_inbox_ids.contains(&active_id));
+}
+
+#[test]
+fn feature_component_advances_selection_to_next_open_inbox_row_on_ack_and_dismiss() {
+    let first = make_review_item(
+        ReviewItemKind::Blocker,
+        ReviewItemPriority::Critical,
+        "First blocker",
+        None,
+        None,
+        None,
+        3_000,
+    );
+    let second = make_review_item(
+        ReviewItemKind::Pr,
+        ReviewItemPriority::High,
+        "Second PR",
+        None,
+        None,
+        None,
+        2_000,
+    );
+    let third = make_review_item(
+        ReviewItemKind::Decision,
+        ReviewItemPriority::Normal,
+        "Third decision",
+        None,
+        None,
+        None,
+        1_000,
+    );
+    let second_id = second.id.to_string();
+    let third_id = third.id.to_string();
+
+    let mut feature = ControlTowerFeature::new();
+    feature.set_snapshot(TowerSnapshot {
+        inbox_rows: vec![
+            TowerInboxRow::from_review_item(&first),
+            TowerInboxRow::from_review_item(&second),
+            TowerInboxRow::from_review_item(&third),
+        ],
+        inbox_count: 3,
+        ..TowerSnapshot::default()
+    });
+    feature.open(TowerScope::Workspace);
+    let app = App::new();
+    let host = app.host_view();
+
+    let _ = feature.on_key(key(KeyCode::Char('a')), &host);
+    assert_eq!(
+        feature.state().and_then(|s| s.selected_row_key.as_ref()),
+        Some(&TowerRowKey::Inbox(second_id))
+    );
+
+    let _ = feature.on_key(key(KeyCode::Char('x')), &host);
+    assert_eq!(
+        feature.state().and_then(|s| s.selected_row_key.as_ref()),
+        Some(&TowerRowKey::Inbox(third_id))
+    );
+}
+
+#[test]
+fn feature_component_resolves_workspace_root_and_emits_open_link_notice() {
+    let ws_local = make_review_item(
+        ReviewItemKind::Artifact,
+        ReviewItemPriority::Critical,
+        "Workspace local artifact",
+        Some("docs/plan.md"),
+        None,
+        Some("/work/beta/"),
+        3_000,
+    );
+    let http_item = make_review_item(
+        ReviewItemKind::Pr,
+        ReviewItemPriority::High,
+        "Open PR",
+        Some("https://github.com/rira/grein/pull/180"),
+        None,
+        None,
+        2_000,
+    );
+
+    let mut feature = ControlTowerFeature::new();
+    feature.set_thread_cwd("t-beta", "/work/beta");
+    feature.set_snapshot(TowerSnapshot {
+        inbox_rows: vec![
+            TowerInboxRow::from_review_item(&ws_local),
+            TowerInboxRow::from_review_item(&http_item),
+        ],
+        inbox_count: 2,
+        ..TowerSnapshot::default()
+    });
+    feature.open(TowerScope::Workspace);
+    let app = App::new();
+    let host = app.host_view();
+
+    let enter_out = feature.on_key(key(KeyCode::Enter), &host);
+    assert!(enter_out
+        .effects
+        .contains(&HostEffect::SwitchThread("t-beta".to_string())));
+
+    let local_open = feature.on_key(key(KeyCode::Char('o')), &host);
+    assert!(local_open
+        .effects
+        .contains(&HostEffect::SwitchThread("t-beta".to_string())));
+    assert!(local_open.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::ShowNotice { message, .. } if message.contains("docs/plan.md")
+    )));
+
+    let _ = feature.on_key(key(KeyCode::Down), &host);
+    let http_open = feature.on_key(key(KeyCode::Char('o')), &host);
+    assert!(http_open
+        .effects
+        .contains(&HostEffect::QueueAction(AppAction::OpenLink {
+            url: "https://github.com/rira/grein/pull/180".to_string(),
+        })));
+    assert!(http_open.effects.iter().any(|e| matches!(
+        e,
+        HostEffect::ShowNotice { message, .. } if message == "Opening target link..."
+    )));
 }

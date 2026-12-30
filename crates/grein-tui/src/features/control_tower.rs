@@ -5,7 +5,7 @@ pub use control_tower_helpers::{
     apply_tower_layout, current_selected_inbox_row, current_selected_row, expire_selection_grace,
     filter_tower_snapshot, finalize_feature_open_inbox_target, format_tower_permission_preview,
     handle_tower_permission_key, move_tower_selection, remove_inbox_row_from_snapshot,
-    sync_tower_selection,
+    resolve_feature_inbox_jump_thread, sync_tower_selection,
 };
 
 use std::collections::HashMap;
@@ -575,7 +575,12 @@ impl ControlTowerFeature {
                 effects.push(HostEffect::SwitchThread(thread_id));
             }
             TowerControlIntent::OpenInboxTarget(item_id) => {
-                finalize_feature_open_inbox_target(&self.base_snapshot, &item_id, &mut effects);
+                finalize_feature_open_inbox_target(
+                    &self.base_snapshot,
+                    &self.thread_cwds,
+                    &item_id,
+                    &mut effects,
+                );
             }
             TowerControlIntent::AckInboxItem(item_id) => {
                 effects.push(HostEffect::QueueAction(AppAction::AckInboxItem {
@@ -603,7 +608,7 @@ impl ControlTowerFeature {
                     .inbox_rows
                     .iter()
                     .find(|r| r.item_id == item_id)
-                    .and_then(|r| r.thread_id.clone())
+                    .and_then(|row| resolve_feature_inbox_jump_thread(row, &self.thread_cwds))
                 {
                     effects.push(HostEffect::SwitchThread(tid));
                 } else {

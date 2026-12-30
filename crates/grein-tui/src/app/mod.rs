@@ -81,7 +81,7 @@ pub use control_tower::{ArmedProtectedApproval, ControlTowerState, TOWER_APPROVA
 pub(crate) use dopamine::write_terminal_escape_if_tty;
 pub use dopamine::{
     CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
-    INBOX_NOTIFY_COOLDOWN,
+    INBOX_NOTIFY_COOLDOWN, MAX_NOTIFIED_INBOX_IDS,
 };
 #[allow(unused_imports)]
 pub(crate) use editing::{is_altgr_char, is_paste_key};

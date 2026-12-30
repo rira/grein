@@ -900,13 +900,15 @@ pub(crate) fn render_control_tower_with_snapshot(
     let hit_map = super::tower_inbox::render_tower_table(
         f,
         table_area,
-        snapshot,
-        input.filter,
-        &cols,
-        selected_idx,
-        scroll_y,
-        width,
-        theme,
+        &super::tower_inbox::TowerTableRenderCtx {
+            snapshot,
+            filter: input.filter,
+            cols: &cols,
+            selected_idx,
+            scroll_y,
+            width,
+            theme,
+        },
     );
 
     if bottom_area.height > 0 {

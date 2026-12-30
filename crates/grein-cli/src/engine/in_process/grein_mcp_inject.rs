@@ -105,6 +105,14 @@ fn mcp_server_name(server: &AcpMcpServer) -> &str {
     }
 }
 
+fn has_grein_mcp_server(servers: &[AcpMcpServer]) -> bool {
+    servers.iter().any(|s| {
+        mcp_server_name(s)
+            .trim()
+            .eq_ignore_ascii_case(INJECTED_GREIN_MCP_SERVER_NAME)
+    })
+}
+
 fn build_injected_env<F>(
     daemon_socket_path: &Path,
     thread_id: &str,
@@ -171,11 +179,7 @@ where
     if prepared.pod_name.is_some() {
         return false;
     }
-    if prepared
-        .mcp_servers
-        .iter()
-        .any(|s| mcp_server_name(s) == INJECTED_GREIN_MCP_SERVER_NAME)
-    {
+    if has_grein_mcp_server(&prepared.mcp_servers) {
         return false;
     }
     let Some(socket_path) = ctx.daemon_socket_path.filter(|p| !p.as_os_str().is_empty()) else {
@@ -197,21 +201,25 @@ where
     true
 }
 
+pub(super) struct GreinMcpBlockingInput<'a> {
+    pub(super) daemon_socket_path: Option<&'a Path>,
+    pub(super) bin_override: Option<&'a Path>,
+    pub(super) thread_id: &'a str,
+    pub(super) workspace_root: &'a Path,
+}
+
 pub(super) fn maybe_inject_grein_mcp_server_blocking(
     prepared: &mut PreparedSpawn,
-    daemon_socket_path: Option<&Path>,
-    bin_override: Option<&Path>,
-    thread_id: &str,
-    workspace_root: &Path,
+    input: &GreinMcpBlockingInput<'_>,
 ) {
     let auto_inject_env = std::env::var(ENV_MCP_AUTO_INJECT).ok();
     let current_exe = std::env::current_exe().ok();
     let path_env = std::env::var_os("PATH");
     let ctx = GreinMcpInjectContext {
-        daemon_socket_path,
-        bin_override,
-        thread_id,
-        workspace_root,
+        daemon_socket_path: input.daemon_socket_path,
+        bin_override: input.bin_override,
+        thread_id: input.thread_id,
+        workspace_root: input.workspace_root,
         auto_inject_env: auto_inject_env.as_deref(),
         current_exe: current_exe.as_deref(),
         path_env: path_env.as_deref(),

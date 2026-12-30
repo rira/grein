@@ -7,7 +7,9 @@ use grein_core::{
 
 use crate::link_opener::{prepare_link_target, ValidatedLinkTarget};
 
-use super::dopamine::{write_terminal_escape_if_tty, INBOX_NOTIFY_COOLDOWN};
+use super::dopamine::{
+    write_terminal_escape_if_tty, INBOX_NOTIFY_COOLDOWN, MAX_NOTIFIED_INBOX_IDS,
+};
 use super::render_cache::StatusNoticeKind;
 use super::types::{App, AppAction};
 
@@ -146,6 +148,15 @@ pub fn project_inbox_rows(
     rows
 }
 
+#[must_use]
+pub fn sanitize_target_for_notice(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn format_inbox_notification_body(item: &ReviewItem) -> String {
     let kind = inbox_kind_badge(item.kind);
     match inbox_priority_badge(item.priority) {
@@ -155,6 +166,29 @@ fn format_inbox_notification_body(item: &ReviewItem) -> String {
 }
 
 impl App {
+    fn record_notified_inbox_id(&mut self, id_str: String) {
+        if self.dopamine.notified_inbox_ids.contains(&id_str) {
+            return;
+        }
+        while self.dopamine.notified_inbox_ids.len() >= MAX_NOTIFIED_INBOX_IDS {
+            let Some(oldest) = self.dopamine.notified_inbox_order.pop_front() else {
+                self.dopamine.notified_inbox_ids.clear();
+                break;
+            };
+            self.dopamine.notified_inbox_ids.remove(&oldest);
+        }
+        self.dopamine.notified_inbox_ids.insert(id_str.clone());
+        self.dopamine.notified_inbox_order.push_back(id_str);
+    }
+
+    fn forget_notified_inbox_id(&mut self, id_str: &str) {
+        if self.dopamine.notified_inbox_ids.remove(id_str) {
+            self.dopamine
+                .notified_inbox_order
+                .retain(|existing| existing != id_str);
+        }
+    }
+
     pub fn apply_inbox_items_snapshot(
         &mut self,
         items: Vec<ReviewItem>,
@@ -165,9 +199,16 @@ impl App {
             .filter(|item| !item.status.is_terminal())
             .collect();
         sort_review_items(&mut open);
+        let open_ids: HashSet<String> = open.iter().map(|item| item.id.to_string()).collect();
+        self.dopamine
+            .notified_inbox_ids
+            .retain(|id| open_ids.contains(id));
+        self.dopamine
+            .notified_inbox_order
+            .retain(|id| open_ids.contains(id));
         if seed_notifications_silently {
-            for item in &open {
-                self.dopamine.notified_inbox_ids.insert(item.id.to_string());
+            for item in open.iter().take(MAX_NOTIFIED_INBOX_IDS) {
+                self.record_notified_inbox_id(item.id.to_string());
             }
         }
         self.interaction.inbox_items = open;
@@ -182,6 +223,7 @@ impl App {
             self.interaction
                 .inbox_items
                 .retain(|existing| existing.id != item.id);
+            self.forget_notified_inbox_id(&id_str);
             if self.is_control_tower_visible() {
                 self.sync_control_tower_selection();
             }
@@ -209,6 +251,7 @@ impl App {
         self.interaction
             .inbox_items
             .retain(|existing| &existing.id != item_id);
+        self.forget_notified_inbox_id(&item_id.to_string());
         if self.is_control_tower_visible() {
             self.sync_control_tower_selection();
         }
@@ -226,7 +269,7 @@ impl App {
         if self.dopamine.notified_inbox_ids.contains(&id_str) {
             return None;
         }
-        self.dopamine.notified_inbox_ids.insert(id_str);
+        self.record_notified_inbox_id(id_str);
 
         if !self.dopamine.desktop_notifications || self.interaction.terminal_focused {
             return None;
@@ -330,6 +373,16 @@ impl App {
         }
     }
 
+    pub(super) fn advance_tower_selection_after_inbox_action(&mut self, resolved_id: &str) {
+        self.interaction
+            .inbox_items
+            .retain(|existing| existing.id.to_string() != resolved_id);
+        self.forget_notified_inbox_id(resolved_id);
+        if self.is_control_tower_visible() {
+            self.sync_control_tower_selection();
+        }
+    }
+
     pub(super) fn open_inbox_item_target(&mut self, item_id: &str) {
         let Some(item) = self
             .interaction
@@ -359,12 +412,13 @@ impl App {
             self.open_http_inbox_target(raw_target);
             return;
         }
+        let safe_target = sanitize_target_for_notice(raw_target);
         if let Some(tid) = self.resolve_inbox_jump_thread(&item) {
             self.jump_to_tower_thread(&tid);
         }
         self.set_typed_notice(
             StatusNoticeKind::Info,
-            format!("Local target: {raw_target}"),
+            format!("Local target: {safe_target}"),
             None,
         );
     }
