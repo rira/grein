@@ -2,8 +2,9 @@
 mod control_tower_helpers;
 
 pub use control_tower_helpers::{
-    apply_tower_layout, current_selected_row, expire_selection_grace, filter_tower_snapshot,
-    format_tower_permission_preview, handle_tower_permission_key, move_tower_selection,
+    apply_tower_layout, current_selected_inbox_row, current_selected_row, expire_selection_grace,
+    filter_tower_snapshot, finalize_feature_open_inbox_target, format_tower_permission_preview,
+    handle_tower_permission_key, move_tower_selection, remove_inbox_row_from_snapshot,
     sync_tower_selection,
 };
 
@@ -15,6 +16,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Borders;
 use ratatui::Frame;
 
+use crate::app::tower_inbox::TowerRowKey;
 use crate::app::tower_rows::{
     TowerFilter, TowerHitRow, TowerPermissionMode, TowerPhaseTone, TowerRow, TowerScope,
     TowerSnapshot,
@@ -72,12 +74,21 @@ pub static CONTROL_TOWER_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
         ),
         tower_kb("scroll_page_up", &["ctrl+b"], "Scroll full page up"),
         tower_kb("scroll_page_down", &["ctrl+f"], "Scroll full page down"),
-        tower_kb("jump_thread", &["enter"], "Jump to selected thread"),
+        tower_kb(
+            "jump_thread",
+            &["enter"],
+            "Jump to selected thread or inbox item",
+        ),
+        tower_kb(
+            "open_inbox_target",
+            &["o"],
+            "Open selected inbox item target URL or path",
+        ),
         tower_kb("approve_once", &["y"], "Allow pending permission once"),
         tower_kb(
             "approve_session",
             &["a", "s"],
-            "Allow pending permission for session",
+            "Allow pending permission for session or acknowledge inbox item",
         ),
         tower_kb("deny_permission", &["n"], "Deny pending permission"),
         tower_kb(
@@ -98,7 +109,7 @@ pub static CONTROL_TOWER_DESCRIPTOR: FeatureDescriptor = FeatureDescriptor {
         tower_kb(
             "cancel_turn",
             &["x"],
-            "Cancel active or queued turn on selected thread",
+            "Cancel active or queued turn, or dismiss inbox item",
         ),
         tower_kb("cycle_filter", &["f"], "Cycle Control Tower filter"),
         tower_kb("toggle_scope", &["g"], "Toggle workspace or group scope"),
@@ -127,13 +138,14 @@ pub struct ControlTowerState {
     pub filter: TowerFilter,
     pub selected_row: usize,
     pub selected_thread_id: Option<String>,
+    pub selected_row_key: Option<TowerRowKey>,
     pub selected_at: Instant,
     pub armed_protected_approval: Option<ArmedProtectedApproval>,
     pub scroll_y: usize,
     pub max_scroll: usize,
     pub ensure_selected_visible: bool,
     pub hit_map: Vec<TowerHitRow>,
-    pub last_clicked_row: Option<(String, Instant)>,
+    pub last_clicked_row: Option<(TowerRowKey, Instant)>,
 }
 
 impl ControlTowerState {
@@ -143,6 +155,7 @@ impl ControlTowerState {
             filter: TowerFilter::Recent,
             selected_row: 0,
             selected_thread_id: None,
+            selected_row_key: None,
             selected_at: Instant::now(),
             armed_protected_approval: None,
             scroll_y: 0,
@@ -168,6 +181,10 @@ impl ControlTowerState {
 pub enum TowerControlIntent {
     None,
     JumpToThread(String),
+    OpenInboxTarget(String),
+    AckInboxItem(String),
+    DismissInboxItem(String),
+    JumpToInboxItem(String),
     OpenTrace(String),
     OpenWorktreeDiff(String),
     TogglePin(String),
@@ -271,7 +288,7 @@ pub fn handle_tower_key_with_intent(
         }
         (KeyCode::Down, false, false, false) | (KeyCode::Char('j'), false, false, false) => {
             sync_tower_selection(state, snapshot);
-            let max_idx = snapshot.rows.len().saturating_sub(1);
+            let max_idx = snapshot.visible_len().saturating_sub(1);
             let target = state.selected_row.saturating_add(1).min(max_idx);
             move_tower_selection(state, snapshot, target);
             TowerDispatchResult::sync_focus(TowerControlIntent::None)
@@ -282,21 +299,41 @@ pub fn handle_tower_key_with_intent(
         }
         (KeyCode::End, false, false, false) => {
             sync_tower_selection(state, snapshot);
-            if !snapshot.rows.is_empty() {
-                move_tower_selection(state, snapshot, snapshot.rows.len() - 1);
+            let total = snapshot.visible_len();
+            if total > 0 {
+                move_tower_selection(state, snapshot, total - 1);
             }
             TowerDispatchResult::sync_focus(TowerControlIntent::None)
         }
         (KeyCode::Enter, false, false, false) => {
-            let intent = current_selected_row(state, snapshot)
-                .map(|row| TowerControlIntent::JumpToThread(row.thread_id.clone()))
+            let intent = if let Some(inbox) = current_selected_inbox_row(state, snapshot) {
+                TowerControlIntent::JumpToInboxItem(inbox.item_id.clone())
+            } else if let Some(row) = current_selected_row(state, snapshot) {
+                TowerControlIntent::JumpToThread(row.thread_id.clone())
+            } else {
+                TowerControlIntent::None
+            };
+            TowerDispatchResult::handled(Vec::new(), intent)
+        }
+        (KeyCode::Char('o'), false, false, false) => {
+            let intent = current_selected_inbox_row(state, snapshot)
+                .map(|inbox| TowerControlIntent::OpenInboxTarget(inbox.item_id.clone()))
                 .unwrap_or(TowerControlIntent::None);
             TowerDispatchResult::handled(Vec::new(), intent)
         }
         (KeyCode::Char('y'), false, false, false) => {
             handle_tower_permission_key(state, snapshot, TowerPermissionMode::AllowOnce)
         }
-        (KeyCode::Char('a') | KeyCode::Char('s'), false, false, false) => {
+        (KeyCode::Char('a'), false, false, false) => {
+            if let Some(inbox) = current_selected_inbox_row(state, snapshot) {
+                TowerDispatchResult::sync_focus(TowerControlIntent::AckInboxItem(
+                    inbox.item_id.clone(),
+                ))
+            } else {
+                handle_tower_permission_key(state, snapshot, TowerPermissionMode::AllowSession)
+            }
+        }
+        (KeyCode::Char('s'), false, false, false) => {
             handle_tower_permission_key(state, snapshot, TowerPermissionMode::AllowSession)
         }
         (KeyCode::Char('n'), false, false, false) => {
@@ -325,10 +362,13 @@ pub fn handle_tower_key_with_intent(
             }
         }
         (KeyCode::Char('x'), false, false, false) => {
-            let intent = current_selected_row(state, snapshot)
-                .cloned()
-                .map(|row| TowerControlIntent::CancelTurn(Box::new(row)))
-                .unwrap_or(TowerControlIntent::None);
+            let intent = if let Some(inbox) = current_selected_inbox_row(state, snapshot) {
+                TowerControlIntent::DismissInboxItem(inbox.item_id.clone())
+            } else if let Some(row) = current_selected_row(state, snapshot).cloned() {
+                TowerControlIntent::CancelTurn(Box::new(row))
+            } else {
+                TowerControlIntent::None
+            };
             TowerDispatchResult::sync_focus(intent)
         }
         (KeyCode::Char('f'), false, false, false) => {
@@ -359,6 +399,7 @@ pub fn handle_tower_key_with_intent(
         (KeyCode::Char('r'), false, false, false) => TowerDispatchResult::handled(
             vec![
                 HostEffect::QueueAction(AppAction::FetchWorktreeDiffStats { thread_ids: None }),
+                HostEffect::QueueAction(AppAction::FetchInboxItems),
                 HostEffect::ShowNotice {
                     kind: NoticeKind::Info,
                     message: "Refreshing worktree diff stats...".to_string(),
@@ -377,11 +418,11 @@ pub fn handle_tower_press_with_intent(
     snapshot: &TowerSnapshot,
     pos: Position,
 ) -> TowerDispatchResult {
-    let Some(hit_tid) = state
+    let Some(hit_key) = state
         .hit_map
         .iter()
         .find(|h| h.screen_y == pos.y)
-        .map(|h| h.thread_id.clone())
+        .map(|h| h.key.clone())
     else {
         return TowerDispatchResult::handled(
             vec![HostEffect::ClearPaneSelection],
@@ -390,22 +431,25 @@ pub fn handle_tower_press_with_intent(
     };
 
     sync_tower_selection(state, snapshot);
-    let Some(row_idx) = snapshot.rows.iter().position(|r| r.thread_id == hit_tid) else {
+    let Some(row_idx) = snapshot.position_of_key(&hit_key) else {
         return TowerDispatchResult::handled(Vec::new(), TowerControlIntent::None);
     };
 
     let is_double_click = state
         .last_clicked_row
         .as_ref()
-        .is_some_and(|(prev_tid, prev_at)| {
-            prev_tid == &hit_tid && prev_at.elapsed() <= TOWER_DOUBLE_CLICK_WINDOW
+        .is_some_and(|(prev_key, prev_at)| {
+            prev_key == &hit_key && prev_at.elapsed() <= TOWER_DOUBLE_CLICK_WINDOW
         });
 
     move_tower_selection(state, snapshot, row_idx);
-    state.last_clicked_row = Some((hit_tid.clone(), Instant::now()));
+    state.last_clicked_row = Some((hit_key.clone(), Instant::now()));
 
     let intent = if is_double_click {
-        TowerControlIntent::JumpToThread(hit_tid)
+        match hit_key {
+            TowerRowKey::Thread(tid) => TowerControlIntent::JumpToThread(tid),
+            TowerRowKey::Inbox(id) => TowerControlIntent::JumpToInboxItem(id),
+        }
     } else {
         TowerControlIntent::None
     };
@@ -529,6 +573,46 @@ impl ControlTowerFeature {
             TowerControlIntent::None => {}
             TowerControlIntent::JumpToThread(thread_id) => {
                 effects.push(HostEffect::SwitchThread(thread_id));
+            }
+            TowerControlIntent::OpenInboxTarget(item_id) => {
+                finalize_feature_open_inbox_target(&self.base_snapshot, &item_id, &mut effects);
+            }
+            TowerControlIntent::AckInboxItem(item_id) => {
+                effects.push(HostEffect::QueueAction(AppAction::AckInboxItem {
+                    id: item_id.clone(),
+                }));
+                remove_inbox_row_from_snapshot(&mut self.base_snapshot, &item_id);
+                let snap = self.snapshot();
+                if let Some(ref mut state) = self.state {
+                    sync_tower_selection(state, &snap);
+                }
+            }
+            TowerControlIntent::DismissInboxItem(item_id) => {
+                effects.push(HostEffect::QueueAction(AppAction::DismissInboxItem {
+                    id: item_id.clone(),
+                }));
+                remove_inbox_row_from_snapshot(&mut self.base_snapshot, &item_id);
+                let snap = self.snapshot();
+                if let Some(ref mut state) = self.state {
+                    sync_tower_selection(state, &snap);
+                }
+            }
+            TowerControlIntent::JumpToInboxItem(item_id) => {
+                if let Some(tid) = self
+                    .base_snapshot
+                    .inbox_rows
+                    .iter()
+                    .find(|r| r.item_id == item_id)
+                    .and_then(|r| r.thread_id.clone())
+                {
+                    effects.push(HostEffect::SwitchThread(tid));
+                } else {
+                    effects.push(HostEffect::ShowNotice {
+                        kind: NoticeKind::Info,
+                        message: "No linked thread or workspace found for review item".to_string(),
+                        detail: None,
+                    });
+                }
             }
             TowerControlIntent::OpenWorktreeDiff(thread_id) => {
                 effects.push(HostEffect::SwitchThread(thread_id.clone()));
@@ -733,13 +817,13 @@ impl StageFeatureComponent for ControlTowerFeature {
         let snapshot = filter_tower_snapshot(&self.base_snapshot, state.filter);
         sync_tower_selection(state, &snapshot);
         let selected_row = state
-            .selected_thread_id
-            .as_deref()
-            .and_then(|tid| snapshot.rows.iter().position(|r| r.thread_id == tid))
+            .selected_row_key
+            .as_ref()
+            .and_then(|key| snapshot.position_of_key(key))
             .unwrap_or_else(|| {
                 state
                     .selected_row
-                    .min(snapshot.rows.len().saturating_sub(1))
+                    .min(snapshot.visible_len().saturating_sub(1))
             });
         let scope_label = match &state.scope {
             TowerScope::Workspace => "Workspace".to_string(),

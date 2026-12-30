@@ -97,6 +97,7 @@ impl App {
         self.sync_focus_out();
         self.pending_actions
             .push_back(AppAction::FetchWorktreeDiffStats { thread_ids: None });
+        self.pending_actions.push_back(AppAction::FetchInboxItems);
     }
 
     pub fn toggle_control_tower(&mut self) {
@@ -126,6 +127,7 @@ impl App {
             "busy" | "active" => {
                 self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Active)
             }
+            "inbox" => self.open_or_reconfigure_tower(TowerScope::Workspace, TowerFilter::Inbox),
             "group" => {
                 if let Some(group_id) = self.resolve_tower_group_scope_id(None) {
                     self.open_or_reconfigure_tower(TowerScope::Group(group_id), TowerFilter::All);
@@ -134,7 +136,9 @@ impl App {
                 }
             }
             _ => {
-                self.set_persistent_notice("Usage: :tower [recent|all|attention|busy|group|close]");
+                self.set_persistent_notice(
+                    "Usage: :tower [recent|all|attention|busy|inbox|group|close]",
+                );
             }
         }
     }
@@ -280,6 +284,7 @@ impl App {
             active_thread_id: &self.thread_store.active_thread_id,
             unread_attention_or_dirty: &unread_attention_or_dirty,
             profile_overrides: &profile_overrides,
+            inbox_items: &self.interaction.inbox_items,
         };
 
         build_tower_snapshot_with_recency(
@@ -374,7 +379,7 @@ impl App {
         None
     }
 
-    fn jump_to_tower_thread(&mut self, thread_id: &str) {
+    pub(super) fn jump_to_tower_thread(&mut self, thread_id: &str) {
         if thread_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == thread_id) {
             return;
         }
@@ -531,6 +536,20 @@ impl App {
                         None,
                     );
                 }
+            }
+            TowerControlIntent::OpenInboxTarget(item_id) => {
+                self.open_inbox_item_target(&item_id);
+            }
+            TowerControlIntent::AckInboxItem(item_id) => {
+                self.pending_actions
+                    .push_back(AppAction::AckInboxItem { id: item_id });
+            }
+            TowerControlIntent::DismissInboxItem(item_id) => {
+                self.pending_actions
+                    .push_back(AppAction::DismissInboxItem { id: item_id });
+            }
+            TowerControlIntent::JumpToInboxItem(item_id) => {
+                self.jump_to_inbox_item(&item_id);
             }
             TowerControlIntent::ResolvePermission {
                 request_id,

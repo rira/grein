@@ -505,6 +505,13 @@ pub enum AppAction {
         snapshot_id: grein_core::SnapshotId,
         pinned: bool,
     },
+    FetchInboxItems,
+    AckInboxItem {
+        id: String,
+    },
+    DismissInboxItem {
+        id: String,
+    },
 }
 
 #[cfg(test)]

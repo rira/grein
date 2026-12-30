@@ -11,15 +11,16 @@ pub use grein_core::port::dto::{
     ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
     PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, QueuedTurnSummary, RaceApplyPreflight,
     RaceResolutionMode, RaceSnapshot, RaceStatus, RacerSnapshot, RacerSpec, RacerStatus,
-    RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult, RestoreSnapshotRequest,
-    RestoreSnapshotResult, RewindAndForkRequest, RewindAndForkResult, SideQuestionContextMode,
-    SideQuestionDispatchResult, SnapshotBackend, SnapshotDiffSummary, SnapshotTrigger, SpanKind,
-    SpanPhase, StartRaceRequest, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
-    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorkspaceSnapshot, WorktreeDiffStat,
-    WorktreeEntry, DEFAULT_MAX_SNAPSHOTS_PER_THREAD,
+    RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult, ResolveReviewItemInput,
+    RestoreSnapshotRequest, RestoreSnapshotResult, ReviewInboxFilter, ReviewItem, ReviewItemKind,
+    ReviewItemPriority, ReviewItemStatus, RewindAndForkRequest, RewindAndForkResult,
+    SideQuestionContextMode, SideQuestionDispatchResult, SnapshotBackend, SnapshotDiffSummary,
+    SnapshotTrigger, SpanKind, SpanPhase, StartRaceRequest, SubagentSnapshot, SubagentStatus,
+    SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta,
+    ThreadQueueSnapshot, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorkspaceSnapshot,
+    WorktreeDiffStat, WorktreeEntry, DEFAULT_MAX_SNAPSHOTS_PER_THREAD,
 };
-pub use grein_core::{RaceId, SnapshotId};
+pub use grein_core::{RaceId, ReviewItemId, SnapshotId};
 
 /// Service provider interface for loading and persisting user preferences.
 #[async_trait::async_trait]
@@ -580,6 +581,20 @@ pub trait TuiEnginePort: Send + Sync {
         _pinned: bool,
     ) -> Result<bool, String> {
         Err("set_snapshot_pinned not supported".to_string())
+    }
+
+    async fn list_review_items(
+        &self,
+        _filter: ReviewInboxFilter,
+    ) -> Result<Vec<ReviewItem>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn resolve_review_item(
+        &self,
+        _input: ResolveReviewItemInput,
+    ) -> Result<ReviewItem, String> {
+        Err("resolve_review_item not supported".to_string())
     }
 }
 

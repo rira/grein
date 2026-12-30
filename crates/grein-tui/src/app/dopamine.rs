@@ -8,6 +8,7 @@ use ratatui::text::Span;
 use super::types::{App, FocusedPane};
 
 pub const DEFAULT_COPY_FLASH_TTL: Duration = Duration::from_millis(150);
+pub const INBOX_NOTIFY_COOLDOWN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnreadBadge {
@@ -106,6 +107,8 @@ pub struct DopamineState {
     pub copy_flash: Option<CopyFlashState>,
     pub desktop_notifications: bool,
     pub turn_metrics: TurnMetricsTracker,
+    pub notified_inbox_ids: HashSet<String>,
+    pub last_inbox_notify_at: Option<Instant>,
 }
 
 pub(crate) fn write_terminal_escape_if_tty(seq: &str) {

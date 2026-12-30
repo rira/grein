@@ -98,6 +98,8 @@ fn renders_summary_columns_and_bottom_preview_strip_for_permission() {
 
     let snap = TowerSnapshot {
         rows: vec![r1, r2],
+        inbox_rows: Vec::new(),
+        inbox_count: 0,
         attention_count: 1,
         active_count: 0,
         idle_count: 1,
@@ -173,6 +175,8 @@ fn clamps_scroll_to_keep_selected_row_visible_and_renders_narrow_widths_safely()
         .collect();
     let snap = TowerSnapshot {
         rows,
+        inbox_rows: Vec::new(),
+        inbox_count: 0,
         attention_count: 0,
         active_count: 10,
         idle_count: 0,
@@ -228,6 +232,8 @@ fn render_group_fleet_lines_formats_empty_and_populated_snapshots() {
     row.billed_tokens = 2_400;
     let snap = TowerSnapshot {
         rows: vec![row],
+        inbox_rows: Vec::new(),
+        inbox_count: 0,
         attention_count: 0,
         active_count: 1,
         idle_count: 0,
@@ -271,6 +277,8 @@ fn recent_filter_renders_single_border_pill_quiet_hint_and_empty_state() {
             TowerPhaseTone::Active,
             "thinking",
         )],
+        inbox_rows: Vec::new(),
+        inbox_count: 0,
         attention_count: 0,
         active_count: 1,
         idle_count: 3,

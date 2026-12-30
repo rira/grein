@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use grein_core::{ContextUsage, ThreadKind};
+use grein_core::{ContextUsage, ReviewItem, ThreadKind};
 
 use crate::engine_port::{SubagentSnapshot, SubagentStatus, ThreadMeta};
 use crate::render::live_phase::LiveThreadPhase;
 
 use super::thread_store::{ThreadAgentMetaTuple, ThreadItem};
 use super::threads::display_thread_title;
+pub use super::tower_inbox::{project_inbox_rows, TowerInboxRow, TowerRowKey};
 
 pub const DEFAULT_TOWER_RECENT_WINDOW_MS: u64 = 30 * 60 * 1000;
 
@@ -22,6 +23,7 @@ pub enum TowerFilter {
     Recent,
     Attention,
     Active,
+    Inbox,
     All,
 }
 
@@ -31,7 +33,8 @@ impl TowerFilter {
             Self::Recent => Self::All,
             Self::All => Self::Attention,
             Self::Attention => Self::Active,
-            Self::Active => Self::Recent,
+            Self::Active => Self::Inbox,
+            Self::Inbox => Self::Recent,
         }
     }
 
@@ -40,6 +43,7 @@ impl TowerFilter {
             Self::Recent => "recent",
             Self::Attention => "attention",
             Self::Active => "active",
+            Self::Inbox => "inbox",
             Self::All => "all",
         }
     }
@@ -49,7 +53,12 @@ impl TowerFilter {
             Self::Recent | Self::All => true,
             Self::Attention => matches!(tone, TowerPhaseTone::Attention | TowerPhaseTone::Error),
             Self::Active => tone == TowerPhaseTone::Active,
+            Self::Inbox => false,
         }
+    }
+
+    pub const fn shows_inbox(self) -> bool {
+        !matches!(self, Self::Active)
     }
 }
 
@@ -82,6 +91,27 @@ pub struct TowerPendingPermissionPreview {
 pub struct TowerHitRow {
     pub screen_y: u16,
     pub thread_id: String,
+    pub key: TowerRowKey,
+}
+
+impl TowerHitRow {
+    pub fn thread(screen_y: u16, thread_id: impl Into<String>) -> Self {
+        let tid = thread_id.into();
+        Self {
+            screen_y,
+            key: TowerRowKey::Thread(tid.clone()),
+            thread_id: tid,
+        }
+    }
+
+    pub fn inbox(screen_y: u16, item_id: impl Into<String>) -> Self {
+        let id = item_id.into();
+        Self {
+            screen_y,
+            thread_id: String::new(),
+            key: TowerRowKey::Inbox(id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +173,8 @@ impl TowerRow {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TowerSnapshot {
     pub rows: Vec<TowerRow>,
+    pub inbox_rows: Vec<TowerInboxRow>,
+    pub inbox_count: usize,
     pub attention_count: usize,
     pub active_count: usize,
     pub idle_count: usize,
@@ -150,6 +182,51 @@ pub struct TowerSnapshot {
     pub queued_count: usize,
     pub total_threads: usize,
     pub hidden_quiet_count: usize,
+}
+
+impl TowerSnapshot {
+    #[must_use]
+    pub fn visible_len(&self) -> usize {
+        self.inbox_rows.len() + self.rows.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.inbox_rows.is_empty() && self.rows.is_empty()
+    }
+
+    #[must_use]
+    pub fn row_key_at(&self, idx: usize) -> Option<TowerRowKey> {
+        if let Some(inbox) = self.inbox_rows.get(idx) {
+            return Some(TowerRowKey::Inbox(inbox.item_id.clone()));
+        }
+        self.rows
+            .get(idx.checked_sub(self.inbox_rows.len())?)
+            .map(|row| TowerRowKey::Thread(row.thread_id.clone()))
+    }
+
+    #[must_use]
+    pub fn position_of_key(&self, key: &TowerRowKey) -> Option<usize> {
+        match key {
+            TowerRowKey::Inbox(id) => self.inbox_rows.iter().position(|r| r.item_id == *id),
+            TowerRowKey::Thread(tid) => self
+                .rows
+                .iter()
+                .position(|r| r.thread_id == *tid)
+                .map(|i| self.inbox_rows.len() + i),
+        }
+    }
+
+    #[must_use]
+    pub fn inbox_row_at(&self, idx: usize) -> Option<&TowerInboxRow> {
+        self.inbox_rows.get(idx)
+    }
+
+    #[must_use]
+    pub fn thread_row_at(&self, idx: usize) -> Option<&TowerRow> {
+        let thread_idx = idx.checked_sub(self.inbox_rows.len())?;
+        self.rows.get(thread_idx)
+    }
 }
 
 pub struct TowerProjectionInput<'a> {
@@ -168,6 +245,7 @@ pub struct TowerProjectionInput<'a> {
     pub active_thread_id: &'a str,
     pub unread_attention_or_dirty: &'a HashSet<String>,
     pub profile_overrides: &'a HashMap<String, (Option<String>, Option<String>, bool)>,
+    pub inbox_items: &'a [ReviewItem],
 }
 
 pub fn collect_group_descendants(
@@ -453,6 +531,12 @@ fn build_tower_snapshot_inner(
             has_unread: input.unread_attention_or_dirty.contains(&thread.id),
             is_recent,
         });
+    }
+
+    let open_inbox = project_inbox_rows(input.inbox_items, group_descendants.as_ref());
+    snapshot.inbox_count = open_inbox.len();
+    if filter.shows_inbox() {
+        snapshot.inbox_rows = open_inbox;
     }
 
     rows.sort_by(|a, b| {

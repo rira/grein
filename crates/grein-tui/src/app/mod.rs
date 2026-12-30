@@ -52,6 +52,7 @@ mod thread_labels;
 mod thread_store;
 mod threads;
 mod threads_format;
+pub mod tower_inbox;
 pub mod tower_rows;
 pub mod trace_inspector;
 pub(crate) mod trace_rows;
@@ -80,6 +81,7 @@ pub use control_tower::{ArmedProtectedApproval, ControlTowerState, TOWER_APPROVA
 pub(crate) use dopamine::write_terminal_escape_if_tty;
 pub use dopamine::{
     CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
+    INBOX_NOTIFY_COOLDOWN,
 };
 #[allow(unused_imports)]
 pub(crate) use editing::{is_altgr_char, is_paste_key};
@@ -347,5 +349,7 @@ mod tests_snapshots_extra;
 mod tests_subagent_inspector;
 #[cfg(test)]
 mod tests_threads;
+#[cfg(test)]
+mod tests_tower_inbox;
 #[cfg(test)]
 mod tests_trace_inspector;

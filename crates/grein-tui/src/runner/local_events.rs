@@ -308,6 +308,11 @@ pub(super) fn process_runner_local_event(
     else {
         return;
     };
+    let Some(local_event) =
+        super::engine_events_inbox::try_handle_inbox_local_event(app, local_event)
+    else {
+        return;
+    };
     match local_event {
         RunnerLocalEvent::Engine(event) => {
             if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
@@ -835,7 +840,9 @@ pub(super) fn process_runner_local_event(
         | RunnerLocalEvent::SnapshotDiffFailed { .. }
         | RunnerLocalEvent::SnapshotRewoundAndForked(_)
         | RunnerLocalEvent::SnapshotRestored(_)
-        | RunnerLocalEvent::SnapshotPinUpdated { .. } => {}
+        | RunnerLocalEvent::SnapshotPinUpdated { .. }
+        | RunnerLocalEvent::InboxItemsLoaded { .. }
+        | RunnerLocalEvent::InboxItemResolved { .. } => {}
     }
 }
 
