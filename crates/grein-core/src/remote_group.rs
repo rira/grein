@@ -219,9 +219,15 @@ impl RemoteGroupTarget {
 
     #[must_use]
     pub fn ssh_destination(&self) -> String {
+        let host = self
+            .host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .filter(|inner| inner.parse::<Ipv6Addr>().is_ok())
+            .unwrap_or(&self.host);
         match &self.user {
-            Some(user) => format!("{user}@{}", self.host),
-            None => self.host.clone(),
+            Some(user) => format!("{user}@{host}"),
+            None => host.to_string(),
         }
     }
 
@@ -378,10 +384,27 @@ mod tests {
 
     #[test]
     fn accepts_valid_bracketed_ipv6_literals() {
-        for host in ["[::1]", "[fe80::1]", "[2001:db8::dead:beef]"] {
+        for (host, unbracketed) in [
+            ("[::1]", "::1"),
+            ("[fe80::1]", "fe80::1"),
+            ("[2001:db8::1]", "2001:db8::1"),
+            ("[2001:db8::dead:beef]", "2001:db8::dead:beef"),
+        ] {
             let target = RemoteGroupTarget::new(host).expect("valid bracketed IPv6");
             assert_eq!(target.host(), host);
-            assert_eq!(target.ssh_destination(), host);
+            assert_eq!(target.ssh_destination(), unbracketed);
+
+            let with_user = target.with_user("alice").expect("valid user");
+            assert_eq!(with_user.ssh_destination(), format!("alice@{unbracketed}"));
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_bracketed_ipv6_literals() {
+        for host in ["[:::]", "[:::99999]", "[]", "[::1%eth0]", "[127.0.0.1]"] {
+            let err = RemoteGroupTarget::new(host)
+                .expect_err(&format!("expected validation failure for {host:?}"));
+            assert!(matches!(err, CoreError::Validation(_)));
         }
     }
 

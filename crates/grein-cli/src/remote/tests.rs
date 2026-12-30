@@ -684,3 +684,51 @@ async fn open_tunnel_passes_port_and_user_host_in_both_probe_and_tunnel_calls() 
 
     handle.shutdown().await;
 }
+
+#[test]
+fn remote_target_rejects_invalid_user_and_zero_port() {
+    for bad_user in ["", "-oProxyCommand=id", "alice;id", "alice bob"] {
+        let err = RemoteTarget::parse("box.internal", None)
+            .expect("host")
+            .with_user(bad_user)
+            .expect_err(&format!("expected invalid user for {bad_user:?}"));
+        assert!(matches!(err, RemoteError::InvalidTarget(_)));
+    }
+
+    let double_at = RemoteTarget::parse("alice@box.internal", None)
+        .expect("host")
+        .with_user("bob")
+        .expect_err("duplicate user prefix must fail");
+    assert!(matches!(double_at, RemoteError::InvalidTarget(_)));
+
+    let zero_port = RemoteTarget::parse("box.internal", None)
+        .expect("host")
+        .with_port(0)
+        .expect_err("port 0 must fail");
+    assert!(matches!(zero_port, RemoteError::InvalidTarget(_)));
+}
+
+#[test]
+fn ssh_provider_argv_strips_ipv6_brackets_for_openssh_destination() {
+    let group_target = grein_core::remote_group::RemoteGroupTarget::new("[::1]")
+        .expect("ipv6 host")
+        .with_user("alice")
+        .expect("user")
+        .with_port(2222)
+        .expect("port");
+    let target = RemoteTarget::try_from(&group_target).expect("convert target");
+    assert_eq!(target.ssh_destination(), "alice@::1");
+
+    let probe = SshSocketForwardProvider::build_probe_args(&target, Duration::from_secs(10));
+    let sep = probe.iter().position(|a| a == "--").expect("--");
+    assert_eq!(probe[sep + 1], "alice@::1");
+
+    let tunnel = SshSocketForwardProvider::build_tunnel_args(
+        &target,
+        Path::new("/tmp/gr-1/s.sock"),
+        Path::new("/run/user/1000/grein.sock"),
+        Duration::from_secs(10),
+    );
+    let tunnel_sep = tunnel.iter().position(|a| a == "--").expect("--");
+    assert_eq!(tunnel[tunnel_sep + 1], "alice@::1");
+}

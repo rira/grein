@@ -57,6 +57,18 @@ impl SshRemoteDaemonPool {
         )
     }
 
+    async fn is_slot_registered(&self, key: &RemoteTargetKey, slot: &TunnelSlot) -> bool {
+        let guard = self.slots.lock().await;
+        guard.get(key).is_some_and(|cur| Arc::ptr_eq(cur, slot))
+    }
+
+    async fn remove_slot_if_same(&self, key: &RemoteTargetKey, slot: &TunnelSlot) {
+        let mut guard = self.slots.lock().await;
+        if guard.get(key).is_some_and(|cur| Arc::ptr_eq(cur, slot)) {
+            guard.remove(key);
+        }
+    }
+
     async fn connect_fresh(
         &self,
         remote_target: &RemoteTarget,
@@ -80,8 +92,18 @@ impl RemoteDaemonPoolPort for SshRemoteDaemonPool {
         target: &RemoteGroupTarget,
     ) -> Result<Arc<UnixSocketEngineClient>, RemoteError> {
         let remote_target = RemoteTarget::from_group_target(target)?;
-        let slot = self.slot_for(target.target_key()).await;
+        let key = target.target_key();
+        let slot = self.slot_for(key.clone()).await;
         let mut entry = slot.lock().await;
+
+        if !self.is_slot_registered(&key, &slot).await {
+            if let Some(mut stale) = entry.take() {
+                stale.tunnel.shutdown().await;
+            }
+            return Err(RemoteError::SshFailed(
+                "remote tunnel disconnected before connect".to_string(),
+            ));
+        }
 
         if let Some(existing) = entry.as_mut() {
             if existing.tunnel.is_alive() {
@@ -92,7 +114,21 @@ impl RemoteDaemonPoolPort for SshRemoteDaemonPool {
             }
         }
 
-        let pooled = self.connect_fresh(&remote_target).await?;
+        let mut pooled = match self.connect_fresh(&remote_target).await {
+            Ok(pooled) => pooled,
+            Err(err) => {
+                self.remove_slot_if_same(&key, &slot).await;
+                return Err(err);
+            }
+        };
+
+        if !self.is_slot_registered(&key, &slot).await {
+            pooled.tunnel.shutdown().await;
+            return Err(RemoteError::SshFailed(
+                "remote tunnel disconnected during connect".to_string(),
+            ));
+        }
+
         let client = Arc::clone(&pooled.client);
         *entry = Some(pooled);
         Ok(client)
@@ -350,5 +386,144 @@ mod tests {
         assert!(matches!(err, RemoteError::ClientConnect(_)));
         assert_eq!(transport.open_count.load(Ordering::SeqCst), 1);
         assert_eq!(transport.shutdown_count.load(Ordering::SeqCst), 1);
+        assert!(pool.slots.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pool_removes_empty_slot_when_open_tunnel_fails() {
+        struct FailingTransport;
+
+        #[async_trait]
+        impl RemoteTransportPort for FailingTransport {
+            async fn open_tunnel(
+                &self,
+                _target: &RemoteTarget,
+            ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+                Err(RemoteError::SshFailed("connection refused".to_string()))
+            }
+        }
+
+        let pool = SshRemoteDaemonPool::new(Arc::new(FailingTransport));
+        let target = RemoteGroupTarget::new("down.internal").expect("host");
+
+        let err = pool
+            .client_for(&target)
+            .await
+            .err()
+            .expect("open_tunnel failure must propagate");
+
+        assert!(matches!(err, RemoteError::SshFailed(_)));
+        assert!(pool.slots.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pool_shuts_down_orphaned_tunnel_when_disconnected_mid_connect() {
+        struct GatedTransport {
+            inner: TestTransport,
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl RemoteTransportPort for GatedTransport {
+            async fn open_tunnel(
+                &self,
+                target: &RemoteTarget,
+            ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+                self.entered.notify_one();
+                self.release.notified().await;
+                self.inner.open_tunnel(target).await
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("gated.sock");
+        let server = spawn_ping_daemon(&sock);
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let transport = Arc::new(GatedTransport {
+            inner: TestTransport::new(sock),
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+        });
+        let pool = Arc::new(SshRemoteDaemonPool::new(
+            Arc::clone(&transport) as Arc<dyn RemoteTransportPort>
+        ));
+        let target = RemoteGroupTarget::new("race.internal").expect("host");
+
+        let connect_pool = Arc::clone(&pool);
+        let connect_target = target.clone();
+        let connect_task =
+            tokio::spawn(async move { connect_pool.client_for(&connect_target).await });
+
+        entered.notified().await;
+        let disconnect_pool = Arc::clone(&pool);
+        let key = target.target_key();
+        let disconnect_task = tokio::spawn(async move {
+            disconnect_pool.disconnect(&key).await;
+        });
+        tokio::task::yield_now().await;
+        release.notify_one();
+
+        let connect_res = connect_task.await.expect("connect join");
+        disconnect_task.await.expect("disconnect join");
+
+        assert!(connect_res.is_err());
+        assert_eq!(transport.inner.open_count.load(Ordering::SeqCst), 1);
+        assert_eq!(transport.inner.shutdown_count.load(Ordering::SeqCst), 1);
+        assert!(pool.slots.lock().await.is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn pool_concurrent_connect_same_key_opens_single_tunnel_without_leaks() {
+        struct SlowTransport {
+            inner: TestTransport,
+        }
+
+        #[async_trait]
+        impl RemoteTransportPort for SlowTransport {
+            async fn open_tunnel(
+                &self,
+                target: &RemoteTarget,
+            ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                self.inner.open_tunnel(target).await
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("concurrent.sock");
+        let server = spawn_ping_daemon(&sock);
+        let transport = Arc::new(SlowTransport {
+            inner: TestTransport::new(sock),
+        });
+        let pool = Arc::new(SshRemoteDaemonPool::new(
+            Arc::clone(&transport) as Arc<dyn RemoteTransportPort>
+        ));
+        let target = RemoteGroupTarget::new("devbox.internal")
+            .expect("host")
+            .with_user("alice")
+            .expect("user")
+            .with_port(2222)
+            .expect("port");
+
+        let (c1, c2, c3) = tokio::join!(
+            pool.client_for(&target),
+            pool.client_for(&target),
+            pool.client_for(&target)
+        );
+        let c1 = c1.expect("c1");
+        let c2 = c2.expect("c2");
+        let c3 = c3.expect("c3");
+
+        assert!(Arc::ptr_eq(&c1, &c2));
+        assert!(Arc::ptr_eq(&c2, &c3));
+        assert_eq!(transport.inner.open_count.load(Ordering::SeqCst), 1);
+        assert_eq!(transport.inner.shutdown_count.load(Ordering::SeqCst), 0);
+
+        pool.shutdown_all().await;
+        assert_eq!(transport.inner.shutdown_count.load(Ordering::SeqCst), 1);
+        server.abort();
     }
 }

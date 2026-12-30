@@ -369,7 +369,7 @@ impl SqliteStorage {
             && snapshot
                 .threads
                 .iter()
-                .any(|t| t.is_root() && t.cwd.is_none())
+                .any(|t| t.is_root() && t.cwd.is_none() && t.remote_target_json.is_none())
         {
             return Ok(0);
         }
@@ -549,6 +549,12 @@ impl SqliteStorage {
                     continue;
                 }
                 if let Some(raw_remote) = thread.remote_target_json.as_deref() {
+                    if !thread.kind.eq_ignore_ascii_case("group") {
+                        return Err(CoreError::Validation(format!(
+                            "remote_target_json is only permitted on group threads, found {}",
+                            thread.kind
+                        )));
+                    }
                     RemoteGroupTarget::from_persisted_json(raw_remote)?;
                 }
                 inserted += stmt.execute(params![

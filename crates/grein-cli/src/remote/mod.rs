@@ -222,6 +222,49 @@ impl RemoteTarget {
         Ok(self)
     }
 
+    pub fn validate(&self) -> Result<(), RemoteError> {
+        if self.host.is_empty() {
+            return Err(RemoteError::InvalidTarget(
+                "remote host must not be empty".to_string(),
+            ));
+        }
+        if self.host.starts_with('-') {
+            return Err(RemoteError::InvalidTarget(
+                "remote host must not start with '-'".to_string(),
+            ));
+        }
+        if self.host.chars().any(char::is_control) {
+            return Err(RemoteError::InvalidTarget(
+                "remote host must not contain control characters".to_string(),
+            ));
+        }
+        if self.host.chars().any(char::is_whitespace) {
+            return Err(RemoteError::InvalidTarget(
+                "remote host must not contain whitespace".to_string(),
+            ));
+        }
+        if let Some(user) = self.user.as_deref() {
+            if self.host.contains('@') {
+                return Err(RemoteError::InvalidTarget(
+                    "remote host already includes a user prefix".to_string(),
+                ));
+            }
+            validate_remote_user(user)?;
+        }
+        if self.port == Some(0) {
+            return Err(RemoteError::InvalidTarget(
+                "remote port must be in 1..=65535".to_string(),
+            ));
+        }
+        if let Some(path) = self.remote_socket.as_deref() {
+            let raw = path.to_str().ok_or_else(|| {
+                RemoteError::SocketPathInvalid("remote socket path must be valid UTF-8".to_string())
+            })?;
+            validate_remote_socket_path(raw)?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn host(&self) -> &str {
         &self.host
@@ -244,9 +287,15 @@ impl RemoteTarget {
 
     #[must_use]
     pub fn ssh_destination(&self) -> String {
+        let host = self
+            .host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .filter(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok())
+            .unwrap_or(&self.host);
         match &self.user {
-            Some(user) => format!("{user}@{}", self.host),
-            None => self.host.clone(),
+            Some(user) => format!("{user}@{host}"),
+            None => host.to_string(),
         }
     }
 }

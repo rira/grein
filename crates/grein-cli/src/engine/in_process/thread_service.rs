@@ -10,6 +10,7 @@ use super::super::types::{
     is_internal_root_node, node_to_transcript_entry, normalize_custom_name, parse_typed_id,
     storage_err, thread_to_summary, EngineError, ThreadSummary, TranscriptEntry,
 };
+use super::profile_helpers::NewThreadSpec;
 use super::profile_service::ProfileService;
 use super::EngineRuntime;
 
@@ -456,14 +457,18 @@ impl ThreadService {
             .insert_node(&root_node)
             .map_err(storage_err)?;
 
-        let created = self.runtime.insert_remote_group_thread(
-            root_node.id,
+        let created = self.runtime.insert_thread_with_anchor(NewThreadSpec {
+            parent_node_id: root_node.id,
             default_title,
-            explicit_custom,
-            parent_id,
-            Some(profile_id),
-            target,
-        )?;
+            custom_name: explicit_custom,
+            parent_thread_id: parent_id,
+            kind: ThreadKind::Group,
+            cwd: None,
+            agent_provider: None,
+            workspace_root: None,
+            profile_id: Some(profile_id),
+            remote_target: Some(target),
+        })?;
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
             .await?;

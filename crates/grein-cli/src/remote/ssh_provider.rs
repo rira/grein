@@ -63,7 +63,7 @@ impl SshSocketForwardProvider {
         format!("ConnectTimeout={secs}")
     }
 
-    pub(crate) fn build_probe_args(target: &RemoteTarget, probe_timeout: Duration) -> Vec<String> {
+    pub(super) fn build_probe_args(target: &RemoteTarget, probe_timeout: Duration) -> Vec<String> {
         let connect_opt = Self::connect_timeout_opt(probe_timeout);
         let mut args = vec![
             "-T".to_string(),
@@ -91,7 +91,7 @@ impl SshSocketForwardProvider {
         args
     }
 
-    pub(crate) fn build_tunnel_args(
+    pub(super) fn build_tunnel_args(
         target: &RemoteTarget,
         local_socket: &Path,
         remote_socket: &Path,
@@ -240,6 +240,7 @@ impl RemoteTransportPort for SshSocketForwardProvider {
         &self,
         target: &RemoteTarget,
     ) -> Result<Box<dyn RemoteTunnelHandle>, RemoteError> {
+        target.validate()?;
         let destination = target.ssh_destination();
         let remote_socket = match target.remote_socket() {
             Some(path) => path.to_path_buf(),
