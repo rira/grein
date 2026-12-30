@@ -227,6 +227,7 @@ pub async fn run_daemon_with_socket_and_db(
     socket_path: PathBuf,
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let socket_for_engine = socket_path.clone();
     let engine = tokio::task::spawn_blocking(move || {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -245,6 +246,7 @@ pub async fn run_daemon_with_socket_and_db(
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             engine.set_state_dir(parent.to_path_buf());
         }
+        engine.set_daemon_socket_path(socket_for_engine);
         Ok::<_, crate::engine::EngineError>(Arc::new(engine.with_command_discovery(Arc::new(
             crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
         ))))

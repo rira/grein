@@ -48,6 +48,7 @@ mod agent_turn_service;
 mod claude_chrome;
 mod diff_stat_refresh;
 mod event_bus;
+mod grein_mcp_inject;
 mod listener;
 mod listener_meta;
 mod listener_tools;
@@ -184,6 +185,7 @@ pub struct EngineDependencies {
     pub snapshots_base_dir: Option<PathBuf>,
     pub command_discovery: Option<Arc<dyn AgentCommandDiscoveryPort>>,
     pub session_rpc_timeout: Option<Duration>,
+    pub grein_bin_override: Option<PathBuf>,
 }
 
 impl EngineDependencies {
@@ -221,6 +223,7 @@ impl EngineDependencies {
             snapshots_base_dir: None,
             command_discovery: None,
             session_rpc_timeout: None,
+            grein_bin_override: None,
         }
     }
 
@@ -274,6 +277,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) shadow_base_dir: Option<PathBuf>,
     pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
+    pub(super) daemon_socket_path: Mutex<Option<PathBuf>>,
+    pub(super) grein_bin_override: Option<PathBuf>,
     pub(super) allow_legacy_migration: AtomicBool,
     pub(super) session_rpc_timeout: Duration,
     pub(in crate::engine::in_process) driver_registry: DriverRegistry,
@@ -714,6 +719,8 @@ impl InProcessEngine {
             shadow_base_dir: deps.shadow_base_dir,
             started_at,
             state_dir: Mutex::new(default_state_dir),
+            daemon_socket_path: Mutex::new(None),
+            grein_bin_override: deps.grein_bin_override,
             allow_legacy_migration: AtomicBool::new(false),
             session_rpc_timeout: deps
                 .session_rpc_timeout

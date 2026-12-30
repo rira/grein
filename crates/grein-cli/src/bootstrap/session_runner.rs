@@ -370,6 +370,7 @@ where
         prefs,
         explicit_db,
     )?);
+    engine.set_daemon_socket_path(socket_path.clone());
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     crate::daemon::run_daemon_with_engine_until(
         socket_path,
