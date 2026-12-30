@@ -460,8 +460,16 @@ pub(crate) fn create_worktree_at_ref(
         })?,
     };
 
+    let validated_base =
+        grein_core::paths::validate_worktree_root_for_repo(worktrees_base_dir, &actual_primary)
+            .map_err(|err| {
+                WorkspaceError::GitError(format!(
+                    "invalid worktree root '{}': {err}",
+                    worktrees_base_dir.display()
+                ))
+            })?;
     let repo_worktrees_dir =
-        grein_core::paths::worktrees_dir_for_repo_with_base(worktrees_base_dir, &actual_primary);
+        grein_core::paths::worktrees_dir_for_repo_with_base(&validated_base, &actual_primary);
     fs::create_dir_all(&repo_worktrees_dir)?;
     let canon_wt_dir = fs::canonicalize(&repo_worktrees_dir)?;
     let dest_dir = canon_wt_dir.join(slug);

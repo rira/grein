@@ -111,6 +111,37 @@ pub fn sanitize_worktree_dir_slug(branch: &str) -> String {
     }
 }
 
+fn grein_managed_dirs_for_repo(repo_root: &Path, configured_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::with_capacity(configured_dirs.len() + 2);
+    if configured_dirs.is_empty() {
+        let active = grein_core::paths::worktrees_dir_for_repo(repo_root);
+        dirs.push(fs::canonicalize(&active).unwrap_or(active));
+    } else {
+        for raw in configured_dirs {
+            let canon = fs::canonicalize(raw).unwrap_or_else(|_| raw.clone());
+            if !dirs.contains(&canon) {
+                dirs.push(canon);
+            }
+        }
+    }
+
+    let legacy_default = grein_core::paths::worktrees_dir_for_repo_with_base(
+        &grein_core::paths::default_worktrees_base_dir(),
+        repo_root,
+    );
+    let legacy_canon = fs::canonicalize(&legacy_default).unwrap_or(legacy_default);
+    if !dirs.contains(&legacy_canon) {
+        dirs.push(legacy_canon);
+    }
+    dirs
+}
+
+fn is_under_any_managed_dir(canonical_path: &Path, managed_dirs: &[PathBuf]) -> bool {
+    managed_dirs
+        .iter()
+        .any(|dir| canonical_path != dir && canonical_path.starts_with(dir))
+}
+
 pub fn list_repo_worktrees(repo_hint: &Path) -> Vec<DiscoveredWorktree> {
     list_repo_worktrees_with_base(repo_hint, None)
 }
@@ -118,6 +149,16 @@ pub fn list_repo_worktrees(repo_hint: &Path) -> Vec<DiscoveredWorktree> {
 pub fn list_repo_worktrees_with_base(
     repo_hint: &Path,
     worktrees_dir_override: Option<&Path>,
+) -> Vec<DiscoveredWorktree> {
+    let overrides: Vec<PathBuf> = worktrees_dir_override
+        .map(|p| vec![p.to_path_buf()])
+        .unwrap_or_default();
+    list_repo_worktrees_with_bases(repo_hint, &overrides)
+}
+
+pub(crate) fn list_repo_worktrees_with_bases(
+    repo_hint: &Path,
+    worktrees_dir_overrides: &[PathBuf],
 ) -> Vec<DiscoveredWorktree> {
     let Some(stdout) = run_git_readonly(repo_hint, &["worktree", "list", "--porcelain"]) else {
         return Vec::new();
@@ -131,11 +172,7 @@ pub fn list_repo_worktrees_with_base(
         return Vec::new();
     };
     let repo_name = path_basename(&repo_root);
-    let raw_grein_worktrees_dir = worktrees_dir_override
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| grein_core::paths::worktrees_dir_for_repo(&repo_root));
-    let grein_worktrees_dir =
-        fs::canonicalize(&raw_grein_worktrees_dir).unwrap_or(raw_grein_worktrees_dir);
+    let managed_dirs = grein_managed_dirs_for_repo(&repo_root, worktrees_dir_overrides);
 
     let mut worktrees = Vec::with_capacity(blocks.len());
     for (idx, block) in blocks.into_iter().enumerate() {
@@ -156,9 +193,8 @@ pub fn list_repo_worktrees_with_base(
             .map(|h| h.chars().take(7).collect::<String>())
             .filter(|h| !h.is_empty());
         let branch = block.branch;
-        let is_grein_managed = !is_primary
-            && canonical_path != grein_worktrees_dir
-            && canonical_path.starts_with(&grein_worktrees_dir);
+        let is_grein_managed =
+            !is_primary && is_under_any_managed_dir(&canonical_path, &managed_dirs);
         let (dirty_count, added_lines, deleted_lines) = inspect_git_status(&entry_path)
             .map(|status| (status.dirty_count, status.added_lines, status.deleted_lines))
             .unwrap_or((0, 0, 0));
@@ -193,6 +229,16 @@ pub(crate) fn list_worktrees_across_paths_with(
     preferred_repo_hint: Option<&Path>,
     resolve_worktrees_dir: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Vec<DiscoveredWorktree> {
+    list_worktrees_across_paths_with_bases(paths, preferred_repo_hint, |root| {
+        resolve_worktrees_dir(root).into_iter().collect()
+    })
+}
+
+pub(crate) fn list_worktrees_across_paths_with_bases(
+    paths: &[PathBuf],
+    preferred_repo_hint: Option<&Path>,
+    resolve_worktrees_dirs: impl Fn(&Path) -> Vec<PathBuf>,
+) -> Vec<DiscoveredWorktree> {
     let preferred_root = preferred_repo_hint.and_then(resolve_primary_repo_root);
 
     let mut seen_roots = HashSet::new();
@@ -209,8 +255,8 @@ pub(crate) fn list_worktrees_across_paths_with(
     let mut all_worktrees: Vec<DiscoveredWorktree> = seen_roots
         .into_iter()
         .flat_map(|root| {
-            let override_dir = resolve_worktrees_dir(&root);
-            list_repo_worktrees_with_base(&root, override_dir.as_deref())
+            let override_dirs = resolve_worktrees_dirs(&root);
+            list_repo_worktrees_with_bases(&root, &override_dirs)
         })
         .collect();
 
@@ -232,17 +278,13 @@ struct RemovalCandidate {
 fn find_worktree_for_removal(
     primary_root: &Path,
     canonical_target: &Path,
-    worktrees_dir_override: Option<&Path>,
+    worktrees_dir_overrides: &[PathBuf],
 ) -> Option<RemovalCandidate> {
     let stdout = run_git_readonly(primary_root, &["worktree", "list", "--porcelain"])?;
     let blocks = parse_porcelain_blocks(&stdout);
     let primary_block_path = blocks.first().and_then(|block| block.path.as_deref())?;
     let repo_root = fs::canonicalize(primary_block_path).ok()?;
-    let raw_grein_worktrees_dir = worktrees_dir_override
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| grein_core::paths::worktrees_dir_for_repo(&repo_root));
-    let grein_worktrees_dir =
-        fs::canonicalize(&raw_grein_worktrees_dir).unwrap_or(raw_grein_worktrees_dir);
+    let managed_dirs = grein_managed_dirs_for_repo(&repo_root, worktrees_dir_overrides);
 
     for (idx, block) in blocks.into_iter().enumerate() {
         let Some(entry_path) = block.path else {
@@ -258,9 +300,8 @@ fn find_worktree_for_removal(
             continue;
         }
         let is_primary = idx == 0 || (!block.is_bare && canonical_path.join(".git").is_dir());
-        let is_grein_managed = !is_primary
-            && canonical_path != grein_worktrees_dir
-            && canonical_path.starts_with(&grein_worktrees_dir);
+        let is_grein_managed =
+            !is_primary && is_under_any_managed_dir(&canonical_path, &managed_dirs);
         return Some(RemovalCandidate {
             path: canonical_path,
             branch: block.branch,
@@ -287,6 +328,19 @@ pub fn remove_worktree_with_base(
     delete_branch: bool,
     worktrees_dir_override: Option<&Path>,
 ) -> Result<Option<String>, WorkspaceError> {
+    let overrides: Vec<PathBuf> = worktrees_dir_override
+        .map(|p| vec![p.to_path_buf()])
+        .unwrap_or_default();
+    remove_worktree_with_bases(repo_root, target_path, force, delete_branch, &overrides)
+}
+
+pub(crate) fn remove_worktree_with_bases(
+    repo_root: &Path,
+    target_path: &Path,
+    force: bool,
+    delete_branch: bool,
+    worktrees_dir_overrides: &[PathBuf],
+) -> Result<Option<String>, WorkspaceError> {
     let primary_root = resolve_primary_repo_root(repo_root).ok_or_else(|| {
         WorkspaceError::GitError(format!("Not a git repository: {}", repo_root.display()))
     })?;
@@ -298,14 +352,15 @@ pub fn remove_worktree_with_base(
         ))
     })?;
 
-    let entry = find_worktree_for_removal(&primary_root, &canonical_target, worktrees_dir_override)
-        .ok_or_else(|| {
-            WorkspaceError::GitError(format!(
-                "Path is not a registered worktree of {}: {}",
-                primary_root.display(),
-                canonical_target.display()
-            ))
-        })?;
+    let entry =
+        find_worktree_for_removal(&primary_root, &canonical_target, worktrees_dir_overrides)
+            .ok_or_else(|| {
+                WorkspaceError::GitError(format!(
+                    "Path is not a registered worktree of {}: {}",
+                    primary_root.display(),
+                    canonical_target.display()
+                ))
+            })?;
 
     if entry.is_primary {
         return Err(WorkspaceError::GitError(

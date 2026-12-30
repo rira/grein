@@ -15,19 +15,21 @@ use crate::port::{
     WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 use crate::worktrees::{
-    list_worktrees_across_paths_with, prune_worktrees as git_prune_worktrees,
-    remove_worktree_with_base as git_remove_worktree_with_base,
+    list_worktrees_across_paths_with_bases, prune_worktrees as git_prune_worktrees,
+    remove_worktree_with_bases as git_remove_worktree_with_bases,
     resolve_head_commit as git_resolve_head_commit, resolve_primary_repo_root,
     resolve_worktree_toplevel, worktree_diff_preview, DiscoveredWorktree,
 };
 
 pub type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+pub type WorktreesBaseResolver = Arc<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
 /// Git-worktree implementation of [`WorkspaceIsolationPort`] backed by [`WorktreeAllocator`] and [`crate::worktrees`].
 #[derive(Clone, Default)]
 pub struct GitWorktreeDriver {
     worktrees_base: Option<PathBuf>,
     env_lookup: Option<EnvLookup>,
+    worktrees_resolver: Option<WorktreesBaseResolver>,
 }
 
 impl fmt::Debug for GitWorktreeDriver {
@@ -35,6 +37,7 @@ impl fmt::Debug for GitWorktreeDriver {
         f.debug_struct("GitWorktreeDriver")
             .field("worktrees_base", &self.worktrees_base)
             .field("has_env_lookup", &self.env_lookup.is_some())
+            .field("has_worktrees_resolver", &self.worktrees_resolver.is_some())
             .finish()
     }
 }
@@ -48,6 +51,7 @@ impl GitWorktreeDriver {
         Self {
             worktrees_base: Some(base.into()),
             env_lookup: None,
+            worktrees_resolver: None,
         }
     }
 
@@ -55,32 +59,97 @@ impl GitWorktreeDriver {
         Self {
             worktrees_base: None,
             env_lookup: Some(env_lookup),
+            worktrees_resolver: None,
         }
     }
 
-    fn resolve_worktrees_base_dir(&self) -> PathBuf {
-        if let Some(base) = &self.worktrees_base {
-            return base.clone();
+    pub fn with_worktrees_resolver(resolver: WorktreesBaseResolver) -> Self {
+        Self {
+            worktrees_base: None,
+            env_lookup: None,
+            worktrees_resolver: Some(resolver),
         }
+    }
+
+    fn resolve_default_worktrees_base_dir(&self) -> PathBuf {
         if let Some(lookup) = &self.env_lookup {
             let grein_data = lookup("GREIN_DATA_DIR");
             let xdg_data = lookup("XDG_DATA_HOME");
             let home = lookup("HOME");
-            return grein_core::paths::resolve_data_base_from_env(
+            return grein_core::paths::resolve_default_worktrees_base_from_env(
                 grein_data.as_deref(),
                 xdg_data.as_deref(),
                 home.as_deref(),
-            )
-            .join("worktrees");
+            );
+        }
+        grein_core::paths::default_worktrees_base_dir()
+    }
+
+    fn resolve_worktrees_base_dir_for_repo(&self, primary_root: &Path) -> PathBuf {
+        if let Some(base) = &self.worktrees_base {
+            return base.clone();
+        }
+        if let Some(resolver) = &self.worktrees_resolver {
+            if let Some(resolved) = resolver(primary_root) {
+                return resolved;
+            }
+        }
+        if let Some(lookup) = &self.env_lookup {
+            let grein_wt = lookup("GREIN_WORKTREE_DIR");
+            let grein_data = lookup("GREIN_DATA_DIR");
+            let xdg_data = lookup("XDG_DATA_HOME");
+            let home = lookup("HOME");
+            return grein_core::paths::resolve_worktrees_base_from_env(
+                grein_wt.as_deref(),
+                grein_data.as_deref(),
+                xdg_data.as_deref(),
+                home.as_deref(),
+            );
         }
         grein_core::paths::worktrees_base_dir()
     }
 
-    fn worktrees_dir_for_repo(&self, primary_root: &Path) -> PathBuf {
-        grein_core::paths::worktrees_dir_for_repo_with_base(
-            &self.resolve_worktrees_base_dir(),
+    fn resolve_validated_worktrees_base(
+        &self,
+        primary_root: &Path,
+    ) -> Result<PathBuf, WorkspaceError> {
+        let raw_base = self.resolve_worktrees_base_dir_for_repo(primary_root);
+        let validated = if let Some(lookup) = &self.env_lookup {
+            let home = lookup("HOME")
+                .filter(|h| !h.trim().is_empty())
+                .map(PathBuf::from);
+            grein_core::paths::validate_worktree_root_for_repo_with_home(
+                &raw_base,
+                primary_root,
+                home.as_deref(),
+            )
+        } else {
+            grein_core::paths::validate_worktree_root_for_repo(&raw_base, primary_root)
+        };
+        validated.map_err(|err| {
+            WorkspaceError::GitError(format!(
+                "invalid worktree root '{}': {err}",
+                raw_base.display()
+            ))
+        })
+    }
+
+    fn managed_worktrees_dirs_for_repo(&self, primary_root: &Path) -> Vec<PathBuf> {
+        let mut dirs = Vec::with_capacity(2);
+        if let Ok(validated_base) = self.resolve_validated_worktrees_base(primary_root) {
+            dirs.push(grein_core::paths::worktrees_dir_for_repo_with_base(
+                &validated_base,
+                primary_root,
+            ));
+        }
+        let default_dir = grein_core::paths::worktrees_dir_for_repo_with_base(
+            &self.resolve_default_worktrees_base_dir(),
             primary_root,
-        )
+        );
+        if !dirs.contains(&default_dir) {
+            dirs.push(default_dir);
+        }
+        dirs
     }
 }
 
@@ -106,7 +175,9 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
             }
         };
 
-        let worktrees_base = self.worktrees_dir_for_repo(&primary_root);
+        let validated_base = self.resolve_validated_worktrees_base(&primary_root)?;
+        let worktrees_base =
+            grein_core::paths::worktrees_dir_for_repo_with_base(&validated_base, &primary_root);
         let canonical_wt_base =
             fs::canonicalize(&worktrees_base).unwrap_or_else(|_| worktrees_base.clone());
 
@@ -138,8 +209,8 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
         search_paths: &[PathBuf],
         preferred_repo_hint: Option<&Path>,
     ) -> Vec<DiscoveredWorktree> {
-        list_worktrees_across_paths_with(search_paths, preferred_repo_hint, |root| {
-            Some(self.worktrees_dir_for_repo(root))
+        list_worktrees_across_paths_with_bases(search_paths, preferred_repo_hint, |root| {
+            self.managed_worktrees_dirs_for_repo(root)
         })
     }
 
@@ -154,15 +225,10 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
         force: bool,
         delete_branch: bool,
     ) -> Result<Option<String>, WorkspaceError> {
-        let override_dir =
-            resolve_primary_repo_root(repo_root).map(|root| self.worktrees_dir_for_repo(&root));
-        git_remove_worktree_with_base(
-            repo_root,
-            target_path,
-            force,
-            delete_branch,
-            override_dir.as_deref(),
-        )
+        let managed_dirs = resolve_primary_repo_root(repo_root)
+            .map(|root| self.managed_worktrees_dirs_for_repo(&root))
+            .unwrap_or_default();
+        git_remove_worktree_with_bases(repo_root, target_path, force, delete_branch, &managed_dirs)
     }
 
     fn prune_worktrees(&self, repo_hint: &Path) -> Result<String, WorkspaceError> {
@@ -183,12 +249,15 @@ impl WorktreePatchPort for GitWorktreeDriver {
         branch_name: &str,
         base_ref: Option<&str>,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
-        let base_dir = self.resolve_worktrees_base_dir();
+        let driver = self.clone();
         let primary_root = primary_root.to_path_buf();
         let slug = slug.to_string();
         let branch_name = branch_name.to_string();
         let base_ref = base_ref.map(str::to_string);
         tokio::task::spawn_blocking(move || {
+            let actual_primary =
+                resolve_primary_repo_root(&primary_root).unwrap_or_else(|| primary_root.clone());
+            let base_dir = driver.resolve_validated_worktrees_base(&actual_primary)?;
             crate::patch_apply::create_worktree_at_ref(
                 &base_dir,
                 &primary_root,
@@ -291,12 +360,15 @@ impl WorkspaceSnapshotPort for GitWorktreeDriver {
         slug: &str,
         branch_name: &str,
     ) -> Result<AllocatedWorktree, WorkspaceError> {
-        let base_dir = self.resolve_worktrees_base_dir();
+        let driver = self.clone();
         let primary_root = primary_root.to_path_buf();
         let handle = handle.clone();
         let slug = slug.to_string();
         let branch_name = branch_name.to_string();
         tokio::task::spawn_blocking(move || {
+            let actual_primary =
+                resolve_primary_repo_root(&primary_root).unwrap_or_else(|| primary_root.clone());
+            let base_dir = driver.resolve_validated_worktrees_base(&actual_primary)?;
             crate::snapshot_git::fork_git_worktree_from_snapshot(
                 &base_dir,
                 &primary_root,
