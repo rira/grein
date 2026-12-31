@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod profile_schema_test;
+#[cfg(test)]
 mod tests_security;
 
 mod codec;

@@ -201,28 +201,12 @@ fn scoped_deny_thread_and_session_and_thread_precedence_over_session() {
 }
 
 #[test]
-fn toml_override_false_unescape_wildcards_and_trim_merge() {
-    let global = r#"
-        allow_read_tools = true
-        auto_allow_writes_in_worktrees = true
-        allow_all = true
-    "#;
-    let local = r#"
-        allow_read_tools = false
-        auto_allow_writes_in_worktrees = false
-        allow_all = false
-        deny_commands = ["git * --force", "  echo \"quoted\\\\\"  "]
-    "#;
-    let policy = SecurityPolicy::from_toml_configs(Some(global), Some(local)).expect("parse");
-    assert!(!policy.allow_read_tools());
-    assert!(!policy.auto_allow_writes_in_worktrees());
-    assert!(!policy.allow_all);
-    assert_eq!(
-        policy.deny_commands(),
-        &["git * --force", "echo \"quoted\\\\\""]
-    );
-
+fn wildcard_deny_commands_and_deny_all_tools_match_expected_inputs() {
+    let policy = SecurityPolicy::builder()
+        .deny_commands(vec!["git * --force".into()])
+        .build();
     let gate = PolicyGate::new(policy);
+
     assert_eq!(
         gate.evaluate(&cmd_req("git push --force origin main")),
         PolicyDecision::Deny
@@ -596,24 +580,6 @@ fn deny_commands_catches_dash_c_double_dash_rcfile_env_split_tail_and_case_in_su
         PolicyDecision::Allow,
         "literal word `case` as command argument must not fail closed"
     );
-}
-
-#[test]
-fn toml_rejects_unknown_keys_typos_and_unknown_or_nested_sections() {
-    for bad_toml in [
-        "unrecognized_key = \"ignored\"",
-        "denny_commands = [\"rm -rf*\"]",
-        "[unrelated]\nallow_all = true",
-        "[permissions.nested]\nallow_all = true",
-        "[permissions]\ntypo_flag = true",
-    ] {
-        let err = SecurityPolicy::from_toml_configs(Some(bad_toml), None)
-            .expect_err(&format!("expected ParseError for:\n{bad_toml}"));
-        assert!(
-            matches!(err, PolicyError::ParseError(_)),
-            "expected ParseError for {bad_toml:?}, got {err:?}"
-        );
-    }
 }
 
 #[test]

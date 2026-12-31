@@ -1,6 +1,8 @@
 mod helpers;
 mod json;
 mod policy;
+#[cfg(test)]
+mod settings_schema_test;
 mod store;
 mod toml;
 
