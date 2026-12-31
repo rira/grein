@@ -53,41 +53,14 @@ mod global_path_tests {
 
     #[test]
     fn resolve_workspace_anchor_prefers_nested_shadow_over_outer_git_repo() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let outer_repo = temp.path().join("outer-git-repo");
-        std::fs::create_dir_all(&outer_repo).expect("mkdir outer");
-        for args in [
-            vec!["init"],
-            vec!["config", "user.name", "Grein Test"],
-            vec!["config", "user.email", "test@grein.dev"],
-        ] {
-            let status = std::process::Command::new("git")
-                .args(&args)
-                .current_dir(&outer_repo)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .status()
-                .expect("git");
-            assert!(status.success());
-        }
-        std::fs::write(outer_repo.join("root.txt"), "outer\n").expect("write");
-        for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
-            let status = std::process::Command::new("git")
-                .args(&args)
-                .current_dir(&outer_repo)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .status()
-                .expect("git");
-            assert!(status.success());
-        }
-
-        let primary_non_git = temp.path().join("plain-primary");
-        std::fs::create_dir_all(primary_non_git.join("sub")).expect("mkdir primary");
-        std::fs::write(primary_non_git.join("sub/file.txt"), "shadowed\n").expect("write");
+        let outer_repo = grein_test_util::TestGitRepo::init().expect("init outer repo");
+        let temp = grein_test_util::TempWorkspace::new().expect("temp workspace");
+        let primary_non_git = temp.create_dir_all("plain-primary").expect("mkdir primary");
+        temp.write_file("plain-primary/sub/file.txt", "shadowed\n")
+            .expect("write");
         let canon_primary = std::fs::canonicalize(&primary_non_git).expect("canon primary");
 
-        let shadow_base = outer_repo.join(".cache/grein/shadow/plain-key");
+        let shadow_base = outer_repo.path().join(".cache/grein/shadow/plain-key");
         let snap = grein_workspace::shadow::ShadowSnapshot::create_in_base(
             &primary_non_git,
             &shadow_base,
@@ -611,37 +584,11 @@ async fn test_daemon_socket_pty_scroll_and_restart_round_trip() {
 async fn test_daemon_socket_worktree_rpc_round_trip() {
     use crate::engine::InProcessEngine;
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = grein_test_util::TempWorkspace::new().expect("temp workspace");
     let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
-    let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
-    let repo_dir = temp.path().join("repo");
-    std::fs::create_dir_all(&repo_dir).expect("mkdir repo");
-    for args in [
-        vec!["init"],
-        vec!["config", "user.name", "Grein Test"],
-        vec!["config", "user.email", "test@grein.dev"],
-    ] {
-        let status = std::process::Command::new("git")
-            .args(&args)
-            .current_dir(&repo_dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("run git setup");
-        assert!(status.success(), "git setup failed: {args:?}");
-    }
-    std::fs::write(repo_dir.join("README.md"), "base line\n").expect("write README");
-    for args in [vec!["add", "."], vec!["commit", "-m", "Initial commit"]] {
-        let status = std::process::Command::new("git")
-            .args(&args)
-            .current_dir(&repo_dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("run git commit");
-        assert!(status.success(), "git commit failed: {args:?}");
-    }
-    let canonical_repo = std::fs::canonicalize(&repo_dir).expect("canonical repo");
+    let canon_temp = temp.canonical_path().expect("canon temp");
+    let repo = grein_test_util::TestGitRepo::init().expect("init repo");
+    let canonical_repo = repo.canonical_path().expect("canonical repo");
     let canonical_repo_str = canonical_repo.to_string_lossy().to_string();
 
     let socket_path = temp.path().join("worktree_rpc.sock");

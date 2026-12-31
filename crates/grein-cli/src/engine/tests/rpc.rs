@@ -224,33 +224,16 @@ async fn test_unix_socket_client_stale_daemon_32601_hint() {
 
 #[tokio::test]
 async fn test_rpc_and_socket_autocomplete_create_root_cwd_and_dedicated_dispatch() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let repo_dir = temp.path().join("repo");
-    let alt_dir = temp.path().join("alt");
-    std::fs::create_dir_all(&repo_dir).expect("mkdir repo");
-    std::fs::create_dir_all(&alt_dir).expect("mkdir alt");
+    let temp = grein_test_util::TempWorkspace::new().expect("temp workspace");
+    let repo = grein_test_util::TestGitRepo::init_empty().expect("init repo");
+    repo.write_file("alpha.rs", "pub fn alpha() {}\n")
+        .expect("alpha.rs");
+    let alt = grein_test_util::TestGitRepo::init_empty().expect("init alt");
+    alt.write_file("beta.rs", "pub fn beta() {}\n")
+        .expect("beta.rs");
+    let repo_dir = repo.path().to_path_buf();
 
-    let run_git = |dir: &std::path::Path, args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("git");
-        assert!(status.success(), "git failed: {:?}", args);
-    };
-    run_git(&repo_dir, &["init"]);
-    run_git(&repo_dir, &["config", "user.name", "Grein Test"]);
-    run_git(&repo_dir, &["config", "user.email", "test@grein.dev"]);
-    std::fs::write(repo_dir.join("alpha.rs"), "pub fn alpha() {}\n").expect("alpha.rs");
-
-    run_git(&alt_dir, &["init"]);
-    run_git(&alt_dir, &["config", "user.name", "Grein Test"]);
-    run_git(&alt_dir, &["config", "user.email", "test@grein.dev"]);
-    std::fs::write(alt_dir.join("beta.rs"), "pub fn beta() {}\n").expect("beta.rs");
-
-    let canonical_alt = std::fs::canonicalize(&alt_dir).expect("canonical alt");
+    let canonical_alt = alt.canonical_path().expect("canonical alt");
     let canonical_alt_str = canonical_alt.to_string_lossy().to_string();
 
     let started_file = temp.path().join("slow_prompt_started");

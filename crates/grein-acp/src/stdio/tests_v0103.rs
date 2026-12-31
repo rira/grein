@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use grein_test_util::TempWorkspace;
 use serde_json::json;
 
 use super::driver::StdioAgentDriverFactory;
@@ -10,35 +11,6 @@ use super::protocol::{
     AgentDriverFactory, DriverEvent, JsonRpcNotification,
 };
 use crate::mcp::AcpMcpServer;
-
-struct TempTestDir(std::path::PathBuf);
-
-impl TempTestDir {
-    fn new(prefix: &str) -> Self {
-        let unique = format!(
-            "{}-{}-{}",
-            prefix,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        );
-        let path = std::env::temp_dir().join(unique);
-        std::fs::create_dir_all(&path).expect("create temp test dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempTestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn parses_initialize_load_session_and_session_capabilities_variants() {
@@ -156,13 +128,13 @@ fn translates_user_message_chunk_and_parses_session_list() {
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_driver_list_load_and_resume_session_roundtrip() {
-    let dir = TempTestDir::new("grein-acp-v0103");
-    let capture = dir.path().join("capture.jsonl");
-    let script = dir.path().join("acp_sessions.sh");
-    std::fs::write(
-        &script,
-        format!(
-            r#"#!/bin/sh
+    let dir = TempWorkspace::with_prefix("grein-acp-v0103-").expect("temp workspace");
+    let capture = dir.join("capture.jsonl");
+    let script = dir
+        .write_file(
+            "acp_sessions.sh",
+            format!(
+                r#"#!/bin/sh
 while IFS= read -r line; do
     printf '%s\n' "$line" >> "{}"
     rest=${{line#*\"id\":}}; id=${{rest%%,*}}; id=${{id%%\}}*}}
@@ -185,10 +157,10 @@ while IFS= read -r line; do
     esac
 done
 "#,
-            capture.display()
-        ),
-    )
-    .expect("write script");
+                capture.display()
+            ),
+        )
+        .expect("write script");
 
     let factory = StdioAgentDriverFactory::new();
     let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);

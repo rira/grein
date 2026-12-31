@@ -1,38 +1,9 @@
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use grein_test_util::TempWorkspace;
 
 use super::*;
 
 fn cmd_req(cmd: &str) -> ToolInvocationRequest {
     ToolInvocationRequest::new("run_command", serde_json::json!({ "CommandLine": cmd }))
-}
-
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "grein-policy-bugscan-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create test dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
 }
 
 #[test]
@@ -153,7 +124,7 @@ fn bug3_heredoc_tracking_prevents_quote_corruption_and_scans_substitutions() {
 
 #[test]
 fn bug4_worktree_write_rule_checks_all_path_keys_and_rejects_untrimmed() {
-    let wt = TestDir::new("bug4");
+    let wt = TempWorkspace::with_prefix("grein-policy-bugscan-bug4-").expect("temp workspace");
     let inside = wt.path().join("ok.rs");
     let outside = std::env::temp_dir().join("outside-bugscan-test.rs");
     let gate = PolicyGate::new(SecurityPolicy::default_safe());

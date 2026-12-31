@@ -616,12 +616,12 @@ fn tighten_existing_sidecar(path: &Path, expected_uid: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
+    use grein_test_util::TempWorkspace;
 
     #[test]
     fn user_prefs_store_open_sets_wal_and_normal_synchronous() {
-        let dir = std::env::temp_dir().join(format!("grein-prefs-sync-{}", Uuid::now_v7()));
-        let path = dir.join("grein.db");
+        let ws = TempWorkspace::with_prefix("grein-prefs-sync-").expect("temp workspace");
+        let path = ws.join("grein.db");
         let store = UserPrefsStore::open(&path).expect("open prefs store");
         let (journal_mode, sync_mode): (String, i64) = {
             let conn = store.lock().expect("lock prefs");
@@ -634,17 +634,9 @@ mod tests {
             (jm, sm)
         };
         drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
         assert_eq!(sync_mode, 1, "expected PRAGMA synchronous = NORMAL (1)");
-    }
-
-    #[cfg(unix)]
-    fn make_temp_prefs_dir(prefix: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).expect("create test dir");
-        dir
     }
 
     #[cfg(unix)]
@@ -652,14 +644,14 @@ mod tests {
     fn user_prefs_store_open_sets_private_dir_and_0600_db_on_create() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = make_temp_prefs_dir("grein-prefs-create");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+        let ws = TempWorkspace::with_prefix("grein-prefs-create-").expect("temp workspace");
+        std::fs::set_permissions(ws.path(), std::fs::Permissions::from_mode(0o755))
             .expect("chmod 0755 dir");
-        let db_path = dir.join("grein.db");
+        let db_path = ws.join("grein.db");
 
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
         drop(store);
-        let dir_mode = std::fs::metadata(&dir)
+        let dir_mode = std::fs::metadata(ws.path())
             .expect("dir meta")
             .permissions()
             .mode()
@@ -669,7 +661,6 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(dir_mode, 0o700);
         assert_eq!(db_mode, 0o600);
@@ -680,8 +671,8 @@ mod tests {
     fn user_prefs_store_open_tightens_loose_db_permissions_on_reopen() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = make_temp_prefs_dir("grein-prefs-reopen");
-        let db_path = dir.join("grein.db");
+        let ws = TempWorkspace::with_prefix("grein-prefs-reopen-").expect("temp workspace");
+        let db_path = ws.join("grein.db");
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
         drop(store);
 
@@ -694,7 +685,6 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(tightened_mode, 0o600);
     }
@@ -702,14 +692,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn user_prefs_store_open_rejects_symlink_db() {
-        let dir = make_temp_prefs_dir("grein-prefs-symlink");
-        let target_db = dir.join("target.db");
-        std::fs::write(&target_db, b"").expect("write target");
-        let symlink_db = dir.join("link.db");
+        let ws = TempWorkspace::with_prefix("grein-prefs-symlink-").expect("temp workspace");
+        let target_db = ws.write_file("target.db", b"").expect("write target");
+        let symlink_db = ws.join("link.db");
         std::os::unix::fs::symlink(&target_db, &symlink_db).expect("symlink db");
 
         let res = UserPrefsStore::open(&symlink_db);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_err());
     }
 
@@ -718,8 +706,8 @@ mod tests {
     fn user_prefs_store_open_tightens_existing_wal_and_shm_sidecars() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = make_temp_prefs_dir("grein-prefs-sidecars");
-        let db_path = dir.join("grein.db");
+        let ws = TempWorkspace::with_prefix("grein-prefs-sidecars-").expect("temp workspace");
+        let db_path = ws.join("grein.db");
         let store = UserPrefsStore::open(&db_path).expect("open prefs store");
         store
             .set_theme("dracula")
@@ -744,7 +732,6 @@ mod tests {
             & 0o777;
         drop(reopened);
         drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(wal_mode, 0o600);
         assert_eq!(shm_mode, 0o600);
@@ -753,16 +740,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn user_prefs_store_open_rejects_symlink_wal_sidecar() {
-        let dir = make_temp_prefs_dir("grein-prefs-wal-symlink");
-        let db_path = dir.join("grein.db");
-        let target = dir.join("target.wal");
-        std::fs::write(&target, b"").expect("write target");
+        let ws = TempWorkspace::with_prefix("grein-prefs-wal-symlink-").expect("temp workspace");
+        let db_path = ws.join("grein.db");
+        let target = ws.write_file("target.wal", b"").expect("write target");
         let wal_path = sidecar_path(&db_path, "-wal");
         std::os::unix::fs::symlink(&target, &wal_path).expect("symlink wal");
 
         let res = UserPrefsStore::open(&db_path);
         let db_exists = db_path.exists();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_err());
         assert!(
             !db_exists,
@@ -821,15 +806,14 @@ mod tests {
     fn user_prefs_store_open_rejects_symlink_parent_with_dot_segment() {
         use std::os::unix::fs::PermissionsExt;
 
-        let base = make_temp_prefs_dir("grein-prefs-sym-dot");
-        let target = base.join("target");
-        std::fs::create_dir_all(&target).expect("create target dir");
+        let ws = TempWorkspace::with_prefix("grein-prefs-sym-dot-").expect("temp workspace");
+        let target = ws.create_dir_all("target").expect("create target dir");
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
             .expect("chmod 0755 target");
-        let link = base.join("sub");
+        let link = ws.join("sub");
         std::os::unix::fs::symlink(&target, &link).expect("symlink sub");
 
-        let err = UserPrefsStore::open(&base.join("sub/./grein.db"))
+        let err = UserPrefsStore::open(&ws.join("sub/./grein.db"))
             .expect_err("symlink parent with trailing dot segment must fail");
         let target_mode = std::fs::metadata(&target)
             .expect("target meta")
@@ -837,7 +821,6 @@ mod tests {
             .mode()
             & 0o777;
         let db_exists = target.join("grein.db").exists();
-        let _ = std::fs::remove_dir_all(&base);
 
         assert!(
             matches!(err, CoreError::Storage(_)),
@@ -853,8 +836,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::path::Component;
 
-        let base = make_temp_prefs_dir("grein-prefs-rel-nested");
-        let canon_base = base.canonicalize().expect("canonicalize temp dir");
+        let ws = TempWorkspace::with_prefix("grein-prefs-rel-nested-").expect("temp workspace");
+        let canon_base = ws.canonical_path().expect("canonicalize temp dir");
         let cwd = std::env::current_dir().expect("current dir");
         let mut rel_base = PathBuf::new();
         for comp in cwd.components() {
@@ -883,7 +866,6 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
-        let _ = std::fs::remove_dir_all(&base);
 
         assert_eq!(dir_mode, 0o700);
         assert_eq!(db_mode, 0o600);

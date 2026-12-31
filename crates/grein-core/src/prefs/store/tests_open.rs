@@ -1,16 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use uuid::Uuid;
+use grein_test_util::TempWorkspace;
 
 use super::*;
 use crate::error::CoreError;
-
-#[cfg(unix)]
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
 #[cfg(unix)]
 fn acquire_write_lock(file: &std::fs::File, start: i64, len: i64) {
@@ -101,8 +94,8 @@ fn fcntl_lock_probe_helper() {
 fn user_prefs_store_open_preserves_fcntl_locks_on_0600_db_and_sidecars() {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = make_temp_dir("grein-prefs-locks");
-    let db_path = dir.join("grein.db");
+    let ws = TempWorkspace::with_prefix("grein-prefs-locks-").expect("temp workspace");
+    let db_path = ws.join("grein.db");
     let store = UserPrefsStore::open(&db_path).expect("initial open");
     store
         .set_theme("dracula")
@@ -140,9 +133,11 @@ fn user_prefs_store_open_preserves_fcntl_locks_on_0600_db_and_sidecars() {
     let wal_locked = probe_write_lock_held_by_other_process(&wal_path, lock_offset, 1);
     let shm_locked = probe_write_lock_held_by_other_process(&shm_path, lock_offset, 1);
 
-    let journal_dir = make_temp_dir("grein-prefs-journal-lock");
-    let journal_path = journal_dir.join("standalone.db-journal");
-    std::fs::write(&journal_path, b"dummy").expect("create journal sidecar");
+    let journal_ws =
+        TempWorkspace::with_prefix("grein-prefs-journal-lock-").expect("temp workspace");
+    let journal_path = journal_ws
+        .write_file("standalone.db-journal", b"dummy")
+        .expect("create journal sidecar");
     std::fs::set_permissions(&journal_path, std::fs::Permissions::from_mode(0o600))
         .expect("chmod journal 0600");
     let journal_holder = std::fs::OpenOptions::new()
@@ -161,8 +156,6 @@ fn user_prefs_store_open_preserves_fcntl_locks_on_0600_db_and_sidecars() {
     drop(shm_holder);
     drop(wal_holder);
     drop(db_holder);
-    let _ = std::fs::remove_dir_all(&journal_dir);
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(db_locked, "db fcntl lock must survive reopen of 0600 file");
     assert!(
@@ -182,14 +175,12 @@ fn user_prefs_store_open_preserves_fcntl_locks_on_0600_db_and_sidecars() {
 #[cfg(unix)]
 #[test]
 fn check_metadata_owner_and_type_rejects_wrong_uid() {
-    let dir = make_temp_dir("grein-prefs-uid");
-    let path = dir.join("grein.db");
-    std::fs::write(&path, b"").expect("write db file");
+    let ws = TempWorkspace::with_prefix("grein-prefs-uid-").expect("temp workspace");
+    let path = ws.write_file("grein.db", b"").expect("write db file");
     let meta = std::fs::symlink_metadata(&path).expect("symlink_metadata");
     let wrong_uid = crate::paths::current_effective_uid().wrapping_add(1);
     let err = check_metadata_owner_and_type(&meta, &path, "preferences database", wrong_uid)
         .expect_err("wrong uid must be rejected");
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(matches!(err, CoreError::Storage(_)));
 }
 
@@ -199,13 +190,12 @@ fn user_prefs_store_open_rejects_non_regular_db_and_sidecar() {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = make_temp_dir("grein-prefs-nonreg");
-    let db_dir = dir.join("dir.db");
-    std::fs::create_dir_all(&db_dir).expect("create dir at db path");
+    let ws = TempWorkspace::with_prefix("grein-prefs-nonreg-").expect("temp workspace");
+    let db_dir = ws.create_dir_all("dir.db").expect("create dir at db path");
     let err = UserPrefsStore::open(&db_dir).expect_err("directory db path must fail");
     assert!(matches!(err, CoreError::Storage(_)));
 
-    let fifo_base = dir.join("fifo.db");
+    let fifo_base = ws.join("fifo.db");
     let wal_fifo = sidecar_path(&fifo_base, "-wal");
     let c_fifo = CString::new(wal_fifo.as_os_str().as_bytes()).expect("cstr fifo");
     let rc = unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) };
@@ -213,7 +203,6 @@ fn user_prefs_store_open_rejects_non_regular_db_and_sidecar() {
 
     let err = UserPrefsStore::open(&fifo_base).expect_err("fifo sidecar must fail");
     let db_exists = fifo_base.exists();
-    let _ = std::fs::remove_dir_all(&dir);
 
     assert!(matches!(err, CoreError::Storage(_)));
     assert!(!db_exists, "rejected fifo sidecar must not create db");
@@ -224,15 +213,14 @@ fn user_prefs_store_open_rejects_non_regular_db_and_sidecar() {
 fn user_prefs_store_open_rejects_trailing_separator_and_non_normal_final_component() {
     use std::os::unix::fs::PermissionsExt;
 
-    let base = make_temp_dir("grein-prefs-bad-final");
-    let child = base.join("child");
-    std::fs::create_dir_all(&child).expect("create child dir");
-    std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755))
+    let ws = TempWorkspace::with_prefix("grein-prefs-bad-final-").expect("temp workspace");
+    let child = ws.create_dir_all("child").expect("create child dir");
+    std::fs::set_permissions(ws.path(), std::fs::Permissions::from_mode(0o755))
         .expect("chmod base 0755");
     std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o755))
         .expect("chmod child 0755");
 
-    let base_str = base.to_string_lossy();
+    let base_str = ws.path().to_string_lossy();
     let child_str = child.to_string_lossy();
     let cases = [
         format!("{child_str}/"),
@@ -257,7 +245,7 @@ fn user_prefs_store_open_rejects_trailing_separator_and_non_normal_final_compone
         );
     }
 
-    let base_mode = std::fs::metadata(&base)
+    let base_mode = std::fs::metadata(ws.path())
         .expect("base meta")
         .permissions()
         .mode()
@@ -267,7 +255,6 @@ fn user_prefs_store_open_rejects_trailing_separator_and_non_normal_final_compone
         .permissions()
         .mode()
         & 0o777;
-    let _ = std::fs::remove_dir_all(&base);
 
     assert_eq!(base_mode, 0o755, "parent dir mode must not be altered");
     assert_eq!(child_mode, 0o755, "child dir mode must not be altered");
