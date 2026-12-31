@@ -1,11 +1,9 @@
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use serde_json::json;
 use tokio::io::AsyncRead;
 use tokio::sync::mpsc;
@@ -14,67 +12,17 @@ use tokio_util::bytes::BytesMut;
 use tokio_util::codec::Decoder;
 
 use super::codec::{LossyBoundedLineCodec, LossyLineReader, ReadLineEvent, MAX_FRAME_BYTES};
-use super::lock;
 use super::parser::{
     invalid_version_response_to_error, oversized_frame_to_error, undecodable_response_to_error,
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
     DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
-    StdioRunnerError, JSONRPC_VERSION,
+    JSONRPC_VERSION,
 };
 use super::session_router::SessionRouter;
+use super::test_bind::InMemoryJsonRpcTransport;
 use super::{AcpStdioDriver, JsonRpcTransport};
-
-struct BoundedTestTransport {
-    outgoing_tx: Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
-    incoming_rx: Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>,
-    running: Arc<AtomicBool>,
-}
-
-impl BoundedTestTransport {
-    fn pair(
-        out_cap: usize,
-        in_cap: usize,
-    ) -> (
-        Self,
-        mpsc::Receiver<JsonRpcMessage>,
-        mpsc::Sender<JsonRpcMessage>,
-    ) {
-        let (out_tx, out_rx) = mpsc::channel(out_cap);
-        let (in_tx, in_rx) = mpsc::channel(in_cap);
-        (
-            Self {
-                outgoing_tx: Mutex::new(Some(out_tx)),
-                incoming_rx: Mutex::new(Some(in_rx)),
-                running: Arc::new(AtomicBool::new(true)),
-            },
-            out_rx,
-            in_tx,
-        )
-    }
-}
-
-#[async_trait]
-impl JsonRpcTransport for BoundedTestTransport {
-    fn sender(&self) -> Option<mpsc::Sender<JsonRpcMessage>> {
-        lock(&self.outgoing_tx).clone()
-    }
-
-    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
-        lock(&self.incoming_rx).take()
-    }
-
-    fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    async fn terminate(&self, _timeout_dur: Duration) -> Result<(), StdioRunnerError> {
-        self.running.store(false, Ordering::SeqCst);
-        lock(&self.outgoing_tx).take();
-        Ok(())
-    }
-}
 
 struct ChunkedReader {
     chunks: std::collections::VecDeque<Vec<u8>>,
@@ -183,7 +131,7 @@ async fn lossy_line_reader_emits_oversized_event_before_following_line() {
 
 #[tokio::test]
 async fn oversized_frame_with_tail_id_fails_only_matching_rpc() {
-    let (transport, mut server_rx, server_tx) = BoundedTestTransport::pair(8, 8);
+    let (transport, mut server_rx, server_tx) = InMemoryJsonRpcTransport::with_capacity(8, 8);
     let driver = Arc::new(AcpStdioDriver::from_transport(transport));
 
     let d1 = Arc::clone(&driver);
@@ -251,7 +199,7 @@ async fn oversized_frame_with_tail_id_fails_only_matching_rpc() {
 
 #[tokio::test]
 async fn pump_does_not_deadlock_when_stdin_is_full_on_fallback_replies() {
-    let (transport, _server_rx, server_tx) = BoundedTestTransport::pair(1, 8);
+    let (transport, _server_rx, server_tx) = InMemoryJsonRpcTransport::with_capacity(1, 8);
     let fill_sender = transport.sender().expect("sender");
     fill_sender
         .try_send(JsonRpcMessage::Notification(JsonRpcNotification {
@@ -327,7 +275,7 @@ async fn pump_does_not_deadlock_when_stdin_is_full_on_fallback_replies() {
 
 #[tokio::test]
 async fn cancellation_guards_clean_up_load_session_rpc_and_send_prompt() {
-    let (transport, mut server_rx, _server_tx) = BoundedTestTransport::pair(1, 8);
+    let (transport, mut server_rx, _server_tx) = InMemoryJsonRpcTransport::with_capacity(1, 8);
     let fill_sender = transport.sender().expect("sender");
     let driver = AcpStdioDriver::from_transport(transport);
 
@@ -394,7 +342,7 @@ async fn cancellation_guards_clean_up_load_session_rpc_and_send_prompt() {
 
 #[tokio::test]
 async fn send_prompt_tracks_waiter_and_delivers_single_error_on_shutdown() {
-    let (transport, _server_rx, _server_tx) = BoundedTestTransport::pair(8, 8);
+    let (transport, _server_rx, _server_tx) = InMemoryJsonRpcTransport::with_capacity(8, 8);
     let driver = AcpStdioDriver::from_transport(transport);
 
     let mut rx = driver

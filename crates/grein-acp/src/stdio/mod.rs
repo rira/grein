@@ -8,6 +8,8 @@ mod pump;
 mod rpc_client;
 mod session_router;
 #[cfg(test)]
+pub(crate) mod test_bind;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_bugscan;

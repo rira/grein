@@ -1,64 +1,16 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use serde_json::json;
-use tokio::sync::mpsc;
 
 use crate::driver::{AgentLifecycle, PromptExecutor, SessionConfigurator, SessionStore};
 
-use super::lock;
 use super::protocol::{
-    AgentDriver, DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcResponse,
-    StdioRunnerError, JSONRPC_VERSION,
+    AgentDriver, DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcResponse, JSONRPC_VERSION,
 };
-use super::{AcpStdioDriver, JsonRpcTransport};
-
-struct InMemoryJsonRpcTransport {
-    outgoing_tx: Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
-    incoming_rx: Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>,
-    running: Arc<AtomicBool>,
-}
-
-impl InMemoryJsonRpcTransport {
-    fn channel_pair() -> (
-        Self,
-        mpsc::Receiver<JsonRpcMessage>,
-        mpsc::Sender<JsonRpcMessage>,
-    ) {
-        let (out_tx, out_rx) = mpsc::channel(32);
-        let (in_tx, in_rx) = mpsc::channel(32);
-        let transport = Self {
-            outgoing_tx: Mutex::new(Some(out_tx)),
-            incoming_rx: Mutex::new(Some(in_rx)),
-            running: Arc::new(AtomicBool::new(true)),
-        };
-        (transport, out_rx, in_tx)
-    }
-}
-
-#[async_trait]
-impl JsonRpcTransport for InMemoryJsonRpcTransport {
-    fn sender(&self) -> Option<mpsc::Sender<JsonRpcMessage>> {
-        lock(&self.outgoing_tx).clone()
-    }
-
-    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
-        lock(&self.incoming_rx).take()
-    }
-
-    fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    async fn terminate(&self, _timeout_dur: Duration) -> Result<(), StdioRunnerError> {
-        self.running.store(false, Ordering::SeqCst);
-        lock(&self.outgoing_tx).take();
-        Ok(())
-    }
-}
+use super::test_bind::InMemoryJsonRpcTransport;
+use super::AcpStdioDriver;
 
 #[tokio::test]
 async fn acp_stdio_driver_works_over_in_memory_json_rpc_transport() {
