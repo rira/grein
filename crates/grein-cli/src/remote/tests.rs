@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use super::ssh_provider::SshSocketForwardProvider;
 use super::{validate_remote_socket_path, RemoteError, RemoteTarget, RemoteTransportPort};
+use crate::daemon_ctl::DaemonStatusOutput;
 use crate::test_env::write_executable_script;
 
 fn is_pid_alive(pid: u32) -> bool {
@@ -78,17 +79,17 @@ fn sh_quote(s: &str) -> String {
 fn fake_forwarding_ssh_script(log_path: &Path, pid_path: &Path, remote_socket: &str) -> String {
     let exe = std::env::current_exe().expect("current_exe");
     let args_file = log_path.with_extension("args");
-    let status_json = serde_json::json!({
-        "running": true,
-        "pid": 12345,
-        "pid_alive": true,
-        "socket_path": remote_socket,
-        "pid_path": "/tmp/remote.pid",
-        "socket_exists": true,
-        "socket_reachable": true,
-        "stale": false,
+    let status_json = serde_json::to_string(&DaemonStatusOutput {
+        running: true,
+        pid: Some(12345),
+        pid_alive: true,
+        socket_path: PathBuf::from(remote_socket),
+        pid_path: PathBuf::from("/tmp/remote.pid"),
+        socket_exists: true,
+        socket_reachable: true,
+        stale: false,
     })
-    .to_string();
+    .expect("serialize daemon status fixture");
     format!(
         r#"#!/bin/sh
 printf '%s\0' "$@" > {args_file}
@@ -220,11 +221,20 @@ fn parse_rejects_non_utf8_remote_socket() {
 async fn open_tunnel_returns_daemon_not_running_when_probe_reports_stopped() {
     let temp = tempfile::tempdir().expect("tempdir");
     let ssh_script = temp.path().join("fake-ssh");
+    let stopped_json = serde_json::to_string(&DaemonStatusOutput {
+        running: false,
+        pid: None,
+        pid_alive: false,
+        socket_path: PathBuf::from("/tmp/remote.sock"),
+        pid_path: PathBuf::from("/tmp/remote.pid"),
+        socket_exists: false,
+        socket_reachable: false,
+        stale: false,
+    })
+    .expect("serialize stopped status fixture");
     write_executable_script(
         &ssh_script,
-        r#"#!/bin/sh
-printf '%s\n' '{"running":false,"pid":null,"pid_alive":false,"socket_path":"/tmp/remote.sock","pid_path":"/tmp/remote.pid","socket_exists":false,"socket_reachable":false,"stale":false}'
-"#,
+        &format!("#!/bin/sh\nprintf '%s\\n' {}\n", sh_quote(&stopped_json)),
     );
 
     let provider = SshSocketForwardProvider::with_config(

@@ -190,46 +190,67 @@ impl SshSocketForwardProvider {
             )));
         }
 
-        match serde_json::from_str::<DaemonStatusOutput>(stdout.trim()) {
-            Ok(daemon_status) => {
-                if !status.success() || !daemon_status.running || !daemon_status.socket_reachable {
-                    let detail = if !daemon_status.running {
-                        Some("daemon reported running=false".to_string())
-                    } else if !daemon_status.socket_reachable {
-                        Some("daemon socket is not reachable".to_string())
-                    } else if !stderr.is_empty() {
-                        Some(stderr)
-                    } else {
-                        Some(format!("probe exited with status {status}"))
-                    };
-                    return Err(RemoteError::DaemonNotRunning {
-                        host: destination,
-                        detail,
-                    });
-                }
+        let status_display = status.to_string();
+        decode_remote_status_socket(&RemoteProbeOutput {
+            stdout: &stdout,
+            exit_success: status.success(),
+            status_display: &status_display,
+            stderr: &stderr,
+            destination: &destination,
+        })
+    }
+}
 
-                let raw_path = daemon_status.socket_path.to_str().ok_or_else(|| {
-                    RemoteError::SocketPathInvalid(
-                        "remote daemon reported a non-UTF-8 socket path".to_string(),
-                    )
-                })?;
-                validate_remote_socket_path(raw_path)
-            }
-            Err(parse_err) => {
-                if !status.success() {
-                    let detail = if stderr.is_empty() {
-                        format!("ssh exited with status {status}")
-                    } else {
-                        stderr
-                    };
-                    return Err(RemoteError::SshFailed(detail));
-                }
+pub(super) struct RemoteProbeOutput<'a> {
+    pub(super) stdout: &'a str,
+    pub(super) exit_success: bool,
+    pub(super) status_display: &'a str,
+    pub(super) stderr: &'a str,
+    pub(super) destination: &'a str,
+}
 
-                Err(RemoteError::DaemonNotRunning {
-                    host: destination,
-                    detail: Some(format!("invalid status JSON: {parse_err}")),
-                })
+pub(super) fn decode_remote_status_socket(
+    probe: &RemoteProbeOutput<'_>,
+) -> Result<PathBuf, RemoteError> {
+    match serde_json::from_str::<DaemonStatusOutput>(probe.stdout.trim()) {
+        Ok(daemon_status) => {
+            if !probe.exit_success || !daemon_status.running || !daemon_status.socket_reachable {
+                let detail = if !daemon_status.running {
+                    Some("daemon reported running=false".to_string())
+                } else if !daemon_status.socket_reachable {
+                    Some("daemon socket is not reachable".to_string())
+                } else if !probe.stderr.is_empty() {
+                    Some(probe.stderr.to_string())
+                } else {
+                    Some(format!("probe exited with status {}", probe.status_display))
+                };
+                return Err(RemoteError::DaemonNotRunning {
+                    host: probe.destination.to_string(),
+                    detail,
+                });
             }
+
+            let raw_path = daemon_status.socket_path.to_str().ok_or_else(|| {
+                RemoteError::SocketPathInvalid(
+                    "remote daemon reported a non-UTF-8 socket path".to_string(),
+                )
+            })?;
+            validate_remote_socket_path(raw_path)
+        }
+        Err(parse_err) => {
+            if !probe.exit_success {
+                let detail = if probe.stderr.is_empty() {
+                    format!("ssh exited with status {}", probe.status_display)
+                } else {
+                    probe.stderr.to_string()
+                };
+                return Err(RemoteError::SshFailed(detail));
+            }
+
+            Err(RemoteError::DaemonNotRunning {
+                host: probe.destination.to_string(),
+                detail: Some(format!("invalid status JSON: {parse_err}")),
+            })
         }
     }
 }
