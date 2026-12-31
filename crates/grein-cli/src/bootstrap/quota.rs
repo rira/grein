@@ -90,7 +90,7 @@ fn non_empty_opt(raw: Option<String>) -> Option<String> {
     raw.filter(|s| !s.trim().is_empty())
 }
 
-fn parse_agy_usage_json(
+pub(super) fn parse_agy_usage_json(
     provider_id: &str,
     display_name: &str,
     stdout: &[u8],
@@ -221,79 +221,84 @@ impl ProviderQuotaPort for AgyCliQuotaProvider {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+
+    use grein_test_util::TempWorkspace;
+    use serde::Serialize;
 
     use super::*;
 
-    fn write_script(dir: &Path, name: &str, body: &str) -> String {
-        let path = dir.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-        let mut perms = fs::metadata(&path).expect("metadata").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod");
-        path.to_string_lossy().into_owned()
+    #[derive(Serialize)]
+    struct UsageResponseFixture<'a> {
+        status: &'a str,
+        command: UsageCommandFixture<'a>,
+    }
+
+    #[derive(Serialize)]
+    struct UsageCommandFixture<'a> {
+        name: &'a str,
+        data: UsageDataFixture<'a>,
+    }
+
+    #[derive(Serialize)]
+    struct UsageDataFixture<'a> {
+        groups: Vec<UsageGroupFixture<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct UsageGroupFixture<'a> {
+        name: &'a str,
+        buckets: Vec<UsageBucketFixture<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct UsageBucketFixture<'a> {
+        id: &'a str,
+        name: &'a str,
+        window: &'a str,
+        remaining_fraction: f64,
+    }
+
+    fn write_script(ws: &TempWorkspace, name: &str, body: &str) -> String {
+        ws.write_executable_script(name, &format!("#!/bin/sh\n{body}\n"))
+            .expect("write script")
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[tokio::test]
-    async fn fetch_quota_parses_valid_json_clamps_fractions_and_handles_omitted_fields() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let args_log = temp.path().join("args.txt");
-        let pwd_log = temp.path().join("pwd.txt");
-        let work_dir = temp.path().join("workspace");
-        fs::create_dir_all(&work_dir).expect("mkdir");
+    async fn fetch_quota_invokes_usage_json_in_cwd_and_decodes_stdout() {
+        let ws = TempWorkspace::new().expect("temp workspace");
+        let args_log = ws.join("args.txt");
+        let pwd_log = ws.join("pwd.txt");
+        let work_dir = ws.create_dir_all("workspace").expect("mkdir workspace");
+
+        let payload = serde_json::to_string(&UsageResponseFixture {
+            status: "SUCCESS",
+            command: UsageCommandFixture {
+                name: "usage",
+                data: UsageDataFixture {
+                    groups: vec![UsageGroupFixture {
+                        name: "Claude",
+                        buckets: vec![UsageBucketFixture {
+                            id: "claude-5h",
+                            name: "5h",
+                            window: "5h",
+                            remaining_fraction: 0.75,
+                        }],
+                    }],
+                },
+            },
+        })
+        .expect("serialize quota fixture");
 
         let script = write_script(
-            temp.path(),
+            &ws,
             "fake-agy",
             &format!(
-                r#"printf '%s\n' "$*" > "{}"
-pwd > "{}"
-cat <<'JSON'
-{{
-  "status": "SUCCESS",
-  "command": {{
-    "name": "usage",
-    "data": {{
-      "groups": [
-        {{
-          "name": "Claude",
-          "description": "Shared Claude quota",
-          "buckets": [
-            {{
-              "id": "claude-weekly",
-              "name": "Weekly",
-              "window": "weekly",
-              "remaining_fraction": 1.25,
-              "reset_time": "2026-12-20T00:00:00Z",
-              "description": "Weekly pool"
-            }},
-            {{
-              "id": "claude-5h",
-              "name": "5h",
-              "window": "5h",
-              "remaining_fraction": -0.1
-            }}
-          ]
-        }},
-        {{
-          "name": "Gemini",
-          "buckets": [
-            {{
-              "id": "gemini-5h",
-              "name": "5h",
-              "window": "5h",
-              "remaining_fraction": 0.99,
-              "reset_time": null
-            }}
-          ]
-        }}
-      ]
-    }}
-  }}
-}}
-JSON"#,
+                "printf '%s\\n' \"$*\" > \"{}\"\npwd > \"{}\"\nprintf '%s\\n' '{}'",
                 args_log.display(),
-                pwd_log.display()
+                pwd_log.display(),
+                payload
             ),
         );
 
@@ -304,97 +309,74 @@ JSON"#,
             .expect("fetch_quota");
 
         assert_eq!(
-            fs::read_to_string(&args_log).unwrap().trim(),
+            fs::read_to_string(&args_log).expect("read args").trim(),
             "usage --json"
         );
         assert_eq!(
-            Path::new(fs::read_to_string(&pwd_log).unwrap().trim())
+            Path::new(fs::read_to_string(&pwd_log).expect("read pwd").trim())
                 .canonicalize()
-                .unwrap(),
-            work_dir.canonicalize().unwrap()
+                .expect("canon pwd"),
+            work_dir.canonicalize().expect("canon work_dir")
         );
         assert_eq!(snap.provider_id, "agy");
         assert_eq!(snap.provider_display_name, "Antigravity (agy)");
-        assert_eq!(snap.groups.len(), 2);
-        assert_eq!(snap.groups[0].name, "Claude");
-        assert_eq!(
-            snap.groups[0].description.as_deref(),
-            Some("Shared Claude quota")
-        );
-        assert_eq!(snap.groups[0].buckets[0].remaining_fraction, 1.0);
-        assert_eq!(
-            snap.groups[0].buckets[0].reset_time.as_deref(),
-            Some("2026-12-20T00:00:00Z")
-        );
-        assert_eq!(snap.groups[0].buckets[1].remaining_fraction, 0.0);
-        assert_eq!(snap.groups[0].buckets[1].reset_time, None);
-        assert_eq!(snap.groups[0].buckets[1].description, None);
-        assert_eq!(snap.groups[1].description, None);
-        assert_eq!(snap.groups[1].buckets[0].remaining_fraction, 0.99);
-        assert_eq!(snap.groups[1].buckets[0].reset_time, None);
+        assert_eq!(snap.groups.len(), 1);
+        assert_eq!(snap.groups[0].buckets[0].remaining_fraction, 0.75);
     }
 
     #[tokio::test]
-    async fn fetch_quota_reports_transport_errors_on_failure_cases() {
-        let temp = tempfile::tempdir().expect("tempdir");
+    async fn fetch_quota_reports_spawn_failure_for_missing_executable() {
+        let ws = TempWorkspace::new().expect("temp workspace");
         let provider = AgyCliQuotaProvider::with_timeout(Duration::from_secs(5));
+        let missing = ws.join("does-not-exist");
 
-        // 1. Spawn error
-        let missing = temp.path().join("does-not-exist");
         let err = provider
-            .fetch_quota(
-                "agy",
-                "Antigravity",
-                &missing.to_string_lossy(),
-                temp.path(),
-            )
+            .fetch_quota("agy", "Antigravity", &missing.to_string_lossy(), ws.path())
             .await
             .expect_err("missing executable");
+
         assert!(matches!(err, EngineError::Transport(ref m) if m.contains("failed to spawn")));
-
-        // 2. Non-zero exit
-        let fail_script = write_script(temp.path(), "fail-agy", "echo 'auth expired' >&2; exit 2");
-        let err = provider
-            .fetch_quota("agy", "Antigravity", &fail_script, temp.path())
-            .await
-            .expect_err("non-zero exit");
-        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("auth expired")));
-
-        // 3. Invalid JSON
-        let bad_json = write_script(temp.path(), "bad-json", "echo '{not json'");
-        let err = provider
-            .fetch_quota("agy", "Antigravity", &bad_json, temp.path())
-            .await
-            .expect_err("invalid json");
-        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("invalid JSON")));
-
-        // 4. Non-SUCCESS status
-        let err_status = write_script(
-            temp.path(),
-            "err-status",
-            r#"echo '{"status":"ERROR","error":"not logged in"}'"#,
-        );
-        let err = provider
-            .fetch_quota("agy", "Antigravity", &err_status, temp.path())
-            .await
-            .expect_err("non-success status");
-        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("status `ERROR`")));
-
-        // 5. Timeout
-        let timeout_provider = AgyCliQuotaProvider::with_timeout(Duration::from_millis(100));
-        let slow_script = write_script(temp.path(), "slow-agy", "sleep 2");
-        let err = timeout_provider
-            .fetch_quota("agy", "Antigravity", &slow_script, temp.path())
-            .await
-            .expect_err("timeout");
-        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("timed out")));
     }
 
-    #[test]
-    fn parse_agy_usage_json_rejects_non_finite_fraction() {
-        let payload = br#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"id":"b","name":"B","window":"5h","remaining_fraction":1e400}]}]}}}"#;
-        let err = parse_agy_usage_json("agy", "Antigravity", payload)
-            .expect_err("non-finite or overflowing JSON float must fail parsing");
-        assert!(matches!(err, EngineError::Transport(_)));
+    #[tokio::test]
+    async fn fetch_quota_surfaces_stderr_on_nonzero_exit() {
+        let ws = TempWorkspace::new().expect("temp workspace");
+        let provider = AgyCliQuotaProvider::with_timeout(Duration::from_secs(5));
+        let fail_script = write_script(&ws, "fail-agy", "echo 'auth expired' >&2; exit 2");
+
+        let err = provider
+            .fetch_quota("agy", "Antigravity", &fail_script, ws.path())
+            .await
+            .expect_err("non-zero exit");
+
+        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("auth expired")));
+    }
+
+    #[tokio::test]
+    async fn fetch_quota_falls_back_to_stdout_when_stderr_is_empty() {
+        let ws = TempWorkspace::new().expect("temp workspace");
+        let provider = AgyCliQuotaProvider::with_timeout(Duration::from_secs(5));
+        let stdout_fail_script = write_script(&ws, "fail-stdout", "echo 'stdout detail'; exit 1");
+
+        let err = provider
+            .fetch_quota("agy", "Antigravity", &stdout_fail_script, ws.path())
+            .await
+            .expect_err("non-zero exit with stdout detail");
+
+        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("stdout detail")));
+    }
+
+    #[tokio::test]
+    async fn fetch_quota_reports_timeout_when_subprocess_exceeds_deadline() {
+        let ws = TempWorkspace::new().expect("temp workspace");
+        let timeout_provider = AgyCliQuotaProvider::with_timeout(Duration::from_millis(100));
+        let slow_script = write_script(&ws, "slow-agy", "sleep 2");
+
+        let err = timeout_provider
+            .fetch_quota("agy", "Antigravity", &slow_script, ws.path())
+            .await
+            .expect_err("timeout");
+
+        assert!(matches!(err, EngineError::Transport(ref m) if m.contains("timed out")));
     }
 }

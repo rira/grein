@@ -325,5 +325,7 @@ pub trait RemoteTransportPort: Send + Sync {
 }
 
 #[cfg(test)]
+mod remote_status_schema_test;
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

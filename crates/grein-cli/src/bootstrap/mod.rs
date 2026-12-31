@@ -889,6 +889,8 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
     }
 }
 #[cfg(test)]
+mod quota_schema_test;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_plugins;

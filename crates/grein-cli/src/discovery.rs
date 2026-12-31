@@ -392,13 +392,28 @@ mod tests {
 
     #[test]
     fn toml_command_array_preserves_trailing_args_on_acp_agent() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let cfg_path = temp.path().join("grein.toml");
-        fs::write(
-            &cfg_path,
-            "[[agents]]\nname = \"claude\"\ncommand = [\"npx\", \"-y\", \"@agentclientprotocol/claude-agent-acp\"]\n",
-        )
-        .expect("write cfg");
+        #[derive(serde::Serialize)]
+        struct AgentEntry {
+            name: &'static str,
+            command: Vec<&'static str>,
+        }
+        #[derive(serde::Serialize)]
+        struct Manifest {
+            agents: Vec<AgentEntry>,
+        }
+
+        let ws = grein_test_util::TempWorkspace::new().expect("temp workspace");
+        let cfg_path = ws
+            .write_toml(
+                "grein.toml",
+                &Manifest {
+                    agents: vec![AgentEntry {
+                        name: "claude",
+                        command: vec!["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+                    }],
+                },
+            )
+            .expect("write cfg");
 
         let resolved = resolve_agents_configuration(Some(&cfg_path), None).expect("resolve agents");
         assert_eq!(
