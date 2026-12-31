@@ -1,0 +1,17 @@
+[package]
+name = "grein-test-util"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Shared RAII filesystem and git test fixtures for grein workspace tests"
+publish = false
+
+[dependencies]
+serde = "1.0"
+serde_json = "1.0"
+tempfile = "3"
+toml = "0.8"
+
+[dev-dependencies]
+serde = { version = "1.0", features = ["derive"] }

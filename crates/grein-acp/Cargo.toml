@@ -19,3 +19,6 @@ tokio-util = { version = "0.7", features = ["codec"] }
 async-trait = "0.1"
 toml = "0.8"
 shell-words = "1"
+
+[dev-dependencies]
+grein-test-util = { path = "../grein-test-util" }

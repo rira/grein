@@ -562,6 +562,7 @@ version = "0.25.3"
 dependencies = [
  "async-trait",
  "grein-core",
+ "grein-test-util",
  "serde",
  "serde_json",
  "shell-words",
@@ -583,6 +584,7 @@ dependencies = [
  "clap",
  "grein-acp",
  "grein-core",
+ "grein-test-util",
  "grein-tui",
  "grein-workspace",
  "libc",
@@ -606,6 +608,7 @@ name = "grein-core"
 version = "0.25.3"
 dependencies = [
  "chrono",
+ "grein-test-util",
  "libc",
  "rusqlite",
  "serde",
@@ -614,6 +617,16 @@ dependencies = [
  "toml",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "grein-test-util"
+version = "0.25.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
