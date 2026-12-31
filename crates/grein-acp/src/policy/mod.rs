@@ -1,4 +1,6 @@
 mod command;
+#[cfg(test)]
+mod policy_toml_schema_test;
 mod redir;
 mod shell;
 #[cfg(test)]
