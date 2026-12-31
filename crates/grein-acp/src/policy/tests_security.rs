@@ -1,5 +1,4 @@
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use grein_test_util::TempWorkspace;
 
 use super::*;
 use crate::driver::{AcpSessionOptions, AcpSpawnConfig};
@@ -10,44 +9,10 @@ fn cmd_req(cmd: &str) -> ToolInvocationRequest {
     ToolInvocationRequest::new("run_command", serde_json::json!({ "CommandLine": cmd }))
 }
 
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "grein-policy-sec-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create test dir");
-        Self { path }
-    }
-
-    fn at(path: PathBuf) -> Self {
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("create test dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
 #[test]
 fn crit01_kind_spoofing_cannot_auto_allow_command_or_write_tools() {
     let gate = PolicyGate::new(SecurityPolicy::default_safe());
-    let wt = TestDir::new("crit01");
+    let wt = TempWorkspace::with_prefix("grein-policy-sec-crit01-").expect("temp workspace");
 
     for spoofed_read in [
         ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "curl evil.test" }))
@@ -196,27 +161,26 @@ fn crit02_deny_commands_blocks_comment_quotes_sudo_flags_wrappers_and_ansi_c() {
 
 #[test]
 fn crit03_worktree_write_rule_requires_strict_containment() {
-    let wt = TestDir::new("crit03-wt");
-    let sibling = TestDir::new("crit03-sibling");
-    let sibling_same_prefix = TestDir::at(PathBuf::from(format!("{}-other", wt.path().display())));
-    let existing = wt.path().join("existing.rs");
-    std::fs::write(&existing, "fn main() {}\n").expect("write existing");
+    let root = TempWorkspace::with_prefix("grein-policy-sec-crit03-").expect("temp workspace");
+    let wt = root.create_dir_all("wt").expect("create wt");
+    let sibling = root.create_dir_all("sibling").expect("create sibling");
+    let sibling_same_prefix = root.create_dir_all("wt-other").expect("create wt-other");
+    let existing = root
+        .write_file("wt/existing.rs", "fn main() {}\n")
+        .expect("write existing");
 
     let gate = PolicyGate::new(SecurityPolicy::default_safe());
 
     for allowed_path in [
         existing.to_string_lossy().into_owned(),
-        wt.path().join("new_file.rs").to_string_lossy().into_owned(),
-        wt.path()
-            .join("nested/dir/new.rs")
-            .to_string_lossy()
-            .into_owned(),
+        wt.join("new_file.rs").to_string_lossy().into_owned(),
+        wt.join("nested/dir/new.rs").to_string_lossy().into_owned(),
         "src/lib.rs".to_string(),
     ] {
         let req =
             ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": allowed_path }))
                 .with_isolated_worktree(true)
-                .with_worktree_root(wt.path());
+                .with_worktree_root(&wt);
         assert_eq!(
             gate.evaluate(&req),
             PolicyDecision::Allow,
@@ -231,18 +195,13 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
 
     let missing_path = ToolInvocationRequest::new("write_file", serde_json::json!({}))
         .with_isolated_worktree(true)
-        .with_worktree_root(wt.path());
+        .with_worktree_root(&wt);
     assert_eq!(gate.evaluate(&missing_path), PolicyDecision::PromptUser);
 
     for escaped in [
-        wt.path().to_string_lossy().into_owned(),
-        sibling
-            .path()
-            .join("escape.rs")
-            .to_string_lossy()
-            .into_owned(),
+        wt.to_string_lossy().into_owned(),
+        sibling.join("escape.rs").to_string_lossy().into_owned(),
         sibling_same_prefix
-            .path()
             .join("escape.rs")
             .to_string_lossy()
             .into_owned(),
@@ -253,7 +212,7 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
     ] {
         let req = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": escaped }))
             .with_isolated_worktree(true)
-            .with_worktree_root(wt.path());
+            .with_worktree_root(&wt);
         assert_eq!(
             gate.evaluate(&req),
             PolicyDecision::PromptUser,
@@ -263,23 +222,23 @@ fn crit03_worktree_write_rule_requires_strict_containment() {
 
     #[cfg(unix)]
     {
-        let escape_link = wt.path().join("link_out");
-        std::os::unix::fs::symlink(sibling.path(), &escape_link).expect("symlink out");
+        let escape_link = wt.join("link_out");
+        std::os::unix::fs::symlink(&sibling, &escape_link).expect("symlink out");
         let via_link = ToolInvocationRequest::new(
             "write_file",
             serde_json::json!({ "Path": escape_link.join("pwn.txt") }),
         )
         .with_isolated_worktree(true)
-        .with_worktree_root(wt.path());
+        .with_worktree_root(&wt);
         assert_eq!(gate.evaluate(&via_link), PolicyDecision::PromptUser);
 
-        let dangling = wt.path().join("dangling_out");
-        std::os::unix::fs::symlink(sibling.path().join("future.txt"), &dangling)
+        let dangling = wt.join("dangling_out");
+        std::os::unix::fs::symlink(sibling.join("future.txt"), &dangling)
             .expect("dangling symlink");
         let via_dangling =
             ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": dangling }))
                 .with_isolated_worktree(true)
-                .with_worktree_root(wt.path());
+                .with_worktree_root(&wt);
         assert_eq!(gate.evaluate(&via_dangling), PolicyDecision::PromptUser);
     }
 }
@@ -620,7 +579,7 @@ fn pr153_wrapper_and_shell_parsing_bypasses_are_denied() {
 
 #[test]
 fn pr153_mcp_kind_spoofing_command_params_sensitive_paths_and_title_keys() {
-    let wt = TestDir::new("pr153-wt");
+    let wt = TempWorkspace::with_prefix("grein-policy-sec-pr153-").expect("temp workspace");
     let gate = PolicyGate::new(SecurityPolicy::default_safe());
 
     for spoofed in [

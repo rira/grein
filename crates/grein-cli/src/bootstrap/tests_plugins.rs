@@ -1,12 +1,24 @@
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use grein_test_util::{TempWorkspace, TestGitRepo};
+use serde::Serialize;
 
 use super::plugins::{
     AgyAgentPlugin, ClaudeAgentPlugin, CustomAcpAgentPlugin, GitWorktreePlugin, ShadowCopyPlugin,
 };
 use super::registry::{AgentPlugin, WorkspacePlugin};
 use crate::discovery::{AcpAgent, AcpAgentKind};
+
+#[derive(Serialize)]
+struct AgentsManifestFixture {
+    agents: Vec<AgentEntryFixture>,
+}
+
+#[derive(Serialize)]
+struct AgentEntryFixture {
+    name: &'static str,
+    command: Vec<&'static str>,
+}
 
 #[test]
 fn agy_and_claude_plugins_build_expected_acp_configs() {
@@ -29,13 +41,18 @@ fn agy_and_claude_plugins_build_expected_acp_configs() {
 
 #[test]
 fn custom_plugin_bridges_discovery_configuration_and_env() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let cfg_path = temp.path().join("grein.toml");
-    fs::write(
-        &cfg_path,
-        "[[agents]]\nname = \"my-acp\"\ncommand = [\"/opt/my-acp\", \"--stdio\"]\n",
-    )
-    .expect("write cfg");
+    let temp = TempWorkspace::new().expect("temp workspace");
+    let cfg_path = temp
+        .write_toml(
+            "grein.toml",
+            &AgentsManifestFixture {
+                agents: vec![AgentEntryFixture {
+                    name: "my-acp",
+                    command: vec!["/opt/my-acp", "--stdio"],
+                }],
+            },
+        )
+        .expect("write cfg");
 
     let resolved =
         CustomAcpAgentPlugin::resolve_from_config(Some(&cfg_path), None).expect("resolve custom");
@@ -59,55 +76,29 @@ fn custom_plugin_bridges_discovery_configuration_and_env() {
 
 #[test]
 fn workspace_plugins_detect_git_vs_non_git_cwd() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let non_git = temp.path().join("plain");
-    let git_repo = temp.path().join("repo");
-    fs::create_dir_all(&non_git).unwrap();
-    fs::create_dir_all(&git_repo).unwrap();
-    assert!(Command::new("git")
-        .args(["init"])
-        .current_dir(&git_repo)
-        .status()
-        .expect("git init")
-        .success());
+    let temp = TempWorkspace::new().expect("temp workspace");
+    let non_git = temp.create_dir_all("plain").expect("mkdir plain");
+    let git_repo = TestGitRepo::init_empty().expect("init git repo");
 
     let wt = GitWorktreePlugin::new();
     let shadow = ShadowCopyPlugin::new();
-    assert!(wt.supports_cwd(&git_repo));
+    assert!(wt.supports_cwd(git_repo.path()));
     assert!(!wt.supports_cwd(&non_git));
     assert!(shadow.supports_cwd(&non_git));
-    assert!(!shadow.supports_cwd(&git_repo));
+    assert!(!shadow.supports_cwd(git_repo.path()));
 }
 
 #[test]
 fn workspace_plugins_route_git_and_non_git_simultaneously() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let non_git = temp.path().join("plain");
-    let git_repo = temp.path().join("repo");
-    fs::create_dir_all(&non_git).unwrap();
-    fs::create_dir_all(&git_repo).unwrap();
-    let run = |args: &[&str]| {
-        assert!(Command::new("git")
-            .args(args)
-            .current_dir(&git_repo)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("git")
-            .success());
-    };
-    run(&["init"]);
-    run(&["config", "user.name", "Test"]);
-    run(&["config", "user.email", "test@example.com"]);
-    fs::write(git_repo.join("README.md"), "# Repo\n").unwrap();
-    run(&["add", "."]);
-    run(&["commit", "-m", "init"]);
+    let temp = TempWorkspace::new().expect("temp workspace");
+    let non_git = temp.create_dir_all("plain").expect("mkdir plain");
+    let git_repo = TestGitRepo::init().expect("init git repo");
 
     let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
 
     let isolator = GitWorktreePlugin::new().workspace_isolator();
     let git_wt = isolator
-        .open_thread_worktree(&git_repo, "thread-git-plugin", None)
+        .open_thread_worktree(git_repo.path(), "thread-git-plugin", None)
         .expect("git repo must open git worktree");
     assert!(git_wt.join(".git").exists());
     let shadow_ws = isolator
@@ -118,7 +109,7 @@ fn workspace_plugins_route_git_and_non_git_simultaneously() {
 
     let shadow_isolator = ShadowCopyPlugin::new().workspace_isolator();
     let git_wt2 = shadow_isolator
-        .open_thread_worktree(&git_repo, "thread-git-plugin-2", None)
+        .open_thread_worktree(git_repo.path(), "thread-git-plugin-2", None)
         .expect("git repo via shadow plugin must also route to git worktree");
     assert!(git_wt2.join(".git").exists());
 }
@@ -233,33 +224,19 @@ fn agent_plugins_expose_metadata_and_claude_adapter_args() {
 
 #[test]
 fn claude_discovery_ignores_plain_claude_and_custom_plugin_preserves_npx_args() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let bin_dir = temp.path().join("bin");
-    fs::create_dir_all(&bin_dir).expect("mkdir bin");
-    let plain_claude = bin_dir.join("claude");
-    fs::write(&plain_claude, "#!/bin/sh\nexit 0\n").expect("write claude");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&plain_claude).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&plain_claude, perms).unwrap();
-    }
+    let temp = TempWorkspace::new().expect("temp workspace");
+    let bin_dir = temp.create_dir_all("bin").expect("mkdir bin");
+    temp.write_executable_script("bin/claude", "#!/bin/sh\nexit 0\n")
+        .expect("write claude");
     let search_plain = bin_dir.to_string_lossy().into_owned();
     let unavailable = ClaudeAgentPlugin::discover(Some(&search_plain), None);
     assert!(!unavailable.is_available());
     assert_eq!(unavailable.executable_path(), None);
     assert_eq!(unavailable.acp_backend_config(temp.path()), None);
 
-    let adapter_bin = bin_dir.join("claude-agent-acp");
-    fs::write(&adapter_bin, "#!/bin/sh\nexit 0\n").expect("write adapter");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&adapter_bin).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&adapter_bin, perms).unwrap();
-    }
+    let adapter_bin = temp
+        .write_executable_script("bin/claude-agent-acp", "#!/bin/sh\nexit 0\n")
+        .expect("write adapter");
     let available = ClaudeAgentPlugin::discover(Some(&search_plain), None);
     assert!(available.is_available());
     assert_eq!(available.executable_path(), Some(adapter_bin.as_path()));
@@ -269,12 +246,17 @@ fn claude_discovery_ignores_plain_claude_and_custom_plugin_preserves_npx_args() 
         .args
         .is_empty());
 
-    let cfg_path = temp.path().join("agents.toml");
-    fs::write(
-        &cfg_path,
-        "[[agents]]\nname = \"claude\"\ncommand = [\"npx\", \"-y\", \"@agentclientprotocol/claude-agent-acp\"]\n",
-    )
-    .expect("write cfg");
+    let cfg_path = temp
+        .write_toml(
+            "agents.toml",
+            &AgentsManifestFixture {
+                agents: vec![AgentEntryFixture {
+                    name: "claude",
+                    command: vec!["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+                }],
+            },
+        )
+        .expect("write cfg");
     let resolved = CustomAcpAgentPlugin::resolve_from_config(Some(&cfg_path), None)
         .expect("resolve from config");
     assert_eq!(resolved.len(), 1);

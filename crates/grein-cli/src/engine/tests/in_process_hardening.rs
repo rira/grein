@@ -1,6 +1,6 @@
-use std::process::Command;
 use std::time::Duration;
 
+use grein_test_util::{TempWorkspace, TestGitRepo};
 use tokio::time::timeout;
 
 use super::super::{
@@ -8,25 +8,6 @@ use super::super::{
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::write_executable_script;
-
-fn init_git_repo(dir: &std::path::Path) {
-    let run = |args: &[&str]| {
-        let status = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("git");
-        assert!(status.success(), "git failed: {args:?}");
-    };
-    run(&["init"]);
-    run(&["config", "user.name", "Grein Test"]);
-    run(&["config", "user.email", "test@grein.dev"]);
-    std::fs::write(dir.join("README.md"), "base\n").expect("write README");
-    run(&["add", "."]);
-    run(&["commit", "-m", "initial"]);
-}
 
 #[tokio::test]
 async fn test_acp_turns_validation_offline_terminal_and_shell_guards() {
@@ -355,16 +336,14 @@ done
 
 #[tokio::test]
 async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = TempWorkspace::new().expect("temp workspace");
     let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
-    let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
+    let canon_temp = temp.canonical_path().expect("canon temp");
 
     // 1. Non-git workspace error on ensure_thread_worktree
-    let non_git = temp.path().join("plain_dir");
-    std::fs::create_dir_all(&non_git).expect("mkdir non_git");
-    let non_git_engine =
-        InProcessEngine::open_with_config(&temp.path().join("nongit.db"), non_git, None)
-            .expect("open non_git");
+    let non_git = temp.create_dir_all("plain_dir").expect("mkdir non_git");
+    let non_git_engine = InProcessEngine::open_with_config(&temp.join("nongit.db"), non_git, None)
+        .expect("open non_git");
     let ng_main = non_git_engine.ensure_main_thread().await.expect("main");
     let err_ng = non_git_engine
         .ensure_thread_worktree(&ng_main.thread_id)
@@ -376,13 +355,11 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     ));
 
     // 2. Git repo: XDG worktree reuse + guards + subdir cleanup
-    let repo = temp.path().join("repo");
-    std::fs::create_dir_all(&repo).expect("mkdir repo");
-    init_git_repo(&repo);
-    let canonical_repo = std::fs::canonicalize(&repo).expect("canonical");
+    let repo = TestGitRepo::init().expect("init repo");
+    let canonical_repo = repo.canonical_path().expect("canonical");
 
     let engine =
-        InProcessEngine::open_with_config(&temp.path().join("wt.db"), canonical_repo.clone(), None)
+        InProcessEngine::open_with_config(&temp.join("wt.db"), canonical_repo.clone(), None)
             .expect("open");
     let main = engine.ensure_main_thread().await.expect("main");
     let branch = engine
@@ -407,15 +384,14 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     let _wt_cleanup_guard = RemoveDirGuard(repo_worktrees_dir.clone());
     let xdg_wt_dir = repo_worktrees_dir.join(&branch.thread_id);
     std::fs::create_dir_all(&repo_worktrees_dir).expect("mkdir worktrees");
-    assert!(Command::new("git")
-        .args(["worktree", "add", "-b", "legacy-wt"])
-        .arg(&xdg_wt_dir)
-        .current_dir(&canonical_repo)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .status()
-        .expect("git worktree add")
-        .success());
+    repo.run_git(&[
+        "worktree",
+        "add",
+        "-b",
+        "legacy-wt",
+        &xdg_wt_dir.to_string_lossy(),
+    ])
+    .expect("git worktree add");
     let reused_path = engine
         .ensure_thread_worktree(&branch.thread_id)
         .await

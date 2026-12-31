@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
+use grein_test_util::TempWorkspace;
 use tokio::sync::mpsc;
 
 use super::*;
@@ -207,27 +208,22 @@ async fn dropping_acp_stdio_driver_without_shutdown_kills_child_and_closes_strea
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir_path =
-        std::env::temp_dir().join(format!("grein-acp-fork-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir_path).expect("create temp test dir");
-    let capture = dir_path.join("capture.jsonl");
-    let script = dir_path.join("acp_fork.sh");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nwhile IFS= read -r line; do\nprintf '%s\\n' \"$line\" >> \"{}\"\n\
+    let ws = TempWorkspace::with_prefix("grein-acp-fork-").expect("temp workspace");
+    let capture = ws.join("capture.jsonl");
+    let script = ws
+        .write_file(
+            "acp_fork.sh",
+            format!(
+                "#!/bin/sh\nwhile IFS= read -r line; do\nprintf '%s\\n' \"$line\" >> \"{}\"\n\
             rest=${{line#*\\\"id\\\":}}; id=${{rest%%,*}}; id=${{id%%\\}}*}}\n\
             case \"$line\" in\n\
             *'\"method\":\"initialize\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"mcpCapabilities\":{{\"http\":false,\"sse\":false}},\"sessionCapabilities\":{{\"fork\":{{}}}}}}}}}}\\n' \"$id\" ;;\n\
             *'\"method\":\"session/fork\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"sessionId\":\"sess-fork-1\",\"models\":{{\"currentModelId\":\"sonnet\"}}}}}}\\n' \"$id\" ;;\n\
             esac\ndone\n",
-            capture.display()
-        ),
-    )
-    .expect("write script");
+                capture.display()
+            ),
+        )
+        .expect("write script");
 
     let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
     let driver = StdioAgentDriverFactory::new()
@@ -249,7 +245,7 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
         headers: vec![],
     }];
     let forked = driver
-        .fork_session("sess-parent", &dir_path, &mcp)
+        .fork_session("sess-parent", ws.path(), &mcp)
         .await
         .expect("fork_session");
     assert_eq!(forked.session_id, "sess-fork-1");
@@ -266,7 +262,6 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
     );
 
     driver.shutdown().await.expect("shutdown");
-    let _ = std::fs::remove_dir_all(&dir_path);
 }
 
 #[test]
@@ -375,14 +370,8 @@ fn merge_session_meta_preserves_existing_nested_keys_and_handles_empty() {
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_driver_session_options_emit_claude_meta_merge_antigravity_and_omit_when_empty() {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir_path =
-        std::env::temp_dir().join(format!("grein-acp-opts-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir_path).expect("create temp test dir");
-    let capture = dir_path.join("capture.jsonl");
-    let script = dir_path.join("acp_session_options.sh");
+    let ws = TempWorkspace::with_prefix("grein-acp-opts-").expect("temp workspace");
+    let capture = ws.join("capture.jsonl");
     let body = r##"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "__CAPTURE__"
@@ -399,7 +388,9 @@ while IFS= read -r line; do
 done
 "##
     .replace("__CAPTURE__", &capture.to_string_lossy());
-    std::fs::write(&script, body).expect("write script");
+    let script = ws
+        .write_file("acp_session_options.sh", body)
+        .expect("write script");
 
     let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
     let driver = StdioAgentDriverFactory::new()
@@ -413,36 +404,36 @@ done
     let empty_opts = AcpSessionOptions::default();
 
     driver
-        .new_session_with_options(&dir_path, Some("sys append"), &[], &chrome_opts)
+        .new_session_with_options(ws.path(), Some("sys append"), &[], &chrome_opts)
         .await
         .expect("new with options");
     driver
-        .load_session_with_options("sess-load", &dir_path, &[], &chrome_opts)
+        .load_session_with_options("sess-load", ws.path(), &[], &chrome_opts)
         .await
         .expect("load with options");
     driver
-        .resume_session_with_options("sess-resume", &dir_path, &[], &chrome_opts)
+        .resume_session_with_options("sess-resume", ws.path(), &[], &chrome_opts)
         .await
         .expect("resume with options");
     driver
-        .fork_session_with_options("sess-fork", &dir_path, &[], &chrome_opts)
+        .fork_session_with_options("sess-fork", ws.path(), &[], &chrome_opts)
         .await
         .expect("fork with options");
 
     driver
-        .new_session_with_options(&dir_path, None, &[], &empty_opts)
+        .new_session_with_options(ws.path(), None, &[], &empty_opts)
         .await
         .expect("new empty options");
     driver
-        .load_session_with_options("sess-load-empty", &dir_path, &[], &empty_opts)
+        .load_session_with_options("sess-load-empty", ws.path(), &[], &empty_opts)
         .await
         .expect("load empty options");
     driver
-        .resume_session_with_options("sess-resume-empty", &dir_path, &[], &empty_opts)
+        .resume_session_with_options("sess-resume-empty", ws.path(), &[], &empty_opts)
         .await
         .expect("resume empty options");
     driver
-        .fork_session_with_options("sess-fork-empty", &dir_path, &[], &empty_opts)
+        .fork_session_with_options("sess-fork-empty", ws.path(), &[], &empty_opts)
         .await
         .expect("fork empty options");
 
@@ -501,5 +492,4 @@ done
     }
 
     driver.shutdown().await.expect("shutdown");
-    let _ = std::fs::remove_dir_all(&dir_path);
 }

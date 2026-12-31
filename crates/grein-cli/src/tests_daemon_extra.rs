@@ -27,48 +27,27 @@ async fn wait_for_socket_ready(socket_path: &Path) {
 
 #[test]
 fn test_resolve_workspace_anchor_and_xdg_paths_match_across_root_subdir_and_worktree() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = grein_test_util::TempWorkspace::new().expect("temp workspace");
     let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
-    let plain = temp.path().join("plain");
-    std::fs::create_dir_all(&plain).expect("mkdir plain");
+    let plain = temp.create_dir_all("plain").expect("mkdir plain");
     assert_eq!(
         resolve_workspace_anchor(&plain),
         std::fs::canonicalize(&plain).unwrap()
     );
 
-    let repo = temp.path().join("repo");
-    std::fs::create_dir_all(&repo).expect("mkdir repo");
-    let git_run = |dir: &Path, args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("git");
-        assert!(status.success(), "git failed: {args:?}");
-    };
-    git_run(&repo, &["init"]);
-    git_run(&repo, &["config", "user.name", "Grein Test"]);
-    git_run(&repo, &["config", "user.email", "test@grein.dev"]);
-    std::fs::write(repo.join("README.md"), "base\n").expect("write");
-    git_run(&repo, &["add", "."]);
-    git_run(&repo, &["commit", "-m", "init"]);
-
-    let canonical_repo = std::fs::canonicalize(&repo).expect("canonical repo");
+    let repo = grein_test_util::TestGitRepo::init().expect("init repo");
+    let canonical_repo = repo.canonical_path().expect("canonical repo");
     let subdir = canonical_repo.join("crates/nested");
     std::fs::create_dir_all(&subdir).expect("mkdir subdir");
-    let linked_wt = temp.path().join("linked-wt");
-    git_run(
-        &canonical_repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "feat/anchor-check",
-            &linked_wt.to_string_lossy(),
-        ],
-    );
+    let linked_wt = temp.join("linked-wt");
+    repo.run_git(&[
+        "worktree",
+        "add",
+        "-b",
+        "feat/anchor-check",
+        &linked_wt.to_string_lossy(),
+    ])
+    .expect("git worktree add");
 
     assert_eq!(resolve_workspace_anchor(&canonical_repo), canonical_repo);
     assert_eq!(resolve_workspace_anchor(&subdir), canonical_repo);

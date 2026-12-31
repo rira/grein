@@ -421,11 +421,10 @@ async fn explicit_profile_error_propagates_in_standalone_and_attached_sessions()
 async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations() {
     use crate::args::{TerminalArgs, TerminalCommand, TerminalSetupArgs};
     use crate::doctor::collect_doctor_report_with;
-    use std::process::Command as StdCommand;
 
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = grein_test_util::TempWorkspace::new().expect("temp workspace");
     let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
-    let real_prefs_db = temp.path().join("real-prefs.db");
+    let real_prefs_db = temp.join("real-prefs.db");
     {
         let store = UserPrefsStore::open(&real_prefs_db).expect("open real prefs");
         store.set_theme("nord").expect("set theme");
@@ -435,34 +434,16 @@ async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations(
         .modified()
         .expect("mtime");
 
-    let sandbox_dir = temp.path().join("sandbox");
-    let wt_base = sandbox_dir.join("worktrees");
-    let shadow_base = sandbox_dir.join("shadow");
-    std::fs::create_dir_all(&wt_base).expect("mkdir wt");
-    std::fs::create_dir_all(&shadow_base).expect("mkdir shadow");
+    let sandbox_dir = temp.join("sandbox");
+    let wt_base = temp.create_dir_all("sandbox/worktrees").expect("mkdir wt");
+    let shadow_base = temp.create_dir_all("sandbox/shadow").expect("mkdir shadow");
 
-    let git_repo = temp.path().join("git-repo");
-    std::fs::create_dir_all(&git_repo).expect("mkdir repo");
-    let run_git = |args: &[&str]| {
-        let status = StdCommand::new("git")
-            .args(args)
-            .current_dir(&git_repo)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .status()
-            .expect("git");
-        assert!(status.success(), "git failed: {args:?}");
-    };
-    run_git(&["init"]);
-    run_git(&["config", "user.name", "Test"]);
-    run_git(&["config", "user.email", "test@grein.local"]);
-    std::fs::write(git_repo.join("README.md"), "seed\n").expect("write");
-    run_git(&["add", "."]);
-    run_git(&["commit", "-m", "init"]);
+    let repo = grein_test_util::TestGitRepo::init().expect("init git repo");
+    let git_repo = repo.path().to_path_buf();
 
-    let plain_dir = temp.path().join("plain-dir");
-    std::fs::create_dir_all(&plain_dir).expect("mkdir plain");
-    std::fs::write(plain_dir.join("note.txt"), "hello\n").expect("write note");
+    let plain_dir = temp.create_dir_all("plain-dir").expect("mkdir plain");
+    temp.write_file("plain-dir/note.txt", "hello\n")
+        .expect("write note");
 
     let mut config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
     config.cwd = git_repo.clone();
