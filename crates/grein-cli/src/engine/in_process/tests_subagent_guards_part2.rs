@@ -283,7 +283,7 @@ async fn reconcile_parent_idle_false_preserves_fresh_observer_managed_subagent_i
     let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
     deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
     let engine = InProcessEngine::with_dependencies(deps).expect("engine");
-    engine.set_subagent_stale_quiet_threshold(Duration::from_millis(25));
+    engine.set_subagent_stale_quiet_threshold(Duration::from_millis(250));
     let main = engine.ensure_main_thread().await.expect("main");
 
     let obs_snap = running_snap("sa-fresh-obs", "FreshObs");
@@ -300,7 +300,7 @@ async fn reconcile_parent_idle_false_preserves_fresh_observer_managed_subagent_i
         .runtime
         .record_layer1_subagent(&main.thread_id, running_snap("sa-l1-only", "L1Only"));
 
-    tokio::time::sleep(Duration::from_millis(45)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     std::fs::write(&child_log, "{\"step_index\":1}\n{\"step_index\":2}\n").unwrap();
 
     engine.runtime.reconcile_parent_idle(&main.thread_id, false);
