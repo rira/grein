@@ -61,6 +61,7 @@ fn is_dedicated_test_submodule(path: &Path) -> bool {
     if file_name == "tests.rs"
         || file_name.starts_with("tests_")
         || file_name.ends_with("_tests.rs")
+        || file_name.ends_with("_schema_test.rs")
     {
         return true;
     }
@@ -1019,8 +1020,9 @@ fn collect_table_internal_deps(
     }
 }
 
-fn parse_cargo_internal_deps_with_workspace(
+fn parse_cargo_internal_deps_for_sections(
     cargo_toml: &str,
+    sections: &[&str],
     member_dir: Option<&Path>,
     workspace_root: Option<&Path>,
     member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
@@ -1028,8 +1030,7 @@ fn parse_cargo_internal_deps_with_workspace(
 ) -> BTreeSet<String> {
     let value: toml::Value = toml::from_str(cargo_toml).expect("parse crate Cargo.toml as TOML");
     let mut deps = BTreeSet::new();
-    const SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
-    for section in SECTIONS {
+    for section in sections {
         if let Some(table) = value.get(*section).and_then(toml::Value::as_table) {
             collect_table_internal_deps(
                 table,
@@ -1044,7 +1045,7 @@ fn parse_cargo_internal_deps_with_workspace(
     if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
         for target_spec in targets.values() {
             if let Some(target_table) = target_spec.as_table() {
-                for section in SECTIONS {
+                for section in sections {
                     if let Some(table) = target_table.get(*section).and_then(toml::Value::as_table)
                     {
                         collect_table_internal_deps(
@@ -1061,6 +1062,24 @@ fn parse_cargo_internal_deps_with_workspace(
         }
     }
     deps
+}
+
+fn parse_cargo_internal_deps_with_workspace(
+    cargo_toml: &str,
+    member_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
+    member_dir_to_pkg: Option<&BTreeMap<PathBuf, String>>,
+    workspace_deps: Option<&BTreeMap<String, toml::Value>>,
+) -> BTreeSet<String> {
+    const SECTIONS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+    parse_cargo_internal_deps_for_sections(
+        cargo_toml,
+        SECTIONS,
+        member_dir,
+        workspace_root,
+        member_dir_to_pkg,
+        workspace_deps,
+    )
 }
 
 fn parse_cargo_internal_deps_with_map(
@@ -1627,6 +1646,7 @@ fn rule_9_workspace_crate_dag() {
     );
 
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
+        ("grein-test-util", &[][..]),
         ("grein-core", &[][..]),
         ("grein-acp", &["grein-core"][..]),
         ("grein-workspace", &["grein-core"][..]),
@@ -1657,8 +1677,23 @@ fn rule_9_workspace_crate_dag() {
             ));
             continue;
         };
-        for dep in parse_cargo_internal_deps_with_workspace(
+        if pkg == "grein-test-util" {
+            let parsed: toml::Value =
+                toml::from_str(&manifest).expect("parse grein-test-util Cargo.toml");
+            let is_unpublished = parsed
+                .get("package")
+                .and_then(|p| p.get("publish"))
+                .and_then(toml::Value::as_bool)
+                == Some(false);
+            if !is_unpublished {
+                violations.push(format!(
+                    "{member}/Cargo.toml: dev-only crate `grein-test-util` must set `publish = false`"
+                ));
+            }
+        }
+        for dep in parse_cargo_internal_deps_for_sections(
             &manifest,
+            &["dependencies", "build-dependencies"],
             Some(&member_dir),
             Some(&root),
             Some(&member_dir_to_pkg),
@@ -1667,6 +1702,22 @@ fn rule_9_workspace_crate_dag() {
             if !allowed_deps.contains(&dep.as_str()) {
                 violations.push(format!(
                     "{member}/Cargo.toml: forbidden internal dependency `{dep}` for `{pkg}` (allowed: {allowed_deps:?})"
+                ));
+            }
+        }
+        for dep in parse_cargo_internal_deps_for_sections(
+            &manifest,
+            &["dev-dependencies"],
+            Some(&member_dir),
+            Some(&root),
+            Some(&member_dir_to_pkg),
+            Some(&workspace_deps),
+        ) {
+            let allowed_dev = allowed_deps.contains(&dep.as_str())
+                || (pkg != "grein-test-util" && dep == "grein-test-util");
+            if !allowed_dev {
+                violations.push(format!(
+                    "{member}/Cargo.toml: forbidden internal dev-dependency `{dep}` for `{pkg}` (allowed: {allowed_deps:?} plus grein-test-util)"
                 ));
             }
         }

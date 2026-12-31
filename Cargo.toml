@@ -5,6 +5,7 @@ members = [
     "crates/grein-workspace",
     "crates/grein-tui",
     "crates/grein-cli",
+    "crates/grein-test-util",
 ]
 resolver = "2"
 
