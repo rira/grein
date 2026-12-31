@@ -59,6 +59,7 @@ fn all_crate_src_files(root: &Path) -> Vec<PathBuf> {
 fn is_dedicated_test_submodule(path: &Path) -> bool {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if file_name == "tests.rs"
+        || file_name == "test_bind.rs"
         || file_name.starts_with("tests_")
         || file_name.ends_with("_tests.rs")
         || file_name.ends_with("_schema_test.rs")
@@ -85,10 +86,11 @@ fn has_cfg_test_mod_decl(tokens: &[Token], expected_mod_name: &str) -> bool {
             while let Some(next_attr) = skip_attribute(tokens, probe) {
                 probe = next_attr;
             }
-            if matches!(tokens.get(probe), Some(Token { kind: TokenKind::Ident(id), .. }) if id == "mod")
-                && matches!(tokens.get(probe + 1), Some(Token { kind: TokenKind::Ident(id), .. }) if id == expected_mod_name)
+            let mod_idx = skip_optional_visibility(tokens, probe);
+            if matches!(tokens.get(mod_idx), Some(Token { kind: TokenKind::Ident(id), .. }) if id == "mod")
+                && matches!(tokens.get(mod_idx + 1), Some(Token { kind: TokenKind::Ident(id), .. }) if id == expected_mod_name)
                 && matches!(
-                    tokens.get(probe + 2),
+                    tokens.get(mod_idx + 2),
                     Some(Token {
                         kind: TokenKind::Punct(';'),
                         ..
@@ -1824,6 +1826,16 @@ fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
     let real_gated =
         tokenize_rust_code("#[cfg(all(unix, test))]\n#[allow(dead_code)]\nmod tests_real;\n");
     assert!(has_cfg_test_mod_decl(&real_gated, "tests_real"));
+    assert!(is_dedicated_test_submodule(Path::new(
+        "crates/grein-cli/src/test_bind.rs"
+    )));
+    let pub_crate_gated = tokenize_rust_code("#[cfg(test)]\npub(crate) mod test_bind;\n");
+    assert!(has_cfg_test_mod_decl(&pub_crate_gated, "test_bind"));
+    let pub_crate_ungated = tokenize_rust_code("pub(crate) mod test_bind;\n");
+    assert!(!has_cfg_test_mod_decl(&pub_crate_ungated, "test_bind"));
+    let pub_crate_any_cfg =
+        tokenize_rust_code("#[cfg(any(test, feature = \"x\"))]\npub(crate) mod test_bind;\n");
+    assert!(!has_cfg_test_mod_decl(&pub_crate_any_cfg, "test_bind"));
 
     let nested_any_cfg = tokenize_rust_code(
         "#[cfg(all(any(feature = \"x\", test), unix))]\n#[path = \"tests_nested.rs\"]\nmod tests_nested;\n",

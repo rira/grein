@@ -504,70 +504,40 @@ mod tests {
 
     #[test]
     fn test_check_container_runtime_reports_available_and_missing_as_ok() {
+        use crate::test_bind::ScriptedContainerRuntime;
         use grein_workspace::ContainerRuntimeStatus;
-        use grein_workspace::{
-            ContainerError, ContainerExecSpec, ContainerRunSpec, PodInfo, PodSpec,
-        };
 
-        struct StubRuntime(ContainerRuntimeStatus);
-        impl ContainerRuntimePort for StubRuntime {
-            fn runtime_name(&self) -> &str {
-                &self.0.runtime_name
-            }
-            fn check_availability(&self) -> ContainerRuntimeStatus {
-                self.0.clone()
-            }
-            fn ensure_pod(&self, _: &PodSpec) -> Result<String, ContainerError> {
-                unreachable!()
-            }
-            fn start_sidecar(&self, _: &ContainerRunSpec) -> Result<String, ContainerError> {
-                unreachable!()
-            }
-            fn build_stdio_command(
-                &self,
-                _: &ContainerRunSpec,
-            ) -> Result<(String, Vec<String>), ContainerError> {
-                unreachable!()
-            }
-            fn build_exec_command(
-                &self,
-                _: &ContainerExecSpec,
-            ) -> Result<(String, Vec<String>), ContainerError> {
-                unreachable!()
-            }
-            fn remove_pod(&self, _: &str, _: bool) -> Result<(), ContainerError> {
-                unreachable!()
-            }
-            fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> {
-                unreachable!()
-            }
-        }
-
-        let missing = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
-            available: false,
-            runtime_name: "podman".to_string(),
-            version: None,
-            detail: "podman binary not found".to_string(),
-        }));
+        let missing = check_container_runtime(&ScriptedContainerRuntime::with_availability(
+            ContainerRuntimeStatus {
+                available: false,
+                runtime_name: "podman".to_string(),
+                version: None,
+                detail: "podman binary not found".to_string(),
+            },
+        ));
         assert_eq!(missing.name, "container_runtime");
         assert_eq!(missing.status, CheckStatus::Ok);
         assert!(missing.detail.contains("optional"));
 
-        let failed = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
-            available: false,
-            runtime_name: "podman".to_string(),
-            version: None,
-            detail: "podman --version exited with code 1".to_string(),
-        }));
+        let failed = check_container_runtime(&ScriptedContainerRuntime::with_availability(
+            ContainerRuntimeStatus {
+                available: false,
+                runtime_name: "podman".to_string(),
+                version: None,
+                detail: "podman --version exited with code 1".to_string(),
+            },
+        ));
         assert_eq!(failed.status, CheckStatus::Ok);
         assert!(failed.detail.contains("exited with code 1"));
 
-        let available = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
-            available: true,
-            runtime_name: "podman".to_string(),
-            version: Some("podman version 5.2.0".to_string()),
-            detail: "podman version 5.2.0".to_string(),
-        }));
+        let available = check_container_runtime(&ScriptedContainerRuntime::with_availability(
+            ContainerRuntimeStatus {
+                available: true,
+                runtime_name: "podman".to_string(),
+                version: Some("podman version 5.2.0".to_string()),
+                detail: "podman version 5.2.0".to_string(),
+            },
+        ));
         assert_eq!(available.name, "container_runtime");
         assert_eq!(available.status, CheckStatus::Ok);
         assert_eq!(available.detail, "podman available (podman version 5.2.0)");

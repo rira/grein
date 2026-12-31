@@ -19,6 +19,8 @@ pub mod subagent_watch;
 pub mod terminal;
 
 #[cfg(test)]
+pub(crate) mod test_bind;
+#[cfg(test)]
 mod tests_daemon;
 #[cfg(test)]
 mod tests_daemon_extra;

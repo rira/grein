@@ -1,67 +1,17 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use serde_json::json;
-use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use super::lock;
 use super::parser::{parse_permission_request, translate_session_update};
 use super::process::{StdioProcessConfig, StdioProcessRunner, MAX_FRAME_BYTES};
 use super::protocol::{
     AgentDriver, DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
     StdioRunnerError, JSONRPC_VERSION,
 };
-use super::{AcpStdioDriver, JsonRpcTransport};
-
-struct TestTransport {
-    outgoing_tx: Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
-    incoming_rx: Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>,
-    running: Arc<AtomicBool>,
-}
-
-impl TestTransport {
-    fn pair() -> (
-        Self,
-        mpsc::Receiver<JsonRpcMessage>,
-        mpsc::Sender<JsonRpcMessage>,
-    ) {
-        let (out_tx, out_rx) = mpsc::channel(32);
-        let (in_tx, in_rx) = mpsc::channel(32);
-        (
-            Self {
-                outgoing_tx: Mutex::new(Some(out_tx)),
-                incoming_rx: Mutex::new(Some(in_rx)),
-                running: Arc::new(AtomicBool::new(true)),
-            },
-            out_rx,
-            in_tx,
-        )
-    }
-}
-
-#[async_trait]
-impl JsonRpcTransport for TestTransport {
-    fn sender(&self) -> Option<mpsc::Sender<JsonRpcMessage>> {
-        lock(&self.outgoing_tx).clone()
-    }
-
-    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
-        lock(&self.incoming_rx).take()
-    }
-
-    fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    async fn terminate(&self, _timeout_dur: Duration) -> Result<(), StdioRunnerError> {
-        self.running.store(false, Ordering::SeqCst);
-        lock(&self.outgoing_tx).take();
-        Ok(())
-    }
-}
+use super::test_bind::InMemoryJsonRpcTransport;
+use super::AcpStdioDriver;
 
 #[test]
 fn stream_and_thought_chunks_extract_parent_tool_use_id() {
@@ -304,7 +254,7 @@ fn tool_call_update_extracts_broader_raw_and_structured_outputs() {
 #[tokio::test]
 async fn unsubscribed_child_permission_routes_to_active_parent_or_cancels() {
     // 1. Orphan permission with zero subscribed sessions gets cancelled immediately.
-    let (transport, mut server_rx, server_tx) = TestTransport::pair();
+    let (transport, mut server_rx, server_tx) = InMemoryJsonRpcTransport::channel_pair();
     let driver = AcpStdioDriver::from_transport(transport);
 
     server_tx
@@ -338,7 +288,7 @@ async fn unsubscribed_child_permission_routes_to_active_parent_or_cancels() {
     driver.shutdown().await.expect("shutdown");
 
     // 2. Unsubscribed child sessionId routes to the active parent session even when an idle session exists.
-    let (transport2, mut server_rx2, server_tx2) = TestTransport::pair();
+    let (transport2, mut server_rx2, server_tx2) = InMemoryJsonRpcTransport::channel_pair();
     let driver2 = Arc::new(AcpStdioDriver::from_transport(transport2));
     let mut idle_rx = driver2.subscribe_session("sess-idle");
     let mut parent_rx = driver2.subscribe_session("sess-parent");
@@ -422,7 +372,7 @@ async fn unsubscribed_child_permission_routes_to_active_parent_or_cancels() {
     driver2.shutdown().await.expect("shutdown 2");
 
     // 3. Explicit parentSessionId hint routes accurately even when multiple sessions are active.
-    let (transport3, _server_rx3, server_tx3) = TestTransport::pair();
+    let (transport3, _server_rx3, server_tx3) = InMemoryJsonRpcTransport::channel_pair();
     let driver3 = AcpStdioDriver::from_transport(transport3);
     let mut rx_a = driver3.subscribe_session("sess-a");
     let mut rx_b = driver3.subscribe_session("sess-b");
@@ -456,7 +406,7 @@ async fn unsubscribed_child_permission_routes_to_active_parent_or_cancels() {
 
 #[tokio::test]
 async fn non_u64_rpc_response_fails_pending_waiters_without_hanging() {
-    let (transport, mut server_rx, server_tx) = TestTransport::pair();
+    let (transport, mut server_rx, server_tx) = InMemoryJsonRpcTransport::channel_pair();
     let driver = Arc::new(AcpStdioDriver::from_transport(transport));
 
     let driver_clone = Arc::clone(&driver);
@@ -616,7 +566,7 @@ async fn child_exit_monitor_unblocks_when_grandchild_inherits_stdout() {
 
 #[tokio::test]
 async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
-    let (transport, mut server_rx, server_tx) = TestTransport::pair();
+    let (transport, mut server_rx, server_tx) = InMemoryJsonRpcTransport::channel_pair();
     let driver = Arc::new(AcpStdioDriver::from_transport(transport));
 
     let mut rx = driver.subscribe_session("req-sess-1");
